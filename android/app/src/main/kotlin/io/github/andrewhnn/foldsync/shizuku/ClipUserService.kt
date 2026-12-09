@@ -1,0 +1,218 @@
+package io.github.andrewhnn.foldsync.shizuku
+
+import android.content.ClipData
+import android.os.Binder
+import android.os.Build
+import android.os.IBinder
+import android.os.Parcel
+import android.os.Process
+import android.os.SystemClock
+import android.util.Log
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
+import kotlin.system.exitProcess
+
+/**
+ * Shizuku UserService: Shizuku starts this class in its own app_process as the shell user
+ * (uid 2000), loaded from this APK. It talks to the system "clipboard" service directly with the
+ * shell identity, which may read the clipboard in the background (READ_CLIPBOARD_IN_BACKGROUND),
+ * and forwards text clips to the app over [IClipCallback].
+ *
+ * Hidden APIs are reached by reflection. app_process is not a zygote-forked app, so the runtime
+ * does not enforce hidden-API restrictions here (Shizuku's own server relies on the same fact).
+ * IClipboard signatures differ by release, so methods are picked by name and parameter count and
+ * their arguments are filled by type:
+ *  - API 29-30: getPrimaryClip(pkg, userId); add/removePrimaryClipChangedListener(l, pkg, userId)
+ *  - API 31-33: + attributionTag:  getPrimaryClip(pkg, tag, userId); add/remove(l, pkg, tag, userId)
+ *  - API 34-36: + deviceId:        getPrimaryClip(pkg, tag, userId, deviceId); add/remove(l, pkg, tag, userId, deviceId)
+ *
+ * Must keep a public no-argument constructor (Shizuku instantiates it reflectively).
+ */
+class ClipUserService : IClipService.Stub() {
+
+    companion object {
+        private const val TAG = "FoldSyncClipSvc"
+        private const val SHELL_PACKAGE = "com.android.shell"
+        private const val LISTENER_DESCRIPTOR = "android.content.IOnPrimaryClipChangedListener"
+        /** ClipDescription.EXTRA_IS_SENSITIVE (API 33), set by password managers. */
+        private const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
+        private const val CLIP_MAX_BYTES = 32 * 1024
+        /** Context.DEVICE_ID_DEFAULT */
+        private const val DEVICE_ID_DEFAULT = 0
+        /** The listener can fire more than once for one copy; drop identical text within this window. */
+        private const val DUPLICATE_WINDOW_MS = 1_500L
+    }
+
+    private val lock = Any()
+    private var clipboard: Any? = null
+    private var getClip: Method? = null
+    private var removeListener: Method? = null
+    private var listenerIface: Class<*>? = null
+    private var listenerProxy: Any? = null
+    private var callback: IClipCallback? = null
+    private var userId = 0
+    private var lastText: String? = null
+    private var lastAt = 0L
+
+    private val callbackDeath = IBinder.DeathRecipient {
+        // The app process died: nothing left to report to.
+        Log.i(TAG, "app callback died, exiting")
+        synchronized(lock) { stopLocked() }
+        exitProcess(0)
+    }
+
+    /** Our own IOnPrimaryClipChangedListener: its only method is oneway dispatchPrimaryClipChanged(). */
+    private val listenerBinder = object : Binder(LISTENER_DESCRIPTOR) {
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            if (code == FIRST_CALL_TRANSACTION) {
+                onPrimaryClipChanged()
+                return true
+            }
+            return super.onTransact(code, data, reply, flags)
+        }
+    }
+
+    override fun destroy() {
+        synchronized(lock) { stopLocked() }
+        exitProcess(0)
+    }
+
+    override fun stop() {
+        synchronized(lock) { stopLocked() }
+    }
+
+    override fun start(cb: IClipCallback?, userId: Int): String = synchronized(lock) {
+        if (cb == null) return "error no callback"
+        stopLocked()
+        try {
+            val binder = Class.forName("android.os.ServiceManager")
+                .getMethod("getService", String::class.java)
+                .invoke(null, "clipboard") as IBinder?
+                ?: return "error clipboard service not found"
+            val iface = Class.forName("android.content.IClipboard")
+            val cbd = Class.forName("android.content.IClipboard\$Stub")
+                .getMethod("asInterface", IBinder::class.java)
+                .invoke(null, binder) ?: return "error IClipboard.asInterface returned null"
+            val lIface = Class.forName(LISTENER_DESCRIPTOR)
+            // asInterface() on a Binder with no attached interface yields a Stub.Proxy around it;
+            // IClipboard's proxy then writes proxy.asBinder() == listenerBinder into the parcel.
+            val proxy = Class.forName("$LISTENER_DESCRIPTOR\$Stub")
+                .getMethod("asInterface", IBinder::class.java)
+                .invoke(null, listenerBinder) ?: return "error listener asInterface returned null"
+
+            val sdk = Build.VERSION.SDK_INT
+            val get = pick(iface, "getPrimaryClip", lIface, if (sdk >= 34) 4 else if (sdk >= 31) 3 else 2)
+                ?: return "error no usable getPrimaryClip"
+            val listenCount = if (sdk >= 34) 5 else if (sdk >= 31) 4 else 3
+            val add = pick(iface, "addPrimaryClipChangedListener", lIface, listenCount)
+                ?: return "error no usable addPrimaryClipChangedListener"
+            val remove = pick(iface, "removePrimaryClipChangedListener", lIface, listenCount)
+
+            this.userId = userId
+            clipboard = cbd
+            getClip = get
+            removeListener = remove
+            listenerIface = lIface
+            listenerProxy = proxy
+
+            add.invoke(cbd, *args(add, lIface, proxy, userId))
+            cb.asBinder().linkToDeath(callbackDeath, 0)
+            callback = cb
+            val result = "ok uid=${Process.myUid()} sdk=$sdk ${signature(get)}; ${signature(add)}"
+            Log.i(TAG, result)
+            result
+        } catch (t: Throwable) {
+            val cause = (t as? InvocationTargetException)?.targetException ?: t
+            Log.e(TAG, "start failed", cause)
+            clipboard = null
+            "error ${cause.javaClass.simpleName}: ${cause.message}"
+        }
+    }
+
+    private fun stopLocked() {
+        val cbd = clipboard
+        val remove = removeListener
+        val lIface = listenerIface
+        val proxy = listenerProxy
+        if (cbd != null && remove != null && lIface != null && proxy != null) {
+            try {
+                remove.invoke(cbd, *args(remove, lIface, proxy, userId))
+            } catch (t: Throwable) {
+                Log.w(TAG, "removePrimaryClipChangedListener failed", t)
+            }
+        }
+        callback?.let { runCatching { it.asBinder().unlinkToDeath(callbackDeath, 0) } }
+        callback = null
+        clipboard = null
+        lastText = null
+    }
+
+    /** Binder thread. */
+    private fun onPrimaryClipChanged() {
+        val text: String
+        val cb: IClipCallback
+        synchronized(lock) {
+            cb = callback ?: return
+            val cbd = clipboard ?: return
+            val get = getClip ?: return
+            val lIface = listenerIface ?: return
+            val clip = try {
+                get.invoke(cbd, *args(get, lIface, null, userId)) as ClipData?
+            } catch (t: Throwable) {
+                Log.w(TAG, "getPrimaryClip failed", (t as? InvocationTargetException)?.targetException ?: t)
+                return
+            } ?: return
+            text = textOf(clip) ?: return
+            val now = SystemClock.elapsedRealtime()
+            if (text == lastText && now - lastAt < DUPLICATE_WINDOW_MS) return
+            lastText = text
+            lastAt = now
+        }
+        try {
+            cb.onClip(text)
+        } catch (t: Throwable) {
+            Log.w(TAG, "callback failed", t)
+        }
+    }
+
+    /** Plain text of the first item, or null for sensitive, non-text, empty or oversized clips. */
+    private fun textOf(clip: ClipData): String? {
+        val extras = clip.description?.extras
+        if (extras != null && extras.getBoolean(EXTRA_IS_SENSITIVE, false)) return null
+        if (clip.itemCount < 1) return null
+        val text = clip.getItemAt(0)?.text?.toString() ?: return null
+        if (text.isEmpty() || text.toByteArray(Charsets.UTF_8).size > CLIP_MAX_BYTES) return null
+        return text
+    }
+
+    /**
+     * The method named [name] whose parameters are only listener/String/int, preferring
+     * [expected] parameters, else the longest (newest) one.
+     */
+    private fun pick(iface: Class<*>, name: String, lIface: Class<*>, expected: Int): Method? {
+        val candidates = iface.methods.filter { m ->
+            m.name == name && m.parameterTypes.all {
+                it == String::class.java || it == Int::class.javaPrimitiveType || it == lIface
+            }
+        }
+        return candidates.firstOrNull { it.parameterTypes.size == expected }
+            ?: candidates.maxByOrNull { it.parameterTypes.size }
+    }
+
+    /** First String = calling package, later Strings (attributionTag) = null; first int = userId, later ints (deviceId) = 0. */
+    private fun args(m: Method, lIface: Class<*>, listener: Any?, userId: Int): Array<Any?> {
+        var strings = 0
+        var ints = 0
+        return m.parameterTypes.map { t ->
+            when (t) {
+                lIface -> listener
+                String::class.java -> if (strings++ == 0) SHELL_PACKAGE else null
+                Int::class.javaPrimitiveType -> if (ints++ == 0) userId else DEVICE_ID_DEFAULT
+                else -> null
+            }
+        }.toTypedArray()
+    }
+
+    private fun signature(m: Method) =
+        m.name + m.parameterTypes.joinToString(",", "(", ")") { it.simpleName }
+}

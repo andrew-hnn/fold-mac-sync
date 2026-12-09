@@ -20,5 +20,7 @@
     <string name="toast_nothing_to_share">Nothing to send</string>
     <string name="toast_bad_qr">Not a FoldSync pairing code</string>
     <string name="toast_paired">Paired with %1$s</string>
+    <string name="toast_shizuku_denied">Shizuku permission was denied. Allow FoldSync in the Shizuku app.</string>
+    <string name="toast_shizuku_not_running">Shizuku is not running</string>
     <string name="toast_scan_failed">Scan failed: %1$s</string>
 </resources>
