@@ -29,6 +29,8 @@ import io.github.andrewhnn.foldsync.protocol.ClipSource
 import io.github.andrewhnn.foldsync.protocol.Crypto
 import io.github.andrewhnn.foldsync.protocol.Dedup
 import io.github.andrewhnn.foldsync.protocol.Message
+import io.github.andrewhnn.foldsync.protocol.ScreenProto
+import io.github.andrewhnn.foldsync.screen.ScreenSessions
 import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
 import io.github.andrewhnn.foldsync.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -142,6 +144,12 @@ class SyncService : Service(), BleGattServer.Listener {
         }
     }
 
+    /** Screen sharing sends screen_stop to the Mac through this (BLE). */
+    private val screenSink = object : ScreenSessions.Sink {
+        override val deviceId: String get() = store.deviceId
+        override fun sendToMac(msg: Message): Boolean = ble?.isSubscribed == true && sendMessage(msg)
+    }
+
     /** Last text the automatic listener sent, to drop repeat callbacks for one copy. */
     private var lastAutoText: String? = null
     private var lastAutoAt = 0L
@@ -178,6 +186,7 @@ class SyncService : Service(), BleGattServer.Listener {
         if (ble == null) {
             ble = BleGattServer(this, this).also { it.start() }
             NotifBridge.sink = notifSink
+            ScreenSessions.sink = screenSink
         }
         if (shizukuClipboard == null) {
             // Automatic Fold -> Mac clipboard. Silently inactive unless Shizuku runs, permission is
@@ -199,6 +208,7 @@ class SyncService : Service(), BleGattServer.Listener {
     override fun onDestroy() {
         scope.cancel()
         if (NotifBridge.sink === notifSink) NotifBridge.sink = null
+        if (ScreenSessions.sink === screenSink) ScreenSessions.sink = null
         shizukuClipboard?.stop()
         shizukuClipboard = null
         ble?.release()
@@ -297,6 +307,8 @@ class SyncService : Service(), BleGattServer.Listener {
                 if (reply == null) Log.i(TAG, "notif_reply: empty key or text, ignored")
                 else NotifListener.replyFromMac(reply.first, reply.second)
             }
+            ScreenProto.T_SCREEN_START -> ScreenSessions.onStartFromMac(this, msg.body, pairing.keys)
+            ScreenProto.T_SCREEN_STOP -> ScreenSessions.onStopFromMac(msg.body)
             Message.T_ACK, Message.T_PING -> Unit
             else -> Unit // unknown types are ignored (forward compatibility)
         }

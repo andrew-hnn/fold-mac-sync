@@ -1,0 +1,318 @@
+package io.github.andrewhnn.foldsync.screen
+
+import android.app.Activity
+import android.graphics.Color
+import android.media.MediaCodec
+import android.media.MediaFormat
+import android.os.Build
+import android.os.Bundle
+import android.util.Log
+import android.view.MotionEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.window.OnBackInvokedDispatcher
+import io.github.andrewhnn.foldsync.protocol.ScreenProto
+import org.json.JSONObject
+import kotlin.math.abs
+
+/**
+ * Extend mode: the Fold as a second display for the Mac. Full screen, keeps the screen on, shows
+ * over the lock screen. Connects to the Mac's session listener once the surface has a size, tells
+ * the Mac that size (HELLO, then SIZE when folding/unfolding/rotating), decodes the Mac's H.264
+ * stream onto the surface and sends touches back: one finger = mouse, two fingers = scroll.
+ * Back ends the session.
+ */
+class ExtendActivity : Activity(), SurfaceHolder.Callback {
+
+    companion object {
+        const val EXTRA_SID = "sid"
+        private const val TAG = "FoldSyncExtend"
+        /** Finger pixels per scroll notch (the Mac turns a notch into 30 points; HiDPI = 2 px per point). */
+        private const val PX_PER_NOTCH = 60f
+    }
+
+    private var params: ScreenSessions.Params? = null
+    private var link: ScreenLink? = null
+    private lateinit var view: SurfaceView
+    @Volatile private var holder: SurfaceHolder? = null
+    @Volatile private var surfaceW = 0
+    @Volatile private var surfaceH = 0
+    private var helloSent = false
+    private var connecting = false
+    private var endedReason: String? = null
+
+    // decoder (guarded by decoderLock)
+    private val decoderLock = Object()
+    private var decoder: MediaCodec? = null
+    private var drainThread: Thread? = null
+    @Volatile private var needKeyframe = true
+
+    // touch
+    private var mode = 0 // 0 idle, 1 mouse, 2 scroll
+    private var lastCx = 0f
+    private var lastCy = 0f
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val sid = intent.getStringExtra(EXTRA_SID)
+        val p = ScreenSessions.current
+        if (p == null || p.sid != sid || p.mode != ScreenProto.MODE_EXTEND) {
+            Log.i(TAG, "no matching session for $sid, closing")
+            finish()
+            return
+        }
+        params = p
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
+        window.setDecorFitsSystemWindows(false)
+        view = SurfaceView(this).apply { setBackgroundColor(Color.BLACK) }
+        view.holder.addCallback(this)
+        setContentView(view)
+        hideSystemBars()
+        ScreenSessions.extendCloser = { reason -> runOnUiThread { endSession(reason, notify = false) } }
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
+                endSession("closed on the Fold", notify = true)
+            }
+        }
+    }
+
+    @Deprecated("API < 33")
+    override fun onBackPressed() {
+        endSession("closed on the Fold", notify = true)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    private fun hideSystemBars() {
+        window.insetsController?.let {
+            it.hide(WindowInsets.Type.systemBars())
+            it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    override fun onDestroy() {
+        if (ScreenSessions.extendCloser != null && params != null) ScreenSessions.extendCloser = null
+        if (params != null && endedReason == null) endSession("closed on the Fold", notify = true)
+        releaseDecoder()
+        super.onDestroy()
+    }
+
+    // ---- surface ----
+
+    override fun surfaceCreated(h: SurfaceHolder) {
+        holder = h
+    }
+
+    override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) {
+        holder = h
+        surfaceW = width
+        surfaceH = height
+        Log.i(TAG, "surface ${width}x$height")
+        // A new surface needs a fresh decoder; the Mac re-sends VIDEO_CONFIG and a key frame on SIZE.
+        releaseDecoder()
+        val l = link
+        when {
+            l != null && helloSent -> sendJson(ScreenProto.SIZE, sizeJson())
+            !connecting && endedReason == null -> connect()
+        }
+    }
+
+    override fun surfaceDestroyed(h: SurfaceHolder) {
+        holder = null
+        releaseDecoder()
+    }
+
+    private fun sizeJson(): JSONObject {
+        val dm = resources.displayMetrics
+        return JSONObject().put("w", surfaceW).put("h", surfaceH).put("dpi", dm.xdpi.toInt())
+    }
+
+    // ---- link ----
+
+    private fun connect() {
+        val p = params ?: return
+        connecting = true
+        val l = ScreenLink(p.sendKey, p.recvKey, ::onFrame) { reason ->
+            runOnUiThread { endSession(reason, notify = true) }
+        }
+        link = l
+        Thread({
+            if (!l.connect(p.addrs, p.port)) {
+                runOnUiThread { endSession("could not reach the Mac on ${p.addrs.joinToString()}:${p.port}", notify = true) }
+                return@Thread
+            }
+            runOnUiThread {
+                if (endedReason != null) { l.close(); return@runOnUiThread }
+                val hello = sizeJson().put("sid", p.sid).put("mode", ScreenProto.MODE_EXTEND)
+                helloSent = true
+                sendJson(ScreenProto.HELLO, hello)
+                l.startReading()
+            }
+        }, "extend-connect").start()
+    }
+
+    private fun sendJson(type: Byte, o: JSONObject) {
+        val l = link ?: return
+        val bytes = o.toString().toByteArray(Charsets.UTF_8)
+        Thread { l.send(type, bytes) }.start()
+    }
+
+    private fun sendAsync(type: Byte, payload: ByteArray) {
+        val l = link ?: return
+        sendQueue.execute { l.send(type, payload) }
+    }
+
+    /** Input frames keep their order on one thread and never block the UI thread. */
+    private val sendQueue = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "extend-send") }
+
+    private fun endSession(reason: String, notify: Boolean) {
+        if (endedReason != null) return
+        endedReason = reason
+        link?.close(reason)
+        link = null
+        params?.let { ScreenSessions.ended(it.sid, reason, notifyMac = notify) }
+        sendQueue.shutdown()
+        if (!isFinishing) finish()
+    }
+
+    // ---- video (reader thread) ----
+
+    private fun onFrame(type: Byte, payload: ByteArray) {
+        when (type) {
+            ScreenProto.VIDEO_CONFIG -> ScreenProto.parseVideoConfig(payload)?.let(::configure)
+            ScreenProto.VIDEO_FRAME -> ScreenProto.parseVideoFrame(payload)?.let(::decode)
+            else -> Unit
+        }
+    }
+
+    private fun configure(cfg: ScreenProto.VideoConfig) {
+        val surface = holder?.surface?.takeIf { it.isValid } ?: return
+        synchronized(decoderLock) {
+            releaseDecoderLocked()
+            try {
+                val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, cfg.w, cfg.h).apply {
+                    if (Build.VERSION.SDK_INT >= 30) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                    setInteger(MediaFormat.KEY_PRIORITY, 0)
+                }
+                val d = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                d.configure(format, surface, null, 0)
+                d.start()
+                // SPS + PPS as one codec-config buffer.
+                val idx = d.dequeueInputBuffer(500_000)
+                if (idx >= 0) {
+                    d.getInputBuffer(idx)!!.apply { clear(); put(cfg.csd) }
+                    d.queueInputBuffer(idx, 0, cfg.csd.size, 0, MediaCodec.BUFFER_FLAG_CODEC_CONFIG)
+                }
+                decoder = d
+                needKeyframe = true
+                drainThread = Thread({ drain(d) }, "extend-drain").apply { isDaemon = true; start() }
+                Log.i(TAG, "decoder ${cfg.w}x${cfg.h}")
+            } catch (t: Throwable) {
+                Log.e(TAG, "decoder configure failed", t)
+                decoder = null
+            }
+        }
+    }
+
+    private fun decode(f: ScreenProto.VideoFrame) {
+        synchronized(decoderLock) {
+            val d = decoder ?: return
+            if (needKeyframe && !f.key) return
+            try {
+                val idx = d.dequeueInputBuffer(50_000)
+                if (idx < 0) {
+                    // Decoder backed up: drop and resync on the next key frame.
+                    needKeyframe = true
+                    link?.let { l -> sendQueue.execute { l.send(ScreenProto.KEYFRAME_REQ) } }
+                    return
+                }
+                val len = f.data.size - f.offset
+                d.getInputBuffer(idx)!!.apply { clear(); put(f.data, f.offset, len) }
+                d.queueInputBuffer(idx, 0, len, f.ptsUs, 0)
+                needKeyframe = false
+            } catch (t: Throwable) {
+                Log.w(TAG, "decode failed", t)
+                needKeyframe = true
+            }
+        }
+    }
+
+    private fun drain(d: MediaCodec) {
+        val info = MediaCodec.BufferInfo()
+        try {
+            while (true) {
+                val idx = d.dequeueOutputBuffer(info, 20_000)
+                if (idx >= 0) d.releaseOutputBuffer(idx, true)
+            }
+        } catch (_: IllegalStateException) {
+            // released
+        }
+    }
+
+    private fun releaseDecoder() = synchronized(decoderLock) { releaseDecoderLocked() }
+
+    private fun releaseDecoderLocked() {
+        val d = decoder ?: return
+        decoder = null
+        runCatching { d.stop() }
+        runCatching { d.release() }
+        drainThread = null
+    }
+
+    // ---- touch -> Mac ----
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (surfaceW == 0 || surfaceH == 0 || link == null) return true
+        val w = surfaceW.toFloat()
+        val h = surfaceH.toFloat()
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                mode = 1
+                sendAsync(ScreenProto.TOUCH, ScreenProto.touch(ScreenProto.TOUCH_DOWN, 0, ev.x / w, ev.y / h))
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> if (ev.pointerCount == 2) {
+                // Second finger: lift the mouse button where it is and switch to scrolling.
+                if (mode == 1) sendAsync(ScreenProto.TOUCH, ScreenProto.touch(ScreenProto.TOUCH_CANCEL, 0, ev.getX(0) / w, ev.getY(0) / h))
+                mode = 2
+                lastCx = (ev.getX(0) + ev.getX(1)) / 2
+                lastCy = (ev.getY(0) + ev.getY(1)) / 2
+            }
+            MotionEvent.ACTION_MOVE -> when (mode) {
+                1 -> sendAsync(ScreenProto.TOUCH, ScreenProto.touch(ScreenProto.TOUCH_MOVE, 0, ev.x / w, ev.y / h))
+                2 -> if (ev.pointerCount >= 2) {
+                    val cx = (ev.getX(0) + ev.getX(1)) / 2
+                    val cy = (ev.getY(0) + ev.getY(1)) / 2
+                    val dx = cx - lastCx
+                    val dy = cy - lastCy
+                    if (abs(dx) >= 1f || abs(dy) >= 1f) {
+                        lastCx = cx
+                        lastCy = cy
+                        // Content follows the fingers: fingers down = wheel up (dy > 0); fingers right = wheel left (dx < 0).
+                        sendAsync(ScreenProto.SCROLL, ScreenProto.scroll(cx / w, cy / h, -dx / PX_PER_NOTCH, dy / PX_PER_NOTCH))
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                if (mode == 1) sendAsync(ScreenProto.TOUCH, ScreenProto.touch(ScreenProto.TOUCH_UP, 0, ev.x / w, ev.y / h))
+                mode = 0
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                if (mode == 1) sendAsync(ScreenProto.TOUCH, ScreenProto.touch(ScreenProto.TOUCH_CANCEL, 0, ev.x / w, ev.y / h))
+                mode = 0
+            }
+        }
+        return true
+    }
+}

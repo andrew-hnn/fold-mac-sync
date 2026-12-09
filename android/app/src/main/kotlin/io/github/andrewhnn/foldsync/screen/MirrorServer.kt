@@ -1,0 +1,289 @@
+package io.github.andrewhnn.foldsync.screen
+
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
+import android.view.InputDevice
+import android.view.InputEvent
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.Surface
+import io.github.andrewhnn.foldsync.protocol.ScreenProto
+import org.json.JSONObject
+import java.lang.reflect.Method
+
+/**
+ * Mirror mode, running in the Shizuku UserService process as shell (uid 2000), like scrcpy's
+ * server: mirrors display 0 into a MediaCodec input surface through the hidden static
+ * DisplayManager.createVirtualDisplay(name, w, h, displayIdToMirror, surface), streams H.264 to the
+ * Mac, and injects the Mac's mouse and key events with InputManager(Global).injectInputEvent.
+ * Shell holds CAPTURE_VIDEO_OUTPUT and INJECT_EVENTS, so there is no prompt.
+ *
+ * Restarts the encoder when display 0 changes size (fold/unfold, rotation).
+ */
+class MirrorServer(
+    private val sid: String,
+    sendKey: ByteArray,
+    recvKey: ByteArray,
+    private val onEnded: (String) -> Unit,
+) {
+    companion object {
+        private const val TAG = "FoldSyncMirror"
+        private const val BIT_RATE = 12_000_000
+        private const val MAX_FPS = 60
+        private const val MAX_SIDE = 2560
+    }
+
+    private val link = ScreenLink(sendKey, recvKey, ::onFrame, ::onLinkClosed)
+    @Volatile private var running = false
+    @Volatile private var sizeChanged = false
+    @Volatile private var codec: MediaCodec? = null
+    private var encodeThread: Thread? = null
+    private var watchThread: Thread? = null
+
+    /** Logical size of display 0 in pixels (rotation applied), and density. */
+    private data class Disp(val w: Int, val h: Int, val dpi: Int)
+
+    @Volatile private var disp = Disp(0, 0, 0)
+
+    // ---- touch state (pointer 0 only: the Mac has one mouse) ----
+    private var downTime = 0L
+    private var touchDown = false
+
+    /** Blocking connect; returns null on success or an error message. */
+    fun start(addrs: List<String>, port: Int): String? {
+        disp = readDisplay() ?: return "cannot read display 0"
+        if (!link.connect(addrs, port)) return "could not reach the Mac on ${addrs.joinToString()}:$port"
+        running = true
+        val hello = JSONObject().put("sid", sid).put("mode", ScreenProto.MODE_MIRROR)
+            .put("w", disp.w).put("h", disp.h).put("dpi", disp.dpi)
+        link.send(ScreenProto.HELLO, hello.toString().toByteArray(Charsets.UTF_8))
+        link.startReading()
+        wake()
+        encodeThread = Thread(::encodeLoop, "mirror-encode").apply { start() }
+        watchThread = Thread(::watchLoop, "mirror-watch").apply { isDaemon = true; start() }
+        return null
+    }
+
+    fun stop(reason: String) {
+        link.close(reason)
+    }
+
+    private fun onLinkClosed(reason: String) {
+        running = false
+        codec?.let { runCatching { it.signalEndOfInputStream() } }
+        watchThread?.interrupt()
+        onEnded(reason)
+    }
+
+    // ---- video ----
+
+    private fun encodeLoop() {
+        // The hidden createVirtualDisplay may want a Looper on the calling thread (scrcpy calls it from main).
+        if (android.os.Looper.myLooper() == null) android.os.Looper.prepare()
+        try {
+            while (running) {
+                sizeChanged = false
+                val d = readDisplay() ?: disp
+                disp = d
+                encodeOnce(d)
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "encoder failed", t)
+            link.close("encoder failed: ${t.javaClass.simpleName}: ${t.message}")
+        }
+    }
+
+    /** Encodes until the display size changes or the session ends. */
+    private fun encodeOnce(d: Disp) {
+        // Fit within MAX_SIDE, keep aspect, multiples of 8 (some encoders need it).
+        val scale = minOf(1f, MAX_SIDE.toFloat() / maxOf(d.w, d.h))
+        val w = ((d.w * scale).toInt() / 8) * 8
+        val h = ((d.h * scale).toInt() / 8) * 8
+        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE)
+            setInteger(MediaFormat.KEY_FRAME_RATE, MAX_FPS)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10)
+            // Re-send the last frame after 100 ms of a static screen, so the Mac always has a fresh one.
+            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000)
+            setFloat("max-fps-to-encoder", MAX_FPS.toFloat())
+            setInteger(MediaFormat.KEY_PRIORITY, 0) // realtime
+        }
+        val c = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        var surface: Surface? = null
+        var vd: Any? = null
+        try {
+            c.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            surface = c.createInputSurface()
+            vd = createVirtualDisplay(w, h, surface)
+            c.start()
+            codec = c
+            Log.i(TAG, "encoding ${d.w}x${d.h} -> ${w}x$h")
+            val info = MediaCodec.BufferInfo()
+            while (running && !sizeChanged) {
+                val idx = c.dequeueOutputBuffer(info, 100_000)
+                if (idx < 0) continue
+                try {
+                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+                    if (info.size == 0) continue
+                    val buf = c.getOutputBuffer(idx) ?: continue
+                    buf.position(info.offset).limit(info.offset + info.size)
+                    if ((info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+                        val csd = ByteArray(info.size).also { buf.get(it) }
+                        link.send(ScreenProto.VIDEO_CONFIG, ScreenProto.videoConfig(w, h, csd))
+                    } else {
+                        val payload = ByteArray(ScreenProto.FRAME_HEADER + info.size)
+                        ScreenProto.frameHeader(payload, (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0, info.presentationTimeUs)
+                        buf.get(payload, ScreenProto.FRAME_HEADER, info.size)
+                        if (!link.send(ScreenProto.VIDEO_FRAME, payload)) break
+                    }
+                } finally {
+                    c.releaseOutputBuffer(idx, false)
+                }
+            }
+        } finally {
+            codec = null
+            runCatching { c.stop() }
+            runCatching { c.release() }
+            vd?.let { v -> runCatching { v.javaClass.getMethod("release").invoke(v) } }
+            surface?.release()
+        }
+    }
+
+    private fun createVirtualDisplay(w: Int, h: Int, surface: Surface): Any {
+        val m = android.hardware.display.DisplayManager::class.java.getMethod(
+            "createVirtualDisplay",
+            String::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType, Surface::class.java,
+        )
+        return m.invoke(null, "foldsync-mirror", w, h, 0, surface)
+            ?: throw IllegalStateException("createVirtualDisplay returned null")
+    }
+
+    private fun watchLoop() {
+        try {
+            while (running) {
+                Thread.sleep(400)
+                val d = readDisplay() ?: continue
+                if (d.w != disp.w || d.h != disp.h) {
+                    Log.i(TAG, "display 0 changed ${disp.w}x${disp.h} -> ${d.w}x${d.h}")
+                    disp = d
+                    sizeChanged = true
+                }
+            }
+        } catch (_: InterruptedException) {
+        }
+    }
+
+    private fun readDisplay(): Disp? = try {
+        val dmg = Class.forName("android.hardware.display.DisplayManagerGlobal")
+        val g = dmg.getMethod("getInstance").invoke(null)
+        val info = dmg.getMethod("getDisplayInfo", Int::class.javaPrimitiveType).invoke(g, 0)
+        if (info == null) null else {
+            val c = info.javaClass
+            Disp(
+                c.getDeclaredField("logicalWidth").getInt(info),
+                c.getDeclaredField("logicalHeight").getInt(info),
+                c.getDeclaredField("logicalDensityDpi").getInt(info),
+            )
+        }
+    } catch (t: Throwable) {
+        Log.w(TAG, "getDisplayInfo failed", t)
+        null
+    }
+
+    // ---- input from the Mac ----
+
+    private fun onFrame(type: Byte, payload: ByteArray) {
+        when (type) {
+            ScreenProto.TOUCH -> ScreenProto.parseTouch(payload)?.let(::injectTouch)
+            ScreenProto.SCROLL -> ScreenProto.parseScroll(payload)?.let(::injectScroll)
+            ScreenProto.KEY -> ScreenProto.parseKey(payload)?.let { k ->
+                val now = SystemClock.uptimeMillis()
+                val action = if (k.action == 0) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP
+                inject(KeyEvent(now, now, action, k.keycode, 0, k.meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD))
+            }
+            ScreenProto.TEXT -> injectText(String(payload, Charsets.UTF_8))
+            ScreenProto.KEYFRAME_REQ -> codec?.let { c ->
+                runCatching { c.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun injectTouch(t: ScreenProto.Touch) {
+        val d = disp
+        val x = t.x.coerceIn(0f, 1f) * d.w
+        val y = t.y.coerceIn(0f, 1f) * d.h
+        val now = SystemClock.uptimeMillis()
+        val action = when (t.action) {
+            ScreenProto.TOUCH_DOWN -> { downTime = now; touchDown = true; MotionEvent.ACTION_DOWN }
+            ScreenProto.TOUCH_UP -> { if (!touchDown) return; touchDown = false; MotionEvent.ACTION_UP }
+            ScreenProto.TOUCH_MOVE -> { if (!touchDown) return; MotionEvent.ACTION_MOVE }
+            else -> { if (!touchDown) return; touchDown = false; MotionEvent.ACTION_CANCEL }
+        }
+        val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER })
+        val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 1f; size = 1f })
+        val ev = MotionEvent.obtain(downTime, now, action, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+        inject(ev)
+        ev.recycle()
+    }
+
+    private fun injectScroll(s: ScreenProto.Scroll) {
+        val d = disp
+        val now = SystemClock.uptimeMillis()
+        val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE })
+        val coords = arrayOf(MotionEvent.PointerCoords().apply {
+            x = s.x.coerceIn(0f, 1f) * d.w
+            y = s.y.coerceIn(0f, 1f) * d.h
+            setAxisValue(MotionEvent.AXIS_HSCROLL, s.dx)
+            setAxisValue(MotionEvent.AXIS_VSCROLL, s.dy)
+        })
+        val ev = MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0)
+        inject(ev)
+        ev.recycle()
+    }
+
+    private fun injectText(text: String) {
+        val map = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
+        var skipped = 0
+        // Per character, so one unmappable character (e.g. Vietnamese diacritics) doesn't drop the rest.
+        for (ch in text) {
+            val events = map.getEvents(charArrayOf(ch))
+            if (events == null) { skipped++; continue }
+            for (e in events) inject(e)
+        }
+        if (skipped > 0) Log.i(TAG, "text: $skipped characters have no key mapping, skipped")
+    }
+
+    private fun wake() {
+        val now = SystemClock.uptimeMillis()
+        inject(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_WAKEUP, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD))
+        inject(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_WAKEUP, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD))
+    }
+
+    private val injector: Pair<Any, Method>? by lazy {
+        // API 34+: InputManagerGlobal; older: InputManager.getInstance(). Mode 0 = async.
+        runCatching {
+            val c = Class.forName("android.hardware.input.InputManagerGlobal")
+            c.getMethod("getInstance").invoke(null)!! to c.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
+        }.recoverCatching {
+            val c = android.hardware.input.InputManager::class.java
+            c.getMethod("getInstance").invoke(null)!! to c.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
+        }.onFailure { Log.e(TAG, "no injectInputEvent", it) }.getOrNull()
+    }
+
+    private fun inject(ev: InputEvent) {
+        val (target, m) = injector ?: return
+        try {
+            m.invoke(target, ev, 0)
+        } catch (t: Throwable) {
+            Log.w(TAG, "inject failed", t)
+        }
+    }
+}
