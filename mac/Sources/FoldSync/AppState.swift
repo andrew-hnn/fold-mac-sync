@@ -12,6 +12,19 @@ enum PairingState: Equatable {
     case paired(name: String)
 }
 
+/// What the menu shows for the instant hotspot (protocol v4).
+enum HotspotPhase: Equatable {
+    case off
+    /// `hotspot` sent, waiting for `hotspot_state`.
+    case requesting(on: Bool)
+    /// The Fold's hotspot is on; joining it.
+    case joining
+    case joined
+    /// On, but the Mac can't join by itself (no Location access or the join failed).
+    case onNotJoined(String)
+    case error(String)
+}
+
 struct ClipInfo: Equatable {
     var preview: String
     var date: Date
@@ -82,6 +95,18 @@ final class AppState: ObservableObject {
     /// Calls in progress on the Fold, by id.
     private var calls: [String: CallInfo] = [:]
 
+    /// v4: the user wants the Fold's hotspot on (the menu toggle). The Fold's answer sets it.
+    @Published private(set) var hotspotWanted = false
+    @Published private(set) var hotspotPhase: HotspotPhase = .off
+    private let hotspot = HotspotController()
+    /// Latest `on` state from the Fold, kept until joined (contains the passphrase; never logged).
+    private var hotspotNetwork: HotspotState?
+    /// Bumped per request and per answer; a stale 45 s timeout sees a different value and does nothing.
+    private var hotspotRequestGen = 0
+    /// URLs (foldsync://hotspot/...) that arrived before this object existed.
+    static var pendingURLs: [URL] = []
+    static weak var current: AppState?
+
     /// Distinct Fold notifications mirrored today (updates to the same key count once).
     @Published private(set) var notifsToday = 0
 
@@ -129,12 +154,18 @@ final class AppState: ObservableObject {
         notifier.onUserReply = { [weak self] key, text in self?.handleUserReply(key: key, text: text) }
         notifier.onCallAction = { [weak self] id, action in self?.handleCallAction(id: id, action: action) }
         handsFree.onStatus = { [weak self] s in self?.handsFreeStatus = s }
+        hotspot.onLocationChange = { [weak self] status in self?.hotspotLocationChanged(status) }
 
         loadPairing()
         watcher.start()
         // Delegate + dismiss category only; permission is requested when the first `notif` arrives.
         notifier.setUp()
         applyHandsFree()
+
+        AppState.current = self
+        let urls = AppState.pendingURLs
+        AppState.pendingURLs.removeAll()
+        for url in urls { handleURL(url) }
     }
 
     // MARK: Pairing
@@ -202,6 +233,8 @@ final class AppState: ObservableObject {
             if let payload = NotifPayload(message: msg) { showNotif(payload) }
         case MessageType.call:
             if let call = CallInfo(message: msg) { handleCall(call) }
+        case MessageType.hotspotState:
+            if let s = HotspotState(message: msg) { handleHotspotState(s) }
         case MessageType.notifDismiss:
             if let key = msg.notifDismissKey { notifier.remove(key: key) }
         default:
@@ -238,6 +271,107 @@ final class AppState: ObservableObject {
     private static func dayString(_ date: Date = Date()) -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
         return "\(c.year ?? 0)-\(c.month ?? 0)-\(c.day ?? 0)"
+    }
+
+    // MARK: Instant hotspot (v4)
+
+    /// The menu toggle, the URL scheme and Shortcuts end up here.
+    func setHotspot(_ on: Bool) {
+        guard case .paired = pairing, central.isReady else {
+            hotspotWanted = false
+            hotspotPhase = .error("Phone not connected")
+            return
+        }
+        // Location lets CoreWLAN see SSIDs; asked once, on the first press only.
+        if on { hotspot.requestLocationIfNeeded() }
+        hotspotWanted = on
+        if !on { hotspotNetwork = nil }
+        guard send(Message.hotspot(from: deviceId, on: on)) else {
+            hotspotWanted = false
+            hotspotPhase = .error("Phone not connected")
+            return
+        }
+        appLog.info("hotspot on=\(on, privacy: .public) sent")
+        hotspotPhase = .requesting(on: on)
+        hotspotRequestGen += 1
+        let gen = hotspotRequestGen
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 45_000_000_000)
+            guard let self, self.hotspotRequestGen == gen, case .requesting = self.hotspotPhase else { return }
+            self.hotspotPhase = .error("No answer from the phone")
+            if on { self.hotspotWanted = false }
+        }
+    }
+
+    func handleURL(_ url: URL) {
+        guard let cmd = HotspotURLCommand(url: url) else {
+            appLog.info("ignoring URL with host \(url.host ?? "-", privacy: .public)")
+            return
+        }
+        setHotspot(cmd.resolve(current: hotspotWanted))
+    }
+
+    private func handleHotspotState(_ s: HotspotState) {
+        hotspotRequestGen += 1
+        // Outcome only: no SSID or passphrase in the log.
+        appLog.info("hotspot_state on=\(s.on, privacy: .public) error=\(s.error != nil, privacy: .public)")
+        guard s.on else {
+            hotspotWanted = false
+            hotspotNetwork = nil
+            hotspotPhase = s.error.map { HotspotPhase.error($0) } ?? .off
+            return
+        }
+        hotspotWanted = true
+        hotspotNetwork = s
+        joinHotspotIfPossible()
+    }
+
+    private func joinHotspotIfPossible() {
+        guard hotspotWanted, let net = hotspotNetwork else { return }
+        switch hotspot.locationStatus {
+        case .notDetermined:
+            // Waiting for the user to answer the Location prompt (hotspotLocationChanged retries).
+            hotspot.requestLocationIfNeeded()
+            hotspotPhase = .onNotJoined("Allow Location to join automatically")
+            return
+        case .denied:
+            // Still try: a named scan can work without SSIDs; else the user picks it in the Wi-Fi menu.
+            break
+        case .authorized:
+            break
+        }
+        if HotspotController.currentSSID() == net.ssid, !net.ssid.isEmpty {
+            hotspotPhase = .joined
+            return
+        }
+        hotspotPhase = .joining
+        hotspot.join(ssid: net.ssid, pass: net.pass) { [weak self] result in
+            guard let self, self.hotspotWanted else { return }
+            switch result {
+            case .joined:
+                self.hotspotPhase = .joined
+            case .failed(let why):
+                let hint = self.hotspot.locationStatus == .denied
+                    ? "Join \(net.ssid) in the Wi-Fi menu (Location is off for FoldSync)"
+                    : "Join failed: \(why)"
+                self.hotspotPhase = .onNotJoined(hint)
+            }
+        }
+    }
+
+    private func hotspotLocationChanged(_ status: HotspotController.LocationStatus) {
+        if status != .notDetermined, case .onNotJoined = hotspotPhase { joinHotspotIfPossible() }
+    }
+
+    var hotspotText: String {
+        switch hotspotPhase {
+        case .off: return "Off"
+        case .requesting(let on): return on ? "Turning on…" : "Turning off…"
+        case .joining: return "Joining…"
+        case .joined: return "Connected"
+        case .onNotJoined(let why): return "On — \(why)"
+        case .error(let why): return why
+        }
     }
 
     // MARK: Calls (v3)

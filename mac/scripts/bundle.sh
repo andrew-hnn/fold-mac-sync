@@ -49,6 +49,21 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <string>FoldSync uses Bluetooth to sync your clipboard with your paired phone.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>FoldSync uses the microphone when you take a phone call on the Mac (Use Mac for call audio).</string>
+    <key>NSLocationUsageDescription</key>
+    <string>FoldSync needs Location to see Wi-Fi network names, so it can join your phone's hotspot when you turn on Hotspot.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>FoldSync needs Location to see Wi-Fi network names, so it can join your phone's hotspot when you turn on Hotspot.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>${BUNDLE_ID}</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>foldsync</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>
 PLIST

@@ -22,4 +22,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // LSUIElement covers the .app; this also hides the Dock icon for `swift run`.
         NSApplication.shared.setActivationPolicy(.accessory)
     }
+
+    /// foldsync://hotspot/toggle (also /on, /off): lets Shortcuts, and through a Shortcut Control Centre,
+    /// switch the Fold's hotspot.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        Task { @MainActor in
+            for url in urls {
+                if let state = AppState.current {
+                    state.handleURL(url)
+                } else {
+                    AppState.pendingURLs.append(url)
+                }
+            }
+        }
+    }
 }

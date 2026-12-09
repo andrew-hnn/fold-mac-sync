@@ -9,8 +9,11 @@ let package = Package(
         .target(name: "FoldSyncCore"),
         // Menu bar app (SwiftUI + AppKit + CoreBluetooth + IOBluetooth).
         // IOBluetooth: optional hands-free (HFP) call audio, HandsFree.swift only.
+        // CoreWLAN + CoreLocation: joining the Fold's instant hotspot, HotspotController.swift only.
         .executableTarget(name: "FoldSync", dependencies: ["FoldSyncCore"],
-                          linkerSettings: [.linkedFramework("IOBluetooth")]),
+                          linkerSettings: [.linkedFramework("IOBluetooth"),
+                                           .linkedFramework("CoreWLAN"),
+                                           .linkedFramework("CoreLocation")]),
         .testTarget(name: "FoldSyncCoreTests", dependencies: ["FoldSyncCore"]),
     ]
 )

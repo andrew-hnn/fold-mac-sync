@@ -10,6 +10,8 @@ public enum MessageType {
     public static let notifReply = "notif_reply"
     public static let call = "call"
     public static let callAction = "call_action"
+    public static let hotspot = "hotspot"
+    public static let hotspotState = "hotspot_state"
 }
 
 /// Plaintext JSON message: {"id","t","ts","from","body"}.

@@ -361,3 +361,74 @@ final class CallTests: XCTestCase {
         XCTAssertNil(CallInfo.callId(fromNotificationId: "0|com.whatsapp|1|null|10123"))
     }
 }
+
+final class HotspotTests: XCTestCase {
+    private func decode(_ json: String) throws -> Message {
+        try JSONDecoder().decode(Message.self, from: Data(json.utf8))
+    }
+
+    /// The exact JSON the Fold (org.json) sends.
+    func testParseFoldStateOn() throws {
+        let msg = try decode(#"{"id":"m1","t":"hotspot_state","ts":1,"from":"fold","body":{"on":true,"ssid":"Galaxy Fold","pass":"p4ss word","error":null}}"#)
+        let s = try XCTUnwrap(HotspotState(message: msg))
+        XCTAssertTrue(s.on)
+        XCTAssertEqual(s.ssid, "Galaxy Fold")
+        XCTAssertEqual(s.pass, "p4ss word")
+        XCTAssertNil(s.error)
+    }
+
+    func testParseFoldStateOffWithError() throws {
+        let msg = try decode(#"{"id":"m2","t":"hotspot_state","ts":1,"from":"fold","body":{"on":false,"ssid":"","error":"Shizuku is not running on the phone"}}"#)
+        let s = try XCTUnwrap(HotspotState(message: msg))
+        XCTAssertFalse(s.on)
+        XCTAssertEqual(s.pass, "")
+        XCTAssertEqual(s.error, "Shizuku is not running on the phone")
+    }
+
+    func testParseIgnoresPassWhenOffAndRejectsBadBodies() throws {
+        let s = try XCTUnwrap(HotspotState(body: ["on": .bool(false), "ssid": .string("x"), "pass": .string("secret")]))
+        XCTAssertEqual(s, HotspotState(on: false))
+        XCTAssertNil(HotspotState(body: ["on": .string("true")]))
+        XCTAssertNil(HotspotState(body: ["ssid": .string("x")]))
+        XCTAssertNil(HotspotState(body: ["on": .int(1)]))
+        XCTAssertNil(HotspotState(message: Message(t: MessageType.hotspot, from: "f", body: ["on": .bool(true)])))
+        // Blank error counts as none.
+        XCTAssertNil(HotspotState(body: ["on": .bool(true), "error": .string(" ")])?.error)
+    }
+
+    func testStateBodyOmitsPassWhenOff() {
+        XCTAssertNil(HotspotState(on: false, ssid: "s", pass: "secret").body["pass"])
+        XCTAssertEqual(HotspotState(on: false, ssid: "s").body["ssid"], .string(""))
+        XCTAssertEqual(HotspotState(on: true, ssid: "s", pass: "pw").body["pass"], .string("pw"))
+        XCTAssertEqual(HotspotState(on: true).body["error"], JSONValue.null)
+    }
+
+    func testHotspotRequestRoundTripsThroughCodec() throws {
+        let pairKey = Data(repeating: 9, count: 32)
+        let fold = MessageCodec(pairKey: pairKey, role: .fold)
+        let mac = MessageCodec(pairKey: pairKey, role: .mac)
+        let on = Message.hotspot(from: "mac", on: true)
+        XCTAssertEqual(on.t, "hotspot")
+        XCTAssertEqual(try fold.open(mac.seal(on)).hotspotRequest, true)
+        XCTAssertEqual(Message.hotspot(from: "mac", on: false).hotspotRequest, false)
+        XCTAssertNil(Message(t: MessageType.hotspot, from: "m", body: ["on": .string("yes")]).hotspotRequest)
+        let state = HotspotState(on: true, ssid: "Fold", pass: "pw")
+        XCTAssertEqual(HotspotState(message: try mac.open(fold.seal(Message.hotspotState(from: "fold", state)))), state)
+    }
+
+    func testURLCommands() throws {
+        func cmd(_ s: String) -> HotspotURLCommand? { HotspotURLCommand(url: URL(string: s)!) }
+        XCTAssertEqual(cmd("foldsync://hotspot/toggle"), .toggle)
+        XCTAssertEqual(cmd("foldsync://hotspot"), .toggle)
+        XCTAssertEqual(cmd("FOLDSYNC://hotspot/ON"), .on)
+        XCTAssertEqual(cmd("foldsync://hotspot/off"), .off)
+        XCTAssertNil(cmd("foldsync://hotspot/explode"))
+        XCTAssertNil(cmd("foldsync://pair?v=1"))
+        XCTAssertNil(cmd("https://hotspot/toggle"))
+        XCTAssertNil(cmd("foldsync://hotspot/toggle/extra"))
+        XCTAssertTrue(HotspotURLCommand.toggle.resolve(current: false))
+        XCTAssertFalse(HotspotURLCommand.toggle.resolve(current: true))
+        XCTAssertTrue(HotspotURLCommand.on.resolve(current: true))
+        XCTAssertFalse(HotspotURLCommand.off.resolve(current: false))
+    }
+}

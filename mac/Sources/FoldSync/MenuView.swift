@@ -36,6 +36,10 @@ struct MenuView: View {
 
             Divider()
 
+            hotspotSection
+
+            Divider()
+
             Toggle("Pause sync", isOn: $state.paused)
             Button("Pair new phone…") { state.startPairing() }
             if case .paired = state.pairing {
@@ -50,6 +54,21 @@ struct MenuView: View {
         }
         .padding(12)
         .frame(width: 290)
+    }
+
+    /// Instant hotspot: asks the Fold to turn its hotspot on and joins it (off again on the Fold by itself
+    /// after 10 idle minutes or 2 minutes without the Bluetooth link).
+    private var hotspotSection: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle("Hotspot", isOn: Binding(
+                get: { state.hotspotWanted },
+                set: { state.setHotspot($0) }
+            ))
+            Text(state.hotspotText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
     }
 
     /// Picks the Fold among the Mac's paired classic-Bluetooth devices (pair it in System Settings first).

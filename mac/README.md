@@ -54,6 +54,10 @@ notifications and Bluetooth permission is attributed to your terminal app.
 - **Notifications**: macOS asks the first time a notification arrives from the Fold (not at
   launch). Clipboard sync never shows banners. If you clicked Don't Allow, enable FoldSync in
   System Settings > Notifications.
+- **Location**: asked only the first time you turn on **Hotspot** (macOS shows Wi-Fi network names
+  to apps only with Location access; FoldSync never reads your location). Without it FoldSync still
+  tries to join, and otherwise the menu tells you to pick the Fold's network in the Wi-Fi menu.
+  Change it in System Settings > Privacy & Security > Location Services.
 - **Keychain**: the pairing key is stored in the login keychain (service
   `io.github.andrewhnn.foldsync.mac`). Because the app is ad-hoc signed, each rebuild has a new
   signature and macOS may ask once to let FoldSync read the item: choose Always Allow.
@@ -80,3 +84,46 @@ Center, grouped by app, with the app icon (cached in
 notification; removing it on the phone removes it on the Mac, and closing it on the Mac dismisses
 it on the phone. Turning the toggle off ignores incoming notifications. The menu shows how many
 were mirrored today.
+
+## Instant hotspot (v4)
+
+The **Hotspot** toggle asks the Fold to turn on its Wi-Fi hotspot and joins it (CoreWLAN). The Fold
+adds Apple's vendor element to its beacon, so macOS lists it under **Personal Hotspot** and treats it
+as metered (Low Data Mode). The Fold needs Shizuku running with FoldSync's permission; otherwise the
+menu shows the error the Fold reports.
+
+It is strictly on demand, because the Fold turns AirDrop off while its hotspot runs. The Fold turns
+it off again when you switch the toggle off, when the Bluetooth link to the Mac has been gone for
+2 minutes, or after 10 minutes without a connected client (60 minutes if the phone can't tell).
+Turning it off on the Mac only tells the Fold; macOS rejoins your usual network by itself.
+
+### URL scheme and Shortcuts
+
+`foldsync://hotspot/toggle` (also `/on` and `/off`) switches it from anywhere:
+
+```sh
+open foldsync://hotspot/toggle
+```
+
+In Shortcuts, use **Open URLs** with that URL. On macOS 26 a shortcut can be added to Control Centre
+(Edit Controls > Shortcuts), which gives a Control Centre button without an app extension.
+
+### Design note: a native Control Centre toggle
+
+A real Control Centre control is a WidgetKit `ControlWidget` (macOS 26), which lives in an app
+extension. SwiftPM can't build or embed app extensions, so it is not built here. It would take:
+
+1. An Xcode project (hand-made or generated with xcodegen from a `project.yml`) with the app target
+   and a **Widget Extension** target, both signed with the same team (ad-hoc signing is not enough for
+   extensions to load reliably) and sharing an App Group.
+2. In the extension: a `ControlWidgetToggle` whose value comes from a small `ControlValueProvider`
+   reading the current hotspot state from the App Group's `UserDefaults` (written by the app on every
+   `hotspot_state`).
+3. A `SetValueIntent` (App Intent) for the toggle. The extension has no BLE link, so the intent must
+   hand off to the main app: either set `openAppWhenRun`/run it in the app process (App Intents in the
+   app target with `@available(macOS 26, *)`), or have it open `foldsync://hotspot/on|off`. The app then
+   calls `ControlCenter.shared.reloadControls(ofKind:)` when the state changes.
+4. Move `FoldSyncCore` into a shared framework or keep it a SwiftPM package dependency of both targets.
+
+Until then the URL scheme + Shortcut route above covers it.
+
