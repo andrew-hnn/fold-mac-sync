@@ -64,6 +64,8 @@ final class AppState: ObservableObject {
     private let watcher = ClipboardWatcher()
     private let notifier = Notifier()
     private let pairWindow: PairWindowController
+    /// Screen sharing (v3): Fold as a display, or the Fold mirrored in a window.
+    let screen = ScreenSharing()
     /// Keys counted today (in memory; a restart may count an update of an older key again).
     private var countedKeys = Set<String>()
 
@@ -90,6 +92,11 @@ final class AppState: ObservableObject {
         watcher.onText = { [weak self] text in self?.handleLocalCopy(text) }
         notifier.onUserDismiss = { [weak self] key in self?.handleUserDismiss(key) }
         notifier.onUserReply = { [weak self] key, text in self?.handleUserReply(key: key, text: text) }
+
+        screen.deviceId = deviceId
+        screen.sendToFold = { [weak self] msg in self?.send(msg) ?? false }
+        screen.codecProvider = { [weak self] in self?.codec }
+        if let name = defaults.string(forKey: Keys.peerName) { screen.peerName = name }
 
         loadPairing()
         watcher.start()
@@ -160,6 +167,8 @@ final class AppState: ObservableObject {
             if let text = msg.string("text") { applyClip(text) }
         case MessageType.notif:
             if let payload = NotifPayload(message: msg) { showNotif(payload) }
+        case ScreenProto.screenStop:
+            screen.handleStop(msg)
         case MessageType.notifDismiss:
             if let key = msg.notifDismissKey { notifier.remove(key: key) }
         default:
@@ -216,6 +225,7 @@ final class AppState: ObservableObject {
         defaults.set(msg.from, forKey: Keys.peerDeviceId)
         defaults.set(name, forKey: Keys.peerName)
         pairing = .paired(name: name)
+        screen.peerName = name
         pairURI = nil
         appLog.info("hello from \(name, privacy: .public)")
     }

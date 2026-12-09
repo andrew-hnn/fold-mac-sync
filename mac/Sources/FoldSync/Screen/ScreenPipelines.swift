@@ -1,0 +1,197 @@
+import CoreGraphics
+import CoreMedia
+import FoldSyncCore
+import Foundation
+
+/// Extend mode after the Fold has connected: virtual display (child process) -> ScreenCaptureKit ->
+/// VideoToolbox -> link; the Fold's touches -> mouse events. Blocking work runs on its own queue.
+final class ExtendPipeline: @unchecked Sendable {
+    var onFailure: ((String) -> Void)?
+
+    private let link: ScreenLink
+    private let q = DispatchQueue(label: "foldsync.extend", qos: .userInteractive)
+    private let host = VirtualDisplayHost()
+    private let input = InputPoster()
+    private var streamer: DisplayStreamer?
+    private var displayID: CGDirectDisplayID = 0
+    private var size = (w: 0, h: 0, dpi: 0)
+    /// Set when a P-frame was dropped under backpressure; frames are skipped until the next key frame.
+    private var dropping = false
+    private var stopped = false
+
+    init(link: ScreenLink) { self.link = link }
+
+    func start(width: Int, height: Int, dpi: Int) {
+        q.async { self.open(width, height, dpi) }
+    }
+
+    /// On `q`.
+    private func open(_ w: Int, _ h: Int, _ dpi: Int) {
+        guard !stopped else { return }
+        streamer?.stop()
+        streamer = nil
+        host.close()
+        do {
+            displayID = try host.open(width: w, height: h, dpi: dpi)
+            size = (w, h, dpi)
+            let s = DisplayStreamer(displayID: displayID, width: w, height: h)
+            s.onConfig = { [weak self] cfg in self?.link.send(.videoConfig, cfg.payload) }
+            s.onFrame = { [weak self] f in self?.sendFrame(f, from: s) }
+            s.onError = { [weak self] e in self?.onFailure?(e) }
+            streamer = s
+            let done = DispatchSemaphore(value: 0)
+            let result = ErrorBox()
+            Task.detached {
+                do { try await s.start() } catch { result.error = error }
+                done.signal()
+            }
+            done.wait()
+            if let failure = result.error { throw failure }
+            appLog.info("extend: streaming display \(self.displayID, privacy: .public) at \(w, privacy: .public)x\(h, privacy: .public)")
+        } catch {
+            appLog.error("extend: \(String(describing: error), privacy: .public)")
+            onFailure?(String(describing: error))
+        }
+    }
+
+    /// VideoToolbox callback thread (serial per session).
+    private func sendFrame(_ f: VideoFrame, from s: DisplayStreamer) {
+        if dropping && !f.key { return }
+        if link.send(.videoFrame, f.payload, droppable: !f.key) {
+            if f.key { dropping = false }
+        } else {
+            dropping = true
+            s.requestKeyframe()
+        }
+    }
+
+    /// Link queue.
+    func handle(_ type: ScreenProto.FrameType, _ payload: Data) {
+        switch type {
+        case .touch:
+            guard let t = TouchEvent(payload: payload) else { return }
+            q.async { if self.displayID != 0 { self.input.touch(t, display: self.displayID) } }
+        case .scroll:
+            guard let s = ScrollEvent(payload: payload) else { return }
+            q.async { if self.displayID != 0 { self.input.scroll(s, display: self.displayID) } }
+        case .size:
+            guard let o = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+                  let w = o["w"] as? Int, let h = o["h"] as? Int else { return }
+            let dpi = o["dpi"] as? Int ?? 374
+            q.async {
+                if w == self.size.w, h == self.size.h {
+                    self.streamer?.requestKeyframe() // new surface on the Fold: config + key frame again
+                } else {
+                    self.open(w, h, dpi)
+                }
+            }
+        case .keyframeRequest:
+            q.async { self.streamer?.requestKeyframe() }
+        default:
+            break
+        }
+    }
+
+    func stop() {
+        q.async {
+            self.stopped = true
+            if self.displayID != 0 { self.input.releaseButton(display: self.displayID) }
+            self.streamer?.stop()
+            self.streamer = nil
+            self.host.close()
+            self.displayID = 0
+        }
+    }
+}
+
+/// Mirror mode after the Fold has connected: H.264 from the Fold -> AVSampleBufferDisplayLayer.
+final class MirrorPipeline: @unchecked Sendable {
+    /// Main thread: the stream size changed.
+    var onVideoSize: (@MainActor (Int, Int) -> Void)?
+
+    private let link: ScreenLink
+    private let sink: VideoSink
+    private var format: CMVideoFormatDescription?
+    private var waitingForKey = true
+
+    init(link: ScreenLink, sink: VideoSink) {
+        self.link = link
+        self.sink = sink
+    }
+
+    /// Link queue.
+    func handle(_ type: ScreenProto.FrameType, _ payload: Data) {
+        switch type {
+        case .videoConfig:
+            guard let cfg = VideoConfig(payload: payload) else { return }
+            format = Self.formatDescription(csd: cfg.csd)
+            waitingForKey = true
+            if format == nil { appLog.error("mirror: bad SPS/PPS") }
+            let cb = onVideoSize
+            Task { @MainActor in cb?(cfg.width, cfg.height) }
+        case .videoFrame:
+            guard let format, let f = VideoFrame(payload: payload) else { return }
+            if waitingForKey && !f.key { return }
+            waitingForKey = false
+            guard let sb = Self.sampleBuffer(f, format: format) else { return }
+            if !sink.enqueue(sb) {
+                waitingForKey = true
+                link.send(.keyframeRequest)
+            }
+        default:
+            break
+        }
+    }
+
+    static func formatDescription(csd: Data) -> CMVideoFormatDescription? {
+        let nals = H264.nalUnits(annexB: csd)
+        guard let sps = nals.first(where: { H264.nalType($0) == 7 }),
+              let pps = nals.first(where: { H264.nalType($0) == 8 }) else { return nil }
+        let s = [UInt8](sps), p = [UInt8](pps)
+        var fd: CMVideoFormatDescription?
+        let status = s.withUnsafeBufferPointer { sp in
+            p.withUnsafeBufferPointer { pp in
+                let ptrs: [UnsafePointer<UInt8>] = [sp.baseAddress!, pp.baseAddress!]
+                let sizes = [sp.count, pp.count]
+                return CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                    allocator: kCFAllocatorDefault, parameterSetCount: 2, parameterSetPointers: ptrs,
+                    parameterSetSizes: sizes, nalUnitHeaderLength: 4, formatDescriptionOut: &fd)
+            }
+        }
+        return status == noErr ? fd : nil
+    }
+
+    static func sampleBuffer(_ f: VideoFrame, format: CMVideoFormatDescription) -> CMSampleBuffer? {
+        let avcc = H264.avcc(fromAnnexB: f.annexB)
+        guard !avcc.isEmpty else { return nil }
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: avcc.count,
+                                                 blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
+                                                 offsetToData: 0, dataLength: avcc.count,
+                                                 flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block) == noErr,
+              let block else { return nil }
+        let copied = avcc.withUnsafeBytes { raw in
+            CMBlockBufferReplaceDataBytes(with: raw.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: avcc.count)
+        }
+        guard copied == noErr else { return nil }
+        var timing = CMSampleTimingInfo(duration: .invalid,
+                                        presentationTimeStamp: CMTime(value: Int64(f.ptsUs), timescale: 1_000_000),
+                                        decodeTimeStamp: .invalid)
+        var size = avcc.count
+        var sb: CMSampleBuffer?
+        guard CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format,
+                                        sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+                                        sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sb) == noErr,
+              let sb else { return nil }
+        if let arr = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: true), CFArrayGetCount(arr) > 0 {
+            let dict = unsafeBitCast(CFArrayGetValueAtIndex(arr, 0), to: CFMutableDictionary.self)
+            CFDictionarySetValue(dict, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                                 Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+        }
+        return sb
+    }
+}
+
+private final class ErrorBox: @unchecked Sendable {
+    var error: Error?
+}

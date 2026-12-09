@@ -1,4 +1,5 @@
 import AppKit
+import FoldSyncCore
 import SwiftUI
 
 struct MenuView: View {
@@ -25,6 +26,10 @@ struct MenuView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            Divider()
+
+            ScreenSection(screen: state.screen, connected: state.ble == .connected)
 
             Divider()
 
@@ -65,6 +70,31 @@ struct MenuView: View {
             Text(clip?.preview ?? "—")
                 .lineLimit(2)
                 .font(.callout)
+        }
+    }
+}
+
+/// Screen sharing controls. Observes ScreenSharing directly so its state updates the menu.
+private struct ScreenSection: View {
+    @ObservedObject var screen: ScreenSharing
+    let connected: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Screen").foregroundStyle(.secondary)
+                Spacer()
+                Text(screen.statusText).lineLimit(1).truncationMode(.tail)
+            }
+            if screen.isRunning {
+                Button("Stop screen sharing") { screen.stop() }
+            } else {
+                HStack {
+                    Button("Use as display") { screen.start(.extend) }
+                    Button("Mirror phone") { screen.start(.mirror) }
+                }
+                .disabled(!connected)
+            }
         }
     }
 }

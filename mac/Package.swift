@@ -7,8 +7,22 @@ let package = Package(
     targets: [
         // Protocol, crypto, chunking, dedup. Foundation + CryptoKit only, no AppKit.
         .target(name: "FoldSyncCore"),
-        // Menu bar app (SwiftUI + AppKit + CoreBluetooth).
-        .executableTarget(name: "FoldSync", dependencies: ["FoldSyncCore"]),
+        // Declarations of the private CGVirtualDisplay classes (screen sharing, extend mode).
+        .target(
+            name: "CGVirtualDisplayBridge",
+            linkerSettings: [.linkedFramework("CoreGraphics")]
+        ),
+        // Menu bar app (SwiftUI + AppKit + CoreBluetooth; ScreenCaptureKit + VideoToolbox for screen sharing).
+        .executableTarget(
+            name: "FoldSync",
+            dependencies: ["FoldSyncCore", "CGVirtualDisplayBridge"],
+            linkerSettings: [
+                .linkedFramework("ScreenCaptureKit"),
+                .linkedFramework("VideoToolbox"),
+                .linkedFramework("CoreMedia"),
+                .linkedFramework("AVFoundation"),
+            ]
+        ),
         .testTarget(name: "FoldSyncCoreTests", dependencies: ["FoldSyncCore"]),
     ]
 )
