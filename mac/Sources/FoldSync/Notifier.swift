@@ -49,6 +49,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let category = UNNotificationCategory(identifier: Self.categoryId, actions: [], intentIdentifiers: [],
                                               options: [.customDismissAction])
         center.setNotificationCategories([category])
+        let mode = IconMode.current
+        appLog.info("iconMode: \(mode.rawValue, privacy: .public)")
+        if mode == .ns { NSUserNotificationCenter.default.delegate = NSBannerDelegate.shared }
     }
 
     // MARK: Incoming from the Fold
@@ -87,9 +90,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         pending.removeAll { $0.key == key }
         guard available else { return }
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [key])
+        if IconMode.current == .ns { PrivateIcon.removeNS(key: key) }
     }
 
     private func post(_ p: NotifPayload) {
+        let mode = IconMode.current
+        if mode == .ns, let png = icon(pkg: p.pkg),
+           PrivateIcon.postNS(key: p.key, title: p.displayTitle, subtitle: p.sub, body: p.text, png: png) {
+            return
+        }
         let content = UNMutableNotificationContent()
         content.title = p.displayTitle
         if let sub = p.sub { content.subtitle = sub }
@@ -98,6 +107,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.categoryIdentifier = Self.categoryId
         // No sound: the phone already made one.
         if let attachment = iconAttachment(pkg: p.pkg) { content.attachments = [attachment] }
+        if mode == .un, let path = iconPath(pkg: p.pkg) {
+            _ = PrivateIcon.applyUN(to: content, path: path)
+        }
 
         // Same identifier replaces the delivered notification (updates on the Fold).
         let request = UNNotificationRequest(identifier: p.key, content: content, trigger: nil)
@@ -129,6 +141,16 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
               let d = try? Data(contentsOf: dir.appendingPathComponent(name)) else { return nil }
         iconCache[pkg] = d
         return d
+    }
+
+    /// Path of the cached icon file for [pkg], written from memory if missing; nil if there is no icon.
+    private func iconPath(pkg: String) -> String? {
+        guard let png = icon(pkg: pkg), let name = NotifPayload.iconFileName(pkg: pkg), let dir = iconDir else { return nil }
+        let url = dir.appendingPathComponent(name)
+        if !FileManager.default.fileExists(atPath: url.path) {
+            guard (try? png.write(to: url, options: .atomic)) != nil else { return nil }
+        }
+        return url.path
     }
 
     /// The system moves attachment files into its own store, so each notification gets a fresh copy.
