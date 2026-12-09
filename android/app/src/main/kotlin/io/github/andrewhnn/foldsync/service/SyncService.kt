@@ -20,6 +20,8 @@ import io.github.andrewhnn.foldsync.BuildConfig
 import io.github.andrewhnn.foldsync.FoldSyncApp
 import io.github.andrewhnn.foldsync.R
 import io.github.andrewhnn.foldsync.ble.BleGattServer
+import io.github.andrewhnn.foldsync.call.CallMessages
+import io.github.andrewhnn.foldsync.call.CallMirror
 import io.github.andrewhnn.foldsync.clip.ClipboardBridge
 import io.github.andrewhnn.foldsync.data.PairingStore
 import io.github.andrewhnn.foldsync.notif.NotifBridge
@@ -124,6 +126,8 @@ class SyncService : Service(), BleGattServer.Listener {
     @Volatile private var pendingClip: Message? = null
     private var inForeground = false
     private var shizukuClipboard: ShizukuClipboard? = null
+    /** Call mirroring (protocol v3); inactive unless READ_PHONE_STATE was granted via adb. */
+    @Volatile private var callMirror: CallMirror? = null
 
     /** Incremented per Mac subscription (BLE thread); NotifListener re-sends app icons per generation. */
     @Volatile private var subscriptionGeneration = 0
@@ -184,6 +188,8 @@ class SyncService : Service(), BleGattServer.Listener {
             // granted and the toggle is on; tile and share target keep working regardless.
             shizukuClipboard = ShizukuClipboard(this) { text -> onShizukuClip(text) }.also { it.start() }
         }
+        // Re-checked on every start command so a `pm grant` takes effect on the next app open.
+        (callMirror ?: CallMirror(this, notifSink).also { callMirror = it }).ensureStarted()
         when (intent?.action) {
             ACTION_SEND_CLIP -> {
                 val text = intent?.getStringExtra(EXTRA_TEXT)
@@ -201,6 +207,8 @@ class SyncService : Service(), BleGattServer.Listener {
         if (NotifBridge.sink === notifSink) NotifBridge.sink = null
         shizukuClipboard?.stop()
         shizukuClipboard = null
+        callMirror?.stop()
+        callMirror = null
         ble?.release()
         ble = null
         SyncState.update { it.copy(serviceRunning = false) }
@@ -263,6 +271,7 @@ class SyncService : Service(), BleGattServer.Listener {
             pendingClip = null
             if (System.currentTimeMillis() - msg.ts < PENDING_MAX_AGE_MS) sendMessage(msg)
         }
+        callMirror?.resendCurrent()
     }
 
     override fun onEnvelope(envelope: ByteArray) {
@@ -296,6 +305,16 @@ class SyncService : Service(), BleGattServer.Listener {
                 val reply = NotifMessages.parseReply(msg.body)
                 if (reply == null) Log.i(TAG, "notif_reply: empty key or text, ignored")
                 else NotifListener.replyFromMac(reply.first, reply.second)
+            }
+            Message.T_CALL_ACTION -> {
+                // Answer/decline/hang up pressed on the Mac.
+                val action = CallMessages.parseAction(msg.body)
+                val mirror = callMirror
+                when {
+                    action == null -> Log.i(TAG, "call_action: bad id or action, ignored")
+                    mirror == null -> Log.i(TAG, "call_action: call mirroring not running")
+                    else -> mirror.onAction(action.first, action.second)
+                }
             }
             Message.T_ACK, Message.T_PING -> Unit
             else -> Unit // unknown types are ignored (forward compatibility)

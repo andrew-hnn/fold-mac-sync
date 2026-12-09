@@ -46,6 +46,8 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 | `notif` | fold->mac (v2) | `{"key":"<sbn key>","pkg":"...","app":"...","title":"...","text":"...","postedAt":ms,"icon":"<base64 png, <=4 KiB>"?}` |
 | `notif_dismiss` | both (v2) | `{"key":"<sbn key>"}` |
 | `notif_reply` | mac->fold (v2) | `{"key":"<sbn key>","text":"..."}`; text max 4000 chars |
+| `call` | fold->mac (v3) | `{"id":"<call id>","state":"ringing"|"active"|"ended","number":"...","name":"..."|null,"dir":"in"|"out"}` |
+| `call_action` | mac->fold (v3) | `{"id":"<call id>","action":"answer"|"decline"|"hangup"}` |
 
 ### Notifications (v2)
 - `notif`: Fold -> Mac when a notification is posted or updated. `key` is the StatusBarNotification key and
@@ -66,6 +68,32 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
   only the outcome, never the text. Apps usually re-post the notification afterwards (with the sent
   message), which mirrors as a normal update. Not queued when the link is down.
 - Notifications posted while the Mac is not subscribed are not queued (stale on reconnect); dismissals aren't either.
+
+### Calls (v3)
+- `call`: Fold -> Mac on every call state change. `id` is a random UUID the Fold assigns when a call starts
+  (IDLE -> RINGING is `dir:"in"`, IDLE -> OFFHOOK is `dir:"out"`) and keeps until the phone is IDLE again;
+  it is the identity on both sides (a newer `call` with the same id replaces the Mac notification).
+  `state`: `ringing` (incoming, not answered), `active` (answered or dialing out), `ended`.
+  `number` is `""` when unknown (no READ_CALL_LOG, hidden caller ID); it may arrive in a second `call` with
+  the same id and state. `name` is the contact display name (READ_CONTACTS) or `null`. Number max 64 chars,
+  name max 128.
+- Call waiting: a RINGING while a call is active is sent as a second call (new id, `ringing`). When the phone
+  leaves RINGING that second call is sent as `ended` (Android's call-state API can't tell whether it was
+  taken); the first call stays `active`.
+- When the Mac subscribes mid-call, the Fold re-sends the current state of every call in progress.
+  Otherwise nothing is queued.
+- `call_action`: Mac -> Fold. `answer` and `decline` apply to the ringing call, `hangup` to the active one
+  (or declines a ringing one). Ids that are not the current call are ignored, and so is `hangup` while
+  another call is ringing (Android's `endCall()` would reject the ringing call instead). The Fold uses
+  `TelecomManager.acceptRingingCall()` / `endCall()` (ANSWER_PHONE_CALLS) and logs only the outcome.
+- Permissions on the Fold are never requested at runtime; they are granted with `adb shell pm grant`.
+  Without READ_PHONE_STATE call mirroring is inactive. While it is active the notification listener skips
+  `CATEGORY_CALL` notifications (the dialer's incoming/ongoing call) so the Mac doesn't get both.
+- The Mac shows `ringing` as a time-sensitive notification with Answer / Decline, `active` with Hang up,
+  and removes it on `ended`. With "Use Mac for call audio" on and the Fold connected over Bluetooth
+  hands-free (HFP, classic Bluetooth, separate from this BLE link), Answer / Hang up go over HFP and the
+  call audio moves to the Mac; otherwise `call_action` is sent.
+- Logs on both sides never contain numbers or names.
 
 Clipboard loop guard: after applying a received `clip`, each side remembers its text and does not
 send it back when its own watcher sees the same text.

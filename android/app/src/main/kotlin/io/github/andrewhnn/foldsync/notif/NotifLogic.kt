@@ -15,12 +15,13 @@ object NotifFilter {
     const val IMPORTANCE_MIN = 1
     const val IMPORTANCE_LOW = 2
 
-    enum class Result { MIRROR, OWN_APP, ONGOING, GROUP_SUMMARY, LOW_IMPORTANCE, EMPTY, MASTER_OFF, APP_OFF }
+    enum class Result { MIRROR, OWN_APP, CALL, ONGOING, GROUP_SUMMARY, LOW_IMPORTANCE, EMPTY, MASTER_OFF, APP_OFF }
 
     /**
      * Decides whether a posted notification is mirrored. [importance] is the channel importance from
      * the ranking ([IMPORTANCE_UNSPECIFIED] if unknown, which is not filtered). [title]/[text] are the
-     * already-extracted strings.
+     * already-extracted strings. [callCategory]: Notification.CATEGORY_CALL; skipped while
+     * [callMirroring] is active (the Mac gets a `call` message instead, so no duplicate).
      */
     fun check(
         pkg: String,
@@ -33,8 +34,11 @@ object NotifFilter {
         text: String?,
         masterEnabled: Boolean,
         appEnabled: Boolean,
+        callCategory: Boolean = false,
+        callMirroring: Boolean = false,
     ): Result = when {
         pkg == ownPkg -> Result.OWN_APP
+        callCategory && callMirroring -> Result.CALL
         ongoing || foregroundService -> Result.ONGOING
         groupSummary -> Result.GROUP_SUMMARY
         importance != IMPORTANCE_UNSPECIFIED && importance <= IMPORTANCE_LOW -> Result.LOW_IMPORTANCE
