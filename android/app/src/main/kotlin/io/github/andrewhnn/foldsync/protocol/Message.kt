@@ -29,6 +29,7 @@ class Message(
         const val T_PING = "ping"
         const val T_NOTIF = "notif"
         const val T_NOTIF_DISMISS = "notif_dismiss"
+        const val T_NOTIF_REPLY = "notif_reply"
 
         const val PROTO = 1
         /** Clip text larger than this (UTF-8 bytes) is not sent. */

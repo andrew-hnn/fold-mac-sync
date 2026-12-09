@@ -45,6 +45,7 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 | `ping` | both | `{}` |
 | `notif` | fold->mac (v2) | `{"key":"<sbn key>","pkg":"...","app":"...","title":"...","text":"...","postedAt":ms,"icon":"<base64 png, <=4 KiB>"?}` |
 | `notif_dismiss` | both (v2) | `{"key":"<sbn key>"}` |
+| `notif_reply` | mac->fold (v2) | `{"key":"<sbn key>","text":"..."}`; text max 4000 chars |
 
 ### Notifications (v2)
 - `notif`: Fold -> Mac when a notification is posted or updated. `key` is the StatusBarNotification key and
@@ -56,6 +57,14 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 - Filtering happens on the Fold only: skip ongoing (`FLAG_ONGOING_EVENT`/foreground-service),
   group summaries, `IMPORTANCE_MIN`/`LOW` channels, notifications with no title and no text, FoldSync's own,
   and apps the user turned off. Per-app setting is a single "Mirror to Mac" switch, default on.
+- Quick reply: `notif` carries `"reply":true` when the notification has an action with a `RemoteInput`
+  that allows free-form input (the first such action, preferring one whose semantic action is
+  `SEMANTIC_ACTION_REPLY`). The Mac then offers a text field ("Reply" / "Send"). `notif_reply` Mac -> Fold
+  carries the typed text (max 4000 chars, longer is cut; empty/blank is not sent). The Fold looks up the
+  notification by `key` (active notifications, else the action cached when it was mirrored), fills the
+  `RemoteInput` results and fires the action's `PendingIntent`. Nothing is shown on either side; the Fold logs
+  only the outcome, never the text. Apps usually re-post the notification afterwards (with the sent
+  message), which mirrors as a normal update. Not queued when the link is down.
 - Notifications posted while the Mac is not subscribed are not queued (stale on reconnect); dismissals aren't either.
 
 Clipboard loop guard: after applying a received `clip`, each side remembers its text and does not

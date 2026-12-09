@@ -58,7 +58,31 @@ data class NotifContent(
     val sub: String?,
     val conv: Boolean,
     val postedAt: Long,
+    /** The notification has a free-form RemoteInput action (quick reply). */
+    val reply: Boolean = false,
 )
+
+/**
+ * Picks the quick-reply action of a notification (docs/protocol.md, "Quick reply").
+ * Pure so it runs in JVM tests; the listener maps Notification.Action to [ActionInfo].
+ */
+object ReplyActionPicker {
+    /** android.app.Notification.Action.SEMANTIC_ACTION_REPLY (copied so tests need no android.jar). */
+    const val SEMANTIC_ACTION_REPLY = 1
+
+    /** [hasFreeFormInput]: the action has at least one RemoteInput with getAllowFreeFormInput() true. */
+    data class ActionInfo(val semanticAction: Int, val hasFreeFormInput: Boolean)
+
+    /**
+     * Index of the reply action, or -1: the first free-form action whose semantic action is REPLY,
+     * else the first free-form action.
+     */
+    fun pick(actions: List<ActionInfo>): Int {
+        val replyIdx = actions.indexOfFirst { it.hasFreeFormInput && it.semanticAction == SEMANTIC_ACTION_REPLY }
+        if (replyIdx >= 0) return replyIdx
+        return actions.indexOfFirst { it.hasFreeFormInput }
+    }
+}
 
 object NotifMessages {
     /** Caps so one notification stays well within 255 BLE chunks. */
@@ -95,12 +119,24 @@ object NotifMessages {
             .put("postedAt", c.postedAt)
         c.sub?.takeIf { it.isNotBlank() }?.let { b.put("sub", it.take(SUB_MAX)) }
         if (c.conv) b.put("conv", true)
+        if (c.reply) b.put("reply", true)
         if (!iconBase64.isNullOrEmpty()) b.put("icon", iconBase64)
         return b
     }
 
     fun notif(from: String, c: NotifContent, iconBase64: String?, nowMs: Long = System.currentTimeMillis()) =
         Message.new(Message.T_NOTIF, from, body(c, iconBase64), nowMs)
+
+    /** Max `notif_reply` text length (chars); longer text is cut. */
+    const val REPLY_MAX = 4000
+
+    /** (key, text) of a `notif_reply` body, or null if the key or text is empty/blank. Text is cut to [REPLY_MAX]. */
+    fun parseReply(body: JSONObject): Pair<String, String>? {
+        val key = body.optString("key")
+        val text = body.optString("text")
+        if (key.isEmpty() || text.isBlank()) return null
+        return key to text.take(REPLY_MAX)
+    }
 
     fun dismiss(from: String, key: String, nowMs: Long = System.currentTimeMillis()) =
         Message.new(Message.T_NOTIF_DISMISS, from, JSONObject().put("key", key), nowMs)

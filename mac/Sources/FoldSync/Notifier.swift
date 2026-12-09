@@ -12,9 +12,13 @@ import UserNotifications
 /// prompt only appears once the feature is actually used. Call from the main thread.
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let categoryId = "foldsync.notif"
+    static let replyCategoryId = "foldsync.notif.reply"
+    static let replyActionId = "foldsync.notif.reply.send"
 
     /// The user dismissed (closed / cleared) a mirrored notification on the Mac. Called on main.
     var onUserDismiss: ((String) -> Void)?
+    /// The user typed a quick reply (key, text) on a mirrored notification. Called on main.
+    var onUserReply: ((String, String) -> Void)?
 
     let available: Bool = Bundle.main.bundleIdentifier != nil && Bundle.main.bundleURL.pathExtension == "app"
 
@@ -48,7 +52,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center.delegate = self
         let category = UNNotificationCategory(identifier: Self.categoryId, actions: [], intentIdentifiers: [],
                                               options: [.customDismissAction])
-        center.setNotificationCategories([category])
+        let replyAction = UNTextInputNotificationAction(identifier: Self.replyActionId, title: "Reply", options: [],
+                                                        textInputButtonTitle: "Send",
+                                                        textInputPlaceholder: "Message")
+        let replyCategory = UNNotificationCategory(identifier: Self.replyCategoryId, actions: [replyAction],
+                                                   intentIdentifiers: [], options: [.customDismissAction])
+        center.setNotificationCategories([category, replyCategory])
     }
 
     // MARK: Incoming from the Fold
@@ -95,7 +104,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if let sub = p.sub { content.subtitle = sub }
         content.body = p.text
         content.threadIdentifier = p.pkg
-        content.categoryIdentifier = Self.categoryId
+        content.categoryIdentifier = p.reply ? Self.replyCategoryId : Self.categoryId
         // No sound: the phone already made one.
         if let attachment = iconAttachment(pkg: p.pkg) { content.attachments = [attachment] }
 
@@ -161,6 +170,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let key = response.notification.request.identifier
         if response.actionIdentifier == UNNotificationDismissActionIdentifier {
             DispatchQueue.main.async { self.onUserDismiss?(key) }
+        } else if response.actionIdentifier == Self.replyActionId,
+                  let text = (response as? UNTextInputNotificationResponse)?.userText {
+            DispatchQueue.main.async { self.onUserReply?(key, text) }
         }
         // Clicking the body (UNNotificationDefaultActionIdentifier): nothing for now.
         completionHandler()
