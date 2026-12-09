@@ -10,7 +10,7 @@ class FoldSyncApp : Application() {
         val channel = NotificationChannel(
             CHANNEL_SYNC,
             getString(R.string.channel_sync),
-            NotificationManager.IMPORTANCE_LOW,
+            NotificationManager.IMPORTANCE_MIN, // silent and collapsed: the user wants no visible prompts
         ).apply {
             setShowBadge(false)
         }

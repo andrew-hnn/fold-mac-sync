@@ -161,15 +161,19 @@ class ClipUserService : IClipService.Stub() {
             } catch (t: Throwable) {
                 Log.w(TAG, "getPrimaryClip failed", (t as? InvocationTargetException)?.targetException ?: t)
                 return
-            } ?: return
+            } ?: run { Log.i(TAG, "changed: getPrimaryClip returned null"); return }
             text = textOf(clip) ?: return
             val now = SystemClock.elapsedRealtime()
-            if (text == lastText && now - lastAt < DUPLICATE_WINDOW_MS) return
+            if (text == lastText && now - lastAt < DUPLICATE_WINDOW_MS) {
+                Log.i(TAG, "changed: duplicate within window, dropped")
+                return
+            }
             lastText = text
             lastAt = now
         }
         try {
             cb.onClip(text)
+            Log.i(TAG, "changed: delivered ${text.length} chars to app")
         } catch (t: Throwable) {
             Log.w(TAG, "callback failed", t)
         }
@@ -177,11 +181,24 @@ class ClipUserService : IClipService.Stub() {
 
     /** Plain text of the first item, or null for sensitive, non-text, empty or oversized clips. */
     private fun textOf(clip: ClipData): String? {
-        val extras = clip.description?.extras
-        if (extras != null && extras.getBoolean(EXTRA_IS_SENSITIVE, false)) return null
-        if (clip.itemCount < 1) return null
-        val text = clip.getItemAt(0)?.text?.toString() ?: return null
-        if (text.isEmpty() || text.toByteArray(Charsets.UTF_8).size > CLIP_MAX_BYTES) return null
+        val desc = clip.description
+        val mimes = desc?.let { d -> (0 until d.mimeTypeCount).joinToString(",") { d.getMimeType(it) } }
+        val extras = desc?.extras
+        val sensitive = extras != null && extras.getBoolean(EXTRA_IS_SENSITIVE, false)
+        val item = if (clip.itemCount > 0) clip.getItemAt(0) else null
+        // Some sources (and One UI) put only HTML or an intent/uri in the item; fall back to the
+        // HTML stripped of tags before giving up.
+        val raw: CharSequence? = item?.text
+            ?: item?.htmlText?.let { android.text.Html.fromHtml(it, android.text.Html.FROM_HTML_MODE_LEGACY) }
+        val text = raw?.toString()?.trim('\uFFFC')
+        val bytes = text?.toByteArray(Charsets.UTF_8)?.size ?: -1
+        Log.i(
+            TAG,
+            "changed: items=${clip.itemCount} mimes=[$mimes] sensitive=$sensitive " +
+                "hasText=${item?.text != null} hasHtml=${item?.htmlText != null} hasUri=${item?.uri != null} " +
+                "hasIntent=${item?.intent != null} bytes=$bytes",
+        )
+        if (sensitive || text.isNullOrEmpty() || bytes > CLIP_MAX_BYTES) return null
         return text
     }
 

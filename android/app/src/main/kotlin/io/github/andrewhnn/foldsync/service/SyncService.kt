@@ -190,7 +190,10 @@ class SyncService : Service(), BleGattServer.Listener {
     /** Main thread: the Shizuku listener saw a new non-sensitive text clip (already <= 32 KiB). */
     private fun onShizukuClip(text: String) {
         val now = System.currentTimeMillis()
-        if (text == lastAutoText && now - lastAutoAt < 2_000) return
+        if (text == lastAutoText && now - lastAutoAt < 2_000) {
+            Log.i(TAG, "shizuku clip: duplicate, dropped")
+            return
+        }
         lastAutoText = text
         lastAutoAt = now
         sendClip(text, ClipSource.SHIZUKU)
@@ -199,14 +202,18 @@ class SyncService : Service(), BleGattServer.Listener {
     private fun sendClip(text: String, source: String) {
         val automatic = source == ClipSource.WATCHER || source == ClipSource.SHIZUKU
         // Loop guard: automatic sources must not echo what we just applied from the Mac.
-        if (automatic && ClipboardBridge.isEcho(text)) return
-        val msg = Message.clip(store.deviceId, text, source) ?: return
+        if (automatic && ClipboardBridge.isEcho(text)) {
+            Log.i(TAG, "sendClip($source): echo of Mac clip, dropped")
+            return
+        }
+        val msg = Message.clip(store.deviceId, text, source)
+            ?: run { Log.i(TAG, "sendClip($source): over size cap, dropped"); return }
         if (ble?.isSubscribed == true) {
-            sendMessage(msg)
-            if (!automatic) toast(R.string.toast_sent)
+            val ok = sendMessage(msg)
+            Log.i(TAG, "sendClip($source): ${text.length} chars, sent=$ok")
         } else {
+            Log.i(TAG, "sendClip($source): Mac not subscribed, queued")
             pendingClip = msg
-            if (!automatic) toast(R.string.toast_queued)
         }
         if (automatic) SyncState.update { it.copy(lastEvent = "Clipboard to Mac (${text.length} chars)") }
     }
@@ -264,7 +271,6 @@ class SyncService : Service(), BleGattServer.Listener {
 
     // ---- UI helpers ----
 
-    private fun toast(res: Int) = main.post { Toast.makeText(this, res, Toast.LENGTH_SHORT).show() }
 
     private fun buildNotification(status: SyncState.Status): Notification {
         val macName = store.macName?.takeIf { it.isNotBlank() } ?: getString(R.string.mac_default_name)

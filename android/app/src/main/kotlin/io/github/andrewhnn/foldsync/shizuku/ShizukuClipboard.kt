@@ -94,6 +94,7 @@ class ShizukuClipboard(context: Context, private val onClip: (String) -> Unit) {
 
     private val callback = object : IClipCallback.Stub() {
         override fun onClip(text: String?) {
+            Log.i(TAG, "callback: ${text?.length ?: -1} chars, started=$started")
             if (!text.isNullOrEmpty()) main.post { if (started) onClip(text) }
         }
     }
