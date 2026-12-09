@@ -132,7 +132,13 @@ class SyncService : Service(), BleGattServer.Listener {
         override val deviceId: String get() = store.deviceId
         override val macSubscribed: Boolean get() = ble?.isSubscribed == true
         override val subscriptionGeneration: Int get() = this@SyncService.subscriptionGeneration
-        override fun sendToMac(msg: Message): Boolean = ble?.isSubscribed == true && sendMessage(msg)
+        override fun sendToMac(msg: Message): Boolean {
+            val subscribed = ble?.isSubscribed == true
+            val ok = subscribed && sendMessage(msg)
+            // No notification content in the log, only the type and outcome.
+            Log.i(TAG, "${msg.t}: subscribed=$subscribed sent=$ok")
+            return ok
+        }
     }
 
     /** Last text the automatic listener sent, to drop repeat callbacks for one copy. */
