@@ -19,7 +19,7 @@ import java.util.concurrent.Executors
  * while Shizuku is running, permission is granted and the toggle is on, and re-attaches when
  * Shizuku restarts. Owned by SyncService; all public methods run on the main thread.
  */
-class ShizukuClipboard(context: Context, private val onClip: (String) -> Unit) {
+class ShizukuClipboard(context: Context, private val onText: (String) -> Unit) {
 
     enum class Availability { NOT_INSTALLED, NOT_RUNNING, UNSUPPORTED, NEEDS_PERMISSION, OFF, READY }
 
@@ -94,8 +94,8 @@ class ShizukuClipboard(context: Context, private val onClip: (String) -> Unit) {
 
     private val callback = object : IClipCallback.Stub() {
         override fun onClip(text: String?) {
-            Log.i(TAG, "callback: ${text?.length ?: -1} chars, started=$started")
-            if (!text.isNullOrEmpty()) main.post { if (started) onClip(text) }
+            Log.d(TAG, "callback: ${text?.length ?: -1} chars, started=$started")
+            if (!text.isNullOrEmpty()) main.post { if (started) onText(text) }
         }
     }
 
