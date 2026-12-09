@@ -22,6 +22,8 @@ import io.github.andrewhnn.foldsync.R
 import io.github.andrewhnn.foldsync.ble.BleGattServer
 import io.github.andrewhnn.foldsync.clip.ClipboardBridge
 import io.github.andrewhnn.foldsync.data.PairingStore
+import io.github.andrewhnn.foldsync.notif.NotifBridge
+import io.github.andrewhnn.foldsync.notif.NotifListener
 import io.github.andrewhnn.foldsync.protocol.ClipSource
 import io.github.andrewhnn.foldsync.protocol.Crypto
 import io.github.andrewhnn.foldsync.protocol.Dedup
@@ -122,6 +124,17 @@ class SyncService : Service(), BleGattServer.Listener {
     private var inForeground = false
     private var shizukuClipboard: ShizukuClipboard? = null
 
+    /** Incremented per Mac subscription (BLE thread); NotifListener re-sends app icons per generation. */
+    @Volatile private var subscriptionGeneration = 0
+
+    /** Hands mirrored notifications (NotifListener) to BLE. Only sends while subscribed; never queues. */
+    private val notifSink = object : NotifBridge.Sink {
+        override val deviceId: String get() = store.deviceId
+        override val macSubscribed: Boolean get() = ble?.isSubscribed == true
+        override val subscriptionGeneration: Int get() = this@SyncService.subscriptionGeneration
+        override fun sendToMac(msg: Message): Boolean = ble?.isSubscribed == true && sendMessage(msg)
+    }
+
     /** Last text the automatic listener sent, to drop repeat callbacks for one copy. */
     private var lastAutoText: String? = null
     private var lastAutoAt = 0L
@@ -157,6 +170,7 @@ class SyncService : Service(), BleGattServer.Listener {
         }
         if (ble == null) {
             ble = BleGattServer(this, this).also { it.start() }
+            NotifBridge.sink = notifSink
         }
         if (shizukuClipboard == null) {
             // Automatic Fold -> Mac clipboard. Silently inactive unless Shizuku runs, permission is
@@ -177,6 +191,7 @@ class SyncService : Service(), BleGattServer.Listener {
 
     override fun onDestroy() {
         scope.cancel()
+        if (NotifBridge.sink === notifSink) NotifBridge.sink = null
         shizukuClipboard?.stop()
         shizukuClipboard = null
         ble?.release()
@@ -235,6 +250,7 @@ class SyncService : Service(), BleGattServer.Listener {
     // ---- BleGattServer.Listener (BLE thread) ----
 
     override fun onSubscribed() {
+        subscriptionGeneration++
         sendMessage(helloMessage())
         pendingClip?.let { msg ->
             pendingClip = null
@@ -263,6 +279,10 @@ class SyncService : Service(), BleGattServer.Listener {
                     sendMessage(Message.ack(store.deviceId, msg.id))
                     SyncState.update { it.copy(lastEvent = "Clipboard from Mac (${text.length} chars)") }
                 }
+            }
+            Message.T_NOTIF_DISMISS -> {
+                // The Mac dismissed a mirrored notification: clear it here (no-op without listener access).
+                NotifListener.cancelFromMac(msg.body.optString("key"))
             }
             Message.T_ACK, Message.T_PING -> Unit
             else -> Unit // unknown types are ignored (forward compatibility)

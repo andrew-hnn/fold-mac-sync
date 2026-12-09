@@ -51,7 +51,9 @@ notifications and Bluetooth permission is attributed to your terminal app.
 - **Bluetooth**: macOS asks on first launch. If you clicked Don't Allow, enable FoldSync in
   System Settings > Privacy & Security > Bluetooth, then quit and reopen the app.
   The menu shows "Bluetooth: No permission" until then.
-- **Notifications**: macOS asks on first launch; allow it to see "Clipboard from Fold" banners.
+- **Notifications**: macOS asks the first time a notification arrives from the Fold (not at
+  launch). Clipboard sync never shows banners. If you clicked Don't Allow, enable FoldSync in
+  System Settings > Notifications.
 - **Keychain**: the pairing key is stored in the login keychain (service
   `io.github.andrewhnn.foldsync.mac`). Because the app is ad-hoc signed, each rebuild has a new
   signature and macOS may ask once to let FoldSync read the item: choose Always Allow.
@@ -69,3 +71,12 @@ notifications and Bluetooth permission is attributed to your terminal app.
 
 Text copied from password managers (pasteboard items marked `org.nspasteboard.ConcealedType` or
 `org.nspasteboard.TransientType`) is never sent. Clips over 32 KiB are not sent.
+
+## Notification mirroring (v2)
+
+With **Mirror notifications** on (the default), notifications from the Fold appear in Notification
+Center, grouped by app, with the app icon (cached in
+`~/Library/Caches/io.github.andrewhnn.foldsync.mac/icons/`). Updates on the phone replace the Mac
+notification; removing it on the phone removes it on the Mac, and closing it on the Mac dismisses
+it on the phone. Turning the toggle off ignores incoming notifications. The menu shows how many
+were mirrored today.

@@ -1,6 +1,8 @@
 package io.github.andrewhnn.foldsync.ui
 
 import android.annotation.SuppressLint
+import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -24,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -44,6 +47,8 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.github.andrewhnn.foldsync.R
 import io.github.andrewhnn.foldsync.data.PairingStore
+import io.github.andrewhnn.foldsync.notif.NotifListener
+import io.github.andrewhnn.foldsync.notif.NotifPrefs
 import io.github.andrewhnn.foldsync.protocol.PairingUri
 import io.github.andrewhnn.foldsync.service.SyncService
 import io.github.andrewhnn.foldsync.service.SyncState
@@ -193,6 +198,77 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openListenerSettings() {
+        val component = NotifListener.component(this).flattenToString()
+        try {
+            startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                    .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component),
+            )
+        } catch (e: ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+    }
+
+    @Composable
+    @Suppress("UNUSED_PARAMETER") // refreshKey only forces recomposition so the reads below re-run
+    private fun NotificationsCard(refreshKey: Int, onChanged: () -> Unit) {
+        val prefs = NotifPrefs.get(this)
+        val granted = getSystemService(NotificationManager::class.java)
+            .isNotificationListenerAccessGranted(NotifListener.component(this))
+        val master = prefs.masterEnabled
+        val apps = prefs.seenApps()
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Notifications", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Listener access: ${if (granted) "granted" else "not granted"}",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+                if (!granted) {
+                    // Sideloaded apps hit "restricted settings"; adb works instead:
+                    // adb shell cmd notification allow_listener io.github.andrewhnn.foldsync/io.github.andrewhnn.foldsync.notif.NotifListener
+                    Button(onClick = { openListenerSettings() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Open notification access settings")
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Mirror notifications", modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = master,
+                        onCheckedChange = { prefs.masterEnabled = it; onChanged() },
+                    )
+                }
+                if (apps.isEmpty()) {
+                    Text(
+                        "Apps appear here after they post a notification.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else {
+                    HorizontalDivider()
+                    Text("Mirror to Mac", style = MaterialTheme.typography.labelLarge)
+                    apps.forEach { (pkg, label) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(label, style = MaterialTheme.typography.bodyMedium)
+                                Text(pkg, style = MaterialTheme.typography.labelSmall)
+                            }
+                            Switch(
+                                checked = prefs.isAppEnabled(pkg),
+                                enabled = master,
+                                onCheckedChange = { prefs.setAppEnabled(pkg, it); onChanged() },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @Composable
     @Suppress("UNUSED_PARAMETER") // refreshKey only forces recomposition so the reads below re-run
     private fun SettingsScreen(refreshKey: Int, onChanged: () -> Unit) {
@@ -246,6 +322,8 @@ class MainActivity : ComponentActivity() {
                 }
 
                 ShizukuCard(status, onChanged)
+
+                NotificationsCard(refreshKey, onChanged)
 
                 OutlinedButton(
                     onClick = { requestUnrestrictedBattery() },

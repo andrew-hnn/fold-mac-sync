@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">FoldSync</string>
     <string name="share_label">Send to Mac</string>
+    <string name="notif_listener_label">Mirror notifications to Mac</string>
     <string name="tile_label">Send clipboard</string>
     <string name="channel_sync">Sync status</string>
     <string name="mac_default_name">Mac</string>

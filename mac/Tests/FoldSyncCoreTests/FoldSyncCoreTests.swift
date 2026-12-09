@@ -169,3 +169,82 @@ final class DedupAndPairingTests: XCTestCase {
         XCTAssertEqual(PairInfo(uri: uri), info)
     }
 }
+
+final class NotifTests: XCTestCase {
+    func testParseFullNotifFromJSON() throws {
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3])
+        let json = """
+        {"id":"x","t":"notif","ts":1,"from":"fold","body":{"key":"0|com.whatsapp|1|null|10123",\
+        "pkg":"com.whatsapp","app":"WhatsApp","title":"Anna","text":"Hi 👋","postedAt":1765300000000,\
+        "sub":"2 new","conv":true,"icon":"\(png.base64EncodedString())"}}
+        """
+        let m = try JSONDecoder().decode(Message.self, from: Data(json.utf8))
+        let p = try XCTUnwrap(NotifPayload(message: m))
+        XCTAssertEqual(p.key, "0|com.whatsapp|1|null|10123")
+        XCTAssertEqual(p.pkg, "com.whatsapp")
+        XCTAssertEqual(p.app, "WhatsApp")
+        XCTAssertEqual(p.title, "Anna")
+        XCTAssertEqual(p.text, "Hi 👋")
+        XCTAssertEqual(p.postedAt, 1765300000000)
+        XCTAssertEqual(p.sub, "2 new")
+        XCTAssertTrue(p.conv)
+        XCTAssertEqual(p.icon, png)
+        XCTAssertEqual(p.displayTitle, "WhatsApp: Anna")
+    }
+
+    func testParseMinimalAndInvalid() {
+        let minimal = NotifPayload(body: ["key": .string("k")])
+        XCTAssertEqual(minimal, NotifPayload(key: "k", pkg: "", app: "", title: "", text: ""))
+        XCTAssertNil(NotifPayload(body: ["title": .string("no key")]))
+        XCTAssertNil(NotifPayload(body: ["key": .string("")]))
+        // Wrong type is rejected.
+        XCTAssertNil(NotifPayload(message: Message(t: MessageType.clip, from: "f", body: ["key": .string("k")])))
+        // Bad base64 icon is dropped, the rest still parses.
+        let p = NotifPayload(body: ["key": .string("k"), "icon": .string("***"), "sub": .string("")])
+        XCTAssertNotNil(p)
+        XCTAssertNil(p?.icon)
+        XCTAssertNil(p?.sub)
+    }
+
+    func testBuildRoundTripsThroughCodec() throws {
+        let pairKey = Data(repeating: 9, count: 32)
+        let fold = MessageCodec(pairKey: pairKey, role: .fold)
+        let mac = MessageCodec(pairKey: pairKey, role: .mac)
+        let payload = NotifPayload(key: "k1", pkg: "com.example", app: "Example", title: "T", text: "body",
+                                   postedAt: 42, sub: nil, conv: false, icon: Data([1, 2, 3]))
+        let msg = Message.notif(from: "fold", payload)
+        XCTAssertEqual(msg.t, "notif")
+        XCTAssertNil(msg.body["conv"])
+        XCTAssertNil(msg.body["sub"])
+        XCTAssertEqual(msg.string("icon"), "AQID")
+        let decoded = try mac.open(fold.seal(msg))
+        XCTAssertEqual(NotifPayload(message: decoded), payload)
+    }
+
+    func testNotifDismissBuildAndParse() throws {
+        let m = Message.notifDismiss(from: "mac", key: "0|pkg|7|tag|1")
+        XCTAssertEqual(m.t, "notif_dismiss")
+        XCTAssertEqual(m.body, ["key": .string("0|pkg|7|tag|1")])
+        XCTAssertEqual(m.notifDismissKey, "0|pkg|7|tag|1")
+
+        let data = try JSONEncoder().encode(m)
+        let back = try JSONDecoder().decode(Message.self, from: data)
+        XCTAssertEqual(back.notifDismissKey, "0|pkg|7|tag|1")
+
+        XCTAssertNil(Message(t: MessageType.notifDismiss, from: "f", body: [:]).notifDismissKey)
+        XCTAssertNil(Message(t: MessageType.notif, from: "f", body: ["key": .string("k")]).notifDismissKey)
+    }
+
+    func testDisplayTitleFallbacks() {
+        XCTAssertEqual(NotifPayload(key: "k", pkg: "p", app: "App", title: "", text: "").displayTitle, "App")
+        XCTAssertEqual(NotifPayload(key: "k", pkg: "p", app: "", title: "Title", text: "").displayTitle, "Title")
+        XCTAssertEqual(NotifPayload(key: "k", pkg: "p", app: "", title: "", text: "").displayTitle, "p")
+    }
+
+    func testIconFileName() {
+        XCTAssertEqual(NotifPayload.iconFileName(pkg: "com.whatsapp"), "com.whatsapp.png")
+        XCTAssertEqual(NotifPayload.iconFileName(pkg: "../../etc/x"), "_._.._etc_x.png")
+        XCTAssertEqual(NotifPayload.iconFileName(pkg: ".."), "_..png")
+        XCTAssertNil(NotifPayload.iconFileName(pkg: ""))
+    }
+}
