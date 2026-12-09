@@ -1,0 +1,9 @@
+.gradle/
+build/
+local.properties
+*.keystore
+.idea/
+.build/
+.swiftpm/
+*.app
+.DS_Store

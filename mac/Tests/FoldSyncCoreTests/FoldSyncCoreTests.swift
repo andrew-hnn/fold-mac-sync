@@ -1,0 +1,171 @@
+import CryptoKit
+import XCTest
+@testable import FoldSyncCore
+
+final class CryptoTests: XCTestCase {
+    private func hex(_ s: String) -> Data {
+        var data = Data()
+        var idx = s.startIndex
+        while idx < s.endIndex {
+            let next = s.index(idx, offsetBy: 2)
+            data.append(UInt8(s[idx..<next], radix: 16)!)
+            idx = next
+        }
+        return data
+    }
+
+    /// RFC 5869, Appendix A.1 (Test Case 1).
+    func testHKDF_RFC5869_TestCase1() {
+        let ikm = SymmetricKey(data: hex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"))
+        let salt = hex("000102030405060708090a0b0c")
+        let info = hex("f0f1f2f3f4f5f6f7f8f9")
+        let okm = HKDF<SHA256>.deriveKey(inputKeyMaterial: ikm, salt: salt, info: info, outputByteCount: 42)
+        let expected = hex("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
+        XCTAssertEqual(okm.withUnsafeBytes { Data($0) }, expected)
+    }
+
+    func testSessionKeysDiffer() {
+        let keys = SessionKeys(pairKey: Data(repeating: 7, count: 32))
+        let a = keys.foldToMac.withUnsafeBytes { Data($0) }
+        let b = keys.macToFold.withUnsafeBytes { Data($0) }
+        XCTAssertNotEqual(a, b)
+        XCTAssertEqual(a.count, 32)
+    }
+
+    func testEnvelopeLayoutAndRoundTrip() throws {
+        let key = SymmetricKey(size: .bits256)
+        let plaintext = Data("hello fold".utf8)
+        let env = try Envelope.seal(plaintext, key: key)
+        XCTAssertEqual(env.first, 0x01)
+        XCTAssertEqual(env.count, 1 + 12 + plaintext.count + 16)
+        XCTAssertEqual(try Envelope.open(env, key: key), plaintext)
+
+        // Tampering with the version byte (AAD) or the ciphertext must fail.
+        var badVersion = env
+        badVersion[badVersion.startIndex] = 0x02
+        XCTAssertThrowsError(try Envelope.open(badVersion, key: key))
+        var flipped = env
+        flipped[flipped.startIndex + 14] ^= 0xFF
+        XCTAssertThrowsError(try Envelope.open(flipped, key: key))
+        XCTAssertThrowsError(try Envelope.open(env, key: SymmetricKey(size: .bits256)))
+        XCTAssertThrowsError(try Envelope.open(Data([1, 2, 3]), key: key))
+    }
+
+    func testMessageCodecMacToFoldRoundTrip() throws {
+        let pairKey = Data((0..<32).map { UInt8($0) })
+        let mac = MessageCodec(pairKey: pairKey, role: .mac)
+        let fold = MessageCodec(pairKey: pairKey, role: .fold)
+        let msg = try XCTUnwrap(Message.clip(from: "mac-id", text: "héllo 👋 / world"))
+
+        let env = try mac.seal(msg)
+        let decoded = try fold.open(env)
+        XCTAssertEqual(decoded, msg)
+        XCTAssertEqual(decoded.string("text"), "héllo 👋 / world")
+        // The Mac cannot open its own direction with its receive key.
+        XCTAssertThrowsError(try mac.open(env))
+
+        let hello = Message.hello(from: "fold-id", name: "Galaxy Z Fold6")
+        XCTAssertEqual(try mac.open(fold.seal(hello)), hello)
+    }
+
+    func testClipSizeLimitAndFreshness() {
+        XCTAssertNotNil(Message.clip(from: "a", text: String(repeating: "x", count: 32 * 1024)))
+        XCTAssertNil(Message.clip(from: "a", text: String(repeating: "x", count: 32 * 1024 + 1)))
+        let now = Date()
+        var m = Message.ping(from: "a")
+        m.ts = Message.nowMs(now) - 11 * 60 * 1000
+        XCTAssertFalse(m.isFresh(now: now))
+        m.ts = Message.nowMs(now) - 60 * 1000
+        XCTAssertTrue(m.isFresh(now: now))
+    }
+
+    func testUnknownTypeDecodes() throws {
+        let json = #"{"id":"x","t":"future","ts":1,"from":"f","body":{"a":[1,2.5,true,null,{"b":"c"}]}}"#
+        let m = try JSONDecoder().decode(Message.self, from: Data(json.utf8))
+        XCTAssertEqual(m.t, "future")
+    }
+}
+
+final class ChunkTests: XCTestCase {
+    func testSplitAndReassemble() throws {
+        let envelope = Data((0..<1000).map { UInt8($0 % 251) })
+        let chunks = try Chunker.split(envelope, seq: 42, maxWriteLength: 23)
+        XCTAssertEqual(chunks.count, 50) // 1000 / (23 - 3)
+        XCTAssertTrue(chunks.allSatisfy { $0.count <= 23 && $0[$0.startIndex] == 42 })
+        XCTAssertEqual(chunks[0][chunks[0].startIndex + 2], 50)
+
+        var r = Reassembler()
+        var result: Data?
+        for chunk in chunks.shuffled() {
+            XCTAssertNil(result)
+            result = r.add(chunk)
+        }
+        XCTAssertEqual(result, envelope)
+        XCTAssertEqual(r.pendingCount, 0)
+    }
+
+    func testSingleChunkAndLimits() throws {
+        let small = Data([1, 2, 3])
+        let chunks = try Chunker.split(small, seq: 255, maxWriteLength: 512)
+        XCTAssertEqual(chunks, [Data([255, 0, 1, 1, 2, 3])])
+        var r = Reassembler()
+        XCTAssertEqual(r.add(chunks[0]), small)
+
+        XCTAssertNoThrow(try Chunker.split(Data(count: 255 * 20), seq: 0, maxWriteLength: 23))
+        XCTAssertThrowsError(try Chunker.split(Data(count: 255 * 20 + 1), seq: 0, maxWriteLength: 23))
+        XCTAssertThrowsError(try Chunker.split(small, seq: 0, maxWriteLength: 3))
+    }
+
+    func testPartialDroppedAfterTimeout() throws {
+        let chunks = try Chunker.split(Data(count: 100), seq: 1, maxWriteLength: 23)
+        var r = Reassembler()
+        let t0 = Date()
+        for c in chunks.dropLast() { XCTAssertNil(r.add(c, now: t0)) }
+        // Last chunk arrives too late: the partial was dropped, so nothing completes.
+        XCTAssertNil(r.add(chunks.last!, now: t0.addingTimeInterval(6)))
+    }
+
+    func testInterleavedSequences() throws {
+        let a = Data(repeating: 0xAA, count: 50)
+        let b = Data(repeating: 0xBB, count: 50)
+        let ca = try Chunker.split(a, seq: 1, maxWriteLength: 23)
+        let cb = try Chunker.split(b, seq: 2, maxWriteLength: 23)
+        var r = Reassembler()
+        var done: [Data] = []
+        for (x, y) in zip(ca, cb) {
+            if let d = r.add(x) { done.append(d) }
+            if let d = r.add(y) { done.append(d) }
+        }
+        XCTAssertEqual(done, [a, b])
+    }
+}
+
+final class DedupAndPairingTests: XCTestCase {
+    func testRecentIdsEvictsOldest() {
+        var ids = RecentIds(capacity: 2)
+        XCTAssertTrue(ids.insert("a"))
+        XCTAssertFalse(ids.insert("a"))
+        XCTAssertTrue(ids.insert("b"))
+        XCTAssertTrue(ids.insert("c"))
+        XCTAssertTrue(ids.insert("a")) // evicted, so new again
+    }
+
+    func testLoopGuard() {
+        var g = LoopGuard()
+        XCTAssertTrue(g.shouldSend("x"))
+        g.didApply("x")
+        XCTAssertFalse(g.shouldSend("x"))
+        XCTAssertTrue(g.shouldSend("y"))
+    }
+
+    func testPairURIRoundTrip() throws {
+        let key = Data((0..<32).map { UInt8(255 - $0) })
+        let info = PairInfo(macDeviceId: "0f8fad5b-d9cb-469f-a165-70867728950e",
+                            name: "Andrew’s MacBook Air & co", pairKey: key)
+        let uri = info.uri
+        XCTAssertTrue(uri.hasPrefix("foldsync://pair?v=1&id=0f8fad5b-d9cb-469f-a165-70867728950e&name="))
+        XCTAssertFalse(uri.hasSuffix("=")) // no base64 padding
+        XCTAssertFalse(uri.contains(" "))
+        XCTAssertEqual(PairInfo(uri: uri), info)
+    }
+}

@@ -1,0 +1,247 @@
+import CoreBluetooth
+import FoldSyncCore
+import Foundation
+
+enum BleState: Equatable {
+    case off            // powered off, unsupported or resetting
+    case unauthorized   // Bluetooth permission denied
+    case idle           // powered on, nothing to do (not paired)
+    case scanning
+    case connecting     // connected or connecting, GATT setup not finished
+    case connected      // rx found, tx subscribed, hello sent
+}
+
+/// BLE central for the Fold's GATT server (see docs/protocol.md, "BLE transport").
+/// Uses the main queue, so all callbacks arrive on the main thread.
+final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+    static let serviceUUID = CBUUID(string: FoldSyncProtocol.BLE.serviceUUID)
+    static let rxUUID = CBUUID(string: FoldSyncProtocol.BLE.rxUUID)
+    static let txUUID = CBUUID(string: FoldSyncProtocol.BLE.txUUID)
+
+    var onStateChange: ((BleState) -> Void)?
+    /// GATT ready (rx found, tx notifying): send hello.
+    var onReady: (() -> Void)?
+    /// A fully reassembled envelope from the Fold.
+    var onEnvelope: ((Data) -> Void)?
+
+    private(set) var state: BleState = .off {
+        didSet { if state != oldValue { onStateChange?(state) } }
+    }
+
+    private var manager: CBCentralManager?
+    private var enabled = false
+    private var peripheral: CBPeripheral?
+    private var rx: CBCharacteristic?
+    private var tx: CBCharacteristic?
+
+    private var writeQueue: [Data] = []
+    private var writeInFlight = false
+    private var msgSeq: UInt8 = 0
+    private var reassembler = Reassembler()
+
+    var isReady: Bool {
+        peripheral?.state == .connected && rx != nil && state == .connected
+    }
+
+    // MARK: Control
+
+    /// Creating the manager triggers the Bluetooth permission prompt on first run.
+    func setEnabled(_ on: Bool) {
+        enabled = on
+        guard let manager else {
+            manager = CBCentralManager(delegate: self, queue: nil)
+            return // centralManagerDidUpdateState drives the rest
+        }
+        if on {
+            startScan()
+        } else {
+            manager.stopScan()
+            dropPeripheral()
+            state = manager.state == .poweredOn ? .idle : state
+        }
+    }
+
+    /// Drop the current link (e.g. after re-pairing) and look for the phone again.
+    func restart() {
+        if manager == nil {
+            setEnabled(true)
+            return
+        }
+        dropPeripheral()
+        enabled = true
+        startScan()
+    }
+
+    /// Splits the envelope into chunks and queues them; one chunk per didWriteValueFor.
+    func send(envelope: Data) -> Bool {
+        guard let p = peripheral, p.state == .connected, rx != nil else { return false }
+        let maxLen = p.maximumWriteValueLength(for: .withResponse)
+        msgSeq &+= 1
+        do {
+            writeQueue += try Chunker.split(envelope, seq: msgSeq, maxWriteLength: maxLen)
+        } catch {
+            appLog.error("Chunking failed (\(envelope.count) bytes, write length \(maxLen)): \(String(describing: error), privacy: .public)")
+            return false
+        }
+        pump()
+        return true
+    }
+
+    private func pump() {
+        guard !writeInFlight, !writeQueue.isEmpty, let p = peripheral, let rx else { return }
+        let chunk = writeQueue.removeFirst()
+        writeInFlight = true
+        p.writeValue(chunk, for: rx, type: .withResponse)
+    }
+
+    private func startScan() {
+        guard enabled, let manager, manager.state == .poweredOn else { return }
+        if let p = peripheral, p.state == .connected { return }
+        manager.scanForPeripherals(withServices: [Self.serviceUUID], options: nil)
+        state = .scanning
+    }
+
+    private func resetLink() {
+        rx = nil
+        tx = nil
+        writeQueue.removeAll()
+        writeInFlight = false
+        reassembler.reset()
+    }
+
+    private func dropPeripheral() {
+        if let p = peripheral { manager?.cancelPeripheralConnection(p) }
+        peripheral = nil
+        resetLink()
+    }
+
+    // MARK: CBCentralManagerDelegate
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        switch central.state {
+        case .poweredOn:
+            if enabled {
+                if let p = peripheral, p.state != .connected {
+                    central.connect(p, options: nil)
+                }
+                startScan()
+            } else {
+                state = .idle
+            }
+        case .unauthorized:
+            peripheral = nil
+            resetLink()
+            state = .unauthorized
+        default:
+            // Powered off / resetting: CoreBluetooth invalidates peripherals.
+            peripheral = nil
+            resetLink()
+            state = .off
+        }
+    }
+
+    func centralManager(_ central: CBCentralManager, didDiscover discovered: CBPeripheral,
+                        advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        guard enabled else { return }
+        if let current = peripheral {
+            if current.state == .connected { return }
+            if current.identifier == discovered.identifier {
+                if current.state == .disconnected { central.connect(current, options: nil) }
+                return
+            }
+            // Android rotated its address: drop the stale pending connect.
+            central.cancelPeripheralConnection(current)
+        }
+        peripheral = discovered
+        discovered.delegate = self
+        resetLink()
+        central.connect(discovered, options: nil)
+        state = .connecting
+    }
+
+    func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {
+        guard p === peripheral else { return }
+        central.stopScan()
+        state = .connecting
+        p.discoverServices([Self.serviceUUID])
+    }
+
+    func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
+        guard p === peripheral else { return }
+        appLog.error("Connect failed: \(String(describing: error), privacy: .public)")
+        peripheral = nil
+        resetLink()
+        startScan()
+    }
+
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
+        guard p === peripheral else { return }
+        resetLink()
+        guard enabled, central.state == .poweredOn else { return }
+        // Pending connect waits indefinitely; scan in parallel in case the address changed.
+        central.connect(p, options: nil)
+        startScan()
+    }
+
+    // MARK: CBPeripheralDelegate
+
+    func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
+        guard p === peripheral else { return }
+        guard error == nil, let service = p.services?.first(where: { $0.uuid == Self.serviceUUID }) else {
+            appLog.error("Service discovery failed: \(String(describing: error), privacy: .public)")
+            manager?.cancelPeripheralConnection(p)
+            return
+        }
+        p.discoverCharacteristics([Self.rxUUID, Self.txUUID], for: service)
+    }
+
+    func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard p === peripheral, service.uuid == Self.serviceUUID else { return }
+        for c in service.characteristics ?? [] {
+            if c.uuid == Self.rxUUID { rx = c }
+            if c.uuid == Self.txUUID { tx = c }
+        }
+        guard error == nil, rx != nil, let tx else {
+            appLog.error("rx/tx not found: \(String(describing: error), privacy: .public)")
+            manager?.cancelPeripheralConnection(p)
+            return
+        }
+        p.setNotifyValue(true, for: tx) // writes the CCCD
+    }
+
+    func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor c: CBCharacteristic, error: Error?) {
+        guard p === peripheral, c.uuid == Self.txUUID else { return }
+        guard error == nil, c.isNotifying, rx != nil else {
+            appLog.error("Subscribe to tx failed: \(String(describing: error), privacy: .public)")
+            manager?.cancelPeripheralConnection(p)
+            return
+        }
+        state = .connected
+        appLog.info("Connected, write length \(p.maximumWriteValueLength(for: .withResponse))")
+        onReady?()
+    }
+
+    func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
+        guard p === peripheral, c.uuid == Self.txUUID, error == nil, let value = c.value else { return }
+        if let envelope = reassembler.add(value) {
+            onEnvelope?(envelope)
+        }
+    }
+
+    func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
+        guard p === peripheral, c.uuid == Self.rxUUID else { return }
+        if let error {
+            appLog.error("Write failed: \(String(describing: error), privacy: .public)")
+        }
+        writeInFlight = false
+        pump()
+    }
+
+    func peripheral(_ p: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
+        guard p === peripheral, invalidatedServices.contains(where: { $0.uuid == Self.serviceUUID }) else { return }
+        // The Fold restarted its GATT server: rediscover.
+        resetLink()
+        state = .connecting
+        p.discoverServices([Self.serviceUUID])
+    }
+}

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FoldSync</string>
+    <string name="share_label">Send to Mac</string>
+    <string name="tile_label">Send clipboard</string>
+    <string name="channel_sync">Sync status</string>
+    <string name="mac_default_name">Mac</string>
+    <string name="notif_connected">Connected to %1$s</string>
+    <string name="notif_connecting">Connecting to %1$s…</string>
+    <string name="notif_waiting">Waiting for %1$s</string>
+    <string name="notif_bt_off">Bluetooth is off</string>
+    <string name="notif_error">Bluetooth error</string>
+    <string name="toast_sent">Sent to Mac</string>
+    <string name="toast_queued">Mac not connected; will send when it connects</string>
+    <string name="toast_not_paired">Not paired. Open FoldSync to pair.</string>
+    <string name="toast_no_permission">Bluetooth permission missing. Open FoldSync.</string>
+    <string name="toast_too_large">Text is over 32 KiB; not sent</string>
+    <string name="toast_clipboard_empty">Clipboard is empty</string>
+    <string name="toast_clipboard_unreadable">Could not read the clipboard</string>
+    <string name="toast_nothing_to_share">Nothing to send</string>
+    <string name="toast_bad_qr">Not a FoldSync pairing code</string>
+    <string name="toast_paired">Paired with %1$s</string>
+    <string name="toast_scan_failed">Scan failed: %1$s</string>
+</resources>

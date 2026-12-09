@@ -1,0 +1,261 @@
+package io.github.andrewhnn.foldsync.service
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import android.util.Log
+import android.widget.Toast
+import io.github.andrewhnn.foldsync.BuildConfig
+import io.github.andrewhnn.foldsync.FoldSyncApp
+import io.github.andrewhnn.foldsync.R
+import io.github.andrewhnn.foldsync.ble.BleGattServer
+import io.github.andrewhnn.foldsync.clip.ClipboardBridge
+import io.github.andrewhnn.foldsync.data.PairingStore
+import io.github.andrewhnn.foldsync.protocol.ClipSource
+import io.github.andrewhnn.foldsync.protocol.Crypto
+import io.github.andrewhnn.foldsync.protocol.Dedup
+import io.github.andrewhnn.foldsync.protocol.Message
+import io.github.andrewhnn.foldsync.ui.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+
+/**
+ * Foreground service (type connectedDevice) that hosts the BLE GATT server while paired.
+ * No Wi-Fi locks, no multicast lock, no listening sockets.
+ */
+class SyncService : Service(), BleGattServer.Listener {
+
+    companion object {
+        private const val TAG = "FoldSyncService"
+        private const val NOTIFICATION_ID = 1
+        private const val ACTION_SEND_CLIP = "io.github.andrewhnn.foldsync.SEND_CLIP"
+        private const val ACTION_SEND_HELLO = "io.github.andrewhnn.foldsync.SEND_HELLO"
+        private const val EXTRA_TEXT = "text"
+        private const val EXTRA_SOURCE = "source"
+        private const val PENDING_MAX_AGE_MS = 10 * 60 * 1000L
+
+        val RUNTIME_PERMISSIONS: Array<String> = buildList {
+            add(Manifest.permission.BLUETOOTH_CONNECT)
+            add(Manifest.permission.BLUETOOTH_ADVERTISE)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }.toTypedArray()
+
+        /** BLE permissions the service needs (notifications are optional). */
+        fun hasBlePermissions(context: Context): Boolean =
+            listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE).all {
+                context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+            }
+
+        /** True if the service can run: paired and BLE permissions granted. */
+        fun canRun(context: Context): Boolean =
+            PairingStore.get(context).isPaired && hasBlePermissions(context)
+
+        /** Must be called while the app may start a foreground service (foreground UI, boot, etc.). */
+        fun start(context: Context) {
+            if (canRun(context)) context.startForegroundService(Intent(context, SyncService::class.java))
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, SyncService::class.java))
+        }
+
+        fun sendHello(context: Context) {
+            if (canRun(context)) {
+                context.startForegroundService(Intent(context, SyncService::class.java).setAction(ACTION_SEND_HELLO))
+            }
+        }
+
+        /** Sends a clip to the Mac. Returns false (and shows why) if it cannot be queued. */
+        fun sendClip(context: Context, text: String, source: String): Boolean {
+            val reason = when {
+                !PairingStore.get(context).isPaired -> R.string.toast_not_paired
+                !hasBlePermissions(context) -> R.string.toast_no_permission
+                text.toByteArray(Charsets.UTF_8).size > Message.CLIP_MAX_BYTES -> R.string.toast_too_large
+                else -> null
+            }
+            if (reason != null) {
+                Toast.makeText(context, reason, Toast.LENGTH_SHORT).show()
+                return false
+            }
+            context.startForegroundService(
+                Intent(context, SyncService::class.java)
+                    .setAction(ACTION_SEND_CLIP)
+                    .putExtra(EXTRA_TEXT, text)
+                    .putExtra(EXTRA_SOURCE, source),
+            )
+            return true
+        }
+    }
+
+    private lateinit var store: PairingStore
+    private var ble: BleGattServer? = null
+    private val dedup = Dedup()
+    private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    /** Latest clip queued while the Mac was not subscribed; flushed on subscribe. */
+    @Volatile private var pendingClip: Message? = null
+    private var inForeground = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        store = PairingStore.get(this)
+        try {
+            startForeground(
+                NOTIFICATION_ID,
+                buildNotification(SyncState.status.value),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+            )
+        } catch (e: Exception) {
+            // Missing BLUETOOTH_* permission or a disallowed background start.
+            Log.e(TAG, "startForeground failed", e)
+            stopSelf()
+            return
+        }
+        inForeground = true
+        SyncState.update { it.copy(serviceRunning = true) }
+        SyncState.status
+            .onEach { getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(it)) }
+            .launchIn(scope)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!inForeground || !canRun(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (ble == null) {
+            ble = BleGattServer(this, this).also { it.start() }
+        }
+        when (intent?.action) {
+            ACTION_SEND_CLIP -> {
+                val text = intent?.getStringExtra(EXTRA_TEXT)
+                val source = intent?.getStringExtra(EXTRA_SOURCE) ?: ClipSource.TILE
+                if (!text.isNullOrEmpty()) sendClip(text, source)
+            }
+            ACTION_SEND_HELLO -> if (ble?.isSubscribed == true) sendMessage(helloMessage())
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        ble?.release()
+        ble = null
+        SyncState.update { it.copy(serviceRunning = false) }
+        super.onDestroy()
+    }
+
+    // ---- sending ----
+
+    private fun sendClip(text: String, source: String) {
+        // Loop guard: automatic sources must not echo what we just applied from the Mac.
+        if ((source == ClipSource.WATCHER || source == ClipSource.SHIZUKU) && ClipboardBridge.isEcho(text)) return
+        val msg = Message.clip(store.deviceId, text, source) ?: return
+        if (ble?.isSubscribed == true) {
+            sendMessage(msg)
+            toast(R.string.toast_sent)
+        } else {
+            pendingClip = msg
+            toast(R.string.toast_queued)
+        }
+    }
+
+    private fun sendMessage(msg: Message): Boolean {
+        val pairing = store.load() ?: return false
+        val envelope = Crypto.seal(pairing.keys.foldToMac, msg.toBytes())
+        val b = ble ?: return false
+        b.send(envelope)
+        SyncState.update { it.copy(lastEvent = "Sent ${msg.t}") }
+        return true
+    }
+
+    private fun helloMessage(): Message {
+        val name = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
+        return Message.hello(store.deviceId, name, BuildConfig.VERSION_NAME)
+    }
+
+    // ---- BleGattServer.Listener (BLE thread) ----
+
+    override fun onSubscribed() {
+        sendMessage(helloMessage())
+        pendingClip?.let { msg ->
+            pendingClip = null
+            if (System.currentTimeMillis() - msg.ts < PENDING_MAX_AGE_MS) sendMessage(msg)
+        }
+    }
+
+    override fun onEnvelope(envelope: ByteArray) {
+        val pairing = store.load() ?: return
+        val plain = Crypto.open(pairing.keys.macToFold, envelope)
+        if (plain == null) {
+            Log.w(TAG, "dropping envelope that failed to decrypt (${envelope.size} bytes)")
+            return
+        }
+        val msg = Message.parse(plain) ?: return
+        if (!dedup.accept(msg.id, msg.ts, System.currentTimeMillis())) return
+        when (msg.t) {
+            Message.T_HELLO -> {
+                store.updateMacName(msg.body.optString("name"))
+                SyncState.update { it.copy(lastEvent = "Hello from ${msg.body.optString("name")}") }
+            }
+            Message.T_CLIP -> {
+                val text = msg.body.optString("text")
+                if (text.isNotEmpty()) {
+                    ClipboardBridge.applyReceived(this, text)
+                    sendMessage(Message.ack(store.deviceId, msg.id))
+                    SyncState.update { it.copy(lastEvent = "Clipboard from Mac (${text.length} chars)") }
+                }
+            }
+            Message.T_ACK, Message.T_PING -> Unit
+            else -> Unit // unknown types are ignored (forward compatibility)
+        }
+    }
+
+    // ---- UI helpers ----
+
+    private fun toast(res: Int) = main.post { Toast.makeText(this, res, Toast.LENGTH_SHORT).show() }
+
+    private fun buildNotification(status: SyncState.Status): Notification {
+        val macName = store.macName?.takeIf { it.isNotBlank() } ?: getString(R.string.mac_default_name)
+        val text = when (status.ble) {
+            SyncState.Ble.SUBSCRIBED -> getString(R.string.notif_connected, macName)
+            SyncState.Ble.CONNECTED -> getString(R.string.notif_connecting, macName)
+            SyncState.Ble.BLUETOOTH_OFF -> getString(R.string.notif_bt_off)
+            SyncState.Ble.ERROR -> status.detail ?: getString(R.string.notif_error)
+            else -> getString(R.string.notif_waiting, macName)
+        }
+        val open = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return Notification.Builder(this, FoldSyncApp.CHANNEL_SYNC)
+            .setSmallIcon(R.drawable.ic_sync)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setContentIntent(open)
+            .build()
+    }
+}

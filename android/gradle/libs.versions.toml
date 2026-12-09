@@ -1,0 +1,23 @@
+[versions]
+agp = "9.5.3"
+kotlin = "2.4.21"
+# compileSdk stays at 35, so AndroidX libraries are pinned to the last lines that compile against 35
+# (activity 1.11+, core 1.17+ and Compose 1.9+ need compileSdk 36).
+activityCompose = "1.10.1"
+composeBom = "2025.06.01"
+codeScanner = "16.1.0"
+junit = "4.13.2"
+orgJson = "20260814"
+
+[libraries]
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
+androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
+androidx-compose-ui = { module = "androidx.compose.ui:ui" }
+androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
+play-services-code-scanner = { module = "com.google.android.gms:play-services-code-scanner", version.ref = "codeScanner" }
+junit = { module = "junit:junit", version.ref = "junit" }
+org-json = { module = "org.json:json", version.ref = "orgJson" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

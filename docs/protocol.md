@@ -1,0 +1,80 @@
+# Fold-Mac Sync protocol, v1
+
+One message format over every transport (BLE, LAN TCP, later USB). Both apps
+must implement this file exactly; change it here first.
+
+## Identities and pairing
+- Each install has a `deviceId`: random UUID (lowercase string), generated once.
+- The Mac starts pairing. It generates a 32-byte random `pairKey` and shows a QR code with:
+  `foldsync://pair?v=1&id=<macDeviceId>&name=<urlencoded Mac name>&k=<base64url(pairKey), no padding>`
+- The Fold scans it (Google code scanner, no camera permission), stores `macDeviceId` and `pairKey`
+  (EncryptedSharedPreferences / Keystore-wrapped), then sends a `hello` message over the first
+  transport that connects. The Mac stores the Fold's `deviceId` and `name` from that `hello` and
+  marks pairing complete. The Mac keeps `pairKey` in the Keychain.
+- One pair only in v1. Re-pairing replaces the old key on both sides.
+
+## Keys
+Derive with HKDF-SHA256 (salt = ASCII `foldsync-v1`, IKM = pairKey, L = 32):
+- `kFoldToMac` with info = ASCII `fold->mac`
+- `kMacToFold` with info = ASCII `mac->fold`
+Separate keys per direction mean random nonces never collide across senders.
+
+## Envelope (bytes on the wire after transport framing)
+```
+byte 0      version = 0x01
+bytes 1-12  nonce (12 random bytes)
+bytes 13-   AES-256-GCM ciphertext || 16-byte tag
+```
+AAD = the single version byte. Plaintext = UTF-8 JSON message (below).
+Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: CryptoKit `AES.GCM`.
+
+## Message (plaintext JSON)
+```json
+{"id":"<uuid>","t":"clip","ts":1765300000000,"from":"<deviceId>","body":{...}}
+```
+- `id`: random UUID. Receivers keep the last 256 ids and drop repeats (the same message may
+  arrive over two transports).
+- `ts`: sender wall clock, ms since epoch. Drop messages older than 10 minutes (replay guard).
+- Unknown `t` values are ignored (forward compatibility).
+
+| t | direction | body |
+|---|---|---|
+| `hello` | both | `{"name":"Galaxy Z Fold6","platform":"android"|"macos","app":"0.1.0","proto":1}` |
+| `clip` | both | `{"text":"...","source":"tile"|"share"|"shizuku"|"watcher"}`; text max 32 KiB UTF-8, else not sent |
+| `ack` | both | `{"of":"<message id>"}` |
+| `ping` | both | `{}` |
+| `notif` | fold->mac (v2) | `{"key":"<sbn key>","pkg":"...","app":"...","title":"...","text":"...","postedAt":ms,"icon":"<base64 png, <=4 KiB>"?}` |
+| `notif_dismiss` | both (v2) | `{"key":"<sbn key>"}` |
+
+Clipboard loop guard: after applying a received `clip`, each side remembers its text and does not
+send it back when its own watcher sees the same text.
+
+## BLE transport
+- The Fold is the GATT **peripheral/server**. It advertises only the service UUID (no name, to
+  keep the advert small) while the foreground service runs. The Mac is the **central**.
+- Service UUID `6b0f0001-5f2e-4d4c-9a51-46d0c0a51a00`
+  - `rx` `6b0f0002-...` (same suffix): Mac writes to the Fold, Write With Response.
+  - `tx` `6b0f0003-...`: Fold notifies the Mac. Mac subscribes (CCCD) after connecting.
+- The Mac requests the largest MTU it gets (macOS negotiates itself; read
+  `maximumWriteValueLength(for: .withResponse)`). Android uses the MTU from `onMtuChanged`, default 23.
+- **Chunking**: each envelope is split into chunks; every chunk is
+  `[msgSeq u8][index u8][count u8][payload...]`, payload size = (writable length - 3).
+  `count` max 255. Receiver reassembles by `msgSeq`, drops partial messages after 5 s.
+  `msgSeq` wraps per sender.
+- On connect, both sides send `hello`. Either side may send `ping`; no reply needed beyond the
+  BLE link-layer.
+- Reconnect: the Mac retries with `connect` (CoreBluetooth waits indefinitely, no timeout needed)
+  and re-scans for the service UUID on power/state changes.
+
+## LAN transport (milestone 5)
+- The **Mac** advertises `_foldsync._tcp` via Bonjour and listens on that port; TXT `id=<macDeviceId>`.
+- The **Fold never listens**. When BLE is unavailable or a payload is too large for BLE, it resolves
+  the service with `NsdManager` (no MulticastLock held by the app), opens a TCP connection, sends,
+  reads any queued Mac->Fold messages, and closes within a few seconds.
+- Framing: `[length u32 big-endian][envelope]`. Connection idle timeout 5 s.
+- Mac->Fold over LAN happens only on a Fold-opened connection: the Mac queues messages and
+  flushes them when the Fold connects.
+
+## Things neither app may do (from the KDE Connect diagnosis)
+No WifiLock, no MulticastLock, no Wi-Fi Direct/P2P or Wi-Fi Aware, no hotspot, no long-lived
+sockets on the Fold. See `kde-connect-diagnosis.md` once it is written.

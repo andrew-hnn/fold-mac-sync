@@ -1,0 +1,31 @@
+package io.github.andrewhnn.foldsync.clip
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+
+/**
+ * Writes clips received from the Mac and implements the loop guard from docs/protocol.md:
+ * the last applied text is remembered and not sent back when a watcher sees it.
+ */
+object ClipboardBridge {
+    @Volatile
+    var lastReceivedText: String? = null
+        private set
+
+    private val main = Handler(Looper.getMainLooper())
+
+    fun applyReceived(context: Context, text: String) {
+        lastReceivedText = text
+        val app = context.applicationContext
+        main.post {
+            app.getSystemService(ClipboardManager::class.java)
+                .setPrimaryClip(ClipData.newPlainText("From Mac", text))
+        }
+    }
+
+    /** True if [text] is what we just applied from the Mac (so a watcher must not echo it). */
+    fun isEcho(text: String): Boolean = text == lastReceivedText
+}
