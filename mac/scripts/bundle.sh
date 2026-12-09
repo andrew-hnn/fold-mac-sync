@@ -47,6 +47,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <true/>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>FoldSync uses Bluetooth to sync your clipboard with your paired phone.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>FoldSync uses the microphone when you take a phone call on the Mac (Use Mac for call audio).</string>
 </dict>
 </plist>
 PLIST

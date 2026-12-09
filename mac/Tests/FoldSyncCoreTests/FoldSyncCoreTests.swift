@@ -288,3 +288,76 @@ final class NotifTests: XCTestCase {
         XCTAssertNil(NotifPayload.iconFileName(pkg: ""))
     }
 }
+
+final class CallTests: XCTestCase {
+    private func decode(_ json: String) throws -> Message {
+        try JSONDecoder().decode(Message.self, from: Data(json.utf8))
+    }
+
+    func testParseRingingFromJSON() throws {
+        let m = try decode("""
+        {"id":"x","t":"call","ts":1,"from":"fold","body":{"id":"c1","state":"ringing",\
+        "number":"+15551234","name":"Anna","dir":"in"}}
+        """)
+        let c = try XCTUnwrap(CallInfo(message: m))
+        XCTAssertEqual(c, CallInfo(id: "c1", state: .ringing, number: "+15551234", name: "Anna", dir: .incoming))
+        XCTAssertEqual(c.displayName, "Anna")
+    }
+
+    func testParseNullNameAndOutgoing() throws {
+        let m = try decode("""
+        {"id":"x","t":"call","ts":1,"from":"fold","body":{"id":"c2","state":"active","number":"999","name":null,"dir":"out"}}
+        """)
+        let c = try XCTUnwrap(CallInfo(message: m))
+        XCTAssertNil(c.name)
+        XCTAssertEqual(c.dir, .outgoing)
+        XCTAssertEqual(c.state, .active)
+        XCTAssertEqual(c.displayName, "999")
+    }
+
+    func testParseDefaultsAndInvalid() {
+        let minimal = CallInfo(body: ["id": .string("c"), "state": .string("ended")])
+        XCTAssertEqual(minimal, CallInfo(id: "c", state: .ended, number: "", name: nil, dir: .incoming))
+        XCTAssertEqual(minimal?.displayName, "Unknown caller")
+        XCTAssertNil(CallInfo(body: ["state": .string("ringing")]))
+        XCTAssertNil(CallInfo(body: ["id": .string(""), "state": .string("ringing")]))
+        XCTAssertNil(CallInfo(body: ["id": .string("c"), "state": .string("held")]))
+        XCTAssertNil(CallInfo(body: ["id": .string("c"), "state": .string("ringing"), "name": .string(" ")])?.name)
+        XCTAssertNil(CallInfo(message: Message(t: MessageType.notif, from: "f",
+                                               body: ["id": .string("c"), "state": .string("ringing")])))
+    }
+
+    func testCallRoundTripsThroughCodec() throws {
+        let pairKey = Data(repeating: 7, count: 32)
+        let fold = MessageCodec(pairKey: pairKey, role: .fold)
+        let mac = MessageCodec(pairKey: pairKey, role: .mac)
+        let info = CallInfo(id: "c3", state: .ringing, number: "1", name: nil, dir: .incoming)
+        let msg = Message.call(from: "fold", info)
+        XCTAssertEqual(msg.body["name"], JSONValue.null)
+        XCTAssertEqual(CallInfo(message: try mac.open(fold.seal(msg))), info)
+    }
+
+    func testCallActionBuildAndParse() throws {
+        let msg = try XCTUnwrap(Message.callAction(from: "mac", id: "c1", action: .answer))
+        XCTAssertEqual(msg.t, "call_action")
+        XCTAssertEqual(msg.string("id"), "c1")
+        XCTAssertEqual(msg.string("action"), "answer")
+        let parsed = try XCTUnwrap(msg.callAction)
+        XCTAssertEqual(parsed.id, "c1")
+        XCTAssertEqual(parsed.action, .answer)
+        XCTAssertEqual(Message.callAction(from: "mac", id: "c1", action: .hangup)?.string("action"), "hangup")
+        XCTAssertEqual(Message.callAction(from: "mac", id: "c1", action: .decline)?.string("action"), "decline")
+        XCTAssertNil(Message.callAction(from: "mac", id: "", action: .answer))
+        XCTAssertNil(Message(t: MessageType.callAction, from: "f",
+                             body: ["id": .string("c1"), "action": .string("mute")]).callAction)
+        XCTAssertNil(Message(t: MessageType.call, from: "f",
+                             body: ["id": .string("c1"), "action": .string("answer")]).callAction)
+    }
+
+    func testNotificationIds() {
+        XCTAssertEqual(CallInfo.notificationId("c1"), "call:c1")
+        XCTAssertEqual(CallInfo.callId(fromNotificationId: "call:c1"), "c1")
+        XCTAssertNil(CallInfo.callId(fromNotificationId: "call:"))
+        XCTAssertNil(CallInfo.callId(fromNotificationId: "0|com.whatsapp|1|null|10123"))
+    }
+}

@@ -35,6 +35,9 @@ final class AppState: ObservableObject {
         static let mirrorNotifications = "mirrorNotifications"
         static let notifCountDay = "notifCountDay"
         static let notifCount = "notifCount"
+        static let mirrorCalls = "mirrorCalls"
+        static let useMacForCallAudio = "useMacForCallAudio"
+        static let handsFreeAddress = "handsFreeAddress"
     }
 
     @Published private(set) var pairing: PairingState = .unpaired
@@ -50,6 +53,35 @@ final class AppState: ObservableObject {
     @Published var mirrorNotifications = true {
         didSet { defaults.set(mirrorNotifications, forKey: Keys.mirrorNotifications) }
     }
+    /// v3: show the Fold's calls (Answer / Decline / Hang up). When off, incoming `call` is ignored.
+    @Published var mirrorCalls = true {
+        didSet {
+            defaults.set(mirrorCalls, forKey: Keys.mirrorCalls)
+            if !mirrorCalls { clearCalls() }
+        }
+    }
+    /// Optional: answer over Bluetooth hands-free (HFP) so call audio uses the Mac's mic and speakers.
+    @Published var useMacForCallAudio = false {
+        didSet {
+            defaults.set(useMacForCallAudio, forKey: Keys.useMacForCallAudio)
+            if useMacForCallAudio, handsFreeAddress == nil, let guess = HandsFree.guessFoldAddress() {
+                handsFreeAddress = guess // its didSet applies the change
+            } else {
+                applyHandsFree()
+            }
+        }
+    }
+    /// Classic Bluetooth address of the Fold for HFP (from IOBluetoothDevice.pairedDevices()).
+    @Published var handsFreeAddress: String? = nil {
+        didSet {
+            defaults.set(handsFreeAddress, forKey: Keys.handsFreeAddress)
+            if oldValue != handsFreeAddress { applyHandsFree() }
+        }
+    }
+    @Published private(set) var handsFreeStatus: HandsFree.Status = .off
+    /// Calls in progress on the Fold, by id.
+    private var calls: [String: CallInfo] = [:]
+
     /// Distinct Fold notifications mirrored today (updates to the same key count once).
     @Published private(set) var notifsToday = 0
 
@@ -63,6 +95,7 @@ final class AppState: ObservableObject {
     private let central = BleCentral()
     private let watcher = ClipboardWatcher()
     private let notifier = Notifier()
+    private let handsFree = HandsFree()
     private let pairWindow: PairWindowController
     /// Keys counted today (in memory; a restart may count an update of an older key again).
     private var countedKeys = Set<String>()
@@ -80,6 +113,10 @@ final class AppState: ObservableObject {
         paused = defaults.bool(forKey: Keys.paused)
         defaults.register(defaults: [Keys.mirrorNotifications: true])
         mirrorNotifications = defaults.bool(forKey: Keys.mirrorNotifications)
+        defaults.register(defaults: [Keys.mirrorCalls: true])
+        mirrorCalls = defaults.bool(forKey: Keys.mirrorCalls)
+        handsFreeAddress = defaults.string(forKey: Keys.handsFreeAddress)
+        useMacForCallAudio = defaults.bool(forKey: Keys.useMacForCallAudio)
         if defaults.string(forKey: Keys.notifCountDay) == Self.dayString() {
             notifsToday = defaults.integer(forKey: Keys.notifCount)
         }
@@ -90,11 +127,14 @@ final class AppState: ObservableObject {
         watcher.onText = { [weak self] text in self?.handleLocalCopy(text) }
         notifier.onUserDismiss = { [weak self] key in self?.handleUserDismiss(key) }
         notifier.onUserReply = { [weak self] key, text in self?.handleUserReply(key: key, text: text) }
+        notifier.onCallAction = { [weak self] id, action in self?.handleCallAction(id: id, action: action) }
+        handsFree.onStatus = { [weak self] s in self?.handsFreeStatus = s }
 
         loadPairing()
         watcher.start()
         // Delegate + dismiss category only; permission is requested when the first `notif` arrives.
         notifier.setUp()
+        applyHandsFree()
     }
 
     // MARK: Pairing
@@ -160,6 +200,8 @@ final class AppState: ObservableObject {
             if let text = msg.string("text") { applyClip(text) }
         case MessageType.notif:
             if let payload = NotifPayload(message: msg) { showNotif(payload) }
+        case MessageType.call:
+            if let call = CallInfo(message: msg) { handleCall(call) }
         case MessageType.notifDismiss:
             if let key = msg.notifDismissKey { notifier.remove(key: key) }
         default:
@@ -196,6 +238,64 @@ final class AppState: ObservableObject {
     private static func dayString(_ date: Date = Date()) -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
         return "\(c.year ?? 0)-\(c.month ?? 0)-\(c.day ?? 0)"
+    }
+
+    // MARK: Calls (v3)
+
+    private func handleCall(_ call: CallInfo) {
+        if call.state == .ended {
+            calls[call.id] = nil
+            notifier.showCall(call) // removes it (also when mirroring calls is off)
+            appLog.info("call ended")
+            return
+        }
+        guard mirrorCalls else { return }
+        calls[call.id] = call
+        notifier.showCall(call)
+        // No number or name in the log.
+        appLog.info("call \(call.state.rawValue, privacy: .public) dir=\(call.dir.rawValue, privacy: .public)")
+        if call.state == .ringing, useMacForCallAudio { handsFree.connect() }
+    }
+
+    private func clearCalls() {
+        for id in calls.keys { notifier.showCall(CallInfo(id: id, state: .ended)) }
+        calls.removeAll()
+    }
+
+    /// Answer / Decline / Hang up pressed on the Mac. With "Use Mac for call audio" on and HFP connected,
+    /// the action goes over HFP (audio moves to the Mac); otherwise the Fold does it (`call_action`).
+    private func handleCallAction(id: String, action: CallActionKind) {
+        if useMacForCallAudio, handsFree.isConnected {
+            let ok: Bool
+            switch action {
+            case .answer: ok = handsFree.answer()
+            case .decline, .hangup: ok = handsFree.endCall()
+            }
+            appLog.info("call \(action.rawValue, privacy: .public) via HFP ok=\(ok, privacy: .public)")
+            if ok { return }
+        }
+        guard let msg = Message.callAction(from: deviceId, id: id, action: action) else { return }
+        let ok = send(msg)
+        appLog.info("call_action \(action.rawValue, privacy: .public) sent=\(ok, privacy: .public)")
+    }
+
+    private func applyHandsFree() {
+        handsFree.configure(enabled: useMacForCallAudio, address: handsFreeAddress)
+    }
+
+    /// Classic Bluetooth devices paired with the Mac, for the call-audio picker.
+    func pairedBluetoothDevices() -> [PairedBluetoothDevice] {
+        HandsFree.pairedDevices()
+    }
+
+    var handsFreeText: String {
+        switch handsFreeStatus {
+        case .off: return "Off"
+        case .noDevice: return "Choose the Fold (pair it in Bluetooth settings first)"
+        case .connecting: return "Connecting…"
+        case .connected: return "Connected"
+        case .disconnected: return "Not connected (retrying)"
+        }
     }
 
     /// Dismissed on the Mac: ask the Fold to cancel it (not queued if the link is down).

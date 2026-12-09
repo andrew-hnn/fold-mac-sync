@@ -14,18 +14,29 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let categoryId = "foldsync.notif"
     static let replyCategoryId = "foldsync.notif.reply"
     static let replyActionId = "foldsync.notif.reply.send"
+    static let callRingingCategoryId = "foldsync.call"
+    static let callActiveCategoryId = "foldsync.call.active"
+    static let answerActionId = "foldsync.call.answer"
+    static let declineActionId = "foldsync.call.decline"
+    static let hangupActionId = "foldsync.call.hangup"
 
     /// The user dismissed (closed / cleared) a mirrored notification on the Mac. Called on main.
     var onUserDismiss: ((String) -> Void)?
     /// The user typed a quick reply (key, text) on a mirrored notification. Called on main.
     var onUserReply: ((String, String) -> Void)?
+    /// The user pressed Answer / Decline / Hang up on a call notification (call id, action). Called on main.
+    var onCallAction: ((String, CallActionKind) -> Void)?
 
     let available: Bool = Bundle.main.bundleIdentifier != nil && Bundle.main.bundleURL.pathExtension == "app"
 
     private enum Auth { case notRequested, requesting, done }
     private var auth = Auth.notRequested
-    /// Notifications that arrived while the permission prompt was up.
-    private var pending: [NotifPayload] = []
+    private enum Pending {
+        case notif(NotifPayload)
+        case call(CallInfo)
+    }
+    /// Notifications and calls that arrived while the permission prompt was up.
+    private var pending: [Pending] = []
 
     /// Icons by pkg (PNG data); backed by ~/Library/Caches/<bundle id>/icons/<pkg>.png.
     private var iconCache: [String: Data] = [:]
@@ -57,7 +68,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                                                         textInputPlaceholder: "Message")
         let replyCategory = UNNotificationCategory(identifier: Self.replyCategoryId, actions: [replyAction],
                                                    intentIdentifiers: [], options: [.customDismissAction])
-        center.setNotificationCategories([category, replyCategory])
+        // Calls: no customDismissAction, so closing a call banner doesn't send notif_dismiss to the Fold.
+        let answer = UNNotificationAction(identifier: Self.answerActionId, title: "Answer", options: [])
+        let decline = UNNotificationAction(identifier: Self.declineActionId, title: "Decline", options: [.destructive])
+        let hangup = UNNotificationAction(identifier: Self.hangupActionId, title: "Hang up", options: [.destructive])
+        let ringing = UNNotificationCategory(identifier: Self.callRingingCategoryId, actions: [answer, decline],
+                                             intentIdentifiers: [], options: [])
+        let active = UNNotificationCategory(identifier: Self.callActiveCategoryId, actions: [hangup],
+                                            intentIdentifiers: [], options: [])
+        center.setNotificationCategories([category, replyCategory, ringing, active])
     }
 
     // MARK: Incoming from the Fold
@@ -65,16 +84,35 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// Posts or replaces (same key) the Mac notification for a Fold notification.
     func show(_ payload: NotifPayload) {
         if let icon = payload.icon { storeIcon(icon, pkg: payload.pkg) }
+        enqueue(.notif(payload))
+    }
+
+    /// Posts, replaces or removes (ended) the notification for a Fold call.
+    func showCall(_ call: CallInfo) {
+        guard available else { return }
+        if call.state == .ended {
+            pending.removeAll { if case .call(let c) = $0 { return c.id == call.id }; return false }
+            let nid = CallInfo.notificationId(call.id)
+            let center = UNUserNotificationCenter.current()
+            center.removeDeliveredNotifications(withIdentifiers: [nid])
+            center.removePendingNotificationRequests(withIdentifiers: [nid])
+            return
+        }
+        enqueue(.call(call))
+    }
+
+    private func enqueue(_ item: Pending) {
         guard available else { return }
         switch auth {
         case .done:
-            post(payload)
+            post(item)
         case .requesting:
-            pending.append(payload)
+            pending.append(item)
         case .notRequested:
             auth = .requesting
-            pending.append(payload)
+            pending.append(item)
             // Prompts only if the user hasn't decided yet; otherwise returns the current setting.
+            // Time-sensitive needs no extra option here; it is a per-notification interruption level.
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
                 DispatchQueue.main.async {
                     if let error {
@@ -85,7 +123,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                     self.auth = .done
                     let queued = self.pending
                     self.pending = []
-                    queued.forEach(self.post)
+                    queued.forEach { self.post($0) }
                 }
             }
         }
@@ -93,9 +131,41 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// The notification was removed on the Fold.
     func remove(key: String) {
-        pending.removeAll { $0.key == key }
+        pending.removeAll { if case .notif(let p) = $0 { return p.key == key }; return false }
         guard available else { return }
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [key])
+    }
+
+    private func post(_ item: Pending) {
+        switch item {
+        case .notif(let p): post(p)
+        case .call(let c): post(c)
+        }
+    }
+
+    private func post(_ c: CallInfo) {
+        let content = UNMutableNotificationContent()
+        switch c.state {
+        case .ringing:
+            content.title = c.displayName
+            content.body = "Incoming call"
+            content.categoryIdentifier = Self.callRingingCategoryId
+        case .active, .ended:
+            content.title = c.displayName
+            content.body = c.dir == .outgoing ? "Outgoing call" : "Call in progress"
+            content.categoryIdentifier = Self.callActiveCategoryId
+        }
+        if c.name != nil, !c.number.isEmpty { content.subtitle = c.number }
+        content.threadIdentifier = "foldsync.call"
+        // No sound: the phone rings. Time-sensitive so it breaks through Focus (macOS 12+; may need the
+        // time-sensitive entitlement to take effect, otherwise it is delivered as active).
+        content.interruptionLevel = c.state == .ringing ? .timeSensitive : .active
+        let request = UNNotificationRequest(identifier: CallInfo.notificationId(c.id), content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request) { error in
+            if let error {
+                appLog.error("Call notification failed: \(String(describing: error), privacy: .public)")
+            }
+        }
     }
 
     private func post(_ p: NotifPayload) {
@@ -168,6 +238,18 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let key = response.notification.request.identifier
+        if let callId = CallInfo.callId(fromNotificationId: key) {
+            let action: CallActionKind?
+            switch response.actionIdentifier {
+            case Self.answerActionId: action = .answer
+            case Self.declineActionId: action = .decline
+            case Self.hangupActionId: action = .hangup
+            default: action = nil // body click / dismiss: nothing
+            }
+            if let action { DispatchQueue.main.async { self.onCallAction?(callId, action) } }
+            completionHandler()
+            return
+        }
         if response.actionIdentifier == UNNotificationDismissActionIdentifier {
             DispatchQueue.main.async { self.onUserDismiss?(key) }
         } else if response.actionIdentifier == Self.replyActionId,

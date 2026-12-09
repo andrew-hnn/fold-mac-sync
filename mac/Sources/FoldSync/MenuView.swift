@@ -28,6 +28,14 @@ struct MenuView: View {
 
             Divider()
 
+            Toggle("Mirror calls", isOn: $state.mirrorCalls)
+            Toggle("Use Mac for call audio", isOn: $state.useMacForCallAudio)
+            if state.useMacForCallAudio {
+                callAudioSection
+            }
+
+            Divider()
+
             Toggle("Pause sync", isOn: $state.paused)
             Button("Pair new phone…") { state.startPairing() }
             if case .paired = state.pairing {
@@ -42,6 +50,28 @@ struct MenuView: View {
         }
         .padding(12)
         .frame(width: 290)
+    }
+
+    /// Picks the Fold among the Mac's paired classic-Bluetooth devices (pair it in System Settings first).
+    @ViewBuilder
+    private var callAudioSection: some View {
+        let devices = state.pairedBluetoothDevices()
+        VStack(alignment: .leading, spacing: 4) {
+            if devices.isEmpty {
+                Text("Pair the Fold in System Settings > Bluetooth first.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Picker("Phone", selection: $state.handsFreeAddress) {
+                    Text("None").tag(String?.none)
+                    ForEach(devices) { d in
+                        Text(d.name).tag(String?.some(d.address))
+                    }
+                }
+            }
+            row("Hands-free", state.handsFreeText)
+                .font(.caption)
+        }
     }
 
     private func row(_ title: String, _ value: String) -> some View {

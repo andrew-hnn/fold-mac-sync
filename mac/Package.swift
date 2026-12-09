@@ -7,8 +7,10 @@ let package = Package(
     targets: [
         // Protocol, crypto, chunking, dedup. Foundation + CryptoKit only, no AppKit.
         .target(name: "FoldSyncCore"),
-        // Menu bar app (SwiftUI + AppKit + CoreBluetooth).
-        .executableTarget(name: "FoldSync", dependencies: ["FoldSyncCore"]),
+        // Menu bar app (SwiftUI + AppKit + CoreBluetooth + IOBluetooth).
+        // IOBluetooth: optional hands-free (HFP) call audio, HandsFree.swift only.
+        .executableTarget(name: "FoldSync", dependencies: ["FoldSyncCore"],
+                          linkerSettings: [.linkedFramework("IOBluetooth")]),
         .testTarget(name: "FoldSyncCoreTests", dependencies: ["FoldSyncCore"]),
     ]
 )
