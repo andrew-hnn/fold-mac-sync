@@ -48,6 +48,8 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 | `notif_reply` | mac->fold (v2) | `{"key":"<sbn key>","text":"..."}`; text max 4000 chars |
 | `call` | fold->mac (v3) | `{"id":"<call id>","state":"ringing"|"active"|"ended","number":"...","name":"..."|null,"dir":"in"|"out"}` |
 | `call_action` | mac->fold (v3) | `{"id":"<call id>","action":"answer"|"decline"|"hangup"}` |
+| `hotspot` | mac->fold (v4) | `{"on":true|false}` |
+| `hotspot_state` | fold->mac (v4) | `{"on":bool,"ssid":"...","pass":"...","error":null|"..."}`; `pass` only while `on` |
 
 ### Notifications (v2)
 - `notif`: Fold -> Mac when a notification is posted or updated. `key` is the StatusBarNotification key and
@@ -95,6 +97,40 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
   call audio moves to the Mac; otherwise `call_action` is sent.
 - Logs on both sides never contain numbers or names.
 
+### Hotspot (v4)
+Instant hotspot: the Mac asks the Fold to turn its Wi-Fi hotspot on and joins it. Strictly on demand:
+the Fold turns AirDrop off while its hotspot runs, so it never turns the hotspot on by itself.
+- Both messages go **only over the encrypted BLE link** (never queued for LAN): `hotspot_state` carries the
+  passphrase.
+- `hotspot` Mac -> Fold, `{"on":true}` or `{"on":false}`. A body without a boolean `on` is ignored.
+- `hotspot_state` Fold -> Mac after every attempt and change: `on`, `ssid` (`""` when off), `pass` (only when
+  `on`; `""` for an open network), `error` (`null`, or a short human-readable reason, max 200 chars, e.g.
+  Shizuku not running, tethering error code). It is also re-sent when the Mac subscribes again, if the
+  Fold reported a state since the service started. The Mac treats "no answer in 45 s" as an error.
+- On `on:true` the Fold (as shell, in the Shizuku UserService):
+  1. reads the soft AP config (`IWifiManager.getSoftApConfiguration`) and, if it lacks the Apple vendor
+     element, adds it and writes the config back (`SoftApConfiguration.Builder#setVendorElements`, API 33,
+     `setSoftApConfiguration`). Element: id 221 (`DD`), payload `00 17 F2 06 01 01 03 01 00 00`
+     (Apple OUI, type 6). With it macOS lists the network under "Personal Hotspot" (link icon, Low Data
+     Mode / metered). Other vendor elements are kept; an older Apple type-6 element is replaced.
+     The element applies from the next start of the hotspot.
+  2. starts Wi-Fi tethering through the `tethering` binder: `ITetheringConnector.startTethering(request
+     {type=TETHERING_WIFI}, "com.android.shell", [attributionTag=null], IIntResultListener)`; the
+     method is picked by name and parameter count per release. An app's own `TetheringManager` fails
+     (error 14, package does not match uid).
+  3. waits up to 15 s for `WIFI_AP_STATE_ENABLED`, then sends `hotspot_state` with SSID and passphrase.
+     Without Shizuku (or on any failure) it sends `{"on":false,"error":"..."}`.
+- Auto-off (only for a hotspot the Mac turned on): the Fold stops tethering when (a) the Mac sends
+  `on:false`, (b) the BLE link to the Mac has been down for 2 minutes, (c) no client has been active for
+  10 minutes (received packets on the AP interface or a REACHABLE/DELAY/PROBE neighbour, polled every 30 s),
+  or, if client activity can't be measured on the device, 60 minutes after start. Also when the FoldSync
+  service stops. If the hotspot is turned off on the phone, the Fold sends `on:false`.
+  `on:false` for a hotspot the Mac did not start only reports state; it does not turn the user's hotspot off.
+- Logs on both sides contain outcomes only, never the SSID or passphrase.
+- The Mac joins with CoreWLAN (`scanForNetworks(withName:)` then `associate(to:password:)`), which needs
+  Location permission to see SSIDs; it asks for it the first time the user presses Hotspot. Turning it off
+  only sends `on:false`; macOS rejoins its usual network by itself.
+
 Clipboard loop guard: after applying a received `clip`, each side remembers its text and does not
 send it back when its own watcher sees the same text.
 
@@ -125,5 +161,5 @@ send it back when its own watcher sees the same text.
   flushes them when the Fold connects.
 
 ## Things neither app may do (from the KDE Connect diagnosis)
-No WifiLock, no MulticastLock, no Wi-Fi Direct/P2P or Wi-Fi Aware, no hotspot, no long-lived
-sockets on the Fold. See `kde-connect-diagnosis.md` once it is written.
+No WifiLock, no MulticastLock, no Wi-Fi Direct/P2P or Wi-Fi Aware, no long-lived sockets on the
+Fold, and no hotspot except the instant hotspot above (only on the Mac's explicit request, with auto-off). See `kde-connect-diagnosis.md` once it is written.

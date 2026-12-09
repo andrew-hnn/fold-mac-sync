@@ -2,6 +2,7 @@ package io.github.andrewhnn.foldsync.shizuku
 
 import android.content.ClipData
 import android.os.Binder
+import android.os.Bundle
 import android.os.Build
 import android.os.IBinder
 import android.os.Parcel
@@ -16,7 +17,8 @@ import kotlin.system.exitProcess
  * Shizuku UserService: Shizuku starts this class in its own app_process as the shell user
  * (uid 2000), loaded from this APK. It talks to the system "clipboard" service directly with the
  * shell identity, which may read the clipboard in the background (READ_CLIPBOARD_IN_BACKGROUND),
- * and forwards text clips to the app over [IClipCallback].
+ * and forwards text clips to the app over [IClipCallback]. It also hosts the instant hotspot
+ * ([HotspotShell]), which needs the shell identity for the tethering and soft AP config calls.
  *
  * Hidden APIs are reached by reflection. app_process is not a zygote-forked app, so the runtime
  * does not enforce hidden-API restrictions here (Shizuku's own server relies on the same fact).
@@ -80,6 +82,16 @@ class ClipUserService : IClipService.Stub() {
     override fun stop() {
         synchronized(lock) { stopLocked() }
     }
+
+    // ---- instant hotspot (HotspotShell); independent of the clipboard listener and its lock ----
+
+    private val hotspot = HotspotShell()
+
+    override fun hotspotStart(): String = hotspot.start()
+
+    override fun hotspotStop(): String = hotspot.stop()
+
+    override fun hotspotInfo(): Bundle = hotspot.info()
 
     override fun start(cb: IClipCallback?, userId: Int): String = synchronized(lock) {
         if (cb == null) return "error no callback"

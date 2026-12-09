@@ -24,6 +24,8 @@ import io.github.andrewhnn.foldsync.call.CallMessages
 import io.github.andrewhnn.foldsync.call.CallMirror
 import io.github.andrewhnn.foldsync.clip.ClipboardBridge
 import io.github.andrewhnn.foldsync.data.PairingStore
+import io.github.andrewhnn.foldsync.hotspot.HotspotManager
+import io.github.andrewhnn.foldsync.hotspot.HotspotMessages
 import io.github.andrewhnn.foldsync.notif.NotifBridge
 import io.github.andrewhnn.foldsync.notif.NotifListener
 import io.github.andrewhnn.foldsync.notif.NotifMessages
@@ -37,7 +39,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 
 /**
@@ -128,6 +132,8 @@ class SyncService : Service(), BleGattServer.Listener {
     private var shizukuClipboard: ShizukuClipboard? = null
     /** Call mirroring (protocol v3); inactive unless READ_PHONE_STATE was granted via adb. */
     @Volatile private var callMirror: CallMirror? = null
+    /** Instant hotspot (Mac asks, Fold turns on via Shizuku); never turns on by itself. */
+    @Volatile private var hotspot: HotspotManager? = null
 
     /** Incremented per Mac subscription (BLE thread); NotifListener re-sends app icons per generation. */
     @Volatile private var subscriptionGeneration = 0
@@ -188,6 +194,16 @@ class SyncService : Service(), BleGattServer.Listener {
             // granted and the toggle is on; tile and share target keep working regardless.
             shizukuClipboard = ShizukuClipboard(this) { text -> onShizukuClip(text) }.also { it.start() }
         }
+        if (hotspot == null) {
+            val h = HotspotManager(shizukuClipboard!!, notifSink)
+            hotspot = h
+            // Link to the Mac up/down drives the 2-minute auto-off.
+            SyncState.status
+                .map { it.ble == SyncState.Ble.SUBSCRIBED }
+                .distinctUntilChanged()
+                .onEach { h.onLink(it) }
+                .launchIn(scope)
+        }
         // Re-checked on every start command so a `pm grant` takes effect on the next app open.
         (callMirror ?: CallMirror(this, notifSink).also { callMirror = it }).ensureStarted()
         when (intent?.action) {
@@ -205,6 +221,9 @@ class SyncService : Service(), BleGattServer.Listener {
     override fun onDestroy() {
         scope.cancel()
         if (NotifBridge.sink === notifSink) NotifBridge.sink = null
+        // Before the Shizuku stop, so a hotspot the Mac asked for is turned off first.
+        hotspot?.shutdown()
+        hotspot = null
         shizukuClipboard?.stop()
         shizukuClipboard = null
         callMirror?.stop()
@@ -272,6 +291,7 @@ class SyncService : Service(), BleGattServer.Listener {
             if (System.currentTimeMillis() - msg.ts < PENDING_MAX_AGE_MS) sendMessage(msg)
         }
         callMirror?.resendCurrent()
+        hotspot?.resendCurrent()
     }
 
     override fun onEnvelope(envelope: ByteArray) {
@@ -314,6 +334,19 @@ class SyncService : Service(), BleGattServer.Listener {
                     action == null -> Log.i(TAG, "call_action: bad id or action, ignored")
                     mirror == null -> Log.i(TAG, "call_action: call mirroring not running")
                     else -> mirror.onAction(action.first, action.second)
+                }
+            }
+            Message.T_HOTSPOT -> {
+                // Instant hotspot on/off from the Mac (only over this encrypted link).
+                val on = HotspotMessages.parseRequest(msg.body)
+                val h = hotspot
+                when {
+                    on == null -> Log.i(TAG, "hotspot: bad body, ignored")
+                    h == null -> Log.i(TAG, "hotspot: not running")
+                    else -> {
+                        Log.i(TAG, "hotspot: Mac asked on=$on")
+                        h.onRequest(on)
+                    }
                 }
             }
             Message.T_ACK, Message.T_PING -> Unit

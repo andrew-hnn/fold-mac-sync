@@ -18,6 +18,10 @@ import java.util.concurrent.Executors
  * App-side half of the automatic Fold -> Mac clipboard: binds [ClipUserService] through Shizuku
  * while Shizuku is running, permission is granted and the toggle is on, and re-attaches when
  * Shizuku restarts. Owned by SyncService; all public methods run on the main thread.
+ *
+ * The same UserService also runs the instant hotspot: [withService] binds it on demand and
+ * [setHold] keeps it bound while the hotspot is in use, whether or not the clipboard toggle is on.
+ * The clipboard listener itself only runs while the toggle is on.
  */
 class ShizukuClipboard(context: Context, private val onText: (String) -> Unit) {
 
@@ -31,6 +35,7 @@ class ShizukuClipboard(context: Context, private val onText: (String) -> Unit) {
         private const val PREFS = "settings"
         private const val KEY_ENABLED = "shizuku_clipboard"
         private const val RETRY_MS = 3_000L
+        private const val BIND_TIMEOUT_MS = 10_000L
 
         /** "Automatic clipboard (Shizuku)" toggle; defaults on, so it is active once permission is granted. */
         fun isEnabled(context: Context): Boolean =
@@ -46,6 +51,9 @@ class ShizukuClipboard(context: Context, private val onText: (String) -> Unit) {
         } catch (e: PackageManager.NameNotFoundException) {
             false
         }
+
+        /** Shizuku running (v11+) with permission granted; ignores the clipboard toggle. */
+        fun usable(): Boolean = hasPermission()
 
         fun hasPermission(): Boolean = try {
             Shizuku.pingBinder() && !Shizuku.isPreV11() &&
@@ -78,6 +86,13 @@ class ShizukuClipboard(context: Context, private val onText: (String) -> Unit) {
     private var started = false
     private var bound = false
     @Volatile private var service: IClipService? = null
+    /** The clipboard listener was started on [service]. */
+    private var listening = false
+    /** Keep the UserService bound for the hotspot even with the clipboard toggle off. */
+    private var hold = false
+    /** [withService] calls waiting for the UserService to connect. */
+    private val pending = ArrayList<(IClipService?) -> Unit>()
+    private val pendingTimeout = Runnable { failPending("bind timeout") }
 
     private val userServiceArgs = Shizuku.UserServiceArgs(
         ComponentName(BuildConfig.APPLICATION_ID, ClipUserService::class.java.name),
@@ -107,30 +122,20 @@ class ShizukuClipboard(context: Context, private val onText: (String) -> Unit) {
             }
             val svc = IClipService.Stub.asInterface(binder)
             service = svc
-            val userId = Process.myUid() / 100_000 // UserHandle.PER_USER_RANGE
-            io.execute {
-                val result = try {
-                    svc.start(callback, userId) ?: "error null result"
-                } catch (t: Throwable) {
-                    "error ${t.javaClass.simpleName}: ${t.message}"
-                }
-                Log.i(TAG, "UserService start: $result")
-                main.post {
-                    if (service !== svc) return@post
-                    if (result.startsWith("ok")) {
-                        publish(Status.ACTIVE, result.removePrefix("ok").trim())
-                    } else {
-                        publish(Status.ERROR, result.removePrefix("error").trim())
-                    }
-                }
-            }
+            listening = false
+            syncListener(svc)
+            main.removeCallbacks(pendingTimeout)
+            val ops = ArrayList(pending)
+            pending.clear()
+            for (op in ops) runIo { op(svc) }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
             // The UserService process died (Shizuku stopped or it crashed). Retry if still wanted.
             service = null
             bound = false
-            if (started) {
+            listening = false
+            if (started && (isEnabled(app) || hold)) {
                 publishAvailability()
                 main.removeCallbacks(retry)
                 main.postDelayed(retry, RETRY_MS)
@@ -154,7 +159,9 @@ class ShizukuClipboard(context: Context, private val onText: (String) -> Unit) {
         Shizuku.removeBinderReceivedListener(binderReceived)
         Shizuku.removeBinderDeadListener(binderDead)
         Shizuku.removeRequestPermissionResultListener(permissionResult)
-        unbind()
+        failPending("stopped")
+        // Unbind only after already queued calls (e.g. a final hotspot stop) have run.
+        runIo { main.post { unbind() } }
         io.shutdown()
         SyncState.update { it.copy(shizuku = null, shizukuDetail = null) }
     }
@@ -162,16 +169,104 @@ class ShizukuClipboard(context: Context, private val onText: (String) -> Unit) {
     /** Re-evaluates state (toggle changed, permission granted, Shizuku (re)started). */
     fun refresh() {
         if (!started) return
-        if (availability(app) == Availability.READY) bind() else {
+        val enabled = isEnabled(app)
+        if (usable() && (enabled || hold)) {
+            bind()
+            service?.let { syncListener(it) }
+        } else {
             unbind()
-            publishAvailability()
+        }
+        if (!enabled || !usable()) publishAvailability()
+    }
+
+    /** Keeps the UserService bound (hotspot in use) or lets [refresh] unbind it if the toggle is off. */
+    fun setHold(on: Boolean) {
+        main.post {
+            if (hold == on) return@post
+            hold = on
+            refresh()
+        }
+    }
+
+    /**
+     * Runs [op] on a background thread with the UserService, binding it if needed. [op] gets null if
+     * Shizuku is not usable, the service is stopped or the UserService does not connect in 10 s.
+     * Any thread.
+     */
+    fun withService(op: (IClipService?) -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) withServiceOnMain(op) else main.post { withServiceOnMain(op) }
+    }
+
+    private fun withServiceOnMain(op: (IClipService?) -> Unit) {
+        run {
+            val svc = service
+            when {
+                !started || !usable() -> runIo { op(null) }
+                svc != null -> runIo { op(svc) }
+                else -> {
+                    pending += op
+                    bind()
+                    if (!bound) {
+                        failPending("bind failed")
+                    } else {
+                        main.removeCallbacks(pendingTimeout)
+                        main.postDelayed(pendingTimeout, BIND_TIMEOUT_MS)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun failPending(why: String) {
+        if (pending.isEmpty()) return
+        Log.i(TAG, "UserService not available for queued calls: $why")
+        val ops = ArrayList(pending)
+        pending.clear()
+        for (op in ops) runIo { op(null) }
+    }
+
+    /** On the io thread, or a fresh thread once it has been shut down. */
+    private fun runIo(block: () -> Unit) {
+        try {
+            io.execute(block)
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            Thread(block, "shizuku-clip-late").start()
+        }
+    }
+
+    /** Starts or stops the clipboard listener on [svc] to match the toggle. Main thread. */
+    private fun syncListener(svc: IClipService) {
+        val enabled = isEnabled(app)
+        if (enabled && !listening) {
+            listening = true
+            publish(Status.STARTING, null)
+            val userId = Process.myUid() / 100_000 // UserHandle.PER_USER_RANGE
+            runIo {
+                val result = try {
+                    svc.start(callback, userId) ?: "error null result"
+                } catch (t: Throwable) {
+                    "error ${t.javaClass.simpleName}: ${t.message}"
+                }
+                Log.i(TAG, "UserService start: $result")
+                main.post {
+                    if (service !== svc || !listening) return@post
+                    if (result.startsWith("ok")) {
+                        publish(Status.ACTIVE, result.removePrefix("ok").trim())
+                    } else {
+                        publish(Status.ERROR, result.removePrefix("error").trim())
+                    }
+                }
+            }
+        } else if (!enabled && listening) {
+            listening = false
+            runIo { runCatching { svc.stop() } }
         }
     }
 
     private fun bind() {
         if (bound) return
         try {
-            publish(Status.STARTING, null)
+            if (isEnabled(app)) publish(Status.STARTING, null)
             Shizuku.bindUserService(userServiceArgs, connection)
             bound = true
         } catch (t: Throwable) {
@@ -183,9 +278,10 @@ class ShizukuClipboard(context: Context, private val onText: (String) -> Unit) {
     private fun unbind() {
         val svc = service
         service = null
+        listening = false
         if (svc != null) {
             // Direct binder to the UserService process; works even if Shizuku itself is gone.
-            io.execute { runCatching { svc.stop() } }
+            runIo { runCatching { svc.stop() } }
         }
         if (bound) {
             bound = false
@@ -194,7 +290,7 @@ class ShizukuClipboard(context: Context, private val onText: (String) -> Unit) {
             } catch (t: Throwable) {
                 // Shizuku is dead: the call cannot reach it. The UserService exits with its server
                 // or when we call destroy() below.
-                svc?.let { s -> io.execute { runCatching { s.destroy() } } }
+                svc?.let { s -> runIo { runCatching { s.destroy() } } }
             }
         }
     }
@@ -206,7 +302,9 @@ class ShizukuClipboard(context: Context, private val onText: (String) -> Unit) {
         val svc = service
         service = null
         bound = false
-        svc?.let { s -> io.execute { runCatching { s.stop() }; runCatching { s.destroy() } } }
+        listening = false
+        failPending("Shizuku died")
+        svc?.let { s -> runIo { runCatching { s.stop() }; runCatching { s.destroy() } } }
         if (started) publish(Status.NOT_RUNNING, null)
     }
 
