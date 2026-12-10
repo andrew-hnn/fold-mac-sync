@@ -295,8 +295,13 @@ SCROLL. Extend mode sends one-finger touches as TOUCH and two-finger drags as SC
 ### Keyboard (mirror and app sessions)
 For each mirror or app session the Fold creates a virtual USB-style boot keyboard with the kernel's UHID driver
 (`/dev/uhid`, open to the shell user, as in scrcpy's `--keyboard=uhid`), named "FoldSync Mac keyboard", and
-removes it when the session ends. Android treats it as a real hardware keyboard: the on-screen keyboard steps
-aside, Ctrl shortcuts work, and the layout set for it under Settings > General management > Physical keyboard
+removes it when the session ends. It is created on the USB bus (BUS_USB): Android counts only USB and Bluetooth
+keyboards as external, and only an external keyboard counts as "a hardware keyboard is connected". While a
+session holds it, the Fold also turns the secure setting `show_ime_with_hard_keyboard` (Physical keyboard >
+Show on-screen keyboard) off if it was on, and turns it back on when the last session ends; a marker file
+(`/data/local/tmp/foldsync-show-ime-restore`) puts it back after a session that did not end cleanly, when the
+screen service next starts. So the on-screen keyboard stays hidden from the start of the session, not only after
+the first key. Android treats it as a real hardware keyboard: Ctrl shortcuts work, and the layout set for it under Settings > General management > Physical keyboard
 applies (leave it at English (US)). When the keyboard exists the HELLO carries `"kbd":"hid"`; a Fold that can't
 create it (or an older build) leaves it out and the Mac falls back to KEY events.
 

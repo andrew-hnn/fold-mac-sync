@@ -27,7 +27,12 @@ class UhidKeyboard private constructor(private val fd: FileDescriptor) {
         private const val UHID_DESTROY = 1
         private const val UHID_CREATE2 = 11
         private const val UHID_INPUT2 = 12
-        private const val BUS_VIRTUAL = 0x06
+        /**
+         * BUS_USB, not BUS_VIRTUAL: Android's EventHub counts only USB and Bluetooth keyboards as external,
+         * and only an external full keyboard tells the system a hardware keyboard is connected (so the
+         * on-screen keyboard stays hidden from the start, not only after the first key).
+         */
+        private const val BUS_USB = 0x03
         /** Arbitrary but stable, so Android remembers the layout chosen for it. */
         private const val VENDOR = 0x18D1
         private const val PRODUCT = 0x5F0D
@@ -52,7 +57,7 @@ class UhidKeyboard private constructor(private val fd: FileDescriptor) {
             b.put(fixed("", 64))
             b.put(fixed("foldsync-mac", 64))
             b.putShort(descriptor.size.toShort())
-            b.putShort(BUS_VIRTUAL.toShort())
+            b.putShort(BUS_USB.toShort())
             b.putInt(VENDOR)
             b.putInt(PRODUCT)
             b.putInt(0) // version

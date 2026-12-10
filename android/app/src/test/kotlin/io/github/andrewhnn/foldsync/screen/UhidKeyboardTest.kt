@@ -16,7 +16,7 @@ class UhidKeyboardTest {
         assertEquals(UhidKeyboard.NAME, String(b, 4, UhidKeyboard.NAME.length, Charsets.UTF_8))
         assertEquals(0, b[4 + UhidKeyboard.NAME.length].toInt()) // NUL-terminated
         assertEquals(d.size, buf.getShort(260).toInt()) // rd_size
-        assertEquals(6, buf.getShort(262).toInt()) // BUS_VIRTUAL
+        assertEquals(3, buf.getShort(262).toInt()) // BUS_USB
         assertEquals(d.toList(), b.copyOfRange(280, b.size).toList())
     }
 

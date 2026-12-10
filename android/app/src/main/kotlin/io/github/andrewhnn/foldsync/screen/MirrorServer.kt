@@ -79,6 +79,7 @@ class MirrorServer(
         if (!link.connect(addrs, port)) return "could not reach the Mac on ${addrs.joinToString()}:$port"
         running = true
         keyboard = UhidKeyboard.open()
+        if (keyboard != null) HideSoftKeyboard.acquire()
         val hello = JSONObject().put("sid", sid).put("mode", if (app != null) ScreenProto.MODE_APP else ScreenProto.MODE_MIRROR)
             .put("w", disp.w).put("h", disp.h).put("dpi", disp.dpi)
         if (keyboard != null) hello.put("kbd", ScreenProto.KBD_HID)
@@ -96,7 +97,7 @@ class MirrorServer(
 
     private fun onLinkClosed(reason: String) {
         running = false
-        keyboard?.close()
+        keyboard?.let { it.close(); HideSoftKeyboard.release() }
         keyboard = null
         runCatching { paster.restoreNow() }
         codec?.let { runCatching { it.signalEndOfInputStream() } }
