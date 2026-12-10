@@ -583,6 +583,28 @@ final class CallAudioRouteTests: XCTestCase {
         XCTAssertNil(LivePayload.event(from: noKey))
     }
 
+    func testLiveRichFieldsParse() throws {
+        let json = ##"{"id":"y","t":"live","from":"f","ts":1,"body":{"key":"k","pkg":"org.nsh07.pomodoro","app":"Tomato","title":"Focus","status":"","sub":"Pomodoro","text":"Up next: Short break (05:00)","chip":"24m","whenAt":1700000000000,"progress":0.1,"segments":[{"f":0.4,"color":"#3D8BFF"},{"f":0.6},{"f":"x"}],"points":[{"f":2,"color":"#FF0000"}],"styled":false,"metrics":[{"label":"Left","text":"","clock":"down","at":1700000060000},{"label":"Steps","text":"1,204","unit":"steps"},{"label":"","text":""}],"critical":1,"icon":"AAE="}}"##
+        let msg = try JSONDecoder().decode(Message.self, from: Data(json.utf8))
+        guard case .update(let p)? = LivePayload.event(from: msg) else { return XCTFail("not an update") }
+        XCTAssertEqual(p.sub, "Pomodoro")
+        XCTAssertEqual(p.detail, "Up next: Short break (05:00)")
+        XCTAssertEqual(p.chip, "24m")
+        XCTAssertEqual(p.whenAt, Date(timeIntervalSince1970: 1_700_000_000))
+        XCTAssertEqual(p.segments, [.init(f: 0.4, color: "#3D8BFF"), .init(f: 0.6)])
+        XCTAssertEqual(p.points, [.init(f: 1, color: "#FF0000")]) // clamped
+        XCTAssertFalse(p.styledByProgress)
+        XCTAssertEqual(p.metrics.count, 2) // the empty one is dropped
+        XCTAssertEqual(p.metrics[0].clock, "down")
+        XCTAssertEqual(p.metrics[1].unit, "steps")
+        XCTAssertEqual(p.critical, 1)
+        XCTAssertEqual(p.icon, Data([0, 1]))
+        // Older Folds: no rich fields, detail falls back to status.
+        let old = LivePayload(body: ["key": .string("k"), "status": .string("15 m / 14:36")])!
+        XCTAssertEqual(old.detail, "15 m / 14:36")
+        XCTAssertTrue(old.segments.isEmpty && old.styledByProgress && old.metrics.isEmpty)
+    }
+
     func testLiveActionURLRoundTrip() throws {
         let a = LiveActionURL(key: "0|com.sec.android.app.clockpackage|0|null|10123", index: 1)
         XCTAssertEqual(LiveActionURL(url: a.url), a)

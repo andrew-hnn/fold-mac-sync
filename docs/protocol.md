@@ -308,8 +308,25 @@ SCROLL. Extend mode sends one-finger touches as TOUCH and two-finger drags as SC
   Fold re-sends every live card on each new subscription. The Mac ends all cards when the link drops.
 - `actions`: up to 3 button titles (actions without a RemoteInput). `live_action` Mac -> Fold fires action `i` of
   the notification `key`. On the Mac, Live Activity buttons are `foldsync://live/action?key=..&i=..` links.
+- Optional richer fields (all may be absent; older Macs ignore them), matching what Android's Live Update card shows:
+  - `sub` (subText, header), `text` (contentText or bigText; the Mac shows it instead of `status` when present;
+    empty for Samsung cards, whose detail stays in `status`), `chip` (`shortCriticalText`, the status-bar chip text).
+  - `whenAt`: the header time, sent only when it lies in the future (an end or arrival time) and there is no clock.
+  - `ProgressStyle` (Android 16): `segments` `[{"f":share,"color":"#RRGGBB"?}]` (shares of the bar, summing to 1;
+    a single plain segment is omitted), `points` `[{"f":position,"color"?}]` (0..1), `"styled":false` when
+    `isStyledByProgress` is off (default: the part ahead of the progress is faded). A colour comes from the
+    segment/point colour, else its semantic style (INFO blue, SAFE green, CAUTION amber, DANGER red), else the
+    card accent. Up to 24 segments and 12 points. Start/end/tracker icons are not sent.
+  - `MetricStyle` (Android 17): `metrics` (up to 3) `[{"label","text","unit"?,"clock":"up"|"down"|"paused"?,"at":ms?,
+    "color"?}]` and `critical` (index). Fixed values (text, int, float, date, time) arrive formatted in the
+    Fold's locale; timers and stopwatches as a clock (`at` = zero time) that the Mac ticks itself.
+  - `icon`: the app icon as a 48x48 PNG (base64), with the first card of each app per subscription.
+  - The Fold reads these styles with `Notification.Builder.recoverBuilder` and the styles' public getters (the
+    extras keys are not public), so a failure only drops the rich fields.
 - Mac: a Live Activity per key (ActivityKit, macOS 27.3+, needs FoldSyncLive.appex built by `bundle.sh`), plus the
-  cards in the menu; without Live Activities the menu bar label shows the newest card's clock.
+  cards in the menu; without Live Activities the menu bar label shows the newest card's clock (else `chip`).
+  The card follows Android's layout: header (icon, app, sub-text, end time), title with the clock, text, metrics,
+  the segmented bar with points, and the buttons sharing one row. The icon is downscaled to 40 px for ActivityKit.
 
 ## BLE transport
 - The Fold is the GATT **peripheral/server**. It advertises only the service UUID (no name, to
