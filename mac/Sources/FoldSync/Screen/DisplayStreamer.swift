@@ -21,7 +21,9 @@ final class DisplayStreamer: NSObject, SCStreamOutput, SCStreamDelegate {
     private var lastPixelBuffer: CVPixelBuffer?
     private var lastPTS = CMTime.zero
     private var forceKey = true
+    /// Written by `requestKeyframe` (on `queue`) and by `emit` (VideoToolbox's output thread): guarded by `paramLock`.
     private var lastParameterSets: Data?
+    private let paramLock = NSLock()
 
     init(displayID: CGDirectDisplayID, width: Int, height: Int) {
         self.displayID = displayID
@@ -72,7 +74,9 @@ final class DisplayStreamer: NSObject, SCStreamOutput, SCStreamDelegate {
     func requestKeyframe() {
         queue.async { [self] in
             forceKey = true
+            paramLock.lock()
             lastParameterSets = nil
+            paramLock.unlock()
             if let pb = lastPixelBuffer {
                 lastPTS = CMTimeAdd(lastPTS, CMTime(value: 1, timescale: 600))
                 encode(pb, pts: lastPTS)
@@ -156,10 +160,11 @@ final class DisplayStreamer: NSObject, SCStreamOutput, SCStreamDelegate {
                 }
             }
             let csd = H264.annexB(parameterSets: sets)
-            if csd != lastParameterSets {
-                lastParameterSets = csd
-                onConfig?(VideoConfig(width: width, height: height, csd: csd))
-            }
+            paramLock.lock()
+            let changed = csd != lastParameterSets
+            if changed { lastParameterSets = csd }
+            paramLock.unlock()
+            if changed { onConfig?(VideoConfig(width: width, height: height, csd: csd)) }
         }
         guard let block = sb.dataBuffer else { return }
         var length = 0

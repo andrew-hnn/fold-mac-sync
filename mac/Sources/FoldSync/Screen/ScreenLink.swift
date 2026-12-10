@@ -14,6 +14,7 @@ final class ScreenLink {
     private let sendCipher: CounterCipher
     private let recvCipher: CounterCipher
     private var closed = false
+    private var closeReason: String?
     private var lastHeard = Date()
     private var pinger: DispatchSourceTimer?
     /// Bytes handed to the connection and not yet sent.
@@ -29,6 +30,8 @@ final class ScreenLink {
     }
 
     /// Starts the connection and reads the first frame; `onFirst` gets it (or nil on failure) on `queue`.
+    /// Nothing more is read until `startReading()`, so frames that follow HELLO (e.g. VIDEO_CONFIG)
+    /// wait in the socket until `onFrame`/`onClose` are set.
     func start(onFirst: @escaping ((ScreenProto.FrameType, Data)?) -> Void) {
         connection.stateUpdateHandler = { [weak self] state in
             switch state {
@@ -38,10 +41,18 @@ final class ScreenLink {
             }
         }
         connection.start(queue: queue)
-        readFrame { [weak self] frame in
-            guard let self else { return }
-            onFirst(frame)
-            if frame != nil, !self.closed { self.readLoop(); self.startPinger() }
+        readFrame { frame in onFirst(frame) }
+    }
+
+    /// Any thread, once, after `onFrame` and `onClose` are set: reads the frames after HELLO and starts pinging.
+    func startReading() {
+        queue.async { [self] in
+            if closed {
+                onClose?(closeReason ?? "connection closed")
+                return
+            }
+            readLoop()
+            startPinger()
         }
     }
 
@@ -135,6 +146,7 @@ final class ScreenLink {
     private func finish(_ reason: String) {
         guard !closed else { return }
         closed = true
+        closeReason = reason
         pinger?.cancel()
         pinger = nil
         connection.cancel()

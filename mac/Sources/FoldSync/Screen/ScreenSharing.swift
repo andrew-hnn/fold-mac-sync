@@ -180,6 +180,7 @@ final class ScreenSharing: ObservableObject {
             win.setVideoSize(width: w, height: h)
             win.show()
         }
+        link.startReading()
     }
 
     private func fail(_ reason: String) {
