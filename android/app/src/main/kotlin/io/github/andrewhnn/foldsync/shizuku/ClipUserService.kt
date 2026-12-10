@@ -38,6 +38,8 @@ class ClipUserService : IClipService.Stub() {
         private const val LISTENER_DESCRIPTOR = "android.content.IOnPrimaryClipChangedListener"
         /** ClipDescription.EXTRA_IS_SENSITIVE (API 33), set by password managers. */
         private const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
+        /** TextPaster.EXTRA_TYPING (screen package; not imported to keep this service's classes apart). */
+        private const val EXTRA_TYPING = "io.github.andrewhnn.foldsync.TYPING"
         private const val CLIP_MAX_BYTES = 32 * 1024
         /** Context.DEVICE_ID_DEFAULT */
         private const val DEVICE_ID_DEFAULT = 0
@@ -265,6 +267,11 @@ class ClipUserService : IClipService.Stub() {
         val mimes = desc?.let { d -> (0 until d.mimeTypeCount).joinToString(",") { d.getMimeType(it) } }
         val extras = desc?.extras
         val sensitive = extras != null && extras.getBoolean(EXTRA_IS_SENSITIVE, false)
+        // Mirror-window typing puts text on the clipboard to paste it, then the user's clip back: send neither.
+        if (extras != null && extras.getBoolean(EXTRA_TYPING, false)) {
+            Log.i(TAG, "changed: mirror typing clip, skipped")
+            return null
+        }
         val item = if (clip.itemCount > 0) clip.getItemAt(0) else null
         // Some sources (and One UI) put only HTML or an intent/uri in the item; fall back to the
         // HTML stripped of tags before giving up.

@@ -26,6 +26,8 @@ public enum ScreenProto {
         case scroll = 0x21
         case key = 0x22
         case text = 0x23
+        /// Mac -> Fold, when the Fold's HELLO has `"kbd":"hid"`: an 8-byte boot keyboard report (HidKeyboard).
+        case hidReport = 0x24
         case ping = 0x30
         case bye = 0x3F
     }
