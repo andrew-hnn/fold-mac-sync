@@ -6,6 +6,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 VERSION="0.1.0"
+# Build number = commit count, so every build from a newer commit is a new version to macOS. Notification
+# Center caches an app's icon per version: without a bump it kept showing the old (missing) icon.
+BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 BUNDLE_ID="io.github.andrewhnn.foldsync.mac"
 APP="build/FoldSync.app"
 
@@ -59,7 +62,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>${VERSION}</string>
+    <string>${BUILD}</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>LSUIElement</key>
@@ -131,7 +134,7 @@ if [ "$LIVE" = 1 ]; then
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>${VERSION}</string>
+    <string>${BUILD}</string>
     <key>LSMinimumSystemVersion</key>
     <string>27.3</string>
     <key>NSExtension</key>
