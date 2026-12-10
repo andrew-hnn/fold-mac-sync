@@ -226,3 +226,66 @@ class IeWatchdog(private val maxReapplies: Int = MAX_REAPPLIES) {
         reapplies = 0
     }
 }
+
+/**
+ * Picks extra vendor-element setters on SoftApConfiguration.Builder (beyond setVendorElements) that may be
+ * fed our elements. Only a one-parameter List<ScanResult.InformationElement> setter qualifies: on SDK 37
+ * setVendorData(List<OuiKeyedData>) also matches "vendor" + List, and handing it InformationElements makes
+ * the config unparcelable (BadParcelableException in setSoftApConfiguration). A raw List (no generic
+ * signature) is rejected too, since its element type can't be checked.
+ */
+object VendorIeSetters {
+    const val PRIMARY = "setVendorElements"
+    const val IE_TYPE = "android.net.wifi.ScanResult\$InformationElement"
+    private val LIST_TYPES = setOf("java.util.List", "java.util.Collection", "java.lang.Iterable")
+
+    /** [rawParams]: parameter class names; [elementType]: the single parameter's generic type argument, if any. */
+    class Candidate(val name: String, val rawParams: List<String>, val elementType: String?)
+
+    fun isExtraIeSetter(c: Candidate): Boolean =
+        c.name != PRIMARY && c.name.contains("vendor", ignoreCase = true) &&
+            c.rawParams.size == 1 && c.rawParams[0] in LIST_TYPES &&
+            c.elementType?.replace('/', '.') == IE_TYPE
+}
+
+/**
+ * TetheringManager.TETHER_ERROR_* codes (the IIntResultListener result of startTethering/stopTethering).
+ * Names are also read from the runtime class where it has them; this table is the fallback.
+ * 18 (SOFT_AP_CALLBACK_PENDING, hidden, "never used outside Tethering.java") leaks to the caller on One UI 9 /
+ * SDK 37: the Wi-Fi start was accepted and its real outcome comes from the soft AP callback, so the AP is starting.
+ */
+object TetherResult {
+    const val NO_ERROR = 0
+    const val SOFT_AP_CALLBACK_PENDING = 18
+    const val DUPLICATE_REQUEST = 19
+
+    private val NAMES = mapOf(
+        0 to "NO_ERROR",
+        1 to "UNKNOWN_IFACE",
+        2 to "SERVICE_UNAVAIL",
+        3 to "UNSUPPORTED",
+        4 to "UNAVAIL_IFACE",
+        5 to "INTERNAL_ERROR",
+        6 to "TETHER_IFACE_ERROR",
+        7 to "UNTETHER_IFACE_ERROR",
+        8 to "ENABLE_FORWARDING_ERROR",
+        9 to "DISABLE_FORWARDING_ERROR",
+        10 to "IFACE_CFG_ERROR",
+        11 to "PROVISIONING_FAILED",
+        12 to "DHCPSERVER_ERROR",
+        13 to "ENTITLEMENT_UNKNOWN",
+        14 to "NO_CHANGE_TETHERING_PERMISSION",
+        15 to "NO_ACCESS_TETHERING_PERMISSION",
+        16 to "UNKNOWN_TYPE",
+        17 to "BLUETOOTH_SERVICE_PENDING",
+        18 to "SOFT_AP_CALLBACK_PENDING",
+        19 to "DUPLICATE_REQUEST",
+    )
+
+    /** [runtime]: code -> name read from TetheringManager on the device (wins over the table). */
+    fun name(code: Int, runtime: Map<Int, String> = emptyMap()): String = runtime[code] ?: NAMES[code] ?: "UNKNOWN($code)"
+
+    /** startTethering accepted: the AP is up or coming (pending soft AP callback, or a request already in flight). */
+    fun startAccepted(code: Int): Boolean =
+        code == NO_ERROR || code == SOFT_AP_CALLBACK_PENDING || code == DUPLICATE_REQUEST
+}

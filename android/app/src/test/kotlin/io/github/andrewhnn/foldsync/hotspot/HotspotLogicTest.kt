@@ -197,4 +197,38 @@ class HotspotLogicTest {
         w.reset()
         assertEquals(IeWatchdog.Action.REAPPLY, w.onCheck(present = false))
     }
+
+    @Test
+    fun vendorIeSetters_onlyInformationElementLists() {
+        val ie = VendorIeSetters.IE_TYPE
+        fun c(name: String, params: List<String>, el: String?) = VendorIeSetters.Candidate(name, params, el)
+        // The SDK 37 trap: setVendorData(List<OuiKeyedData>).
+        assertFalse(VendorIeSetters.isExtraIeSetter(c("setVendorData", listOf("java.util.List"), "android.net.wifi.OuiKeyedData")))
+        // The primary setter is called separately.
+        assertFalse(VendorIeSetters.isExtraIeSetter(c("setVendorElements", listOf("java.util.List"), ie)))
+        // Raw List: element type unknown.
+        assertFalse(VendorIeSetters.isExtraIeSetter(c("semSetVendorElements", listOf("java.util.List"), null)))
+        // Wrong shape.
+        assertFalse(VendorIeSetters.isExtraIeSetter(c("semSetVendorElements", listOf("java.util.List", "int"), ie)))
+        assertFalse(VendorIeSetters.isExtraIeSetter(c("setVendorSpecific", listOf("byte[]"), null)))
+        assertFalse(VendorIeSetters.isExtraIeSetter(c("setChannels", listOf("java.util.List"), ie)))
+        // A Samsung List<InformationElement> setter qualifies.
+        assertTrue(VendorIeSetters.isExtraIeSetter(c("semSetVendorElements", listOf("java.util.List"), ie)))
+        assertTrue(VendorIeSetters.isExtraIeSetter(c("setVendorIes", listOf("java.util.Collection"), "android/net/wifi/ScanResult\$InformationElement")))
+    }
+
+    @Test
+    fun tetherResult_namesAndAcceptance() {
+        assertEquals("NO_ERROR", TetherResult.name(0))
+        assertEquals("SOFT_AP_CALLBACK_PENDING", TetherResult.name(18))
+        assertEquals("DUPLICATE_REQUEST", TetherResult.name(19))
+        assertEquals("UNKNOWN(99)", TetherResult.name(99))
+        assertEquals("VENDOR_X", TetherResult.name(18, mapOf(18 to "VENDOR_X")))
+        assertTrue(TetherResult.startAccepted(0))
+        assertTrue(TetherResult.startAccepted(18))
+        assertTrue(TetherResult.startAccepted(19))
+        assertFalse(TetherResult.startAccepted(14))
+        assertFalse(TetherResult.startAccepted(5))
+        assertFalse(TetherResult.startAccepted(-1))
+    }
 }
