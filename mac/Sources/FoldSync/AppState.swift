@@ -384,6 +384,7 @@ final class AppState: ObservableObject {
             return
         }
         guard mirrorCalls else { return }
+        if calls[call.id] == call { return } // the Fold can send the same state twice
         calls[call.id] = call
         notifier.showCall(call)
         // No number or name in the log.

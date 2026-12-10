@@ -37,6 +37,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
     /// Notifications and calls that arrived while the permission prompt was up.
     private var pending: [Pending] = []
+    /// Latest state per call, posted after a short delay. Re-adding a request with the same identifier
+    /// while usernoted is still processing the previous one cancels both (seen with two `ringing`
+    /// messages 120 ms apart: no banner at all), so updates within the window collapse into one.
+    private var callUpdates: [String: CallInfo] = [:]
+    private static let callCoalesceDelay: TimeInterval = 0.4
 
     /// Icons by pkg (PNG data); backed by ~/Library/Caches/<bundle id>/icons/<pkg>.png.
     private var iconCache: [String: Data] = [:]
@@ -92,13 +97,20 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         guard available else { return }
         if call.state == .ended {
             pending.removeAll { if case .call(let c) = $0 { return c.id == call.id }; return false }
+            callUpdates[call.id] = nil
             let nid = CallInfo.notificationId(call.id)
             let center = UNUserNotificationCenter.current()
             center.removeDeliveredNotifications(withIdentifiers: [nid])
             center.removePendingNotificationRequests(withIdentifiers: [nid])
             return
         }
-        enqueue(.call(call))
+        let first = callUpdates[call.id] == nil
+        callUpdates[call.id] = call
+        guard first else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.callCoalesceDelay) { [weak self] in
+            guard let self, let latest = self.callUpdates.removeValue(forKey: call.id) else { return }
+            self.enqueue(.call(latest))
+        }
     }
 
     private func enqueue(_ item: Pending) {
