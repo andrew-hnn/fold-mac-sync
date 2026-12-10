@@ -87,7 +87,7 @@ if [ -n "${FOLDSYNC_PROVISIONING_PROFILE:-}" ]; then
     PROFILE_PLIST="$(mktemp -t foldsyncprofile).plist"
     security cms -D -i "$FOLDSYNC_PROVISIONING_PROFILE" > "$PROFILE_PLIST"
     TEAM_ID="$(plutil -extract TeamIdentifier.0 raw -o - "$PROFILE_PLIST")"
-    if ! plutil -extract Entitlements.com\.apple\.developer\.usernotifications\.communication raw -o - "$PROFILE_PLIST" >/dev/null 2>&1; then
+    if ! grep -q "com.apple.developer.usernotifications.communication" "$PROFILE_PLIST"; then
         echo "warning: $FOLDSYNC_PROVISIONING_PROFILE lacks the communication notifications entitlement" >&2
     fi
     cp "$FOLDSYNC_PROVISIONING_PROFILE" "$APP/Contents/embedded.provisionprofile"
