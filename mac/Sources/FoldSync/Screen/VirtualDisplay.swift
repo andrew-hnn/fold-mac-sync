@@ -98,31 +98,51 @@ enum VirtualDisplayHelper {
             reply("error CGVirtualDisplay init failed")
             exit(1)
         }
+        // HiDPI: a mode of (w/2 x h/2) points with hiDPI on yields "w/2 x h/2 points at w x h pixels"
+        // (within maxPixels), so text is the Fold's normal size. Measured on macOS 27; a (w x h) mode
+        // only gets low-resolution variants.
         let settings = CGVirtualDisplaySettings()
         settings.hiDPI = 1
-        settings.modes = [CGVirtualDisplayMode(width: UInt(w), height: UInt(h), refreshRate: 60)]
+        settings.modes = [CGVirtualDisplayMode(width: UInt(w / 2), height: UInt(h / 2), refreshRate: 60)]
         guard display.apply(settings) else {
             reply("error applySettings rejected \(w)x\(h)")
             exit(1)
         }
         let id = display.displayID
 
-        // Switch to the Retina mode (w/2 x h/2 points at w x h pixels) so text is the Fold's normal size.
+        // macOS puts a new display in a mirror set with the built-in one (the Mac's screen then shows a
+        // copy at the Fold's size). Extend mode needs a separate display: take every display out of
+        // mirroring that involves this one, and pick the HiDPI mode, in one configuration.
         var retina = false
         let opts = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue] as CFDictionary
-        for _ in 0..<30 {
-            if let modes = CGDisplayCopyAllDisplayModes(id, opts) as? [CGDisplayMode],
-               let mode = modes.first(where: { $0.pixelWidth == w && $0.pixelHeight == h && $0.width == w / 2 }) {
+        var unmirrored = 0
+        for attempt in 0..<20 {
+            var count: UInt32 = 0
+            CGGetOnlineDisplayList(0, nil, &count)
+            var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+            CGGetOnlineDisplayList(count, &ids, &count)
+            let mirrored = ids.filter { $0 != id && CGDisplayMirrorsDisplay($0) == id }
+            let selfMirrors = CGDisplayMirrorsDisplay(id) != kCGNullDirectDisplay
+            let mode = (CGDisplayCopyAllDisplayModes(id, opts) as? [CGDisplayMode])?
+                .first { $0.pixelWidth == w && $0.pixelHeight == h && $0.width == w / 2 }
+            let needsMode = mode != nil && CGDisplayCopyDisplayMode(id)?.width != w / 2
+            if !mirrored.isEmpty || selfMirrors || needsMode {
                 var config: CGDisplayConfigRef?
                 if CGBeginDisplayConfiguration(&config) == .success {
-                    CGConfigureDisplayWithDisplayMode(config, id, mode, nil)
-                    retina = CGCompleteDisplayConfiguration(config, .forSession) == .success
+                    for other in mirrored { CGConfigureDisplayMirrorOfDisplay(config, other, kCGNullDirectDisplay) }
+                    if selfMirrors { CGConfigureDisplayMirrorOfDisplay(config, id, kCGNullDirectDisplay) }
+                    if needsMode, let mode { CGConfigureDisplayWithDisplayMode(config, id, mode, nil) }
+                    if CGCompleteDisplayConfiguration(config, .forSession) == .success {
+                        unmirrored += mirrored.count + (selfMirrors ? 1 : 0)
+                    }
                 }
-                break
             }
+            retina = CGDisplayCopyDisplayMode(id)?.width == w / 2
+            // macOS may mirror the display a moment after it appears: check a few times.
+            if retina, attempt >= 3, mirrored.isEmpty, !selfMirrors { break }
             usleep(100_000)
         }
-        reply("ok \(id) \(w)x\(h) retina=\(retina)")
+        reply("ok \(id) \(w)x\(h) retina=\(retina) unmirrored=\(unmirrored)")
 
         // Exit when the parent closes our stdin (or dies).
         DispatchQueue.global().async {

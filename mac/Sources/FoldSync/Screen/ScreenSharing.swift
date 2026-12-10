@@ -159,6 +159,7 @@ final class ScreenSharing: ObservableObject {
             }
         }
         let w = hello["w"] as? Int ?? 0, h = hello["h"] as? Int ?? 0, dpi = hello["dpi"] as? Int ?? 374
+        appLog.info("screen: \(self.mode.rawValue, privacy: .public) session started, Fold \(w, privacy: .public)x\(h, privacy: .public) dpi \(dpi, privacy: .public)")
         switch mode {
         case .extend:
             let p = ExtendPipeline(link: link)

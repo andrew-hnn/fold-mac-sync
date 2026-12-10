@@ -18,6 +18,8 @@ final class ExtendPipeline: @unchecked Sendable {
     /// Set when a P-frame was dropped under backpressure; frames are skipped until the next key frame.
     private var dropping = false
     private var stopped = false
+    /// VideoToolbox callback thread only: for the "first frame" log line.
+    private var sentFirst = false
 
     init(link: ScreenLink) { self.link = link }
 
@@ -58,6 +60,10 @@ final class ExtendPipeline: @unchecked Sendable {
     private func sendFrame(_ f: VideoFrame, from s: DisplayStreamer) {
         if dropping && !f.key { return }
         if link.send(.videoFrame, f.payload, droppable: !f.key) {
+            if !sentFirst {
+                sentFirst = true
+                appLog.info("extend: first frame sent (\(f.payload.count, privacy: .public) bytes, key=\(f.key, privacy: .public))")
+            }
             if f.key { dropping = false }
         } else {
             dropping = true
@@ -113,6 +119,7 @@ final class MirrorPipeline: @unchecked Sendable {
     private let sink: VideoSink
     private var format: CMVideoFormatDescription?
     private var waitingForKey = true
+    private var shownFirst = false
 
     init(link: ScreenLink, sink: VideoSink) {
         self.link = link
@@ -126,7 +133,7 @@ final class MirrorPipeline: @unchecked Sendable {
             guard let cfg = VideoConfig(payload: payload) else { return }
             format = Self.formatDescription(csd: cfg.csd)
             waitingForKey = true
-            if format == nil { appLog.error("mirror: bad SPS/PPS") }
+            if format == nil { appLog.error("mirror: bad SPS/PPS") } else { appLog.info("mirror: video config \(cfg.width, privacy: .public)x\(cfg.height, privacy: .public)") }
             let cb = onVideoSize
             Task { @MainActor in cb?(cfg.width, cfg.height) }
         case .videoFrame:
@@ -135,8 +142,12 @@ final class MirrorPipeline: @unchecked Sendable {
             waitingForKey = false
             guard let sb = Self.sampleBuffer(f, format: format) else { return }
             if !sink.enqueue(sb) {
+                appLog.error("mirror: display layer failed, asking for a key frame")
                 waitingForKey = true
                 link.send(.keyframeRequest)
+            } else if !shownFirst {
+                shownFirst = true
+                appLog.info("mirror: first frame enqueued (key=\(f.key, privacy: .public))")
             }
         default:
             break
