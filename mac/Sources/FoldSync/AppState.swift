@@ -232,6 +232,11 @@ final class AppState: ObservableObject {
         screen.sendToFold = { [weak self] msg in self?.send(msg) ?? false }
         screen.codecProvider = { [weak self] in self?.codec }
         if let name = defaults.string(forKey: Keys.peerName) { screen.peerName = name }
+        screen.appIconProvider = { [weak self] pkg in
+            guard let self else { return nil }
+            if let image = self.dockHandoff.icons[pkg] { return image }
+            return self.notifier.icon(pkg: pkg).flatMap { NSImage(data: $0) }
+        }
 
         // `object` is the command: "extend", "mirror", "stop", or the playback setting "smooth" / "low-latency". Posted with
         // DistributedNotificationCenter by any local process (no payload, nothing secret).
@@ -389,8 +394,10 @@ final class AppState: ObservableObject {
 
     // MARK: Handoff (v6)
 
-    /// FoldSync's Dock icon (shown only while an app is open on the Fold) was clicked.
-    func handoffDockClicked() {
+    /// FoldSync's Dock icon was clicked. It shows while a screen window is open (that window comes forward)
+    /// or while an app is open on the Fold (Handoff: open it on the Mac).
+    func dockClicked() {
+        if screen.bringWindowToFront() { return }
         dockHandoff.clicked()
     }
 
