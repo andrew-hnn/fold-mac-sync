@@ -42,6 +42,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// messages 120 ms apart: no banner at all), so updates within the window collapse into one.
     private var callUpdates: [String: CallInfo] = [:]
     private static let callCoalesceDelay: TimeInterval = 0.4
+    /// Calls that ended, so a queued update (e.g. waiting on the permission prompt) can't re-post them.
+    private var endedCalls: Set<String> = []
 
     /// Icons by pkg (PNG data); backed by ~/Library/Caches/<bundle id>/icons/<pkg>.png.
     private var iconCache: [String: Data] = [:]
@@ -82,6 +84,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let active = UNNotificationCategory(identifier: Self.callActiveCategoryId, actions: [hangup],
                                             intentIdentifiers: [], options: [])
         center.setNotificationCategories([category, replyCategory, ringing, active])
+        // No call is known at launch, so any call banner on screen is from an earlier run.
+        removeStaleCallNotifications()
     }
 
     // MARK: Incoming from the Fold
@@ -98,18 +102,45 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if call.state == .ended {
             pending.removeAll { if case .call(let c) = $0 { return c.id == call.id }; return false }
             callUpdates[call.id] = nil
-            let nid = CallInfo.notificationId(call.id)
-            let center = UNUserNotificationCenter.current()
-            center.removeDeliveredNotifications(withIdentifiers: [nid])
-            center.removePendingNotificationRequests(withIdentifiers: [nid])
+            endedCalls.insert(call.id)
+            removeCallNotification(call.id)
+            // usernoted handles add/remove asynchronously: a post still in flight can land after the
+            // removal and leave the banner up, so remove again once it has settled.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                self?.removeCallNotification(call.id)
+            }
             return
         }
+        endedCalls.remove(call.id)
         let first = callUpdates[call.id] == nil
         callUpdates[call.id] = call
         guard first else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.callCoalesceDelay) { [weak self] in
             guard let self, let latest = self.callUpdates.removeValue(forKey: call.id) else { return }
             self.enqueue(.call(latest))
+        }
+    }
+
+    private func removeCallNotification(_ callId: String) {
+        let nid = CallInfo.notificationId(callId)
+        let center = UNUserNotificationCenter.current()
+        center.removeDeliveredNotifications(withIdentifiers: [nid])
+        center.removePendingNotificationRequests(withIdentifiers: [nid])
+    }
+
+    /// Removes every call notification except those for `keeping` (call ids). At launch, with nothing
+    /// kept, this clears banners left by an earlier run that never got its `ended`.
+    func removeStaleCallNotifications(keeping: Set<String> = []) {
+        guard available else { return }
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { delivered in
+            let stale = delivered.map(\.request.identifier).filter { nid in
+                guard let id = CallInfo.callId(fromNotificationId: nid) else { return false }
+                return !keeping.contains(id)
+            }
+            guard !stale.isEmpty else { return }
+            appLog.info("Removing \(stale.count, privacy: .public) stale call notification(s)")
+            center.removeDeliveredNotifications(withIdentifiers: stale)
         }
     }
 
@@ -156,6 +187,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func post(_ c: CallInfo) {
+        guard !endedCalls.contains(c.id) else { return }
         let content = UNMutableNotificationContent()
         switch c.state {
         case .ringing:

@@ -380,6 +380,7 @@ final class AppState: ObservableObject {
         if call.state == .ended {
             calls[call.id] = nil
             notifier.showCall(call) // removes it (also when mirroring calls is off)
+            notifier.removeStaleCallNotifications(keeping: Set(calls.keys))
             appLog.info("call ended")
             return
         }
@@ -429,6 +430,7 @@ final class AppState: ObservableObject {
         case .noDevice: return "Choose the Fold (pair it in Bluetooth settings first)"
         case .connecting: return "Connecting…"
         case .connected: return "Connected"
+        case .connectedNoAudio: return "Connected, but macOS refused call audio: it stays on the Fold"
         case .disconnected: return "Not connected (retrying)"
         }
     }
