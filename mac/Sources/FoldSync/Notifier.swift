@@ -277,7 +277,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                                          content: p.text, speakableGroupName: nil,
                                          conversationIdentifier: p.pkg, serviceName: p.app.isEmpty ? nil : p.app,
                                          sender: sender, attachments: nil)
-        intent.setImage(image, forParameterNamed: \.sender)
+        // (INIntent.setImage(_:forParameterNamed:) is iOS/watchOS only; the sender's INPerson image is what macOS draws.)
         let interaction = INInteraction(intent: intent, response: nil)
         interaction.direction = .incoming
         interaction.donate { error in
