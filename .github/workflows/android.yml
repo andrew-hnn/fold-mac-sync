@@ -18,7 +18,9 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Repo variable ANDROID_RUNS_ON='["self-hosted","claude-rc"]' sends this to the claude-rc runner;
+    # delete the variable to go back to GitHub-hosted.
+    runs-on: ${{ fromJSON(vars.ANDROID_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 30
     env:
       # Empty for forks / when the secret is not set.
@@ -35,7 +37,8 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # Uses the runner's preinstalled Android SDK ($ANDROID_HOME); nothing is downloaded here.
+      # Uses the runner's Android SDK ($ANDROID_HOME). On claude-rc, without the secret, AGP signs
+      # with the runner's ~/.android/debug.keystore, which is the same shared key.
       - uses: gradle/actions/setup-gradle@v5
 
       - name: Shared debug keystore
@@ -62,3 +65,7 @@ jobs:
           name: foldsync-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Stop Gradle
+        if: always()
+        run: ./gradlew --stop || true
