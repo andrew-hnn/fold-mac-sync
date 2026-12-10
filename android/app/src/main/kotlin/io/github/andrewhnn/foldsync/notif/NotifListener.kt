@@ -364,7 +364,7 @@ class NotifListener : NotificationListenerService() {
         // A countdown also carries its start, so the Mac can draw the remaining fraction itself.
         val clockFrom = if (clock == LiveClock.DOWN && clockAt != null && n.`when` in 1 until clockAt) n.`when` else null
 
-        val chip = if (extras.containsKey(sp + "chipBgColor")) extras.getInt(sp + "chipBgColor") else null
+        val chipBg = if (extras.containsKey(sp + "chipBgColor")) extras.getInt(sp + "chipBgColor") else null
         val appInfo = appInfo(pkg, extras)
         val label = appInfo?.let { runCatching { it.loadLabel(packageManager).toString() }.getOrNull() } ?: pkg
         return LiveContent(
@@ -380,7 +380,7 @@ class NotifListener : NotificationListenerService() {
             clockAt = clockAt,
             clockText = clockText,
             clockFrom = clockFrom,
-            color = LiveMessages.rgb(chip ?: n.color.takeIf { it != Notification.COLOR_DEFAULT }),
+            color = LiveMessages.rgb(chipBg ?: n.color.takeIf { it != Notification.COLOR_DEFAULT }),
             actions = n.actions.orEmpty().filter { it.remoteInputs.isNullOrEmpty() }
                 .map { it.title?.toString().orEmpty() },
             postedAt = sbn.postTime,
