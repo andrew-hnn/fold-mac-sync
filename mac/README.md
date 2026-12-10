@@ -80,3 +80,16 @@ Center, grouped by app, with the app icon (cached in
 notification; removing it on the phone removes it on the Mac, and closing it on the Mac dismisses
 it on the phone. Turning the toggle off ignores incoming notifications. The menu shows how many
 were mirrored today.
+
+## Automation
+
+Screen sharing can be started and stopped without the menu, e.g. from Shortcuts (Run Shell Script)
+or a script, by posting a distributed notification named `io.github.andrewhnn.foldsync.screen`
+whose object is `extend`, `mirror` or `stop`:
+
+```sh
+osascript -l JavaScript -e 'ObjC.import("Foundation"); $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately("io.github.andrewhnn.foldsync.screen", "mirror", $(), true)'
+```
+
+It does the same as the menu items (`extend` may show the one-time Screen Recording and
+Accessibility prompts). Any process of the logged-in user can post it; it carries no data.

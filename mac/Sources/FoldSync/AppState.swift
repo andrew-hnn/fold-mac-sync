@@ -68,6 +68,9 @@ final class AppState: ObservableObject {
     let screen = ScreenSharing()
     /// Keys counted today (in memory; a restart may count an update of an older key again).
     private var countedKeys = Set<String>()
+    /// Automation hook (Shortcuts, scripts): see "Automation" in README.md.
+    static let screenNotification = Notification.Name("io.github.andrewhnn.foldsync.screen")
+    private var screenObserver: NSObjectProtocol?
 
     init() {
         pairWindow = PairWindowController()
@@ -98,10 +101,28 @@ final class AppState: ObservableObject {
         screen.codecProvider = { [weak self] in self?.codec }
         if let name = defaults.string(forKey: Keys.peerName) { screen.peerName = name }
 
+        // `object` is the command: "extend", "mirror" or "stop". Posted with
+        // DistributedNotificationCenter by any local process (no payload, nothing secret).
+        screenObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Self.screenNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let command = note.object as? String
+            MainActor.assumeIsolated { self?.handleScreenCommand(command) }
+        }
+
         loadPairing()
         watcher.start()
         // Delegate + dismiss category only; permission is requested when the first `notif` arrives.
         notifier.setUp()
+    }
+
+    private func handleScreenCommand(_ command: String?) {
+        appLog.info("screen: automation command \(command ?? "nil", privacy: .public)")
+        switch command {
+        case "stop": screen.stop()
+        case let c?: if let mode = ScreenProto.Mode(rawValue: c) { screen.start(mode) }
+        case nil: break
+        }
     }
 
     // MARK: Pairing
