@@ -21,6 +21,8 @@ class CallAudioLink(
     }
 
     @Volatile private var streaming = false
+    /** A stream was started for this call, so the Fold's earpiece may be silenced (restored in [stop]). */
+    @Volatile private var mayHaveSilenced = false
 
     /** `audio_offer` from the Mac (BLE thread). */
     fun onOffer(offer: AudioOffer) {
@@ -32,6 +34,7 @@ class CallAudioLink(
         }
         val keys = store.load()?.keys ?: run { Log.i(TAG, "audio_offer: not paired"); return }
         streaming = true
+        mayHaveSilenced = true
         shizuku.setHold(true, HOLD)
         val csv = offer.addrs.joinToString(",")
         shizuku.withService { svc ->
@@ -49,13 +52,21 @@ class CallAudioLink(
         }
     }
 
-    /** The phone is idle again (call thread), or the service stops. */
+    /**
+     * The phone is idle again (call thread), or the service stops: ends the stream and restores the Fold's voice-call
+     * volume (the UserService also restores it when the stream ends; this covers a stream that never ended cleanly).
+     */
     fun stop(reason: String) {
-        if (!streaming) return
+        if (!streaming && !mayHaveSilenced) return
+        val wasStreaming = streaming
         streaming = false
+        mayHaveSilenced = false
         shizuku.withService { svc ->
             val r = try {
-                svc?.stopCallAudio() ?: "no service"
+                if (svc == null) "no service" else {
+                    val s = if (wasStreaming) svc.stopCallAudio() else "not streaming"
+                    "$s; volume: ${svc.restoreCallVolume()}"
+                }
             } catch (t: Throwable) {
                 "error ${t.javaClass.simpleName}"
             }

@@ -59,6 +59,8 @@ class ClipUserService : IClipService.Stub() {
     private val callbackDeath = IBinder.DeathRecipient {
         // The app process died: nothing left to report to.
         Log.i(TAG, "app callback died, exiting")
+        runCatching { CallAudioStream.stop("app died") }
+        runCatching { CallVolumeGuard.restore(null, "app died") }
         synchronized(lock) { stopLocked() }
         exitProcess(0)
     }
@@ -76,6 +78,7 @@ class ClipUserService : IClipService.Stub() {
 
     override fun destroy() {
         runCatching { CallAudioStream.stop("service destroyed") }
+        runCatching { CallVolumeGuard.restore(null, "service destroyed") }
         synchronized(lock) { stopLocked() }
         exitProcess(0)
     }
@@ -87,6 +90,11 @@ class ClipUserService : IClipService.Stub() {
     // ---- instant hotspot (HotspotShell); independent of the clipboard listener and its lock ----
 
     private val hotspot = HotspotShell()
+
+    init {
+        // A previous UserService process may have died mid-call with the earpiece silenced: put it back.
+        runCatching { CallVolumeGuard.recoverOnStart() }
+    }
 
     // ---- call audio: feasibility probe (CallAudioProbe, logs only) and the stream to the Mac (CallAudioStream) ----
 
@@ -114,6 +122,12 @@ class ClipUserService : IClipService.Stub() {
             sendKey == null || sendKey.size != 32 || recvKey == null || recvKey.size != 32 -> "error bad keys"
             else -> CallAudioStream.start(addrs, port, callId, sendKey, recvKey, mic)
         }
+    } catch (t: Throwable) {
+        "error ${t.javaClass.simpleName}"
+    }
+
+    override fun restoreCallVolume(): String = try {
+        CallVolumeGuard.restore(null, "app asked")
     } catch (t: Throwable) {
         "error ${t.javaClass.simpleName}"
     }

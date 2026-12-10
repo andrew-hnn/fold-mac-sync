@@ -59,4 +59,10 @@ interface IClipService {
 
     /** Ends the call-audio stream, if any. Returns "stopping" or "idle". */
     String stopCallAudio() = 9;
+
+    /**
+     * Restores the Fold's voice-call volume / mute saved when a call-audio stream silenced the earpiece (also done
+     * when the stream ends). No-op if nothing is saved. Returns "restored ...", "nothing saved" or an error.
+     */
+    String restoreCallVolume() = 10;
 }
