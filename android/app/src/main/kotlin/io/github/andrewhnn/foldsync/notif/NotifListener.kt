@@ -76,7 +76,10 @@ class NotifListener : NotificationListenerService() {
     }
 
     private val mirrored = BoundedKeySet(512)
+    /** Live-activity keys currently mirrored to the Mac, so removal sends a `live` end. */
+    private val mirroredLive = BoundedKeySet(128)
     private val throttle = NotifThrottle()
+    private val liveThrottle = LiveThrottle()
     private val iconsSent = HashSet<String>()
     private var iconsGeneration = -1
     /** Rendered icons by pkg ("" = could not render/too large), so a reconnect does not re-render. */
@@ -110,6 +113,13 @@ class NotifListener : NotificationListenerService() {
         val key = sbn?.key ?: return
         throttle.forget(key)
         replyActions.remove(key)
+        if (mirroredLive.remove(key)) {
+            liveThrottle.forget(key)
+            val sink = NotifBridge.sink ?: return
+            if (!sink.macSubscribed) return
+            sink.sendToMac(LiveMessages.ended(sink.deviceId, key))
+            return
+        }
         if (!mirrored.remove(key)) return
         val sink = NotifBridge.sink ?: return
         if (!sink.macSubscribed) return // not queued (protocol)
