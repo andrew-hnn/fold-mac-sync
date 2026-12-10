@@ -9,6 +9,7 @@ import android.os.Parcel
 import android.util.Log
 import io.github.andrewhnn.foldsync.hotspot.AppleIe
 import io.github.andrewhnn.foldsync.hotspot.ApProbe
+import io.github.andrewhnn.foldsync.hotspot.ApState
 import io.github.andrewhnn.foldsync.hotspot.Ie
 import java.io.File
 import java.lang.reflect.InvocationTargetException
@@ -57,26 +58,69 @@ internal class HotspotShell {
 
     // ---- binder entry points ----
 
-    fun start(): String = guarded("start") {
-        val ie = ensureAppleIe()
+    fun start(): String = guarded("start") { steps ->
+        probeSamsungOnce()
+        val ie = try {
+            ensureAppleIe(steps)
+        } catch (t: Throwable) {
+            // Still start the hotspot; the Mac can join by SSID even without the element.
+            "failed(${describe(t)})"
+        }
         val (code, sig) = tetherCall("startTethering")
+        step(steps, "startTethering $sig -> $code")
         if (code == TETHER_OK) "ok ie=$ie $sig" else "error startTethering=$code ie=$ie $sig"
     }
 
-    fun stop(): String = guarded("stop") {
+    fun stop(): String = guarded("stop") { steps ->
         val (code, sig) = tetherCall("stopTethering")
+        step(steps, "stopTethering $sig -> $code")
         if (code == TETHER_OK) "ok $sig" else "error stopTethering=$code $sig"
+    }
+
+    /**
+     * Reads the live soft AP config and reports whether the Apple element is in it. With [reapply] and the
+     * element missing, writes it back (setSoftApConfiguration, plus any Samsung vendor setter found).
+     * Returns "present", "missing", "reapplied set=<result> now=<present|missing>" or "error ...".
+     */
+    fun checkIe(reapply: Boolean): String = guarded("checkIe(reapply=$reapply)") { steps ->
+        val config = softApConfig()
+        val elements = vendorElements(config)
+        val present = AppleIe.isPresent(elements)
+        step(steps, "live config: vendorElements=${elements.size} appleIe=$present")
+        if (present || !reapply) return@guarded if (present) "present" else "missing"
+        val set = writeIe(config, steps)
+        val now = AppleIe.isPresent(vendorElements(softApConfig()))
+        "reapplied set=$set now=${if (now) "present" else "missing"}"
     }
 
     fun info(): Bundle {
         val b = Bundle()
-        try {
-            val w = wifi()
-            b.putInt("apState", invoke(w, "getWifiApEnabledState") as? Int ?: -1)
-        } catch (t: Throwable) {
-            Log.w(TAG, "getWifiApEnabledState failed: ${describe(t)}")
-            b.putInt("apState", -1)
+        val w = runCatching { wifi() }.getOrNull()
+        val enabledState = w?.let { wm ->
+            try {
+                invoke(wm, "getWifiApEnabledState") as? Int
+            } catch (t: Throwable) {
+                logOnce("getWifiApEnabledState", "getWifiApEnabledState failed: ${describe(t)}")
+                null
+            }
         }
+        val isApEnabled = w?.let { wm ->
+            // Not in AOSP's IWifiManager (WifiManager derives it from the state) but present on some builds.
+            if (wm.javaClass.methods.none { it.name == "isWifiApEnabled" }) {
+                null
+            } else {
+                try {
+                    invoke(wm, "isWifiApEnabled") as? Boolean
+                } catch (t: Throwable) {
+                    logOnce("isWifiApEnabled", "isWifiApEnabled failed: ${describe(t)}")
+                    null
+                }
+            }
+        }
+        val iface = apIface()
+        val apState = ApState.derive(enabledState, isApEnabled, iface != null)
+        b.putInt("apState", apState)
+        b.putString("apSrc", "getWifiApEnabledState=$enabledState isWifiApEnabled=$isApEnabled iface=$iface")
         try {
             val config = softApConfig()
             @Suppress("DEPRECATION")
@@ -86,20 +130,35 @@ internal class HotspotShell {
         } catch (t: Throwable) {
             Log.w(TAG, "getSoftApConfiguration failed: ${describe(t)}")
         }
-        val iface = apIface()
         b.putLong("rx", iface?.let { rxPackets(it) } ?: -1L)
         b.putInt("neigh", iface?.let { neighbours(it) } ?: -1)
         return b
     }
 
-    private inline fun guarded(what: String, block: () -> String): String {
+    private val loggedOnce = HashSet<String>()
+
+    private fun logOnce(key: String, msg: String) {
+        synchronized(loggedOnce) { if (!loggedOnce.add(key)) return }
+        Log.w(TAG, msg)
+    }
+
+    /** Logs one step of a binder call and keeps it for the result string (the app logs that too). */
+    private fun step(steps: MutableList<String>, msg: String) {
+        Log.i(TAG, msg)
+        steps += msg
+    }
+
+    /** Runs [block], logs and returns its result followed by the steps it logged ("result | step; step"). */
+    private inline fun guarded(what: String, block: (MutableList<String>) -> String): String {
+        val steps = ArrayList<String>()
+        Log.i(TAG, "$what: begin")
         val result = try {
-            block()
+            block(steps)
         } catch (t: Throwable) {
             "error ${describe(t)}"
         }
         Log.i(TAG, "$what: $result")
-        return result
+        return if (steps.isEmpty()) result else "$result | ${steps.joinToString("; ")}"
     }
 
     private fun describe(t: Throwable): String {
@@ -124,18 +183,112 @@ internal class HotspotShell {
     }
 
     /** Returns "present", "added" or throws. Writes the config only when the element is missing. */
-    private fun ensureAppleIe(): String {
+    private fun ensureAppleIe(steps: MutableList<String>): String {
         val config = softApConfig()
-        val merged = AppleIe.merge(vendorElements(config)) ?: return "present"
+        val elements = vendorElements(config)
+        @Suppress("DEPRECATION")
+        step(
+            steps,
+            "config read: ssid=${config.ssid != null} security=${config.securityType} " +
+                "vendorElements=${elements.size} appleIe=${AppleIe.isPresent(elements)}",
+        )
+        if (AppleIe.merge(elements) == null) {
+            step(steps, "merge: already present")
+            return "present"
+        }
+        val set = writeIe(config, steps)
+        if (set == false) throw IllegalStateException("setSoftApConfiguration returned false")
+        return "added"
+    }
+
+    /** Writes [config] with the Apple element merged in. Returns setSoftApConfiguration's result (Boolean or null for void). */
+    private fun writeIe(config: SoftApConfiguration, steps: MutableList<String>): Any? {
+        val merged = AppleIe.merge(vendorElements(config)) ?: return "unchanged"
+        step(steps, "merge: ${merged.size} element(s) after adding the Apple element")
         val elements = merged.map { ScanResult.InformationElement(it.id, it.idExt, it.bytes) }
         val builder = Class.forName("android.net.wifi.SoftApConfiguration\$Builder")
             .getConstructor(SoftApConfiguration::class.java)
             .newInstance(config)
         builder.javaClass.getMethod("setVendorElements", List::class.java).invoke(builder, elements)
+        // Samsung builds may carry their own vendor-element field; set it too if a setter exists.
+        builder.javaClass.methods
+            .filter {
+                it.name != "setVendorElements" && it.name.contains("vendor", ignoreCase = true) &&
+                    it.parameterTypes.size == 1 && List::class.java.isAssignableFrom(it.parameterTypes[0])
+            }
+            .forEach { m ->
+                val r = runCatching { m.invoke(builder, elements) }
+                step(steps, "extra setter ${signature(m)}: ${r.exceptionOrNull()?.let { describe(it) } ?: "ok"}")
+            }
         val updated = builder.javaClass.getMethod("build").invoke(builder) as SoftApConfiguration
-        val ok = invoke(wifi(), "setSoftApConfiguration", updated)
-        if (ok == false) throw IllegalStateException("setSoftApConfiguration returned false")
-        return "added"
+        val wm = wifi()
+        val m = wm.javaClass.methods.firstOrNull { it.name == "setSoftApConfiguration" }
+        val ok = invoke(wm, "setSoftApConfiguration", updated)
+        step(steps, "setSoftApConfiguration ${m?.let { signature(it) }} -> $ok")
+        return ok
+    }
+
+    // ---- Samsung probe (log only) ----
+
+    @Volatile private var probed = false
+
+    /**
+     * Logs Samsung-specific soft AP / vendor element methods once per process, to see what One UI offers
+     * (it strips our element from the config after tethering starts).
+     */
+    private fun probeSamsungOnce() {
+        if (probed) return
+        probed = true
+        val interesting = Regex("(?i)(vendor|softap|wifiap|hotspot|mhs|apconfig|apstate|apenabled|tether)")
+        fun methods(cls: Class<*>, filter: (String) -> Boolean): List<String> =
+            runCatching { cls.methods.map { it.name }.filter(filter).distinct().sorted() }.getOrDefault(emptyList())
+        fun logList(label: String, names: List<String>) {
+            if (names.isEmpty()) {
+                Log.i(TAG, "probe $label: none")
+                return
+            }
+            names.joinToString(",").chunked(800).forEachIndexed { i, chunk -> Log.i(TAG, "probe $label[$i]: $chunk") }
+        }
+        val samsungOnly = { n: String -> n.startsWith("sem", ignoreCase = true) && interesting.containsMatchIn(n) || n.contains("vendor", true) }
+        for (name in listOf(
+            "android.net.wifi.WifiManager",
+            "android.net.wifi.IWifiManager",
+            "android.net.wifi.SoftApConfiguration",
+            "android.net.wifi.SoftApConfiguration\$Builder",
+        )) {
+            val cls = runCatching { Class.forName(name) }.getOrNull()
+            if (cls == null) Log.i(TAG, "probe $name: class not found") else logList(name, methods(cls, samsungOnly))
+        }
+        for (name in listOf(
+            "com.samsung.android.wifi.SemWifiManager",
+            "com.samsung.android.wifi.ISemWifiManager",
+            "com.samsung.android.wifi.SemWifiApManager",
+            "com.samsung.android.server.wifi.softap.SemWifiApConfiguration",
+        )) {
+            val cls = runCatching { Class.forName(name) }.getOrNull()
+            if (cls == null) Log.i(TAG, "probe $name: class not found")
+            else logList(name, methods(cls) { interesting.containsMatchIn(it) || it.contains("Ap") })
+        }
+        // System services that look Wi-Fi/hotspot related, with their AIDL interface and matching methods.
+        try {
+            val sm = Class.forName("android.os.ServiceManager")
+            @Suppress("UNCHECKED_CAST")
+            val all = (sm.getMethod("listServices").invoke(null) as Array<String>?).orEmpty()
+            val wifiish = all.filter { Regex("(?i)(wifi|mhs|hotspot|tether|softap)").containsMatchIn(it) }
+            Log.i(TAG, "probe services: ${wifiish.joinToString(",")}")
+            for (svc in wifiish) {
+                val desc = runCatching { (sm.getMethod("getService", String::class.java).invoke(null, svc) as IBinder?)?.interfaceDescriptor }
+                    .getOrNull()
+                val cls = desc?.let { d -> runCatching { Class.forName(d) }.getOrNull() }
+                if (cls == null) {
+                    Log.i(TAG, "probe service $svc: $desc (class not loadable)")
+                } else {
+                    logList("service $svc ($desc)", methods(cls) { interesting.containsMatchIn(it) })
+                }
+            }
+        } catch (t: Throwable) {
+            Log.i(TAG, "probe services failed: ${describe(t)}")
+        }
     }
 
     // ---- tethering ----

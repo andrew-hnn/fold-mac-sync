@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.telephony.TelephonyCallback
@@ -54,6 +55,8 @@ class CallMirror(private val context: Context, private val sink: NotifBridge.Sin
     private val handler = Handler(thread.looper)
     private val executor = Executor { handler.post(it) }
     private val tracker = CallTracker()
+    private val coalescer = CallCoalescer()
+    private val flush = Runnable { onFlush() }
     private val telephony = context.getSystemService(TelephonyManager::class.java)
     private val telecom = context.getSystemService(TelecomManager::class.java)
 
@@ -125,13 +128,21 @@ class CallMirror(private val context: Context, private val sink: NotifBridge.Sin
             receiver = null
             active = false
             names.clear()
+            coalescer.clear()
+            handler.removeCallbacks(flush)
             thread.quitSafely()
         }
     }
 
     /** The Mac (re)subscribed: send the state of calls in progress. Any thread. */
     fun resendCurrent() {
-        handler.post { if (!stopped) emit(tracker.currentEvents()) }
+        handler.post {
+            if (stopped) return@post
+            val events = tracker.currentEvents()
+            coalescer.markSent(events)
+            handler.removeCallbacks(flush)
+            send(events)
+        }
     }
 
     @Suppress("DEPRECATION") // EXTRA_INCOMING_NUMBER: still the way to get the number (needs READ_CALL_LOG)
@@ -158,7 +169,34 @@ class CallMirror(private val context: Context, private val sink: NotifBridge.Sin
         if (now == state) emit(tracker.onState(state, number))
     }
 
+    /** Tracker output: coalesced so a ringing call without a number waits briefly for it (CallCoalescer). */
     private fun emit(events: List<CallEvent>) {
+        val now = SystemClock.elapsedRealtime()
+        val out = ArrayList<CallEvent>()
+        for (e in events) {
+            val sendNow = coalescer.submit(e, now)
+            if (sendNow.isEmpty()) Log.i(TAG, "call ${e.state} dir=${e.dir} number=${e.number.isNotEmpty()}: held/duplicate")
+            out += sendNow
+        }
+        send(out)
+        scheduleFlush(now)
+    }
+
+    private fun onFlush() {
+        if (stopped) return
+        val now = SystemClock.elapsedRealtime()
+        val due = coalescer.flush(now)
+        if (due.isNotEmpty()) Log.i(TAG, "coalesce window passed without a number")
+        send(due)
+        scheduleFlush(now)
+    }
+
+    private fun scheduleFlush(now: Long) {
+        handler.removeCallbacks(flush)
+        coalescer.nextDue?.let { handler.postDelayed(flush, (it - now).coerceAtLeast(0L)) }
+    }
+
+    private fun send(events: List<CallEvent>) {
         for (e in events) {
             if (!sink.macSubscribed) {
                 Log.i(TAG, "call ${e.state} dir=${e.dir}: Mac not subscribed")
@@ -167,7 +205,10 @@ class CallMirror(private val context: Context, private val sink: NotifBridge.Sin
                 Log.i(TAG, "call ${e.state} dir=${e.dir} number=${e.number.isNotEmpty()} sent=$ok")
             }
         }
-        if (!tracker.hasCall) names.clear()
+        if (!tracker.hasCall) {
+            names.clear()
+            if (coalescer.nextDue == null) coalescer.clear()
+        }
     }
 
     private fun lookupName(number: String): String? {

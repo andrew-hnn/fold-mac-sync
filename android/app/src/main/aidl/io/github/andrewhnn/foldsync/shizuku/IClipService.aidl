@@ -35,4 +35,11 @@ interface IClipService {
      * on the AP interface, -1 unknown), "neigh" (int, reachable neighbours on it, -1 unknown).
      */
     Bundle hotspotInfo() = 5;
+
+    /**
+     * Reads the live soft AP config: "present"/"missing" for the Apple vendor element. With [reapply] and the
+     * element missing, writes it back and returns "reapplied set=<result> now=<present|missing>".
+     * "apState" in hotspotInfo is derived from several sources (state API, AP interface up).
+     */
+    String hotspotCheckIe(boolean reapply) = 6;
 }

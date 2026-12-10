@@ -141,3 +141,88 @@ object ApProbe {
         "lladdr" in tokens && tokens.last() in ACTIVE_STATES
     }
 }
+
+/**
+ * Soft AP state from several sources, because one alone proved unreliable on the Fold (One UI 9):
+ * IWifiManager.getWifiApEnabledState, a Samsung/legacy isWifiApEnabled, and the AP interface (swlan0) being up.
+ * Values are WifiManager.WIFI_AP_STATE_* (10 disabling, 11 disabled, 12 enabling, 13 enabled, 14 failed).
+ */
+object ApState {
+    const val UNKNOWN = -1
+    const val DISABLING = 10
+    const val DISABLED = 11
+    const val ENABLING = 12
+    const val ENABLED = 13
+    const val FAILED = 14
+
+    /** Any positive source wins: an AP that is up with a client is on, whatever one API says. */
+    fun derive(enabledState: Int?, isApEnabled: Boolean?, ifaceUp: Boolean): Int = when {
+        enabledState == ENABLED || isApEnabled == true || ifaceUp -> ENABLED
+        enabledState != null && enabledState >= 0 -> enabledState
+        isApEnabled == false -> DISABLED
+        else -> UNKNOWN
+    }
+
+    fun isOnOrComing(state: Int) = state == ENABLED || state == ENABLING
+}
+
+/**
+ * Decides that a hotspot FoldSync turned on has really gone off. The AP restarts by itself (One UI rewrites
+ * the config and restarts it ~30 s after start; our vendor-element re-apply can restart it too), so a
+ * single non-enabled reading is not enough: it has to stay off for [graceMs]. Unknown readings don't count.
+ */
+class ApOffDebounce(private val graceMs: Long = GRACE_MS) {
+    companion object {
+        const val GRACE_MS = 20_000L
+    }
+
+    private var offSince: Long? = null
+
+    /** Returns true when the AP has been off for [graceMs]. */
+    fun onReading(state: Int, now: Long): Boolean {
+        if (state == ApState.UNKNOWN || ApState.isOnOrComing(state)) {
+            offSince = null
+            return false
+        }
+        val since = offSince ?: now.also { offSince = it }
+        return now - since >= graceMs
+    }
+
+    /** True while an off reading is waiting out the grace period (poll faster then). */
+    val suspect: Boolean get() = offSince != null
+
+    fun reset() {
+        offSince = null
+    }
+}
+
+/**
+ * Keeps the Apple vendor element in the soft AP config for one hotspot session. One UI drops it from the
+ * config ~0.5 s after tethering starts. Checks [CHECK_DELAY_MS] after the AP is up; if missing, re-applies it
+ * (at most [MAX_REAPPLIES] times per session, so it can't loop) and checks again after [CHECK_DELAY_MS].
+ */
+class IeWatchdog(private val maxReapplies: Int = MAX_REAPPLIES) {
+    companion object {
+        const val CHECK_DELAY_MS = 5_000L
+        const val MAX_REAPPLIES = 2
+    }
+
+    enum class Action { NONE, REAPPLY }
+
+    var reapplies = 0
+        private set
+
+    /** The live config was read: [present] = Apple element there. */
+    fun onCheck(present: Boolean): Action {
+        if (present || reapplies >= maxReapplies) return Action.NONE
+        reapplies++
+        return Action.REAPPLY
+    }
+
+    /** A re-apply was attempted and the next check is due: true if more re-applies may follow. */
+    val exhausted: Boolean get() = reapplies >= maxReapplies
+
+    fun reset() {
+        reapplies = 0
+    }
+}

@@ -93,6 +93,8 @@ class ClipUserService : IClipService.Stub() {
 
     override fun hotspotInfo(): Bundle = hotspot.info()
 
+    override fun hotspotCheckIe(reapply: Boolean): String = hotspot.checkIe(reapply)
+
     override fun start(cb: IClipCallback?, userId: Int): String = synchronized(lock) {
         if (cb == null) return "error no callback"
         stopLocked()

@@ -25,10 +25,12 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
     companion object {
         private const val TAG = "FoldSyncHotspot"
         /** WifiManager.WIFI_AP_STATE_* */
-        private const val AP_ENABLING = 12
-        private const val AP_ENABLED = 13
-        private const val AP_FAILED = 14
+        private const val AP_ENABLING = ApState.ENABLING
+        private const val AP_ENABLED = ApState.ENABLED
+        private const val AP_FAILED = ApState.FAILED
         private const val POLL_MS = 30_000L
+        /** Poll interval while an off reading waits out [ApOffDebounce]'s grace period. */
+        private const val SUSPECT_POLL_MS = 3_000L
         private const val ENABLE_WAIT_MS = 15_000L
     }
 
@@ -37,6 +39,8 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
     private val thread = HandlerThread("FoldSyncHotspot").apply { start() }
     private val handler = Handler(thread.looper)
     private val policy = AutoOffPolicy()
+    private val offDebounce = ApOffDebounce()
+    private val ieWatchdog = IeWatchdog()
 
     @Volatile private var phase = Phase.IDLE
     /** `off` arrived while starting: stop as soon as the start finishes. */
@@ -49,6 +53,9 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
 
     private val poll = Runnable { pollNow() }
     private val check = Runnable { checkPolicy() }
+    private val ieCheck = Runnable { checkIe() }
+    /** A vendor-element check/re-apply is running on the Shizuku thread. */
+    private var ieBusy = false
 
     // ---- inputs ----
 
@@ -137,10 +144,15 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
     private fun startFinished(info: Bundle?, result: String) {
         if (stopped) return
         // Outcome only: result strings never carry the passphrase.
-        Log.i(TAG, "on: $result apState=${info?.let { apState(it) }}")
+        Log.i(TAG, "on: $result apState=${info?.let { apState(it) }} (${info?.getString("apSrc")})")
         if (info != null && apState(info) == AP_ENABLED) {
             phase = Phase.ON
             lastRx = info.getLong("rx", -1L)
+            offDebounce.reset()
+            ieWatchdog.reset()
+            ieBusy = false
+            handler.removeCallbacks(ieCheck)
+            handler.postDelayed(ieCheck, IeWatchdog.CHECK_DELAY_MS)
             policy.onStarted(SystemClock.elapsedRealtime(), linkUp)
             report(statusOf(info))
             schedulePoll()
@@ -149,9 +161,9 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
             phase = Phase.IDLE
             shizuku.setHold(false)
             val why = when {
-                info == null -> result.removePrefix("error").trim()
+                info == null -> result.substringBefore(" | ").removePrefix("error").trim()
                 apState(info) == AP_FAILED -> "Hotspot failed to start"
-                result.startsWith("error") -> result.removePrefix("error").trim()
+                result.startsWith("error") -> result.substringBefore(" | ").removePrefix("error").trim()
                 else -> "Hotspot did not come up"
             }
             report(HotspotStatus(on = false, error = why))
@@ -173,6 +185,7 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
         phase = Phase.STOPPING
         handler.removeCallbacks(poll)
         handler.removeCallbacks(check)
+        handler.removeCallbacks(ieCheck)
         shizuku.withService { svc ->
             val result = try {
                 svc?.hotspotStop() ?: "error Shizuku service unavailable"
@@ -189,7 +202,7 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
         if (phase != Phase.STOPPING) return
         phase = Phase.IDLE
         shizuku.setHold(false)
-        val error = if (result.startsWith("ok")) null else result.removePrefix("error").trim()
+        val error = if (result.startsWith("ok")) null else result.substringBefore(" | ").removePrefix("error").trim()
         report(HotspotStatus(on = false, error = error))
     }
 
@@ -197,7 +210,7 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
 
     private fun schedulePoll() {
         handler.removeCallbacks(poll)
-        handler.postDelayed(poll, POLL_MS)
+        handler.postDelayed(poll, if (offDebounce.suspect) SUSPECT_POLL_MS else POLL_MS)
     }
 
     private fun pollNow() {
@@ -213,13 +226,23 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
         val now = SystemClock.elapsedRealtime()
         if (info != null) {
             val state = apState(info)
-            if (state != AP_ENABLED && state != AP_ENABLING && state != -1) {
-                // Turned off on the phone (or by the system).
-                Log.i(TAG, "hotspot went off outside FoldSync (apState=$state)")
+            val wasSuspect = offDebounce.suspect
+            if (offDebounce.onReading(state, now)) {
+                // Turned off on the phone (or by the system), and stayed off through the grace period.
+                Log.i(TAG, "hotspot went off outside FoldSync (apState=$state, ${info.getString("apSrc")})")
                 phase = Phase.IDLE
+                handler.removeCallbacks(ieCheck)
                 shizuku.setHold(false)
                 report(HotspotStatus(on = false))
                 return
+            }
+            if (offDebounce.suspect != wasSuspect) {
+                Log.i(TAG, "poll: apState=$state (${info.getString("apSrc")}) suspect=${offDebounce.suspect}")
+            }
+            if (!info.getBoolean("ie", true) && !ieWatchdog.exhausted && !ieBusy && !handler.hasCallbacks(ieCheck)) {
+                // The AP restarted (One UI does ~30 s after start) and the config lost the element again.
+                Log.i(TAG, "poll: apple ie missing from config, checking")
+                handler.postDelayed(ieCheck, IeWatchdog.CHECK_DELAY_MS)
             }
             val rx = info.getLong("rx", -1L)
             val neigh = info.getInt("neigh", -1)
@@ -233,6 +256,50 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
             Log.d(TAG, "poll: active=$active neigh=$neigh")
         }
         if (!checkPolicy()) schedulePoll()
+    }
+
+    // ---- vendor element watchdog (One UI strips it from the config after tethering starts) ----
+
+    private fun checkIe() {
+        if (stopped || phase != Phase.ON || ieBusy) return
+        ieBusy = true
+        val mayReapply = !ieWatchdog.exhausted
+        shizuku.withService { svc ->
+            // First read without writing; the watchdog decides whether to re-apply.
+            val read = callCheckIe(svc, false)
+            handler.post { onIeRead(svc, read, mayReapply) }
+        }
+    }
+
+    private fun onIeRead(svc: IClipService?, read: String, mayReapply: Boolean) {
+        if (stopped || phase != Phase.ON) { ieBusy = false; return }
+        val present = read.startsWith("present")
+        Log.i(TAG, "ie check: $read (re-applies so far ${ieWatchdog.reapplies})")
+        if (!read.startsWith("present") && !read.startsWith("missing")) { ieBusy = false; return }
+        if (!mayReapply || ieWatchdog.onCheck(present) != IeWatchdog.Action.REAPPLY) {
+            if (!present) Log.i(TAG, "ie check: element missing, no re-apply left this session")
+            ieBusy = false
+            return
+        }
+        Log.i(TAG, "ie check: re-applying (${ieWatchdog.reapplies}/${IeWatchdog.MAX_REAPPLIES})")
+        shizuku.withService { s ->
+            val result = callCheckIe(s ?: svc, true)
+            handler.post {
+                Log.i(TAG, "ie re-apply: $result")
+                ieBusy = false
+                // See whether it stuck (One UI may rewrite the config again).
+                if (!stopped && phase == Phase.ON) {
+                    handler.removeCallbacks(ieCheck)
+                    handler.postDelayed(ieCheck, IeWatchdog.CHECK_DELAY_MS)
+                }
+            }
+        }
+    }
+
+    private fun callCheckIe(svc: IClipService?, reapply: Boolean): String = try {
+        svc?.hotspotCheckIe(reapply) ?: "error Shizuku service unavailable"
+    } catch (t: Throwable) {
+        "error ${t.javaClass.simpleName}"
     }
 
     /** Returns true if it turned the hotspot off. */

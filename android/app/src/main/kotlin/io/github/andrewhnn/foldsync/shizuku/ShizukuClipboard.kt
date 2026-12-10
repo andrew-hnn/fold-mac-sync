@@ -100,7 +100,16 @@ class ShizukuClipboard(context: Context, private val onText: (String) -> Unit) {
         .daemon(false)
         .processNameSuffix("clip")
         .debuggable(BuildConfig.DEBUG)
-        .version(BuildConfig.VERSION_CODE)
+        // Changes with every install, so Shizuku never keeps a UserService from an older build running
+        // (versionCode stays 1 during development, and an old service lacks newer IClipService methods).
+        .version(serviceVersion())
+
+    private fun serviceVersion(): Int = try {
+        val updated = app.packageManager.getPackageInfo(app.packageName, 0).lastUpdateTime
+        ((updated / 1000L) xor BuildConfig.VERSION_CODE.toLong()).toInt() and Int.MAX_VALUE
+    } catch (t: Throwable) {
+        BuildConfig.VERSION_CODE
+    }
 
     private val binderReceived = Shizuku.OnBinderReceivedListener { refresh() }
     private val binderDead = Shizuku.OnBinderDeadListener { onShizukuDead() }

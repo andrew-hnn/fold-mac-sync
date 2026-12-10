@@ -146,4 +146,55 @@ class HotspotLogicTest {
         assertEquals(3, ApProbe.activeNeighbours(out))
         assertEquals(0, ApProbe.activeNeighbours(""))
     }
+
+    @Test
+    fun apState_derive() {
+        // The Fold: AP up on swlan0 with a client while the state API said otherwise.
+        assertEquals(ApState.ENABLED, ApState.derive(ApState.DISABLED, null, ifaceUp = true))
+        assertEquals(ApState.ENABLED, ApState.derive(null, null, ifaceUp = true))
+        assertEquals(ApState.ENABLED, ApState.derive(ApState.ENABLED, null, ifaceUp = false))
+        assertEquals(ApState.ENABLED, ApState.derive(ApState.DISABLED, true, ifaceUp = false))
+        assertEquals(ApState.ENABLING, ApState.derive(ApState.ENABLING, null, ifaceUp = false))
+        assertEquals(ApState.DISABLED, ApState.derive(ApState.DISABLED, false, ifaceUp = false))
+        assertEquals(ApState.DISABLED, ApState.derive(null, false, ifaceUp = false))
+        assertEquals(ApState.UNKNOWN, ApState.derive(null, null, ifaceUp = false))
+        assertEquals(ApState.UNKNOWN, ApState.derive(-1, null, ifaceUp = false))
+    }
+
+    @Test
+    fun apOffDebounce_ridesOutRestarts() {
+        val d = ApOffDebounce(graceMs = 20_000)
+        assertFalse(d.onReading(ApState.ENABLED, 0))
+        assertFalse(d.suspect)
+        // AP restart: disabling, disabled, enabling, enabled within the grace period.
+        assertFalse(d.onReading(ApState.DISABLING, 30_000))
+        assertTrue(d.suspect)
+        assertFalse(d.onReading(ApState.DISABLED, 33_000))
+        assertFalse(d.onReading(ApState.ENABLING, 36_000))
+        assertFalse(d.suspect)
+        assertFalse(d.onReading(ApState.ENABLED, 39_000))
+        // Really off: reported once it stayed off for the grace period.
+        assertFalse(d.onReading(ApState.DISABLED, 60_000))
+        assertFalse(d.onReading(ApState.UNKNOWN, 70_000)) // unknown resets, doesn't count as off
+        assertFalse(d.onReading(ApState.DISABLED, 71_000))
+        assertFalse(d.onReading(ApState.DISABLED, 90_999))
+        assertTrue(d.onReading(ApState.DISABLED, 91_000))
+        d.reset()
+        assertFalse(d.suspect)
+    }
+
+    @Test
+    fun ieWatchdog_atMostTwoReapplies() {
+        val w = IeWatchdog()
+        assertEquals(IeWatchdog.Action.NONE, w.onCheck(present = true))
+        assertEquals(IeWatchdog.Action.REAPPLY, w.onCheck(present = false))
+        assertFalse(w.exhausted)
+        assertEquals(IeWatchdog.Action.NONE, w.onCheck(present = true)) // stuck
+        assertEquals(IeWatchdog.Action.REAPPLY, w.onCheck(present = false)) // stripped again after a restart
+        assertTrue(w.exhausted)
+        assertEquals(IeWatchdog.Action.NONE, w.onCheck(present = false))
+        assertEquals(2, w.reapplies)
+        w.reset()
+        assertEquals(IeWatchdog.Action.REAPPLY, w.onCheck(present = false))
+    }
 }

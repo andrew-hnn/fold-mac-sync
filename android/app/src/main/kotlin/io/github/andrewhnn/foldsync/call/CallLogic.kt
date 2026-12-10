@@ -125,6 +125,73 @@ class CallTracker(private val newId: () -> String = { UUID.randomUUID().toString
     fun currentEvents(): List<CallEvent> = listOfNotNull(current?.event(), waiting?.event())
 }
 
+/**
+ * Sits between [CallTracker] and the Mac. On the Fold the call-state callback reports RINGING first
+ * without a number and the phone-state broadcast brings the number ~100 ms later, so a new ringing call
+ * without a number is held for [windowMs]: if the number arrives in time the Mac gets one ringing message
+ * carrying it. An event identical (state + number) to the last one sent for the same call is dropped.
+ * Times are any monotonic ms. Not thread-safe; feed it from one thread.
+ */
+class CallCoalescer(private val windowMs: Long = WINDOW_MS) {
+    companion object {
+        const val WINDOW_MS = 300L
+    }
+
+    private val lastSent = HashMap<String, CallEvent>()
+    private val pending = LinkedHashMap<String, Pair<CallEvent, Long>>()
+
+    /** Events to send now for [e]. If [nextDue] is non-null afterwards, call [flush] at that time. */
+    fun submit(e: CallEvent, now: Long): List<CallEvent> {
+        val out = ArrayList<CallEvent>(2)
+        val held = pending[e.id]
+        if (held != null) {
+            if (e.state == CallState.RINGING && e.number.isEmpty()) {
+                return out // still nothing new; keep the original deadline
+            }
+            pending.remove(e.id)
+            if (e.state == CallState.ENDED) {
+                // Rang and stopped within the window: the Mac still learns about the (missed) call.
+                out += held.first
+                lastSent[e.id] = held.first
+            }
+        } else if (e.state == CallState.RINGING && e.number.isEmpty() && e.id !in lastSent) {
+            pending[e.id] = e to now + windowMs
+            return out
+        }
+        if (lastSent[e.id] == e) return out
+        out += e
+        if (e.state == CallState.ENDED) lastSent.remove(e.id) else lastSent[e.id] = e
+        return out
+    }
+
+    /** Held events whose window has passed (sent without a number). */
+    fun flush(now: Long): List<CallEvent> {
+        val due = pending.entries.filter { it.value.second <= now }
+        for (d in due) {
+            pending.remove(d.key)
+            lastSent[d.key] = d.value.first
+        }
+        return due.map { it.value.first }
+    }
+
+    /** Earliest time a held event is due, or null if nothing is held. */
+    val nextDue: Long? get() = pending.values.minOfOrNull { it.second }
+
+    /** The Mac (re)subscribed and gets [events] regardless of what was sent before: remember them as sent. */
+    fun markSent(events: List<CallEvent>) {
+        for (e in events) {
+            pending.remove(e.id)
+            if (e.state == CallState.ENDED) lastSent.remove(e.id) else lastSent[e.id] = e
+        }
+    }
+
+    /** No call in progress: forget everything. */
+    fun clear() {
+        lastSent.clear()
+        pending.clear()
+    }
+}
+
 object CallMessages {
     /** Caps so a body stays small. */
     const val NUMBER_MAX = 64
