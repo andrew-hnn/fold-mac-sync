@@ -307,7 +307,8 @@ class NotifListener : NotificationListenerService() {
         val title = cs(sp + "nowbarPrimaryInfo") ?: cs(sp + "primaryInfo")
             ?: cs(Notification.EXTRA_TITLE) ?: cs(Notification.EXTRA_TITLE_BIG) ?: ""
         val secondary = cs(sp + "secondaryInfo")
-        val status = secondary ?: cs("android.shortCriticalText") ?: cs(Notification.EXTRA_TEXT) ?: ""
+        val chipText = cs("android.shortCriticalText")
+        var status = secondary ?: chipText ?: cs(Notification.EXTRA_TEXT) ?: ""
         val actionTitles = n.actions.orEmpty().map { it.title?.toString().orEmpty() }
 
         // ProgressStyle (segments, points) and MetricStyle, read through the recovered style.
@@ -351,6 +352,15 @@ class NotifListener : NotificationListenerService() {
                 clockAt = null
             }
         }
+        // A chip that ticks like a clock ("24:51") with the header time ahead is a countdown to that time
+        // (Tomato re-posts every second to tick it): let the Mac tick it instead of sending every second.
+        var chip = chipText.orEmpty()
+        if (clock == LiveClock.NONE && LiveMessages.chipIsClock(chipText) && n.`when` > System.currentTimeMillis() + 1_000) {
+            clock = LiveClock.DOWN
+            clockAt = n.`when`
+            chip = ""
+            if (status == chipText) status = cs(Notification.EXTRA_TEXT) ?: ""
+        }
         // A countdown also carries its start, so the Mac can draw the remaining fraction itself.
         val clockFrom = if (clock == LiveClock.DOWN && clockAt != null && n.`when` in 1 until clockAt) n.`when` else null
 
@@ -377,7 +387,7 @@ class NotifListener : NotificationListenerService() {
             sub = cs(Notification.EXTRA_SUB_TEXT).orEmpty(),
             // Samsung cards put their detail in secondaryInfo (already in status); others use contentText.
             text = if (secondary != null) "" else (cs(Notification.EXTRA_TEXT) ?: cs(Notification.EXTRA_BIG_TEXT)).orEmpty(),
-            chip = cs("android.shortCriticalText").orEmpty(),
+            chip = chip,
             // The header time, only when it lies ahead (an end or arrival time; a past one is just the post time).
             whenAt = n.`when`.takeIf {
                 clock == LiveClock.NONE && extras.getBoolean(Notification.EXTRA_SHOW_WHEN, true) &&

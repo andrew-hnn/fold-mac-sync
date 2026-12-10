@@ -107,6 +107,10 @@ object LiveMessages {
     const val POINTS_MAX = 12
     const val METRICS_MAX = 3
 
+    /** True for chip text that reads as a running clock: "4:05", "24:51", "1:02:03". */
+    fun chipIsClock(chip: String?): Boolean =
+        chip != null && Regex("""\d{1,2}(:\d{2}){1,2}""").matches(chip.trim())
+
     /** Notification.SEMANTIC_STYLE_* (INFO 1, SAFE 2, CAUTION 3, DANGER 4) as 0xRRGGBB, or null. */
     fun semanticRgb(style: Int): Int? = when (style) {
         1 -> 0x3D8BFF
@@ -247,14 +251,14 @@ object LiveMessages {
 
 /**
  * Rate limits live cards over BLE. A change to what the Mac shows (title, status, clock, colour, actions)
- * goes out at once; a progress-only change goes at most once per [PROGRESS_WINDOW_MS] (the latest value
+ * goes out at once; a progress-only or chip-text-only change goes at most once per [PROGRESS_WINDOW_MS] (the latest value
  * is flushed after the window), and only when it moved by a whole percent; 100% goes at once.
  * Chronometers tick on the Mac, so a running clock needs no updates. Not thread-safe (main thread only).
  */
 class LiveThrottle(private val maxKeys: Int = 64) {
     enum class Decision { SEND, LATER, DROP }
 
-    private class Last(val sig: String, val pct: Int?, var at: Long)
+    private class Last(val sig: String, val pct: Int?, val chip: String, var at: Long)
 
     private val last = object : LinkedHashMap<String, Last>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Last>?) = size > maxKeys
@@ -263,7 +267,7 @@ class LiveThrottle(private val maxKeys: Int = 64) {
     /** Signature of what the Mac shows, without progress. */
     fun signature(c: LiveContent): String =
         listOf(c.title, c.status, c.indeterminate, c.clock, c.clockAt, c.clockText, c.clockFrom, c.color, c.actions,
-            c.sub, c.text, c.chip, c.whenAt, c.segments, c.points, c.styledByProgress, c.metrics, c.critical)
+            c.sub, c.text, c.whenAt, c.segments, c.points, c.styledByProgress, c.metrics, c.critical)
             .joinToString("\u0001")
 
     fun check(c: LiveContent, nowMs: Long): Decision {
@@ -272,11 +276,11 @@ class LiveThrottle(private val maxKeys: Int = 64) {
         val prev = last[c.key]
         val d = when {
             prev == null || prev.sig != sig -> Decision.SEND
-            prev.pct == pct -> Decision.DROP
+            prev.pct == pct && prev.chip == c.chip -> Decision.DROP
             pct == 100 || nowMs - prev.at >= PROGRESS_WINDOW_MS -> Decision.SEND
             else -> Decision.LATER
         }
-        if (d == Decision.SEND) last[c.key] = Last(sig, pct, nowMs)
+        if (d == Decision.SEND) last[c.key] = Last(sig, pct, c.chip, nowMs)
         return d
     }
 

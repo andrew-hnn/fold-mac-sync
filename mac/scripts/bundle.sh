@@ -6,6 +6,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 VERSION="0.1.0"
+# A new build number every build: macOS keeps rendering Live Activities with a cached copy of the widget
+# extension until its bundle version changes.
+BUILD="${FOLDSYNC_BUILD:-$(date +%Y%m%d%H%M%S)}"
 BUNDLE_ID="io.github.andrewhnn.foldsync.mac"
 APP="build/FoldSync.app"
 
@@ -59,7 +62,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>${VERSION}</string>
+    <string>${BUILD}</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>LSUIElement</key>
@@ -131,7 +134,7 @@ if [ "$LIVE" = 1 ]; then
     <key>CFBundleShortVersionString</key>
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>${VERSION}</string>
+    <string>${BUILD}</string>
     <key>LSMinimumSystemVersion</key>
     <string>27.3</string>
     <key>NSExtension</key>

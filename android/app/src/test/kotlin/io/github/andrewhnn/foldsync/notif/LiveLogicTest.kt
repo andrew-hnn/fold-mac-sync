@@ -164,4 +164,21 @@ class LiveLogicTest {
         assertEquals("AAA=", LiveMessages.live("d", content(), "AAA=", 1L).body.getString("icon"))
         assertFalse(LiveMessages.live("d", content(), null, 1L).body.has("icon"))
     }
+
+    @Test
+    fun chipIsClock() {
+        assertTrue(LiveMessages.chipIsClock("24:51"))
+        assertTrue(LiveMessages.chipIsClock("1:02:03"))
+        assertFalse(LiveMessages.chipIsClock("5 min"))
+        assertFalse(LiveMessages.chipIsClock(null))
+    }
+
+    @Test
+    fun throttle_chipTicksAreRateLimited() {
+        val t = LiveThrottle()
+        assertEquals(Decision.SEND, t.check(content().copy(chip = "5 min"), 0))
+        assertEquals(Decision.LATER, t.check(content().copy(chip = "4 min"), 500))
+        assertEquals(Decision.SEND, t.check(content().copy(chip = "3 min"), 2_600))
+        assertEquals(Decision.DROP, t.check(content().copy(chip = "3 min"), 2_700))
+    }
 }
