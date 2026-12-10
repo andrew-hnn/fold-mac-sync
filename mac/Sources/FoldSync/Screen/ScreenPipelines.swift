@@ -138,11 +138,19 @@ final class MirrorPipeline: @unchecked Sendable {
     private let sink: VideoSink
     private var format: CMVideoFormatDescription?
     private var waitingForKey = true
+    /// Smooth playback (link queue), nil = low latency.
+    private var pacer: FramePacer?
+    // Stats (link queue), logged about once a second.
+    private var statFrames = 0
+    private var statMaxGapMs = 0
+    private var statLast: Date?
+    private var statSince = Date()
     private var shownFirst = false
 
-    init(link: ScreenLink, sink: VideoSink) {
+    init(link: ScreenLink, sink: VideoSink, bufferUs: Int64 = 0) {
         self.link = link
         self.sink = sink
+        if bufferUs > 0 { pacer = FramePacer(bufferUs: bufferUs) }
     }
 
     /// Link queue.
@@ -152,6 +160,7 @@ final class MirrorPipeline: @unchecked Sendable {
             guard let cfg = VideoConfig(payload: payload) else { return }
             format = Self.formatDescription(csd: cfg.csd)
             waitingForKey = true
+            pacer?.reset()
             if format == nil { appLog.error("mirror: bad SPS/PPS") } else { appLog.info("mirror: video config \(cfg.width, privacy: .public)x\(cfg.height, privacy: .public)") }
             let cb = onVideoSize
             Task { @MainActor in cb?(cfg.width, cfg.height) }
@@ -159,7 +168,10 @@ final class MirrorPipeline: @unchecked Sendable {
             guard let format, let f = VideoFrame(payload: payload) else { return }
             if waitingForKey && !f.key { return }
             waitingForKey = false
-            guard let sb = Self.sampleBuffer(f, format: format) else { return }
+            noteFrameStats()
+            var showAtUs: Int64?
+            if pacer != nil, sink.paced { showAtUs = pacer!.schedule(ptsUs: Int64(f.ptsUs), nowUs: VideoSink.hostNowUs()) }
+            guard let sb = Self.sampleBuffer(f, format: format, showAtUs: showAtUs) else { return }
             if !sink.enqueue(sb) {
                 appLog.error("mirror: display layer failed, asking for a key frame")
                 waitingForKey = true
@@ -171,6 +183,19 @@ final class MirrorPipeline: @unchecked Sendable {
         default:
             break
         }
+    }
+
+    private func noteFrameStats() {
+        let now = Date()
+        if let last = statLast { statMaxGapMs = max(statMaxGapMs, Int(now.timeIntervalSince(last) * 1000)) }
+        statLast = now
+        statFrames += 1
+        let dt = now.timeIntervalSince(statSince)
+        guard dt >= 1 else { return }
+        appLog.info("mirror stats \(String(format: "%.1f", dt), privacy: .public)s: frames \(self.statFrames, privacy: .public) maxGap \(self.statMaxGapMs, privacy: .public)ms paced \(self.pacer != nil, privacy: .public)")
+        statFrames = 0
+        statMaxGapMs = 0
+        statSince = now
     }
 
     static func formatDescription(csd: Data) -> CMVideoFormatDescription? {
@@ -191,7 +216,8 @@ final class MirrorPipeline: @unchecked Sendable {
         return status == noErr ? fd : nil
     }
 
-    static func sampleBuffer(_ f: VideoFrame, format: CMVideoFormatDescription) -> CMSampleBuffer? {
+    /// `showAtUs`: host-clock show time (paced layer); nil = display immediately.
+    static func sampleBuffer(_ f: VideoFrame, format: CMVideoFormatDescription, showAtUs: Int64? = nil) -> CMSampleBuffer? {
         let avcc = H264.avcc(fromAnnexB: f.annexB)
         guard !avcc.isEmpty else { return nil }
         var block: CMBlockBuffer?
@@ -205,7 +231,7 @@ final class MirrorPipeline: @unchecked Sendable {
         }
         guard copied == noErr else { return nil }
         var timing = CMSampleTimingInfo(duration: .invalid,
-                                        presentationTimeStamp: CMTime(value: Int64(f.ptsUs), timescale: 1_000_000),
+                                        presentationTimeStamp: CMTime(value: showAtUs ?? Int64(f.ptsUs), timescale: 1_000_000),
                                         decodeTimeStamp: .invalid)
         var size = avcc.count
         var sb: CMSampleBuffer?
@@ -213,7 +239,7 @@ final class MirrorPipeline: @unchecked Sendable {
                                         sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
                                         sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sb) == noErr,
               let sb else { return nil }
-        if let arr = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: true), CFArrayGetCount(arr) > 0 {
+        if showAtUs == nil, let arr = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: true), CFArrayGetCount(arr) > 0 {
             let dict = unsafeBitCast(CFArrayGetValueAtIndex(arr, 0), to: CFMutableDictionary.self)
             CFDictionarySetValue(dict, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
                                  Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())

@@ -41,6 +41,8 @@ object ScreenSessions {
         val port: Int,
         val sendKey: ByteArray,
         val recvKey: ByteArray,
+        /** Extend: > 0 = smooth playback, frames shown this many ms behind arrival (FramePacer). */
+        val bufferMs: Int = 0,
     )
 
     /** Sends a message to the Mac over BLE (set by SyncService while it runs). */
@@ -114,6 +116,7 @@ object ScreenSessions {
             sid, mode, addrs, port,
             sendKey = ScreenProto.sessionKey(keys.foldToMac, salt),
             recvKey = ScreenProto.sessionKey(keys.macToFold, salt),
+            bufferMs = body.optInt("buffer_ms", 0).coerceIn(0, 1000),
         )
         main.post { start(context.applicationContext, p) }
     }

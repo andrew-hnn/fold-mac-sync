@@ -20,6 +20,14 @@ final class ScreenSharing: ObservableObject {
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var lastError: String?
+    /// Playback: false = low latency (each frame shown on arrival), true = smooth (frames paced
+    /// `smoothBufferMs` behind arrival, hiding short Wi-Fi gaps). Applies to the next session.
+    @Published var smooth: Bool = UserDefaults.standard.bool(forKey: "screenSmooth") {
+        didSet { UserDefaults.standard.set(smooth, forKey: "screenSmooth") }
+    }
+    static let smoothBufferMs = 120
+    /// Buffer of the session being set up or running.
+    private var bufferMs = 0
 
     var deviceId = ""
     var peerName = "Fold"
@@ -63,6 +71,7 @@ final class ScreenSharing: ObservableObject {
         let sid = Message.newId()
         self.sid = sid
         self.mode = mode
+        bufferMs = smooth ? Self.smoothBufferMs : 0
         keys = (ScreenProto.sessionKey(directionKey: codec.sendKey, salt: salt),
                 ScreenProto.sessionKey(directionKey: codec.receiveKey, salt: salt))
 
@@ -114,7 +123,8 @@ final class ScreenSharing: ObservableObject {
             guard let port = listener?.port?.rawValue else { fail("no listener port"); return }
             let addrs = Self.localIPv4Addresses()
             guard !addrs.isEmpty else { fail("no network address"); return }
-            let msg = Message.screenStart(from: deviceId, sid: sid, mode: mode, salt: salt, port: port, addrs: addrs)
+            let msg = Message.screenStart(from: deviceId, sid: sid, mode: mode, salt: salt, port: port, addrs: addrs,
+                                          bufferMs: mode == .extend ? bufferMs : 0)
             appLog.info("screen: \(self.mode.rawValue, privacy: .public) waiting on \(addrs.joined(separator: ","), privacy: .public):\(port, privacy: .public)")
             if sendToFold?(msg) != true { fail("\(peerName) is not connected over Bluetooth") }
         case .failed(let e):
@@ -162,7 +172,7 @@ final class ScreenSharing: ObservableObject {
             }
         }
         let w = hello["w"] as? Int ?? 0, h = hello["h"] as? Int ?? 0, dpi = hello["dpi"] as? Int ?? 374
-        appLog.info("screen: \(self.mode.rawValue, privacy: .public) session started, Fold \(w, privacy: .public)x\(h, privacy: .public) dpi \(dpi, privacy: .public)")
+        appLog.info("screen: \(self.mode.rawValue, privacy: .public) session started, Fold \(w, privacy: .public)x\(h, privacy: .public) dpi \(dpi, privacy: .public), buffer \(self.bufferMs, privacy: .public) ms")
         switch mode {
         case .extend:
             let p = ExtendPipeline(link: link)
@@ -174,7 +184,8 @@ final class ScreenSharing: ObservableObject {
             p.start(width: w, height: h, dpi: dpi)
         case .mirror:
             let win = MirrorWindowController(title: peerName)
-            let p = MirrorPipeline(link: link, sink: win.sink)
+            if bufferMs > 0 { win.sink.enablePacing() }
+            let p = MirrorPipeline(link: link, sink: win.sink, bufferUs: Int64(bufferMs) * 1000)
             p.onVideoSize = { [weak win] w, h in win?.setVideoSize(width: w, height: h) }
             win.onInput = { [weak link] t, payload in link?.send(t, payload) }
             win.onClose = { [weak self] in self?.stop() }

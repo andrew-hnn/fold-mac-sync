@@ -66,6 +66,26 @@ final class MirrorWindowController: NSObject, NSWindowDelegate {
 /// Owns the AVSampleBufferDisplayLayer; enqueueing is thread-safe.
 final class VideoSink: @unchecked Sendable {
     let layer = AVSampleBufferDisplayLayer()
+    /// Set by `enablePacing()`: frames carry host-clock show times instead of "display immediately".
+    private(set) var paced = false
+
+    /// Smooth playback: the layer shows each frame at its presentation time on the host clock.
+    /// Call before the first frame.
+    func enablePacing() {
+        var tb: CMTimebase?
+        guard CMTimebaseCreateWithSourceClock(allocator: kCFAllocatorDefault, sourceClock: CMClockGetHostTimeClock(),
+                                              timebaseOut: &tb) == noErr, let tb else { return }
+        CMTimebaseSetTime(tb, time: CMClockGetTime(CMClockGetHostTimeClock()))
+        CMTimebaseSetRate(tb, rate: 1)
+        layer.controlTimebase = tb
+        paced = true
+    }
+
+    /// Host clock, microseconds (the clock of the paced show times).
+    static func hostNowUs() -> Int64 {
+        let t = CMClockGetTime(CMClockGetHostTimeClock())
+        return Int64(CMTimeGetSeconds(t) * 1_000_000)
+    }
 
     /// Any thread. Returns false if the layer had failed and was reset (the caller asks for a key frame).
     func enqueue(_ sb: CMSampleBuffer) -> Bool {

@@ -94,6 +94,12 @@ private struct ScreenSection: View {
                     Button("Mirror phone") { screen.start(.mirror) }
                 }
                 .disabled(!connected)
+                Picker("Playback", selection: $screen.smooth) {
+                    Text("Low latency").tag(false)
+                    Text("Smooth").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .help("Smooth shows frames \(ScreenSharing.smoothBufferMs) ms later, at an even pace, to hide short Wi-Fi hiccups.")
             }
         }
     }

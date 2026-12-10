@@ -18,6 +18,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.window.OnBackInvokedDispatcher
+import io.github.andrewhnn.foldsync.protocol.FramePacer
 import io.github.andrewhnn.foldsync.protocol.ScreenProto
 import org.json.JSONObject
 import kotlin.math.abs
@@ -63,6 +64,8 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
     private var statSkipped = 0
     private var statInputTimeouts = 0
     @Volatile private var statRendered = 0
+    /** Largest gap between consecutive show times (drain thread): what the eye sees. */
+    @Volatile private var statMaxShowGapMs = 0L
     private var statMaxGapMs = 0L
     private var statLastArrival = 0L
     private var statSince = 0L
@@ -265,8 +268,10 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
         val dt = now - statSince
         if (dt < 1000) return
         Log.i(TAG, "stats ${dt}ms: received $statReceived queued $statQueued skipped $statSkipped " +
-            "inputTimeouts $statInputTimeouts rendered $statRendered maxGap ${statMaxGapMs}ms")
+            "inputTimeouts $statInputTimeouts rendered $statRendered maxGap ${statMaxGapMs}ms " +
+            "maxShowGap ${statMaxShowGapMs}ms buffer ${params?.bufferMs ?: 0}ms")
         statReceived = 0; statQueued = 0; statSkipped = 0; statInputTimeouts = 0; statRendered = 0; statMaxGapMs = 0
+        statMaxShowGapMs = 0
         statSince = now
     }
 
@@ -298,11 +303,19 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
     private fun drain(d: MediaCodec) {
         val info = MediaCodec.BufferInfo()
         var first = true
+        // Smooth playback: each frame gets a show time on the System.nanoTime clock (MediaCodec's).
+        val bufferUs = (params?.bufferMs ?: 0) * 1000L
+        val pacer = if (bufferUs > 0) FramePacer(bufferUs) else null
+        var lastShowUs = 0L
         try {
             while (true) {
                 val idx = d.dequeueOutputBuffer(info, 20_000)
                 if (idx >= 0) {
-                    d.releaseOutputBuffer(idx, true)
+                    val nowUs = System.nanoTime() / 1000
+                    val showUs = pacer?.schedule(info.presentationTimeUs, nowUs) ?: nowUs
+                    if (pacer != null) d.releaseOutputBuffer(idx, showUs * 1000) else d.releaseOutputBuffer(idx, true)
+                    if (lastShowUs != 0L) statMaxShowGapMs = maxOf(statMaxShowGapMs, (showUs - lastShowUs) / 1000)
+                    lastShowUs = showUs
                     statRendered++
                     if (first) { first = false; Log.i(TAG, "first frame rendered") }
                 }

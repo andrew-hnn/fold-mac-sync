@@ -283,14 +283,18 @@ extension Array where Element == UInt8 {
 }
 
 public extension Message {
-    static func screenStart(from: String, sid: String, mode: ScreenProto.Mode, salt: Data, port: UInt16, addrs: [String]) -> Message {
-        Message(t: ScreenProto.screenStart, from: from, body: [
+    /// `bufferMs` > 0 asks the Fold for smooth playback (extend mode; see FramePacer).
+    static func screenStart(from: String, sid: String, mode: ScreenProto.Mode, salt: Data, port: UInt16, addrs: [String],
+                            bufferMs: Int = 0) -> Message {
+        var body: [String: JSONValue] = [
             "sid": .string(sid),
             "mode": .string(mode.rawValue),
             "salt": .string(ScreenProto.base64url(salt)),
             "port": .int(Int64(port)),
             "addrs": .array(addrs.map { .string($0) }),
-        ])
+        ]
+        if bufferMs > 0 { body["buffer_ms"] = .int(Int64(bufferMs)) }
+        return Message(t: ScreenProto.screenStart, from: from, body: body)
     }
 
     static func screenStop(from: String, sid: String, reason: String? = nil) -> Message {

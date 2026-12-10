@@ -86,8 +86,15 @@ connects to it. The Mac closes the listener as soon as the Fold has connected (o
 
 | t | direction | body |
 |---|---|---|
-| `screen_start` | mac->fold | `{"sid":"<uuid>","mode":"extend"\|"mirror","salt":"<base64url 16 bytes, no padding>","port":n,"addrs":["192.168.1.20","100.64.1.2"]}` |
+| `screen_start` | mac->fold | `{"sid":"<uuid>","mode":"extend"\|"mirror","salt":"<base64url 16 bytes, no padding>","port":n,"addrs":["192.168.1.20","100.64.1.2"],"buffer_ms":n?}` |
 | `screen_stop` | both | `{"sid":"<uuid>","reason":"..."?}` (the Fold also sends it when it cannot start, with `reason`) |
+
+`buffer_ms` (optional, extend only; absent or 0 = low latency) asks the Fold for smooth playback: each decoded
+frame is shown at an even cadence `buffer_ms` behind its arrival, so delivery gaps shorter than that are hidden
+(FramePacer on both sides: first frame at now + buffer, later ones at the same offset from their pts; a frame
+whose slot has passed re-anchors at now + buffer; an offset more than 1.5 x buffer ahead shrinks by at most 1 ms
+per frame). In mirror mode the Mac applies the same pacing to its own display; nothing changes on the wire.
+The Mac menu's Playback setting (Low latency / Smooth, 120 ms) picks it.
 
 `addrs` are the Mac's IPv4 addresses, best first (Wi-Fi/Ethernet, then Tailscale). The Fold tries each with a
 2 s connect timeout and keeps the first that connects.
