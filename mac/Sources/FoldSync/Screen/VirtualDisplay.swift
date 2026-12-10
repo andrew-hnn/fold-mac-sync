@@ -204,10 +204,11 @@ enum VirtualDisplayHelper {
             CGGetOnlineDisplayList(0, nil, &count)
             var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
             CGGetOnlineDisplayList(count, &ids, &count)
-            // Only awake, active displays: with the lid closed, macOS keeps the sleeping built-in display
-            // in a mirror set with the new one, and reconfiguring it blocks forever (measured).
+            // Only awake displays: with the lid closed, macOS keeps the sleeping built-in display in a
+            // mirror set with the new one, and reconfiguring it blocks forever (measured). Not "active": a
+            // display that mirrors another reports inactive, so that test skipped exactly the displays to fix.
             let mirrored = ids.filter {
-                $0 != id && CGDisplayMirrorsDisplay($0) == id && CGDisplayIsAsleep($0) == 0 && CGDisplayIsActive($0) != 0
+                $0 != id && CGDisplayMirrorsDisplay($0) == id && CGDisplayIsAsleep($0) == 0
             }
             let selfMirrors = CGDisplayMirrorsDisplay(id) != kCGNullDirectDisplay
             let target = (CGDisplayCopyAllDisplayModes(id, opts) as? [CGDisplayMode])?.first {

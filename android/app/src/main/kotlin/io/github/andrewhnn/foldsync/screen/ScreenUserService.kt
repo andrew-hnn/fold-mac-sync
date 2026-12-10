@@ -1,9 +1,7 @@
 package io.github.andrewhnn.foldsync.screen
 
-import android.app.ActivityOptions
-import android.app.PendingIntent
 import android.content.Intent
-import android.os.Build
+import io.github.andrewhnn.foldsync.BuildConfig
 import android.os.Bundle
 import android.os.IBinder
 import android.util.Log
@@ -73,28 +71,25 @@ class ScreenUserService : IScreenService.Stub() {
         sid: String, addrs: Array<String>, port: Int, sendKey: ByteArray, recvKey: ByteArray, cb: IScreenCallback,
         w: Int, h: Int, dpi: Int, launch: Bundle?,
     ): String? {
-        @Suppress("DEPRECATION")
-        val intent = launch?.getParcelable<PendingIntent>("intent")
+        val token = launch?.getString("token")
         val pkg = launch?.getString("pkg")
-        val target = MirrorServer.AppTarget(w, h, dpi) { displayId -> openOn(displayId, intent, pkg) }
+        val target = MirrorServer.AppTarget(w, h, dpi) { displayId -> openOn(displayId, token, pkg) }
         return startServer(sid, addrs, port, sendKey, recvKey, cb, target)
     }
 
-    /** Opens the notification's target (or the package's launcher activity) on [displayId], as shell. */
-    private fun openOn(displayId: Int, intent: PendingIntent?, pkg: String?): String? {
-        if (intent != null) {
-            try {
-                val opts = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
-                if (Build.VERSION.SDK_INT >= 34) {
-                    opts.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
-                }
-                val fill = Intent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                intent.send(ShellContext.context, 0, fill, null, null, null, opts.toBundle())
-                Log.i(TAG, "sent the notification's intent to display $displayId")
-                return null
-            } catch (t: Throwable) {
-                Log.w(TAG, "notification intent failed, falling back to the launcher activity", t)
-            }
+    /**
+     * Opens the notification's target (or the package's launcher activity) on [displayId]: starts our
+     * LaunchOnDisplayActivity there, which sends the intent (see that class); without a token, or if that
+     * fails, starts the package's launcher activity directly.
+     */
+    private fun openOn(displayId: Int, token: String?, pkg: String?): String? {
+        if (token != null) {
+            val comp = "${BuildConfig.APPLICATION_ID}/${LaunchOnDisplayActivity::class.java.name}"
+            val (code, out) = run("am", "start", "--display", displayId.toString(), "-f", "0x18000000",
+                "-n", comp, "--es", LaunchOnDisplayActivity.EXTRA_TOKEN, token)
+            Log.i(TAG, "am start --display $displayId LaunchOnDisplayActivity: exit $code")
+            if (code == 0 && !out.contains("Error")) return null
+            Log.w(TAG, "LaunchOnDisplayActivity failed: ${out.trim()}")
         }
         if (pkg.isNullOrEmpty()) return "no intent and no package"
         val comp = run("cmd", "package", "resolve-activity", "--brief", "-a", Intent.ACTION_MAIN,

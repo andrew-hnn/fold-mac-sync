@@ -71,6 +71,19 @@ object ScreenSessions {
     @Volatile var current: Params? = null
         private set
 
+    /** What app mode opens on its display: the notification's intent, else the package's launcher activity. */
+    class LaunchTarget(val intent: android.app.PendingIntent?, val pkg: String?)
+
+    @Volatile private var pendingLaunch: Pair<String, LaunchTarget>? = null
+
+    /** For LaunchOnDisplayActivity: the pending launch if [token] matches (once). */
+    @Synchronized fun takeLaunch(token: String?): LaunchTarget? {
+        val p = pendingLaunch ?: return null
+        if (token == null || token != p.first) return null
+        pendingLaunch = null
+        return p.second
+    }
+
     /** The running ExtendActivity registers here so a stop from the Mac can close it. */
     @Volatile var extendCloser: ((String) -> Unit)? = null
 
@@ -173,8 +186,12 @@ object ScreenSessions {
             ScreenProto.MODE_APP -> withService(context) { svc, err ->
                 if (current !== p) return@withService
                 if (svc == null) { ended(p.sid, err ?: "Shizuku unavailable", notifyMac = true); return@withService }
+                // The shell service opens LaunchOnDisplayActivity on the new display with this token; that
+                // activity (visible, ours) sends the notification's intent, which shell itself may not.
+                val token = java.util.UUID.randomUUID().toString()
+                pendingLaunch = token to LaunchTarget(p.notifKey?.let { NotifListener.contentIntent(it) }, p.pkg)
                 val launch = android.os.Bundle().apply {
-                    p.notifKey?.let { k -> NotifListener.contentIntent(k)?.let { putParcelable("intent", it) } }
+                    putString("token", token)
                     p.pkg?.let { putString("pkg", it) }
                 }
                 io.execute {
@@ -233,6 +250,7 @@ object ScreenSessions {
             val cur = current
             if (cur == null || cur.sid != sid) return@post
             current = null
+            pendingLaunch = null
             Log.i(TAG, "session $sid ended: $reason")
             SyncState.update { it.copy(lastEvent = "Screen: ended ($reason)") }
             if (notifyMac) sendStop(sid, reason)
@@ -246,6 +264,7 @@ object ScreenSessions {
             ScreenProto.MODE_EXTEND -> extendCloser?.invoke(reason)
         }
         current = null
+        pendingLaunch = null
         SyncState.update { it.copy(lastEvent = "Screen: ended ($reason)") }
         if (notifyMac) sendStop(p.sid, reason)
         maybeUnbind()
