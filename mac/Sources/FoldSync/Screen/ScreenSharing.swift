@@ -37,6 +37,8 @@ final class ScreenSharing: ObservableObject {
 
     private var sid: String?
     private var mode: ScreenProto.Mode = .mirror
+    /// App mode: which notification's app, and its name for the window title.
+    private var appTarget: (key: String?, pkg: String?, name: String?)?
     private var keys: (send: SymmetricKey, recv: SymmetricKey)?
     private var listener: NWListener?
     private var link: ScreenLink?
@@ -53,11 +55,20 @@ final class ScreenSharing: ObservableObject {
         case .waiting: return "Waiting for \(peerName)…"
         case .active(.extend): return "\(peerName) is a display"
         case .active(.mirror): return "Mirroring \(peerName)"
+        case .active(.app): return "Showing \(appTarget?.name ?? "an app") from \(peerName)"
         }
     }
 
-    func start(_ mode: ScreenProto.Mode) {
+    /// A Fold notification was clicked: show its app, running on its own display on the Fold, in a window.
+    func openApp(notifKey: String, pkg: String?, name: String?) {
+        start(.app, target: (notifKey, pkg, name))
+    }
+
+    func start(_ mode: ScreenProto.Mode) { start(mode, target: nil) }
+
+    private func start(_ mode: ScreenProto.Mode, target: (key: String?, pkg: String?, name: String?)?) {
         stop(reason: "replaced by a new session", notifyFold: true, isError: false)
+        appTarget = target
         lastError = nil
         guard let codec = codecProvider?() else { lastError = "not paired"; return }
         if mode == .extend {
@@ -124,7 +135,8 @@ final class ScreenSharing: ObservableObject {
             let addrs = Self.localIPv4Addresses()
             guard !addrs.isEmpty else { fail("no network address"); return }
             let msg = Message.screenStart(from: deviceId, sid: sid, mode: mode, salt: salt, port: port, addrs: addrs,
-                                          bufferMs: mode == .extend ? bufferMs : 0)
+                                          bufferMs: mode == .extend ? bufferMs : 0,
+                                          notifKey: mode == .app ? appTarget?.key : nil, pkg: mode == .app ? appTarget?.pkg : nil)
             appLog.info("screen: \(self.mode.rawValue, privacy: .public) waiting on \(addrs.joined(separator: ","), privacy: .public):\(port, privacy: .public)")
             if sendToFold?(msg) != true { fail("\(peerName) is not connected over Bluetooth") }
         case .failed(let e):
@@ -182,8 +194,8 @@ final class ScreenSharing: ObservableObject {
             link.onFrame = { [p] t, payload in p.handle(t, payload) }
             extend = p
             p.start(width: w, height: h, dpi: dpi, view: ExtendView(json: hello) ?? .extend)
-        case .mirror:
-            let win = MirrorWindowController(title: peerName)
+        case .mirror, .app:
+            let win = MirrorWindowController(title: mode == .app ? (appTarget?.name ?? "App") + " — \(peerName)" : peerName)
             if bufferMs > 0 { win.sink.enablePacing() }
             let p = MirrorPipeline(link: link, sink: win.sink, bufferUs: Int64(bufferMs) * 1000)
             p.onVideoSize = { [weak win] w, h in win?.setVideoSize(width: w, height: h) }

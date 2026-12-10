@@ -207,7 +207,9 @@ connects to it. The Mac closes the listener as soon as the Fold has connected (o
 
 | t | direction | body |
 |---|---|---|
-| `screen_start` | mac->fold | `{"sid":"<uuid>","mode":"extend"\|"mirror","salt":"<base64url 16 bytes, no padding>","port":n,"addrs":["192.168.1.20","100.64.1.2"],"buffer_ms":n?}` |
+| `screen_start` | mac->fold | `{"sid":"<uuid>","mode":"extend"\|"mirror"\|"app","salt":"<base64url 16 bytes, no padding>","port":n,"addrs":["192.168.1.20","100.64.1.2"],"buffer_ms":n?}` |
+
+Mode `app` (v6): the Mac's user clicked a mirrored notification. The body adds `"notif_key"` (the notification's key) and `"pkg"`. The Fold creates a new virtual display of its own (1080x2336, 420 dpi; public, own content only, touch, trusted, own focus, destroy content on removal), opens the notification's content intent on it (sent as shell with the launch display set; else the package's launcher activity via `am start --display`) and streams it exactly like `mirror` (HELLO `"mode":"app"`; the Mac shows it in a window titled with the app name and its input is injected into that display). Ending the session removes the display; the app's activities on it are closed.
 | `screen_stop` | both | `{"sid":"<uuid>","reason":"..."?}` (the Fold also sends it when it cannot start, with `reason`) |
 
 `buffer_ms` (optional, extend only; absent or 0 = low latency) asks the Fold for smooth playback: each decoded

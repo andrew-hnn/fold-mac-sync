@@ -33,3 +33,15 @@ final class ExtendViewTests: XCTestCase {
         XCTAssertEqual(Letterbox.full.toSource(0.3, 0.7).x, 0.3, accuracy: 1e-9)
     }
 }
+
+final class AppModeMessageTests: XCTestCase {
+    func testScreenStartCarriesNotificationKey() {
+        let m = Message.screenStart(from: "mac", sid: "s", mode: .app, salt: Data(count: 16), port: 1234, addrs: ["10.0.0.2"],
+                                    notifKey: "0|com.google.android.gm|1|null|10123", pkg: "com.google.android.gm")
+        XCTAssertEqual(m.string("mode"), "app")
+        XCTAssertEqual(m.string("notif_key"), "0|com.google.android.gm|1|null|10123")
+        XCTAssertEqual(m.string("pkg"), "com.google.android.gm")
+        let plain = Message.screenStart(from: "mac", sid: "s", mode: .mirror, salt: Data(count: 16), port: 1, addrs: [])
+        XCTAssertNil(plain.string("notif_key"))
+    }
+}

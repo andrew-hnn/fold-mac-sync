@@ -10,6 +10,8 @@ public enum ScreenProto {
     public enum Mode: String, Sendable {
         case extend
         case mirror
+        /// One Fold app (a notification's) on its own virtual display on the Fold, shown in a Mac window.
+        case app
     }
 
     public enum FrameType: UInt8, Sendable {
@@ -287,7 +289,7 @@ extension Array where Element == UInt8 {
 public extension Message {
     /// `bufferMs` > 0 asks the Fold for smooth playback (extend mode; see FramePacer).
     static func screenStart(from: String, sid: String, mode: ScreenProto.Mode, salt: Data, port: UInt16, addrs: [String],
-                            bufferMs: Int = 0) -> Message {
+                            bufferMs: Int = 0, notifKey: String? = nil, pkg: String? = nil) -> Message {
         var body: [String: JSONValue] = [
             "sid": .string(sid),
             "mode": .string(mode.rawValue),
@@ -296,6 +298,8 @@ public extension Message {
             "addrs": .array(addrs.map { .string($0) }),
         ]
         if bufferMs > 0 { body["buffer_ms"] = .int(Int64(bufferMs)) }
+        if let notifKey { body["notif_key"] = .string(notifKey) }
+        if let pkg { body["pkg"] = .string(pkg) }
         return Message(t: ScreenProto.screenStart, from: from, body: body)
     }
 

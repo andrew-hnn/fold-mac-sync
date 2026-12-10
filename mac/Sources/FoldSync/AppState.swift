@@ -196,6 +196,7 @@ final class AppState: ObservableObject {
         watcher.onText = { [weak self] text in self?.handleLocalCopy(text) }
         notifier.onUserDismiss = { [weak self] key in self?.handleUserDismiss(key) }
         notifier.onUserReply = { [weak self] key, text in self?.handleUserReply(key: key, text: text) }
+        notifier.onOpenApp = { [weak self] key, pkg, app in self?.screen.openApp(notifKey: key, pkg: pkg, name: app) }
         notifier.onCallAction = { [weak self] id, action in self?.handleCallAction(id: id, action: action) }
         notifier.onMoveAudioToMac = { [weak self] id in self?.moveAudioToMac(callId: id) }
         handsFree.onStatus = { [weak self] s in self?.handsFreeStatus = s }

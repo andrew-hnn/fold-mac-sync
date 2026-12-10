@@ -10,6 +10,7 @@ import android.os.Looper
 import android.os.Process
 import android.util.Log
 import io.github.andrewhnn.foldsync.BuildConfig
+import io.github.andrewhnn.foldsync.notif.NotifListener
 import io.github.andrewhnn.foldsync.protocol.Crypto
 import io.github.andrewhnn.foldsync.protocol.Message
 import io.github.andrewhnn.foldsync.protocol.ScreenProto
@@ -32,6 +33,10 @@ import java.util.concurrent.Executors
 object ScreenSessions {
     private const val TAG = "FoldSyncScreen"
     private const val UNBIND_DELAY_MS = 5_000L
+    /** App mode's display: phone-shaped (multiples of 8 for the encoder), like the Fold's cover screen in width. */
+    private const val APP_W = 1080
+    private const val APP_H = 2336
+    private const val APP_DPI = 420
 
     /** Parameters of a session, as the Fold needs them to connect. */
     class Params(
@@ -43,7 +48,13 @@ object ScreenSessions {
         val recvKey: ByteArray,
         /** Extend: > 0 = smooth playback, frames shown this many ms behind arrival (FramePacer). */
         val bufferMs: Int = 0,
-    )
+        /** App mode: the Mac-side notification key and package of the app to open. */
+        val notifKey: String? = null,
+        val pkg: String? = null,
+    ) {
+        /** Modes that run in the shell UserService (stream a display of the Fold to the Mac). */
+        val usesShell get() = mode == ScreenProto.MODE_MIRROR || mode == ScreenProto.MODE_APP
+    }
 
     /** Sends a message to the Mac over BLE (set by SyncService while it runs). */
     interface Sink {
@@ -86,7 +97,7 @@ object ScreenSessions {
         override fun onServiceDisconnected(name: ComponentName?) {
             service = null
             bound = false
-            current?.takeIf { it.mode == ScreenProto.MODE_MIRROR }?.let { ended(it.sid, "screen service died", notifyMac = true) }
+            current?.takeIf { it.usesShell }?.let { ended(it.sid, "screen service died", notifyMac = true) }
         }
     }
 
@@ -106,7 +117,7 @@ object ScreenSessions {
         val arr = body.optJSONArray("addrs")
         val addrs = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optString(it)?.takeIf { s -> s.isNotBlank() } }
         if (sid.isEmpty() || salt == null || port !in 1..65535 || addrs.isEmpty() ||
-            (mode != ScreenProto.MODE_EXTEND && mode != ScreenProto.MODE_MIRROR)
+            (mode != ScreenProto.MODE_EXTEND && mode != ScreenProto.MODE_MIRROR && mode != ScreenProto.MODE_APP)
         ) {
             Log.w(TAG, "screen_start: bad body")
             if (sid.isNotEmpty()) sendStop(sid, "bad screen_start")
@@ -117,6 +128,10 @@ object ScreenSessions {
             sendKey = ScreenProto.sessionKey(keys.foldToMac, salt),
             recvKey = ScreenProto.sessionKey(keys.macToFold, salt),
             bufferMs = body.optInt("buffer_ms", 0).coerceIn(0, 1000),
+            notifKey = body.optString("notif_key").takeIf { it.isNotEmpty() },
+            // Package: given, else from the notification key ("<user>|<pkg>|<id>|<tag>|<uid>").
+            pkg = body.optString("pkg").takeIf { it.isNotEmpty() }
+                ?: body.optString("notif_key").split('|').getOrNull(1)?.takeIf { it.isNotEmpty() },
         )
         main.post { start(context.applicationContext, p) }
     }
@@ -155,6 +170,26 @@ object ScreenSessions {
                 }
             }
             ScreenProto.MODE_EXTEND -> launchExtend(context, p)
+            ScreenProto.MODE_APP -> withService(context) { svc, err ->
+                if (current !== p) return@withService
+                if (svc == null) { ended(p.sid, err ?: "Shizuku unavailable", notifyMac = true); return@withService }
+                val launch = android.os.Bundle().apply {
+                    p.notifKey?.let { k -> NotifListener.contentIntent(k)?.let { putParcelable("intent", it) } }
+                    p.pkg?.let { putString("pkg", it) }
+                }
+                io.execute {
+                    val result = try {
+                        svc.startApp(p.sid, p.addrs.toTypedArray(), p.port, p.sendKey, p.recvKey, callback,
+                            APP_W, APP_H, APP_DPI, launch)
+                    } catch (t: Throwable) {
+                        "${t.javaClass.simpleName}: ${t.message}"
+                    }
+                    main.post {
+                        if (result != null) ended(p.sid, result, notifyMac = true)
+                        else if (current === p) SyncState.update { it.copy(lastEvent = "Screen: app on the Mac") }
+                    }
+                }
+            }
         }
     }
 
@@ -207,7 +242,7 @@ object ScreenSessions {
 
     private fun stopLocal(p: Params, reason: String, notifyMac: Boolean) {
         when (p.mode) {
-            ScreenProto.MODE_MIRROR -> service?.let { s -> io.execute { runCatching { s.stopMirror() } } }
+            ScreenProto.MODE_MIRROR, ScreenProto.MODE_APP -> service?.let { s -> io.execute { runCatching { s.stopMirror() } } }
             ScreenProto.MODE_EXTEND -> extendCloser?.invoke(reason)
         }
         current = null
@@ -252,7 +287,7 @@ object ScreenSessions {
     }
 
     private val unbindRunnable = Runnable {
-        if (current?.mode == ScreenProto.MODE_MIRROR || !bound) return@Runnable
+        if (current?.usesShell == true || !bound) return@Runnable
         bound = false
         service = null
         runCatching { Shizuku.unbindUserService(userServiceArgs, connection, true) }

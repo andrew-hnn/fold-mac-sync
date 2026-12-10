@@ -57,6 +57,13 @@ class NotifListener : NotificationListenerService() {
             }
         }
 
+        /** The content intent of the live notification [key] (to open it on another display), if any. */
+        fun contentIntent(key: String): android.app.PendingIntent? {
+            val l = instance ?: return null
+            return runCatching { l.getActiveNotifications(arrayOf(key)) }.getOrNull()
+                ?.firstOrNull { it.key == key }?.notification?.contentIntent
+        }
+
         /**
          * Mac sent a quick reply for [key]: fill the reply action's RemoteInput with [text] and fire it.
          * Safe from any thread. Logs the outcome only, never the text.

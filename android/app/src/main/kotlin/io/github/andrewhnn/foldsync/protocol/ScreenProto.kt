@@ -22,6 +22,8 @@ object ScreenProto {
 
     const val MODE_EXTEND = "extend"
     const val MODE_MIRROR = "mirror"
+    /** One app on its own virtual display on the Fold, shown in a Mac window (screen_start "notif_key"/"pkg"). */
+    const val MODE_APP = "app"
 
     const val HELLO: Byte = 0x01
     const val SIZE: Byte = 0x02

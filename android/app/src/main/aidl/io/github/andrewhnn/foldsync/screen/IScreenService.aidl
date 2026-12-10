@@ -1,5 +1,6 @@
 package io.github.andrewhnn.foldsync.screen;
 
+import android.os.Bundle;
 import io.github.andrewhnn.foldsync.screen.IScreenCallback;
 
 /** Screen sharing helpers running as shell (uid 2000) in a Shizuku UserService process. */
@@ -22,4 +23,12 @@ interface IScreenService {
      * where the app itself is not. Returns null on success, else the error output.
      */
     String startActivity(String component, String sid, int userId) = 3;
+
+    /**
+     * App mode: creates a new virtual display of [w] x [h] at [dpi] on the Fold, opens an app on it
+     * ([launch]: "intent" = a notification's content PendingIntent, "pkg" = fallback package whose
+     * launcher activity is started), and streams that display to the Mac like mirror mode.
+     */
+    String startApp(String sid, in String[] addrs, int port, in byte[] sendKey, in byte[] recvKey, IScreenCallback cb,
+                    int w, int h, int dpi, in Bundle launch) = 4;
 }

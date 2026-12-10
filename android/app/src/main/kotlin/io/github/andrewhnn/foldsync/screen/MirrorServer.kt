@@ -24,13 +24,21 @@ import java.lang.reflect.Method
  * Shell holds CAPTURE_VIDEO_OUTPUT and INJECT_EVENTS, so there is no prompt.
  *
  * Restarts the encoder when display 0 changes size (fold/unfold, rotation).
+ *
+ * App mode ([app] set): instead of mirroring display 0, creates a new virtual display of its own
+ * (like scrcpy --new-display), opens one app on it with [AppTarget.launch], streams that display
+ * and injects input into it. Ending the session removes the display and the app's activities on it.
  */
 class MirrorServer(
     private val sid: String,
     sendKey: ByteArray,
     recvKey: ByteArray,
+    private val app: AppTarget? = null,
     private val onEnded: (String) -> Unit,
 ) {
+    /** App mode: the new display's size and how to open the app on it (called with the display id). */
+    class AppTarget(val w: Int, val h: Int, val dpi: Int, val launch: (Int) -> String?)
+
     companion object {
         private const val TAG = "FoldSyncMirror"
         private const val BIT_RATE = 12_000_000
@@ -54,18 +62,22 @@ class MirrorServer(
     private var downTime = 0L
     private var touchDown = false
 
+    /** App mode: id of our own display once created (input goes there), else 0 = display 0. */
+    @Volatile private var targetDisplay = 0
+    private var launched = false
+
     /** Blocking connect; returns null on success or an error message. */
     fun start(addrs: List<String>, port: Int): String? {
-        disp = readDisplay() ?: return "cannot read display 0"
+        disp = if (app != null) Disp(app.w, app.h, app.dpi) else readDisplay() ?: return "cannot read display 0"
         if (!link.connect(addrs, port)) return "could not reach the Mac on ${addrs.joinToString()}:$port"
         running = true
-        val hello = JSONObject().put("sid", sid).put("mode", ScreenProto.MODE_MIRROR)
+        val hello = JSONObject().put("sid", sid).put("mode", if (app != null) ScreenProto.MODE_APP else ScreenProto.MODE_MIRROR)
             .put("w", disp.w).put("h", disp.h).put("dpi", disp.dpi)
         link.send(ScreenProto.HELLO, hello.toString().toByteArray(Charsets.UTF_8))
         link.startReading()
         wake()
         encodeThread = Thread(::encodeLoop, "mirror-encode").apply { start() }
-        watchThread = Thread(::watchLoop, "mirror-watch").apply { isDaemon = true; start() }
+        if (app == null) watchThread = Thread(::watchLoop, "mirror-watch").apply { isDaemon = true; start() }
         return null
     }
 
@@ -88,7 +100,7 @@ class MirrorServer(
         try {
             while (running) {
                 sizeChanged = false
-                val d = readDisplay() ?: disp
+                val d = if (app != null) disp else readDisplay() ?: disp
                 disp = d
                 encodeOnce(d)
             }
@@ -120,8 +132,14 @@ class MirrorServer(
         try {
             c.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             surface = c.createInputSurface()
-            vd = createVirtualDisplay(w, h, surface)
+            vd = if (app != null) createOwnDisplay(app, w, h, surface) else createVirtualDisplay(w, h, surface)
             c.start()
+            if (app != null && !launched) {
+                launched = true
+                val err = app.launch(targetDisplay)
+                Log.i(TAG, "app display $targetDisplay: launch ${err ?: "ok"}")
+                if (err != null) link.close("could not open the app: $err")
+            }
             codec = c
             Log.i(TAG, "encoding ${d.w}x${d.h} -> ${w}x$h")
             val info = MediaCodec.BufferInfo()
@@ -163,6 +181,39 @@ class MirrorServer(
         )
         return m.invoke(null, "foldsync-mirror", w, h, 0, surface)
             ?: throw IllegalStateException("createVirtualDisplay returned null")
+    }
+
+    /**
+     * App mode: a new, separate display (scrcpy's NewDisplayCapture flags) that only shows what is
+     * launched on it, accepts touch, and destroys its content when removed.
+     */
+    private fun createOwnDisplay(a: AppTarget, w: Int, h: Int, surface: Surface): Any {
+        var flags = (1 shl 0) or // PUBLIC
+            (1 shl 3) or // OWN_CONTENT_ONLY
+            (1 shl 6) or // SUPPORTS_TOUCH
+            (1 shl 7) or // ROTATES_WITH_CONTENT
+            (1 shl 8) // DESTROY_CONTENT_ON_REMOVAL
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            flags = flags or (1 shl 10) or // TRUSTED
+                (1 shl 11) or // OWN_DISPLAY_GROUP
+                (1 shl 12) or // ALWAYS_UNLOCKED
+                (1 shl 13) // TOUCH_FEEDBACK_DISABLED
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            flags = flags or (1 shl 14) or // OWN_FOCUS
+                (1 shl 15) // DEVICE_DISPLAY_GROUP
+        }
+        val dm = android.hardware.display.DisplayManager::class.java
+            .getDeclaredConstructor(android.content.Context::class.java)
+            .apply { isAccessible = true }
+            .newInstance(ShellContext.context)
+        // Scale the density with the encoded size so the app lays out for the requested size.
+        val dpi = (a.dpi * w / a.w.toFloat()).toInt().coerceAtLeast(120)
+        val vd = dm.createVirtualDisplay("foldsync-app", w, h, dpi, surface, flags)
+            ?: throw IllegalStateException("createVirtualDisplay returned null")
+        targetDisplay = vd.display.displayId
+        Log.i(TAG, "own display $targetDisplay ${w}x$h dpi $dpi flags 0x${Integer.toHexString(flags)}")
+        return vd
     }
 
     private fun watchLoop() {
@@ -278,8 +329,13 @@ class MirrorServer(
         }.onFailure { Log.e(TAG, "no injectInputEvent", it) }.getOrNull()
     }
 
+    private val setDisplayId: Method? by lazy {
+        runCatching { InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType) }.getOrNull()
+    }
+
     private fun inject(ev: InputEvent) {
         val (target, m) = injector ?: return
+        if (targetDisplay != 0) runCatching { setDisplayId?.invoke(ev, targetDisplay) }
         try {
             m.invoke(target, ev, 0)
         } catch (t: Throwable) {
