@@ -216,6 +216,13 @@ final class AppState: ObservableObject {
             guard let self else { return false }
             return self.send(Message.handoffOpen(from: self.deviceId, pkg: pkg))
         }
+        dockHandoff.sendIconRequest = { [weak self] pkg, hash in
+            guard let self else { return false }
+            return self.send(Message.handoffIconRequest(from: self.deviceId, pkg: pkg, hash: hash))
+        }
+        dockHandoff.fallbackIcon = { [weak self] pkg in
+            self?.notifier.icon(pkg: pkg).flatMap { NSImage(data: $0) }
+        }
         central.onReady = { [weak self] in self?.sendHello() }
         central.onEnvelope = { [weak self] data in self?.handleEnvelope(data) }
         watcher.onText = { [weak self] text in self?.handleLocalCopy(text) }
@@ -387,6 +394,8 @@ final class AppState: ObservableObject {
             if let update = HandoffUpdate(message: msg) { dockHandoff.update(update) }
         case MessageType.handoffTarget:
             if let target = HandoffTarget(message: msg) { dockHandoff.target(target) }
+        case MessageType.handoffIcon:
+            if let icon = HandoffIcon(message: msg) { dockHandoff.iconArrived(icon) }
         default:
             break // ack, ping and unknown types are ignored
         }

@@ -50,9 +50,10 @@ class HandoffWatcher(
     private var current: Current? = null
     /** Failed top-task reads in a row (see [HandoffLogic.UNKNOWN_GRACE]). */
     private var unknownStreak = 0
-    private var iconsGeneration = -1
-    private val iconsSent = HashSet<String>()
-    private val iconCache = HashMap<String, String>()
+    /** Rendered icons by "pkg@lastUpdateTime" (null = could not render). */
+    private val iconCache = HashMap<String, Icon?>()
+
+    private class Icon(val hash: String, val b64: String)
 
     private val homePkgs: Set<String> by lazy {
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
@@ -143,15 +144,21 @@ class HandoffWatcher(
         current = HandoffLogic.next(current, obs, homePkgs, app.packageName, unknownStreak)
         val cur = current
         if (!sender.shouldSend(cur, System.currentTimeMillis())) return
-        if (sink.subscriptionGeneration != iconsGeneration) {
-            iconsGeneration = sink.subscriptionGeneration
-            iconsSent.clear()
-        }
-        val icon = if (cur != null && iconsSent.add(cur.pkg)) iconFor(cur.pkg) else null
-        val msg = HandoffLogic.handoff(sink.deviceId, cur, cur?.let { labelFor(it.pkg) }, icon)
+        // Only the icon's hash goes with `handoff` (small, sent at once); the Mac asks for the bytes if it lacks them.
+        val icon = cur?.let { iconFor(it.pkg) }
+        val msg = HandoffLogic.handoff(sink.deviceId, cur, cur?.let { labelFor(it.pkg) }, icon?.hash)
         val ok = sink.sendToMac(msg)
-        if (!ok && cur != null) iconsSent.remove(cur.pkg)
-        Log.i(TAG, "handoff: open=${cur != null} link=${cur?.link != null} icon=${icon != null} sent=$ok")
+        Log.i(TAG, "handoff: open=${cur != null} link=${cur?.link != null} iconHash=${icon != null} sent=$ok")
+    }
+
+    /** The Mac lacks the icon for [pkg]: send it (`handoff_icon`). Any thread. */
+    fun onIconRequest(pkg: String) {
+        main.post {
+            // A request for an app that is not open is still answered: the Mac may be catching up.
+            val icon = iconFor(pkg)
+            val ok = icon != null && sink.sendToMac(HandoffLogic.icon(sink.deviceId, pkg, icon.hash, icon.b64))
+            Log.i(TAG, "handoff_icon: rendered=${icon != null} bytes=${icon?.b64?.length ?: 0} sent=$ok")
+        }
     }
 
     /** The Mac's Dock icon was clicked for [pkg]: deep read, answer `handoff_target`. Any thread. */
@@ -194,10 +201,16 @@ class HandoffWatcher(
         null
     }
 
-    /** Base64 128x128 PNG of the app icon, or null. Cached per pkg. */
-    private fun iconFor(pkg: String): String? {
-        iconCache[pkg]?.let { return it.ifEmpty { null } }
-        val encoded = try {
+    /** 128x128 PNG of the app icon (hash + base64), or null. Cached per pkg; an app update re-renders it. */
+    private fun iconFor(pkg: String): Icon? {
+        val version = try {
+            pm.getPackageInfo(pkg, 0).lastUpdateTime
+        } catch (e: PackageManager.NameNotFoundException) {
+            return null
+        }
+        val key = "$pkg@$version"
+        if (iconCache.containsKey(key)) return iconCache[key]
+        val icon = try {
             val d = pm.getApplicationIcon(pkg)
             val bmp = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
             d.setBounds(0, 0, ICON_PX, ICON_PX)
@@ -205,12 +218,14 @@ class HandoffWatcher(
             val out = ByteArrayOutputStream()
             bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
             bmp.recycle()
-            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            val png = out.toByteArray()
+            Icon(HandoffLogic.iconHash(png), Base64.encodeToString(png, Base64.NO_WRAP))
         } catch (e: Exception) {
             Log.w(TAG, "icon render failed: ${e.javaClass.simpleName}")
             null
         }
-        iconCache[pkg] = encoded.orEmpty()
-        return encoded
+        iconCache.keys.removeAll { it.startsWith("$pkg@") }
+        iconCache[key] = icon
+        return icon
     }
 }

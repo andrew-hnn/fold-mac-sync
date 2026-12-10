@@ -54,7 +54,9 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 | `live` | fold->mac (v7) | `{"key","pkg","app","title","status","progress"?:0..1,"indeterminate"?,"clock"?:"up"|"down"|"paused","clockAt"?:ms,"clockFrom"?:ms,"clockText"?,"color"?:"#RRGGBB","actions"?:["..."],"postedAt"}` or `{"key","ended":true}` |
 | `live_action` | mac->fold (v7) | `{"key":"<sbn key>","i":0..2}` |
 | `audio_offer` | mac->fold (v5) | `{"addrs":["192.168.1.20",...],"port":N,"call":"<call id>","mic":bool}` |
-| `handoff` | fold->mac (v6) | `{"pkg":"..."\|null,"app":"...","link":"..."?,"icon":"<base64 png>"?}`; `pkg:null` = nothing open |
+| `handoff` | fold->mac (v6) | `{"pkg":"..."\|null,"app":"...","link":"..."?,"iconHash":"<16 hex>"?}`; `pkg:null` = nothing open |
+| `handoff_icon_req` | mac->fold (v6) | `{"pkg":"...","hash":"..."}`: the Mac has no cached icon with that hash |
+| `handoff_icon` | fold->mac (v6) | `{"pkg":"...","hash":"<16 hex>","icon":"<base64 png>"}` |
 | `handoff_open` | mac->fold (v6) | `{"pkg":"..."}` |
 | `handoff_target` | fold->mac (v6) | `{"pkg":"...","live":bool,"link":"..."?,"url":"..."?,"place":"..."?,"media":{"title":"...","artist":"..."?}?,"web":["domain",...]?}` |
 
@@ -208,7 +210,11 @@ be fed by a third-party app (its activities come from `sharingd` over encrypted 
   is sent once per change (`{"pkg":null}`), no heartbeat. Also re-sent on every new subscription.
   `app` = the app label. `link` = the task's intent data when its scheme is `http`, `https`, `geo` or `mailto`
   (max 2048 chars), i.e. the deep link the app was opened with (it doesn't follow navigation inside the app).
-  `icon` = 128x128 PNG of the app icon, base64, only the first time per `pkg` per subscription (the Mac caches it).
+  `iconHash` = first 16 hex chars of the SHA-256 of the app icon rendered as a 128x128 PNG (re-rendered when the
+  app updates). The icon bytes (~10-40 KB of base64) are not on `handoff`, so the tile shows without waiting for
+  them: the Mac keeps icons on disk by pkg and hash (`~/Library/Caches/io.github.andrewhnn.foldsync.mac/handoff-icons/`)
+  and sends `handoff_icon_req` once per connection for a hash it lacks; the Fold answers `handoff_icon`. Until it
+  arrives the tile shows an older icon of that app, else its notification icon, else a generic one.
 - **Mac**: shows a Dock icon (the app becomes `.regular`; menu-bar-only `.accessory` again when hidden) with the
   Android app's icon and a small phone badge. Hidden on `pkg:null`, when the BLE link drops, and 2 minutes after
   the last `handoff`. Setting "Show Fold apps in the Dock" (default on).

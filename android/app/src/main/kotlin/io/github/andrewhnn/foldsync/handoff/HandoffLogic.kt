@@ -12,6 +12,8 @@ object HandoffLogic {
     const val T_HANDOFF = "handoff"
     const val T_HANDOFF_OPEN = "handoff_open"
     const val T_HANDOFF_TARGET = "handoff_target"
+    const val T_HANDOFF_ICON_REQ = "handoff_icon_req"
+    const val T_HANDOFF_ICON = "handoff_icon"
 
     /** Foreground poll while the Mac is subscribed. One getTasks call is ~0.4 ms. */
     const val POLL_MS = 2_000L
@@ -123,8 +125,12 @@ object HandoffLogic {
 
     // ---- messages ----
 
-    /** `handoff` body. [current] null = nothing open. [icon] base64 PNG, only the first time per pkg per subscription. */
-    fun handoffBody(current: Current?, app: String?, icon: String?): JSONObject {
+    /**
+     * `handoff` body. [current] null = nothing open. [iconHash] identifies the app icon; the Mac keeps icons on
+     * disk by pkg and hash and asks with `handoff_icon_req` only when it lacks that one, so the icon bytes are
+     * not on this (latency-sensitive) message.
+     */
+    fun handoffBody(current: Current?, app: String?, iconHash: String?): JSONObject {
         val b = JSONObject()
         if (current == null) {
             b.put("pkg", JSONObject.NULL)
@@ -133,12 +139,24 @@ object HandoffLogic {
         b.put("pkg", current.pkg)
         b.put("app", (app ?: current.pkg).take(TITLE_MAX))
         current.link?.let { b.put("link", it) }
-        icon?.let { b.put("icon", it) }
+        iconHash?.let { b.put("iconHash", it) }
         return b
     }
 
-    fun handoff(from: String, current: Current?, app: String?, icon: String?) =
-        Message.new(T_HANDOFF, from, handoffBody(current, app, icon))
+    fun handoff(from: String, current: Current?, app: String?, iconHash: String?) =
+        Message.new(T_HANDOFF, from, handoffBody(current, app, iconHash))
+
+    /** `handoff_icon` (Fold -> Mac), the answer to `handoff_icon_req`. [icon] base64 PNG. */
+    fun iconBody(pkg: String, hash: String, icon: String): JSONObject =
+        JSONObject().put("pkg", pkg).put("hash", hash).put("icon", icon)
+
+    fun icon(from: String, pkg: String, hash: String, icon: String) =
+        Message.new(T_HANDOFF_ICON, from, iconBody(pkg, hash, icon))
+
+    /** Short content hash of an icon's PNG bytes: the first 16 hex chars of its SHA-256. */
+    fun iconHash(png: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(png).take(8)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     /** pkg of a `handoff_open` body, or null. */
     fun parseOpen(body: JSONObject): String? =

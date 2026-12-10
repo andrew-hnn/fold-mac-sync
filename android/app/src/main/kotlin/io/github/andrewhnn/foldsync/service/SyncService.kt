@@ -414,6 +414,12 @@ class SyncService : Service(), BleGattServer.Listener {
                     else -> w.onOpen(pkg)
                 }
             }
+            HandoffLogic.T_HANDOFF_ICON_REQ -> {
+                // The Mac lacks the icon for the app in its Dock tile: send it once.
+                val pkg = HandoffLogic.parseOpen(msg.body)
+                val w = handoff
+                if (pkg != null && w != null) w.onIconRequest(pkg)
+            }
             Message.T_ACK, Message.T_PING -> Unit
             else -> Unit // unknown types are ignored (forward compatibility)
         }
