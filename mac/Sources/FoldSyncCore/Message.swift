@@ -13,6 +13,10 @@ public enum MessageType {
     public static let hotspot = "hotspot"
     public static let hotspotState = "hotspot_state"
     public static let audioOffer = "audio_offer"
+    /// Live Update / Now Bar card (Fold -> Mac, v7).
+    public static let live = "live"
+    /// Live card button (Mac -> Fold, v7).
+    public static let liveAction = "live_action"
 }
 
 /// Plaintext JSON message: {"id","t","ts","from","body"}.
