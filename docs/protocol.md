@@ -1,4 +1,4 @@
-# Fold-Mac Sync protocol, v1
+# Fold-Mac Sync protocol, v1 (+ v2-v5 additions)
 
 One message format over every transport (BLE, LAN TCP, later USB). Both apps
 must implement this file exactly; change it here first.
@@ -47,6 +47,11 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 | `notif` | fold->mac (v2) | `{"key":"<sbn key>","pkg":"...","app":"...","title":"...","text":"...","postedAt":ms,"icon":"<base64 png, <=4 KiB>"?}` |
 | `notif_dismiss` | both (v2) | `{"key":"<sbn key>"}` |
 | `notif_reply` | mac->fold (v2) | `{"key":"<sbn key>","text":"..."}`; text max 4000 chars |
+| `call` | fold->mac (v3) | `{"id":"<call id>","state":"ringing"|"active"|"ended","number":"...","name":"..."|null,"dir":"in"|"out"}` |
+| `call_action` | mac->fold (v3) | `{"id":"<call id>","action":"answer"|"decline"|"hangup"}` |
+| `hotspot` | mac->fold (v4) | `{"on":true|false}` |
+| `hotspot_state` | fold->mac (v4) | `{"on":bool,"ssid":"...","pass":"...","error":null|"..."}`; `pass` only while `on` |
+| `audio_offer` | mac->fold (v5) | `{"addrs":["192.168.1.20",...],"port":N,"call":"<call id>","mic":bool}` |
 
 ### Notifications (v2)
 - `notif`: Fold -> Mac when a notification is posted or updated. `key` is the StatusBarNotification key and
@@ -68,10 +73,126 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
   message), which mirrors as a normal update. Not queued when the link is down.
 - Notifications posted while the Mac is not subscribed are not queued (stale on reconnect); dismissals aren't either.
 
+### Calls (v3)
+- `call`: Fold -> Mac on every call state change. `id` is a random UUID the Fold assigns when a call starts
+  (IDLE -> RINGING is `dir:"in"`, IDLE -> OFFHOOK is `dir:"out"`) and keeps until the phone is IDLE again;
+  it is the identity on both sides (a newer `call` with the same id replaces the Mac notification).
+  `state`: `ringing` (incoming, not answered), `active` (answered or dialing out), `ended`.
+  `number` is `""` when unknown (no READ_CALL_LOG, hidden caller ID); it may arrive in a second `call` with
+  the same id and state. `name` is the contact display name (READ_CONTACTS) or `null`. Number max 64 chars,
+  name max 128.
+- Call waiting: a RINGING while a call is active is sent as a second call (new id, `ringing`). When the phone
+  leaves RINGING that second call is sent as `ended` (Android's call-state API can't tell whether it was
+  taken); the first call stays `active`.
+- When the Mac subscribes mid-call, the Fold re-sends the current state of every call in progress.
+  Otherwise nothing is queued.
+- `call_action`: Mac -> Fold. `answer` and `decline` apply to the ringing call, `hangup` to the active one
+  (or declines a ringing one). Ids that are not the current call are ignored, and so is `hangup` while
+  another call is ringing (Android's `endCall()` would reject the ringing call instead). The Fold uses
+  `TelecomManager.acceptRingingCall()` / `endCall()` (ANSWER_PHONE_CALLS) and logs only the outcome.
+- Permissions on the Fold are never requested at runtime; they are granted with `adb shell pm grant`.
+  Without READ_PHONE_STATE call mirroring is inactive. While it is active the notification listener skips
+  `CATEGORY_CALL` notifications (the dialer's incoming/ongoing call) so the Mac doesn't get both.
+- The Mac shows `ringing` as a time-sensitive notification with Answer / Decline, `active` with Hang up,
+  and removes it on `ended`. With the legacy "Bluetooth hands-free" toggle on (default off; macOS refuses the
+  HFP audio link (SCO) with the Fold, so it only carries Answer / Hang up) those go over HFP; otherwise
+  `call_action` is sent. Call audio goes over Wi-Fi instead, see "Call audio (v5)".
+- Logs on both sides never contain numbers or names.
+
+### Hotspot (v4)
+Instant hotspot: the Mac asks the Fold to turn its Wi-Fi hotspot on and joins it. Strictly on demand:
+the Fold turns AirDrop off while its hotspot runs, so it never turns the hotspot on by itself.
+- Both messages go **only over the encrypted BLE link** (never queued for LAN): `hotspot_state` carries the
+  passphrase.
+- `hotspot` Mac -> Fold, `{"on":true}` or `{"on":false}`. A body without a boolean `on` is ignored.
+- `hotspot_state` Fold -> Mac after every attempt and change: `on`, `ssid` (`""` when off), `pass` (only when
+  `on`; `""` for an open network), `error` (`null`, or a short human-readable reason, max 200 chars, e.g.
+  Shizuku not running, tethering error code). It is also re-sent when the Mac subscribes again, if the
+  Fold reported a state since the service started. The Mac treats "no answer in 45 s" as an error.
+- On `on:true` the Fold (as shell, in the Shizuku UserService):
+  1. reads the soft AP config (`IWifiManager.getSoftApConfiguration`) and, if it lacks the Apple vendor
+     element, adds it and writes the config back (`SoftApConfiguration.Builder#setVendorElements`, API 33,
+     `setSoftApConfiguration`). Element: id 221 (`DD`), payload `00 17 F2 06 01 01 03 01 00 00`
+     (Apple OUI, type 6). With it macOS lists the network under "Personal Hotspot" (link icon, Low Data
+     Mode / metered). Other vendor elements are kept; an older Apple type-6 element is replaced.
+     The element applies from the next start of the hotspot.
+  2. starts Wi-Fi tethering through the `tethering` binder: `ITetheringConnector.startTethering(request
+     {type=TETHERING_WIFI}, "com.android.shell", [attributionTag=null], IIntResultListener)`; the
+     method is picked by name and parameter count per release. An app's own `TetheringManager` fails
+     (error 14, package does not match uid).
+  3. waits up to 15 s for `WIFI_AP_STATE_ENABLED`, then sends `hotspot_state` with SSID and passphrase.
+     Without Shizuku (or on any failure) it sends `{"on":false,"error":"..."}`.
+- Auto-off (only for a hotspot the Mac turned on): the Fold stops tethering when (a) the Mac sends
+  `on:false`, (b) the BLE link to the Mac has been down for 2 minutes, (c) no client has been active for
+  10 minutes (received packets on the AP interface or a REACHABLE/DELAY/PROBE neighbour, polled every 30 s),
+  or, if client activity can't be measured on the device, 60 minutes after start. Also when the FoldSync
+  service stops. If the hotspot is turned off on the phone, the Fold sends `on:false`.
+  `on:false` for a hotspot the Mac did not start only reports state; it does not turn the user's hotspot off.
+- Logs on both sides contain outcomes only, never the SSID or passphrase.
+- The Mac joins with CoreWLAN (`scanForNetworks(withName:)` then `associate(to:password:)`), which needs
+  Location permission to see SSIDs; it asks for it the first time the user presses Hotspot. Turning it off
+  only sends `on:false`; macOS rejoins its usual network by itself.
+
+### Call audio (v5)
+"Hear calls on Mac" (Mac, default on) plays the active cell call on the Mac; "Use Mac mic in calls" (Mac, default
+off, experimental) sends the Mac's mic into the call. macOS refuses Bluetooth HFP audio (SCO) with the Fold and
+Samsung's `AudioManager.getCallDownlinkExtractionAudioRecord` / `getCallUplinkInjectionAudioTrack` throw
+UnsupportedOperationException, so the audio goes over Wi-Fi, captured and played by the Fold's Shizuku
+UserService (shell, uid 2000: CAPTURE_AUDIO_OUTPUT, CALL_AUDIO_INTERCEPTION, MODIFY_AUDIO_ROUTING).
+- **No mDNS/Bonjour** (KDE Connect's mDNS is the AirDrop suspect). While FoldSync runs the Mac listens on one
+  TCP port, ephemeral, on all interfaces; nothing is advertised.
+- When a `call` with `state:"active"` arrives (including a repeat after a BLE reconnect while not streaming)
+  and "Hear calls on Mac" is on, the Mac sends `audio_offer` **over BLE only**: `addrs` = its non-loopback IPv4
+  addresses of interfaces that are up, VPN tunnels excluded, `en*` first, at most 8; `port`; `call` = the call
+  id; `mic` = "Use Mac mic in calls" (informational: the Fold plays whatever mic frames arrive).
+- The Fold accepts an offer only for its current active call id and only with Shizuku usable. The app passes
+  the addresses, port, call id and both direction keys (`kFoldToMac`, `kMacToFold`, from PairingStore) to the
+  UserService over AIDL (`startCallAudio` / `stopCallAudio`). The UserService connects out (the Fold never
+  listens), trying each address with a 1.5 s connect timeout, streams, and closes when the phone leaves the
+  call (app: call state IDLE -> `stopCallAudio`; UserService: `AudioManager.getMode()` not IN_CALL for 5 s),
+  on an end frame or when the socket closes. An offer for the call that is already streaming is answered
+  `busy same call`; an offer for another call replaces the stream. No reconnect: the Mac re-offers.
+- **Stream framing** on that socket, both directions: `[u32 big-endian length][envelope]`, envelope exactly as
+  above (Fold -> Mac sealed with `kFoldToMac`, Mac -> Fold with `kMacToFold`), length 1..16384. Envelope
+  plaintext is `[u8 type][payload]`:
+
+  | type | dir | payload |
+  |---|---|---|
+  | 1 `pcm` | both | PCM16 **little-endian**, 16 kHz, mono, normally 20 ms (320 samples, 640 bytes) |
+  | 2 `end` | both | empty; the sender closes after it |
+  | 3 `start` | fold->mac | UTF-8 call id; must be the first frame |
+
+  The Mac accepts a connection only while it expects an offered call, closes it unless the first frame is a
+  `start` (within 5 s) that decrypts and names that call, and closes after more than 5 frames that fail to
+  decrypt. One stream at a time. Raw PCM (32 KB/s each way) is fine on a LAN; no codec.
+- **Fold capture**: `AudioRecord` built with the shell Context (scrcpy-style FakeContext, `CallAudioProbe`)
+  at 16 kHz mono PCM16. Prefers `VOICE_DOWNLINK` (3), with a `VOICE_UPLINK` (2) record as a level monitor;
+  per 2 s window, if the downlink RMS is < 30 while the uplink RMS is >= 200 (or, without a monitor, after
+  three silent windows) it switches to `VOICE_CALL` (4, both sides mixed) for the rest of the call and starts
+  later calls on it (per UserService process). A downlink window with RMS >= 30 settles on the downlink.
+- **Uplink injection (experimental)**: on the first Mac mic frame the UserService creates an `AudioTrack`
+  (USAGE_VOICE_COMMUNICATION, CONTENT_TYPE_SPEECH, 16 kHz mono) with `setPreferredDevice` = the
+  `AudioDeviceInfo` of type `TYPE_TELEPHONY` (18) from `getDevices(GET_DEVICES_OUTPUTS)` and plays the frames.
+  It logs whether the sink exists, `setPreferredDevice`'s result and the routed device type. The Fold's own mic
+  is not muted (`setMicrophoneMute` mutes the whole uplink on most HALs, injected audio included).
+- **Fold earpiece**: while a stream runs, the UserService sets Samsung's HAL parameter
+  `l_all_sound_mute_enable=true` (`SoundMuteGuard`) and sets it back to `false` when the session ends, when the
+  service/app dies, and at UserService start if a marker file (`/data/local/tmp/foldsync_all_sound_mute`) shows it
+  was left on. Tested on the Fold 6: it silences the earpiece while `VOICE_DOWNLINK` capture keeps the caller's
+  voice. It mutes every sound on the phone for the call's duration. The framework STREAM_VOICE_CALL volume/mute
+  is accepted by AudioService but ignored by the modem path, so it is no longer used.
+- **Mac playback**: AVAudioEngine + AVAudioPlayerNode (16 kHz mono float, the mixer resamples) to the default
+  output; starts after 100 ms (5 frames) are buffered and drops frames while more than 400 ms is queued.
+  **Mac mic**: the same engine's input node with voice processing (echo cancelling) enabled, converted to
+  16 kHz mono PCM16 and sent in 20 ms frames.
+- The Mac's Info.plist has `NSLocalNetworkUsageDescription` (local network privacy for the listener) and
+  `NSMicrophoneUsageDescription` (asked when "Use Mac mic in calls" is turned on).
+- Logs on both sides: counts, RMS levels, sources, outcomes. Never audio, numbers, names or addresses.
+
 Clipboard loop guard: after applying a received `clip`, each side remembers its text and does not
 send it back when its own watcher sees the same text.
 
-## Screen sharing (v3)
+## Screen sharing (v6)
 Two modes, both started by the Mac from its menu bar:
 - `extend`: the Fold is a second display for the Mac. The Mac creates a virtual display the size of the
   Fold's screen, captures it, encodes H.264 and streams it; the Fold shows it full screen and sends touches back
@@ -155,6 +276,8 @@ SCROLL. Extend mode sends one-finger touches as TOUCH and two-finger drags as SC
   flushes them when the Fold connects.
 
 ## Things neither app may do (from the KDE Connect diagnosis)
-No WifiLock, no MulticastLock, no Wi-Fi Direct/P2P or Wi-Fi Aware, no hotspot, no long-lived
-sockets on the Fold. (A screen-sharing session holds one outgoing TCP connection for as long as the user keeps it
-running; nothing is open outside a session.) See `kde-connect-diagnosis.md` once it is written.
+No WifiLock, no MulticastLock, no Wi-Fi Direct/P2P or Wi-Fi Aware, no long-lived sockets on the
+Fold (the call-audio connection lives only for one call, outgoing from the Fold; a screen-sharing session holds one
+outgoing TCP connection, and a low-latency WifiLock in extend mode, for as long as the user keeps it running), no
+mDNS, and no hotspot except the instant hotspot above (only on the Mac's explicit request, with auto-off). See
+`kde-connect-diagnosis.md` once it is written.

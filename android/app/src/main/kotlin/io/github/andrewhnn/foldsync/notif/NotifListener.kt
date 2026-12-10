@@ -20,6 +20,7 @@ import android.service.notification.NotificationListenerService.Ranking
 import android.service.notification.NotificationListenerService.RankingMap
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import io.github.andrewhnn.foldsync.call.CallMirror
 import java.io.ByteArrayOutputStream
 
 /**
@@ -153,6 +154,8 @@ class NotifListener : NotificationListenerService() {
             text = text,
             masterEnabled = prefs.masterEnabled,
             appEnabled = prefs.isAppEnabled(pkg),
+            callCategory = n.category == Notification.CATEGORY_CALL,
+            callMirroring = CallMirror.active,
         )
         val appInfo = appInfo(pkg, extras)
         val label = appInfo?.let { runCatching { it.loadLabel(packageManager).toString() }.getOrNull() } ?: pkg

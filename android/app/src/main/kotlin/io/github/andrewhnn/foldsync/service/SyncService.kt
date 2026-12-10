@@ -20,11 +20,17 @@ import io.github.andrewhnn.foldsync.BuildConfig
 import io.github.andrewhnn.foldsync.FoldSyncApp
 import io.github.andrewhnn.foldsync.R
 import io.github.andrewhnn.foldsync.ble.BleGattServer
+import io.github.andrewhnn.foldsync.call.CallAudioLink
+import io.github.andrewhnn.foldsync.call.CallMessages
+import io.github.andrewhnn.foldsync.call.CallMirror
 import io.github.andrewhnn.foldsync.clip.ClipboardBridge
 import io.github.andrewhnn.foldsync.data.PairingStore
+import io.github.andrewhnn.foldsync.hotspot.HotspotManager
+import io.github.andrewhnn.foldsync.hotspot.HotspotMessages
 import io.github.andrewhnn.foldsync.notif.NotifBridge
 import io.github.andrewhnn.foldsync.notif.NotifListener
 import io.github.andrewhnn.foldsync.notif.NotifMessages
+import io.github.andrewhnn.foldsync.protocol.AudioOffer
 import io.github.andrewhnn.foldsync.protocol.ClipSource
 import io.github.andrewhnn.foldsync.protocol.Crypto
 import io.github.andrewhnn.foldsync.protocol.Dedup
@@ -37,7 +43,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 
 /**
@@ -126,6 +134,12 @@ class SyncService : Service(), BleGattServer.Listener {
     @Volatile private var pendingClip: Message? = null
     private var inForeground = false
     private var shizukuClipboard: ShizukuClipboard? = null
+    /** Call mirroring (protocol v3); inactive unless READ_PHONE_STATE was granted via adb. */
+    @Volatile private var callMirror: CallMirror? = null
+    /** Instant hotspot (Mac asks, Fold turns on via Shizuku); never turns on by itself. */
+    @Volatile private var hotspot: HotspotManager? = null
+    /** Call audio to the Mac over Wi-Fi (protocol v5), streamed by the Shizuku UserService on `audio_offer`. */
+    @Volatile private var callAudio: CallAudioLink? = null
 
     /** Incremented per Mac subscription (BLE thread); NotifListener re-sends app icons per generation. */
     @Volatile private var subscriptionGeneration = 0
@@ -193,6 +207,21 @@ class SyncService : Service(), BleGattServer.Listener {
             // granted and the toggle is on; tile and share target keep working regardless.
             shizukuClipboard = ShizukuClipboard(this) { text -> onShizukuClip(text) }.also { it.start() }
         }
+        if (hotspot == null) {
+            val h = HotspotManager(shizukuClipboard!!, notifSink)
+            hotspot = h
+            // Link to the Mac up/down drives the 2-minute auto-off.
+            SyncState.status
+                .map { it.ble == SyncState.Ble.SUBSCRIBED }
+                .distinctUntilChanged()
+                .onEach { h.onLink(it) }
+                .launchIn(scope)
+        }
+        // Re-checked on every start command so a `pm grant` takes effect on the next app open.
+        if (callAudio == null) {
+            callAudio = CallAudioLink(shizukuClipboard!!, store) { callMirror?.activeCallId }
+        }
+        (callMirror ?: CallMirror(this, notifSink) { callAudio?.stop("call ended") }.also { callMirror = it }).ensureStarted()
         when (intent?.action) {
             ACTION_SEND_CLIP -> {
                 val text = intent?.getStringExtra(EXTRA_TEXT)
@@ -209,8 +238,15 @@ class SyncService : Service(), BleGattServer.Listener {
         scope.cancel()
         if (NotifBridge.sink === notifSink) NotifBridge.sink = null
         if (ScreenSessions.sink === screenSink) ScreenSessions.sink = null
+        // Before the Shizuku stop, so a hotspot the Mac asked for is turned off first.
+        hotspot?.shutdown()
+        hotspot = null
+        callAudio?.stop("service stopping")
+        callAudio = null
         shizukuClipboard?.stop()
         shizukuClipboard = null
+        callMirror?.stop()
+        callMirror = null
         ble?.release()
         ble = null
         SyncState.update { it.copy(serviceRunning = false) }
@@ -273,6 +309,8 @@ class SyncService : Service(), BleGattServer.Listener {
             pendingClip = null
             if (System.currentTimeMillis() - msg.ts < PENDING_MAX_AGE_MS) sendMessage(msg)
         }
+        callMirror?.resendCurrent()
+        hotspot?.resendCurrent()
     }
 
     override fun onEnvelope(envelope: ByteArray) {
@@ -309,6 +347,39 @@ class SyncService : Service(), BleGattServer.Listener {
             }
             ScreenProto.T_SCREEN_START -> ScreenSessions.onStartFromMac(this, msg.body, pairing.keys)
             ScreenProto.T_SCREEN_STOP -> ScreenSessions.onStopFromMac(msg.body)
+            Message.T_CALL_ACTION -> {
+                // Answer/decline/hang up pressed on the Mac.
+                val action = CallMessages.parseAction(msg.body)
+                val mirror = callMirror
+                when {
+                    action == null -> Log.i(TAG, "call_action: bad id or action, ignored")
+                    mirror == null -> Log.i(TAG, "call_action: call mirroring not running")
+                    else -> mirror.onAction(action.first, action.second)
+                }
+            }
+            Message.T_HOTSPOT -> {
+                // Instant hotspot on/off from the Mac (only over this encrypted link).
+                val on = HotspotMessages.parseRequest(msg.body)
+                val h = hotspot
+                when {
+                    on == null -> Log.i(TAG, "hotspot: bad body, ignored")
+                    h == null -> Log.i(TAG, "hotspot: not running")
+                    else -> {
+                        Log.i(TAG, "hotspot: Mac asked on=$on")
+                        h.onRequest(on)
+                    }
+                }
+            }
+            AudioOffer.T_AUDIO_OFFER -> {
+                // The Mac listens for this call's audio (only sent over this encrypted link).
+                val offer = AudioOffer.parse(msg.body)
+                val link = callAudio
+                when {
+                    offer == null -> Log.i(TAG, "audio_offer: bad body, ignored")
+                    link == null -> Log.i(TAG, "audio_offer: not running")
+                    else -> link.onOffer(offer)
+                }
+            }
             Message.T_ACK, Message.T_PING -> Unit
             else -> Unit // unknown types are ignored (forward compatibility)
         }

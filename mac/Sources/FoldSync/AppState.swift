@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import FoldSyncCore
 import Foundation
 import os
@@ -10,6 +11,19 @@ enum PairingState: Equatable {
     case unpaired
     case waitingForPhone
     case paired(name: String)
+}
+
+/// What the menu shows for the instant hotspot (protocol v4).
+enum HotspotPhase: Equatable {
+    case off
+    /// `hotspot` sent, waiting for `hotspot_state`.
+    case requesting(on: Bool)
+    /// The Fold's hotspot is on; joining it.
+    case joining
+    case joined
+    /// On, but the Mac can't join by itself (no Location access or the join failed).
+    case onNotJoined(String)
+    case error(String)
 }
 
 struct ClipInfo: Equatable {
@@ -35,6 +49,12 @@ final class AppState: ObservableObject {
         static let mirrorNotifications = "mirrorNotifications"
         static let notifCountDay = "notifCountDay"
         static let notifCount = "notifCount"
+        static let mirrorCalls = "mirrorCalls"
+        /// Legacy Bluetooth hands-free (HFP); a new key so it starts off for everyone (macOS refuses SCO).
+        static let useMacForCallAudio = "useHandsFreeLegacy"
+        static let hearCallsOnMac = "hearCallsOnMac"
+        static let useMacMicInCalls = "useMacMicInCalls"
+        static let handsFreeAddress = "handsFreeAddress"
     }
 
     @Published private(set) var pairing: PairingState = .unpaired
@@ -50,6 +70,79 @@ final class AppState: ObservableObject {
     @Published var mirrorNotifications = true {
         didSet { defaults.set(mirrorNotifications, forKey: Keys.mirrorNotifications) }
     }
+    /// v3: show the Fold's calls (Answer / Decline / Hang up). When off, incoming `call` is ignored.
+    @Published var mirrorCalls = true {
+        didSet {
+            defaults.set(mirrorCalls, forKey: Keys.mirrorCalls)
+            if !mirrorCalls { clearCalls() }
+        }
+    }
+    /// Optional: answer over Bluetooth hands-free (HFP) so call audio uses the Mac's mic and speakers.
+    @Published var useMacForCallAudio = false {
+        didSet {
+            defaults.set(useMacForCallAudio, forKey: Keys.useMacForCallAudio)
+            if useMacForCallAudio, handsFreeAddress == nil, let guess = HandsFree.guessFoldAddress() {
+                handsFreeAddress = guess // its didSet applies the change
+            } else {
+                applyHandsFree()
+            }
+        }
+    }
+    /// Classic Bluetooth address of the Fold for HFP (from IOBluetoothDevice.pairedDevices()).
+    @Published var handsFreeAddress: String? = nil {
+        didSet {
+            defaults.set(handsFreeAddress, forKey: Keys.handsFreeAddress)
+            if oldValue != handsFreeAddress { applyHandsFree() }
+        }
+    }
+    @Published private(set) var handsFreeStatus: HandsFree.Status = .off
+    /// v5: allow a call's audio on the Mac (streamed by the Fold over Wi-Fi). Only calls answered on the Mac,
+    /// or moved with "Move audio to Mac", stream; others stay on the Fold.
+    @Published var hearCallsOnMac = true {
+        didSet {
+            defaults.set(hearCallsOnMac, forKey: Keys.hearCallsOnMac)
+            guard hearCallsOnMac != oldValue else { return }
+            if hearCallsOnMac {
+                if let id = activeCallId, callRoute.wantsMac(id) { offerCallAudio(callId: id) }
+            } else {
+                callAudio.stop(reason: "turned off")
+            }
+        }
+    }
+    /// v5, experimental: send the Mac's mic into the call (the Fold injects it into the uplink).
+    @Published var useMacMicInCalls = false {
+        didSet {
+            defaults.set(useMacMicInCalls, forKey: Keys.useMacMicInCalls)
+            guard useMacMicInCalls != oldValue else { return }
+            if useMacMicInCalls, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+                AVCaptureDevice.requestAccess(for: .audio) { ok in
+                    appLog.info("microphone access granted=\(ok, privacy: .public)")
+                }
+            }
+            if let id = activeCallId, hearCallsOnMac, callRoute.wantsMac(id) {
+                callAudio.expect(call: id, mic: useMacMicInCalls)
+            }
+        }
+    }
+    @Published private(set) var callAudioStatus: CallAudio.Status = .off
+    private let callAudio = CallAudio()
+    /// Calls whose audio belongs on the Mac (answered here or moved here).
+    @Published private(set) var callRoute = CallAudioRoute()
+    /// Calls in progress on the Fold, by id.
+    @Published private(set) var calls: [String: CallInfo] = [:]
+
+    /// v4: the user wants the Fold's hotspot on (the menu toggle). The Fold's answer sets it.
+    @Published private(set) var hotspotWanted = false
+    @Published private(set) var hotspotPhase: HotspotPhase = .off
+    private let hotspot = HotspotController()
+    /// Latest `on` state from the Fold, kept until joined (contains the passphrase; never logged).
+    private var hotspotNetwork: HotspotState?
+    /// Bumped per request and per answer; a stale 45 s timeout sees a different value and does nothing.
+    private var hotspotRequestGen = 0
+    /// URLs (foldsync://hotspot/...) that arrived before this object existed.
+    static var pendingURLs: [URL] = []
+    static weak var current: AppState?
+
     /// Distinct Fold notifications mirrored today (updates to the same key count once).
     @Published private(set) var notifsToday = 0
 
@@ -63,6 +156,7 @@ final class AppState: ObservableObject {
     private let central = BleCentral()
     private let watcher = ClipboardWatcher()
     private let notifier = Notifier()
+    private let handsFree = HandsFree()
     private let pairWindow: PairWindowController
     /// Screen sharing (v3): Fold as a display, or the Fold mirrored in a window.
     let screen = ScreenSharing()
@@ -85,6 +179,13 @@ final class AppState: ObservableObject {
         paused = defaults.bool(forKey: Keys.paused)
         defaults.register(defaults: [Keys.mirrorNotifications: true])
         mirrorNotifications = defaults.bool(forKey: Keys.mirrorNotifications)
+        defaults.register(defaults: [Keys.mirrorCalls: true])
+        mirrorCalls = defaults.bool(forKey: Keys.mirrorCalls)
+        handsFreeAddress = defaults.string(forKey: Keys.handsFreeAddress)
+        useMacForCallAudio = defaults.bool(forKey: Keys.useMacForCallAudio)
+        defaults.register(defaults: [Keys.hearCallsOnMac: true])
+        hearCallsOnMac = defaults.bool(forKey: Keys.hearCallsOnMac)
+        useMacMicInCalls = defaults.bool(forKey: Keys.useMacMicInCalls)
         if defaults.string(forKey: Keys.notifCountDay) == Self.dayString() {
             notifsToday = defaults.integer(forKey: Keys.notifCount)
         }
@@ -95,6 +196,11 @@ final class AppState: ObservableObject {
         watcher.onText = { [weak self] text in self?.handleLocalCopy(text) }
         notifier.onUserDismiss = { [weak self] key in self?.handleUserDismiss(key) }
         notifier.onUserReply = { [weak self] key, text in self?.handleUserReply(key: key, text: text) }
+        notifier.onCallAction = { [weak self] id, action in self?.handleCallAction(id: id, action: action) }
+        notifier.onMoveAudioToMac = { [weak self] id in self?.moveAudioToMac(callId: id) }
+        handsFree.onStatus = { [weak self] s in self?.handsFreeStatus = s }
+        callAudio.onStatus = { [weak self] s in self?.callAudioStatus = s }
+        hotspot.onLocationChange = { [weak self] status in self?.hotspotLocationChanged(status) }
 
         screen.deviceId = deviceId
         screen.sendToFold = { [weak self] msg in self?.send(msg) ?? false }
@@ -114,6 +220,15 @@ final class AppState: ObservableObject {
         watcher.start()
         // Delegate + dismiss category only; permission is requested when the first `notif` arrives.
         notifier.setUp()
+        applyHandsFree()
+        // Open the call-audio listener now (ephemeral port, no Bonjour) so a firewall prompt, if any,
+        // comes up before the first call rather than during it.
+        if hearCallsOnMac, codec != nil { callAudio.ensureListening { _ in } }
+
+        AppState.current = self
+        let urls = AppState.pendingURLs
+        AppState.pendingURLs.removeAll()
+        for url in urls { handleURL(url) }
     }
 
     private func handleScreenCommand(_ command: String?) {
@@ -133,9 +248,11 @@ final class AppState: ObservableObject {
         guard let key = Keychain.load(account: Keys.keychainPairKey), key.count == 32 else {
             pairing = .unpaired
             central.setEnabled(false)
+            callAudio.configure(pairKey: nil)
             return
         }
         codec = MessageCodec(pairKey: key, role: .mac)
+        callAudio.configure(pairKey: key)
         if let name = defaults.string(forKey: Keys.peerName), defaults.string(forKey: Keys.peerDeviceId) != nil {
             pairing = .paired(name: name)
         } else {
@@ -157,6 +274,7 @@ final class AppState: ObservableObject {
         defaults.removeObject(forKey: Keys.peerDeviceId)
         defaults.removeObject(forKey: Keys.peerName)
         codec = MessageCodec(pairKey: key, role: .mac)
+        callAudio.configure(pairKey: key)
         recentIds = RecentIds()
         pairing = .waitingForPhone
         pairURI = PairInfo(macDeviceId: deviceId, name: macName, pairKey: key).uri
@@ -192,6 +310,10 @@ final class AppState: ObservableObject {
             if let payload = NotifPayload(message: msg) { showNotif(payload) }
         case ScreenProto.screenStop:
             screen.handleStop(msg)
+        case MessageType.call:
+            if let call = CallInfo(message: msg) { handleCall(call) }
+        case MessageType.hotspotState:
+            if let s = HotspotState(message: msg) { handleHotspotState(s) }
         case MessageType.notifDismiss:
             if let key = msg.notifDismissKey { notifier.remove(key: key) }
         default:
@@ -228,6 +350,245 @@ final class AppState: ObservableObject {
     private static func dayString(_ date: Date = Date()) -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
         return "\(c.year ?? 0)-\(c.month ?? 0)-\(c.day ?? 0)"
+    }
+
+    // MARK: Instant hotspot (v4)
+
+    /// The menu toggle, the URL scheme and Shortcuts end up here.
+    func setHotspot(_ on: Bool) {
+        guard case .paired = pairing, central.isReady else {
+            hotspotWanted = false
+            hotspotPhase = .error("Phone not connected")
+            return
+        }
+        // Location lets CoreWLAN see SSIDs; asked once, on the first press only.
+        if on { hotspot.requestLocationIfNeeded() }
+        hotspotWanted = on
+        if !on { hotspotNetwork = nil }
+        guard send(Message.hotspot(from: deviceId, on: on)) else {
+            hotspotWanted = false
+            hotspotPhase = .error("Phone not connected")
+            return
+        }
+        appLog.info("hotspot on=\(on, privacy: .public) sent")
+        hotspotPhase = .requesting(on: on)
+        hotspotRequestGen += 1
+        let gen = hotspotRequestGen
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 45_000_000_000)
+            guard let self, self.hotspotRequestGen == gen, case .requesting = self.hotspotPhase else { return }
+            self.hotspotPhase = .error("No answer from the phone")
+            if on { self.hotspotWanted = false }
+        }
+    }
+
+    func handleURL(_ url: URL) {
+        guard let cmd = HotspotURLCommand(url: url) else {
+            appLog.info("ignoring URL with host \(url.host ?? "-", privacy: .public)")
+            return
+        }
+        setHotspot(cmd.resolve(current: hotspotWanted))
+    }
+
+    private func handleHotspotState(_ s: HotspotState) {
+        hotspotRequestGen += 1
+        // Outcome only: no SSID or passphrase in the log.
+        appLog.info("hotspot_state on=\(s.on, privacy: .public) error=\(s.error != nil, privacy: .public)")
+        guard s.on else {
+            hotspotWanted = false
+            hotspotNetwork = nil
+            hotspotPhase = s.error.map { HotspotPhase.error($0) } ?? .off
+            return
+        }
+        hotspotWanted = true
+        hotspotNetwork = s
+        joinHotspotIfPossible()
+    }
+
+    private func joinHotspotIfPossible() {
+        guard hotspotWanted, let net = hotspotNetwork else { return }
+        switch hotspot.locationStatus {
+        case .notDetermined:
+            // Waiting for the user to answer the Location prompt (hotspotLocationChanged retries).
+            hotspot.requestLocationIfNeeded()
+            hotspotPhase = .onNotJoined("Allow Location to join automatically")
+            return
+        case .denied:
+            // Still try: a named scan can work without SSIDs; else the user picks it in the Wi-Fi menu.
+            break
+        case .authorized:
+            break
+        }
+        if HotspotController.currentSSID() == net.ssid, !net.ssid.isEmpty {
+            hotspotPhase = .joined
+            return
+        }
+        hotspotPhase = .joining
+        hotspot.join(ssid: net.ssid, pass: net.pass) { [weak self] result in
+            guard let self, self.hotspotWanted else { return }
+            switch result {
+            case .joined:
+                self.hotspotPhase = .joined
+            case .failed(let why):
+                let hint = self.hotspot.locationStatus == .denied
+                    ? "Join \(net.ssid) in the Wi-Fi menu (Location is off for FoldSync)"
+                    : "Join failed: \(why)"
+                self.hotspotPhase = .onNotJoined(hint)
+            }
+        }
+    }
+
+    private func hotspotLocationChanged(_ status: HotspotController.LocationStatus) {
+        if status != .notDetermined, case .onNotJoined = hotspotPhase { joinHotspotIfPossible() }
+    }
+
+    var hotspotText: String {
+        switch hotspotPhase {
+        case .off: return "Off"
+        case .requesting(let on): return on ? "Turning on…" : "Turning off…"
+        case .joining: return "Joining…"
+        case .joined: return "Connected"
+        case .onNotJoined(let why): return "On — \(why)"
+        case .error(let why): return why
+        }
+    }
+
+    // MARK: Calls (v3)
+
+    private func handleCall(_ call: CallInfo) {
+        if call.state == .ended {
+            calls[call.id] = nil
+            callRoute.ended(call.id)
+            if !calls.values.contains(where: { $0.state == .active }) { callAudio.stop(reason: "call ended") }
+            notifier.showCall(call) // removes it (also when mirroring calls is off)
+            notifier.removeStaleCallNotifications(keeping: Set(calls.keys))
+            appLog.info("call ended")
+            return
+        }
+        guard mirrorCalls else { return }
+        let repeated = calls[call.id] == call // the Fold can send the same state twice
+        calls[call.id] = call
+        // Also on a repeat: after a BLE reconnect the Fold re-sends the active call; offer again if not streaming.
+        if callRoute.shouldOffer(callId: call.id, active: call.state == .active, enabled: hearCallsOnMac,
+                                 streaming: callAudioStatus == .streaming) {
+            offerCallAudio(callId: call.id)
+        }
+        if repeated { return }
+        notifier.showCall(call)
+        // No number or name in the log.
+        appLog.info("call \(call.state.rawValue, privacy: .public) dir=\(call.dir.rawValue, privacy: .public)")
+        if call.state == .ringing, useMacForCallAudio { handsFree.connect() }
+    }
+
+    /// The active call's id, for the menu's "Move audio" button.
+    var activeCallId: String? {
+        calls.values.first(where: { $0.state == .active })?.id
+    }
+
+    /// v5: listen (ephemeral port) and tell the Fold where, over BLE. The Fold connects and streams.
+    private func offerCallAudio(callId: String) {
+        guard codec != nil, central.isReady else { return }
+        callAudio.ensureListening { [weak self] port in
+            guard let self else { return }
+            guard let port else {
+                self.callAudioStatus = .failed("Could not open a local port")
+                return
+            }
+            guard self.hearCallsOnMac, self.callRoute.wantsMac(callId),
+                  self.calls[callId]?.state == .active else { return }
+            let addrs = CallAudio.localIPv4Addresses()
+            guard !addrs.isEmpty else {
+                appLog.info("audio_offer: no IPv4 address")
+                self.callAudioStatus = .failed("Mac is not on a Wi-Fi/LAN network")
+                return
+            }
+            let mic = self.useMacMicInCalls
+            self.callAudio.expect(call: callId, mic: mic)
+            let offer = AudioOffer(addrs: addrs, port: port, call: callId, mic: mic)
+            let ok = self.send(Message.audioOffer(from: self.deviceId, offer))
+            // Counts only: no addresses in the log.
+            appLog.info("audio_offer addrs=\(addrs.count, privacy: .public) mic=\(mic, privacy: .public) sent=\(ok, privacy: .public)")
+        }
+    }
+
+    /// "Move audio to Mac": stream the current call's audio to the Mac.
+    func moveAudioToMac(callId: String? = nil) {
+        guard let id = callId ?? activeCallId, calls[id]?.state == .active else { return }
+        if !hearCallsOnMac { hearCallsOnMac = true }
+        callRoute.moveToMac(id)
+        appLog.info("move audio to Mac")
+        if callAudioStatus != .streaming { offerCallAudio(callId: id) }
+    }
+
+    /// "Move audio to Fold": end the stream; the Fold restores its call volume when the socket closes.
+    func moveAudioToFold() {
+        if let id = activeCallId { callRoute.moveToFold(id) }
+        appLog.info("move audio to Fold")
+        callAudio.stop(reason: "moved to Fold")
+    }
+
+    /// Whether the menu shows "Move audio to Fold" (true) or "Move audio to Mac" (false).
+    var callAudioOnMac: Bool {
+        guard let id = activeCallId, callRoute.wantsMac(id) else { return false }
+        switch callAudioStatus {
+        case .waiting, .streaming: return true
+        default: return false
+        }
+    }
+
+    var callAudioText: String {
+        switch callAudioStatus {
+        case .off, .idle: return hearCallsOnMac ? "Calls answered on the Mac play here" : "Off"
+        case .waiting: return "Waiting for the phone…"
+        case .streaming: return useMacMicInCalls ? "Playing call (Mac mic on, experimental)" : "Playing call"
+        case .failed(let why): return why
+        }
+    }
+
+    private func clearCalls() {
+        for id in calls.keys { notifier.showCall(CallInfo(id: id, state: .ended)) }
+        calls.removeAll()
+        callRoute.clear()
+        callAudio.stop(reason: "calls cleared")
+    }
+
+    /// Answer / Decline / Hang up pressed on the Mac. With "Use Mac for call audio" on and HFP connected,
+    /// the action goes over HFP (audio moves to the Mac); otherwise the Fold does it (`call_action`).
+    private func handleCallAction(id: String, action: CallActionKind) {
+        // Answered here: this call's audio comes to the Mac once it is active.
+        if action == .answer { callRoute.answeredOnMac(id) }
+        if useMacForCallAudio, handsFree.isConnected {
+            let ok: Bool
+            switch action {
+            case .answer: ok = handsFree.answer()
+            case .decline, .hangup: ok = handsFree.endCall()
+            }
+            appLog.info("call \(action.rawValue, privacy: .public) via HFP ok=\(ok, privacy: .public)")
+            if ok { return }
+        }
+        guard let msg = Message.callAction(from: deviceId, id: id, action: action) else { return }
+        let ok = send(msg)
+        appLog.info("call_action \(action.rawValue, privacy: .public) sent=\(ok, privacy: .public)")
+    }
+
+    private func applyHandsFree() {
+        handsFree.configure(enabled: useMacForCallAudio, address: handsFreeAddress)
+    }
+
+    /// Classic Bluetooth devices paired with the Mac, for the call-audio picker.
+    func pairedBluetoothDevices() -> [PairedBluetoothDevice] {
+        HandsFree.pairedDevices()
+    }
+
+    var handsFreeText: String {
+        switch handsFreeStatus {
+        case .off: return "Off"
+        case .noDevice: return "Choose the Fold (pair it in Bluetooth settings first)"
+        case .connecting: return "Connecting…"
+        case .connected: return "Connected"
+        case .connectedNoAudio: return "Connected, but macOS refused call audio: it stays on the Fold"
+        case .disconnected: return "Not connected (retrying)"
+        }
     }
 
     /// Dismissed on the Mac: ask the Fold to cancel it (not queued if the link is down).

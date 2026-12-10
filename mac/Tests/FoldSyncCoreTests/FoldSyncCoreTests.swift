@@ -288,3 +288,273 @@ final class NotifTests: XCTestCase {
         XCTAssertNil(NotifPayload.iconFileName(pkg: ""))
     }
 }
+
+final class CallTests: XCTestCase {
+    private func decode(_ json: String) throws -> Message {
+        try JSONDecoder().decode(Message.self, from: Data(json.utf8))
+    }
+
+    func testParseRingingFromJSON() throws {
+        let m = try decode("""
+        {"id":"x","t":"call","ts":1,"from":"fold","body":{"id":"c1","state":"ringing",\
+        "number":"+15551234","name":"Anna","dir":"in"}}
+        """)
+        let c = try XCTUnwrap(CallInfo(message: m))
+        XCTAssertEqual(c, CallInfo(id: "c1", state: .ringing, number: "+15551234", name: "Anna", dir: .incoming))
+        XCTAssertEqual(c.displayName, "Anna")
+    }
+
+    func testParseNullNameAndOutgoing() throws {
+        let m = try decode("""
+        {"id":"x","t":"call","ts":1,"from":"fold","body":{"id":"c2","state":"active","number":"999","name":null,"dir":"out"}}
+        """)
+        let c = try XCTUnwrap(CallInfo(message: m))
+        XCTAssertNil(c.name)
+        XCTAssertEqual(c.dir, .outgoing)
+        XCTAssertEqual(c.state, .active)
+        XCTAssertEqual(c.displayName, "999")
+    }
+
+    func testParseDefaultsAndInvalid() {
+        let minimal = CallInfo(body: ["id": .string("c"), "state": .string("ended")])
+        XCTAssertEqual(minimal, CallInfo(id: "c", state: .ended, number: "", name: nil, dir: .incoming))
+        XCTAssertEqual(minimal?.displayName, "Unknown caller")
+        XCTAssertNil(CallInfo(body: ["state": .string("ringing")]))
+        XCTAssertNil(CallInfo(body: ["id": .string(""), "state": .string("ringing")]))
+        XCTAssertNil(CallInfo(body: ["id": .string("c"), "state": .string("held")]))
+        XCTAssertNil(CallInfo(body: ["id": .string("c"), "state": .string("ringing"), "name": .string(" ")])?.name)
+        XCTAssertNil(CallInfo(message: Message(t: MessageType.notif, from: "f",
+                                               body: ["id": .string("c"), "state": .string("ringing")])))
+    }
+
+    func testCallRoundTripsThroughCodec() throws {
+        let pairKey = Data(repeating: 7, count: 32)
+        let fold = MessageCodec(pairKey: pairKey, role: .fold)
+        let mac = MessageCodec(pairKey: pairKey, role: .mac)
+        let info = CallInfo(id: "c3", state: .ringing, number: "1", name: nil, dir: .incoming)
+        let msg = Message.call(from: "fold", info)
+        XCTAssertEqual(msg.body["name"], JSONValue.null)
+        XCTAssertEqual(CallInfo(message: try mac.open(fold.seal(msg))), info)
+    }
+
+    func testCallActionBuildAndParse() throws {
+        let msg = try XCTUnwrap(Message.callAction(from: "mac", id: "c1", action: .answer))
+        XCTAssertEqual(msg.t, "call_action")
+        XCTAssertEqual(msg.string("id"), "c1")
+        XCTAssertEqual(msg.string("action"), "answer")
+        let parsed = try XCTUnwrap(msg.callAction)
+        XCTAssertEqual(parsed.id, "c1")
+        XCTAssertEqual(parsed.action, .answer)
+        XCTAssertEqual(Message.callAction(from: "mac", id: "c1", action: .hangup)?.string("action"), "hangup")
+        XCTAssertEqual(Message.callAction(from: "mac", id: "c1", action: .decline)?.string("action"), "decline")
+        XCTAssertNil(Message.callAction(from: "mac", id: "", action: .answer))
+        XCTAssertNil(Message(t: MessageType.callAction, from: "f",
+                             body: ["id": .string("c1"), "action": .string("mute")]).callAction)
+        XCTAssertNil(Message(t: MessageType.call, from: "f",
+                             body: ["id": .string("c1"), "action": .string("answer")]).callAction)
+    }
+
+    func testNotificationIds() {
+        XCTAssertEqual(CallInfo.notificationId("c1"), "call:c1")
+        XCTAssertEqual(CallInfo.callId(fromNotificationId: "call:c1"), "c1")
+        XCTAssertNil(CallInfo.callId(fromNotificationId: "call:"))
+        XCTAssertNil(CallInfo.callId(fromNotificationId: "0|com.whatsapp|1|null|10123"))
+    }
+}
+
+final class HotspotTests: XCTestCase {
+    private func decode(_ json: String) throws -> Message {
+        try JSONDecoder().decode(Message.self, from: Data(json.utf8))
+    }
+
+    /// The exact JSON the Fold (org.json) sends.
+    func testParseFoldStateOn() throws {
+        let msg = try decode(#"{"id":"m1","t":"hotspot_state","ts":1,"from":"fold","body":{"on":true,"ssid":"Galaxy Fold","pass":"p4ss word","error":null}}"#)
+        let s = try XCTUnwrap(HotspotState(message: msg))
+        XCTAssertTrue(s.on)
+        XCTAssertEqual(s.ssid, "Galaxy Fold")
+        XCTAssertEqual(s.pass, "p4ss word")
+        XCTAssertNil(s.error)
+    }
+
+    func testParseFoldStateOffWithError() throws {
+        let msg = try decode(#"{"id":"m2","t":"hotspot_state","ts":1,"from":"fold","body":{"on":false,"ssid":"","error":"Shizuku is not running on the phone"}}"#)
+        let s = try XCTUnwrap(HotspotState(message: msg))
+        XCTAssertFalse(s.on)
+        XCTAssertEqual(s.pass, "")
+        XCTAssertEqual(s.error, "Shizuku is not running on the phone")
+    }
+
+    func testParseIgnoresPassWhenOffAndRejectsBadBodies() throws {
+        let s = try XCTUnwrap(HotspotState(body: ["on": .bool(false), "ssid": .string("x"), "pass": .string("secret")]))
+        XCTAssertEqual(s, HotspotState(on: false))
+        XCTAssertNil(HotspotState(body: ["on": .string("true")]))
+        XCTAssertNil(HotspotState(body: ["ssid": .string("x")]))
+        XCTAssertNil(HotspotState(body: ["on": .int(1)]))
+        XCTAssertNil(HotspotState(message: Message(t: MessageType.hotspot, from: "f", body: ["on": .bool(true)])))
+        // Blank error counts as none.
+        XCTAssertNil(HotspotState(body: ["on": .bool(true), "error": .string(" ")])?.error)
+    }
+
+    func testStateBodyOmitsPassWhenOff() {
+        XCTAssertNil(HotspotState(on: false, ssid: "s", pass: "secret").body["pass"])
+        XCTAssertEqual(HotspotState(on: false, ssid: "s").body["ssid"], .string(""))
+        XCTAssertEqual(HotspotState(on: true, ssid: "s", pass: "pw").body["pass"], .string("pw"))
+        XCTAssertEqual(HotspotState(on: true).body["error"], JSONValue.null)
+    }
+
+    func testHotspotRequestRoundTripsThroughCodec() throws {
+        let pairKey = Data(repeating: 9, count: 32)
+        let fold = MessageCodec(pairKey: pairKey, role: .fold)
+        let mac = MessageCodec(pairKey: pairKey, role: .mac)
+        let on = Message.hotspot(from: "mac", on: true)
+        XCTAssertEqual(on.t, "hotspot")
+        XCTAssertEqual(try fold.open(mac.seal(on)).hotspotRequest, true)
+        XCTAssertEqual(Message.hotspot(from: "mac", on: false).hotspotRequest, false)
+        XCTAssertNil(Message(t: MessageType.hotspot, from: "m", body: ["on": .string("yes")]).hotspotRequest)
+        let state = HotspotState(on: true, ssid: "Fold", pass: "pw")
+        XCTAssertEqual(HotspotState(message: try mac.open(fold.seal(Message.hotspotState(from: "fold", state)))), state)
+    }
+
+    func testURLCommands() throws {
+        func cmd(_ s: String) -> HotspotURLCommand? { HotspotURLCommand(url: URL(string: s)!) }
+        XCTAssertEqual(cmd("foldsync://hotspot/toggle"), .toggle)
+        XCTAssertEqual(cmd("foldsync://hotspot"), .toggle)
+        XCTAssertEqual(cmd("FOLDSYNC://hotspot/ON"), .on)
+        XCTAssertEqual(cmd("foldsync://hotspot/off"), .off)
+        XCTAssertNil(cmd("foldsync://hotspot/explode"))
+        XCTAssertNil(cmd("foldsync://pair?v=1"))
+        XCTAssertNil(cmd("https://hotspot/toggle"))
+        XCTAssertNil(cmd("foldsync://hotspot/toggle/extra"))
+        XCTAssertTrue(HotspotURLCommand.toggle.resolve(current: false))
+        XCTAssertFalse(HotspotURLCommand.toggle.resolve(current: true))
+        XCTAssertTrue(HotspotURLCommand.on.resolve(current: true))
+        XCTAssertFalse(HotspotURLCommand.off.resolve(current: false))
+    }
+}
+
+final class AudioFrameTests: XCTestCase {
+    private func hex(_ s: String) -> Data {
+        var data = Data()
+        var idx = s.startIndex
+        while idx < s.endIndex {
+            let next = s.index(idx, offsetBy: 2)
+            data.append(UInt8(s[idx..<next], radix: 16)!)
+            idx = next
+        }
+        return data
+    }
+
+    private var keys: SessionKeys { SessionKeys(pairKey: Data((0..<32).map { UInt8($0) })) }
+
+    /// Shared with the Android tests (AudioFramesTest.vector_pcmFrame).
+    func testVector() throws {
+        let nonce = try AES.GCM.Nonce(data: Data((0..<12).map { UInt8($0) }))
+        let frame = try AudioFrame.encode(type: AudioFrame.Kind.pcm.rawValue, payload: hex("1000f0ff"),
+                                          key: keys.foldToMac, nonce: nonce)
+        XCTAssertEqual(frame, hex("0000002201000102030405060708090a0b29dc20e921d9a9e29e096f5a7e33161a199a06c7b9"))
+        var reader = AudioFrameReader()
+        reader.append(frame)
+        let env = try XCTUnwrap(try reader.next())
+        let opened = try AudioFrame.open(env, key: keys.foldToMac)
+        XCTAssertEqual(opened.type, 1)
+        XCTAssertEqual(AudioFrame.pcmSamples(opened.payload), [16, -16])
+    }
+
+    func testReaderHandlesSplitAndJoinedFrames() throws {
+        let k = keys.macToFold
+        var stream = Data()
+        stream.append(try AudioFrame.encode(type: AudioFrame.Kind.start.rawValue, payload: Data("call-1".utf8), key: k))
+        stream.append(try AudioFrame.encode(type: AudioFrame.Kind.pcm.rawValue, payload: Data(count: 640), key: k))
+        stream.append(try AudioFrame.encode(type: AudioFrame.Kind.end.rawValue, key: k))
+        var reader = AudioFrameReader()
+        var got: [(UInt8, Data)] = []
+        // Feed 7 bytes at a time.
+        var i = stream.startIndex
+        while i < stream.endIndex {
+            let j = min(i + 7, stream.endIndex)
+            reader.append(stream[i..<j])
+            while let env = try reader.next() {
+                let f = try AudioFrame.open(env, key: k)
+                got.append((f.type, f.payload))
+            }
+            i = j
+        }
+        XCTAssertEqual(got.map { $0.0 }, [3, 1, 2])
+        XCTAssertEqual(String(data: got[0].1, encoding: .utf8), "call-1")
+        XCTAssertEqual(got[1].1.count, 640)
+        XCTAssertEqual(got[2].1.count, 0)
+        XCTAssertNil(try reader.next())
+    }
+
+    func testWrongKeyAndBadLength() throws {
+        let f = try AudioFrame.encode(type: 1, payload: Data([1, 2]), key: keys.foldToMac)
+        XCTAssertThrowsError(try AudioFrame.open(Data(f.dropFirst(4)), key: keys.macToFold))
+        var reader = AudioFrameReader()
+        reader.append(Data([0x00, 0x01, 0x00, 0x00, 0x01]))
+        XCTAssertThrowsError(try reader.next())
+        var zero = AudioFrameReader()
+        zero.append(Data([0, 0, 0, 0]))
+        XCTAssertThrowsError(try zero.next())
+    }
+
+    func testPCMHelpers() {
+        let s: [Int16] = [1, -1, 0x1234, Int16.min]
+        let b = AudioFrame.pcmBytes(s)
+        XCTAssertEqual(b, hex("0100ffff34120080"))
+        XCTAssertEqual(AudioFrame.pcmSamples(b), s)
+        XCTAssertEqual(AudioFrame.rms([]), 0)
+        XCTAssertEqual(AudioFrame.rms([1000, -1000, 1000, -1000]), 1000)
+        var framer = PCMFramer()
+        XCTAssertEqual(framer.push([Int16](repeating: 1, count: 300)).count, 0)
+        let frames = framer.push([Int16](repeating: 2, count: 700))
+        XCTAssertEqual(frames.count, 3)
+        XCTAssertTrue(frames.allSatisfy { $0.count == 320 })
+        XCTAssertEqual(framer.push([]).count, 0)
+    }
+
+    func testOfferRoundTrip() throws {
+        let offer = AudioOffer(addrs: ["192.168.1.20", "10.0.0.5"], port: 50123, call: "abc", mic: true)
+        let pairKey = Data(repeating: 3, count: 32)
+        let mac = MessageCodec(pairKey: pairKey, role: .mac)
+        let fold = MessageCodec(pairKey: pairKey, role: .fold)
+        let msg = Message.audioOffer(from: "mac", offer)
+        XCTAssertEqual(msg.t, "audio_offer")
+        XCTAssertEqual(AudioOffer(message: try fold.open(mac.seal(msg))), offer)
+        let bad = Message(t: MessageType.audioOffer, from: "m", body: [
+            "addrs": .array([.string("fe80::1"), .string("300.1.1.1")]), "port": .int(1), "call": .string("x"),
+        ])
+        XCTAssertNil(AudioOffer(message: bad))
+        XCTAssertTrue(AudioOffer.isIPv4("10.0.0.1"))
+        XCTAssertFalse(AudioOffer.isIPv4("10.0.0"))
+        XCTAssertFalse(AudioOffer.isIPv4("a.b.c.d"))
+    }
+}
+
+final class CallAudioRouteTests: XCTestCase {
+    func testOnlyCallsAnsweredOrMovedToMacAreOffered() {
+        var r = CallAudioRoute()
+        // Answered on the Fold: never offered.
+        XCTAssertFalse(r.shouldOffer(callId: "a", active: true, enabled: true, streaming: false))
+        r.answeredOnMac("b")
+        XCTAssertFalse(r.shouldOffer(callId: "b", active: false, enabled: true, streaming: false)) // still ringing
+        XCTAssertTrue(r.shouldOffer(callId: "b", active: true, enabled: true, streaming: false))
+        XCTAssertFalse(r.shouldOffer(callId: "b", active: true, enabled: true, streaming: true))
+        XCTAssertFalse(r.shouldOffer(callId: "b", active: true, enabled: false, streaming: false))
+        r.moveToMac("a")
+        XCTAssertTrue(r.shouldOffer(callId: "a", active: true, enabled: true, streaming: false))
+    }
+
+    func testMoveToFoldAndEndStopOffers() {
+        var r = CallAudioRoute()
+        r.answeredOnMac("a")
+        r.moveToFold("a")
+        XCTAssertFalse(r.shouldOffer(callId: "a", active: true, enabled: true, streaming: false))
+        r.moveToMac("a")
+        r.ended("a")
+        XCTAssertFalse(r.wantsMac("a"))
+        r.moveToMac("b")
+        r.clear()
+        XCTAssertTrue(r.macCalls.isEmpty)
+    }
+}

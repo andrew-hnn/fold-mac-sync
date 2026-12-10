@@ -2,6 +2,7 @@ package io.github.andrewhnn.foldsync.shizuku
 
 import android.content.ClipData
 import android.os.Binder
+import android.os.Bundle
 import android.os.Build
 import android.os.IBinder
 import android.os.Parcel
@@ -16,7 +17,8 @@ import kotlin.system.exitProcess
  * Shizuku UserService: Shizuku starts this class in its own app_process as the shell user
  * (uid 2000), loaded from this APK. It talks to the system "clipboard" service directly with the
  * shell identity, which may read the clipboard in the background (READ_CLIPBOARD_IN_BACKGROUND),
- * and forwards text clips to the app over [IClipCallback].
+ * and forwards text clips to the app over [IClipCallback]. It also hosts the instant hotspot
+ * ([HotspotShell]), which needs the shell identity for the tethering and soft AP config calls.
  *
  * Hidden APIs are reached by reflection. app_process is not a zygote-forked app, so the runtime
  * does not enforce hidden-API restrictions here (Shizuku's own server relies on the same fact).
@@ -57,6 +59,9 @@ class ClipUserService : IClipService.Stub() {
     private val callbackDeath = IBinder.DeathRecipient {
         // The app process died: nothing left to report to.
         Log.i(TAG, "app callback died, exiting")
+        runCatching { CallAudioStream.stop("app died") }
+        runCatching { SoundMuteGuard.unmute(null, "app died") }
+        runCatching { CallVolumeGuard.restore(null, "app died") }
         synchronized(lock) { stopLocked() }
         exitProcess(0)
     }
@@ -73,6 +78,9 @@ class ClipUserService : IClipService.Stub() {
     }
 
     override fun destroy() {
+        runCatching { CallAudioStream.stop("service destroyed") }
+        runCatching { SoundMuteGuard.unmute(null, "service destroyed") }
+        runCatching { CallVolumeGuard.restore(null, "service destroyed") }
         synchronized(lock) { stopLocked() }
         exitProcess(0)
     }
@@ -80,6 +88,69 @@ class ClipUserService : IClipService.Stub() {
     override fun stop() {
         synchronized(lock) { stopLocked() }
     }
+
+    // ---- instant hotspot (HotspotShell); independent of the clipboard listener and its lock ----
+
+    private val hotspot = HotspotShell()
+
+    init {
+        // A previous UserService process may have died mid-call with the earpiece silenced: put it back.
+        runCatching { SoundMuteGuard.recoverOnStart() }
+        // Older builds changed the voice-call volume instead; put any state they left back too.
+        runCatching { CallVolumeGuard.recoverOnStart() }
+    }
+
+    // ---- call audio: feasibility probe (CallAudioProbe, logs only) and the stream to the Mac (CallAudioStream) ----
+
+    // Not run automatically any more: during a call it would hold the voice-call capture sources that
+    // CallAudioStream uses. Still callable through probeCallAudio() for diagnostics.
+
+    override fun probeCallAudio(): String = try {
+        CallAudioProbe.probeAsync("call active")
+    } catch (t: Throwable) {
+        "error ${t.javaClass.simpleName}"
+    }
+
+    override fun startCallAudio(
+        addrsCsv: String?,
+        port: Int,
+        callId: String?,
+        sendKey: ByteArray?,
+        recvKey: ByteArray?,
+        mic: Boolean,
+    ): String = try {
+        val addrs = addrsCsv.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        when {
+            addrs.isEmpty() || port !in 1..65535 -> "error bad address"
+            callId.isNullOrEmpty() -> "error no call id"
+            sendKey == null || sendKey.size != 32 || recvKey == null || recvKey.size != 32 -> "error bad keys"
+            else -> CallAudioStream.start(addrs, port, callId, sendKey, recvKey, mic)
+        }
+    } catch (t: Throwable) {
+        "error ${t.javaClass.simpleName}"
+    }
+
+    override fun restoreCallVolume(): String = try {
+        val mute = SoundMuteGuard.unmute(null, "app asked")
+        val vol = CallVolumeGuard.restore(null, "app asked")
+        "mute: $mute; volume: $vol"
+    } catch (t: Throwable) {
+        "error ${t.javaClass.simpleName}"
+    }
+
+    override fun stopCallAudio(): String = try {
+        CallAudioStream.stop("app asked")
+    } catch (t: Throwable) {
+        "error ${t.javaClass.simpleName}"
+    }
+
+    override fun hotspotStart(): String = hotspot.start()
+
+    override fun hotspotStop(): String = hotspot.stop()
+
+    override fun hotspotInfo(): Bundle = hotspot.info()
+
+    override fun hotspotCheckIe(reapply: Boolean): String = hotspot.checkIe(reapply)
 
     override fun start(cb: IClipCallback?, userId: Int): String = synchronized(lock) {
         if (cb == null) return "error no callback"
