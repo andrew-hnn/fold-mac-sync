@@ -76,7 +76,40 @@ plutil -lint "$APP/Contents/Info.plist" >/dev/null
 # Screen Recording and Accessibility grants are tied to the signature. Ad-hoc signatures change on
 # every build (so macOS asks again); set FOLDSYNC_SIGN_IDENTITY to a stable (e.g. self-signed)
 # code-signing identity to keep the grants across rebuilds.
-codesign --force --sign "${FOLDSYNC_SIGN_IDENTITY:--}" --deep "$APP"
+#
+# Communication notifications (mirrored notifications show the Fold app's icon large) need the
+# com.apple.developer.usernotifications.communication entitlement, which macOS only honours with a
+# provisioning profile. Set FOLDSYNC_PROVISIONING_PROFILE to a macOS development profile for ${BUNDLE_ID}
+# that includes it (and FOLDSYNC_SIGN_IDENTITY to a certificate in that profile). Without one the
+# build is signed without entitlements and notifications show the icon as a thumbnail instead.
+ENT_ARGS=()
+if [ -n "${FOLDSYNC_PROVISIONING_PROFILE:-}" ]; then
+    PROFILE_PLIST="$(mktemp -t foldsyncprofile).plist"
+    security cms -D -i "$FOLDSYNC_PROVISIONING_PROFILE" > "$PROFILE_PLIST"
+    TEAM_ID="$(plutil -extract TeamIdentifier.0 raw -o - "$PROFILE_PLIST")"
+    if ! plutil -extract Entitlements.com\.apple\.developer\.usernotifications\.communication raw -o - "$PROFILE_PLIST" >/dev/null 2>&1; then
+        echo "warning: $FOLDSYNC_PROVISIONING_PROFILE lacks the communication notifications entitlement" >&2
+    fi
+    cp "$FOLDSYNC_PROVISIONING_PROFILE" "$APP/Contents/embedded.provisionprofile"
+    ENT_FILE="build/FoldSync.entitlements"
+    cat > "$ENT_FILE" <<ENT
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.application-identifier</key>
+    <string>${TEAM_ID}.${BUNDLE_ID}</string>
+    <key>com.apple.developer.team-identifier</key>
+    <string>${TEAM_ID}</string>
+    <key>com.apple.developer.usernotifications.communication</key>
+    <true/>
+</dict>
+</plist>
+ENT
+    rm -f "$PROFILE_PLIST"
+    ENT_ARGS=(--entitlements "$ENT_FILE")
+fi
+codesign --force --sign "${FOLDSYNC_SIGN_IDENTITY:--}" ${ENT_ARGS[@]+"${ENT_ARGS[@]}"} --deep "$APP"
 
 echo "Built $APP"
 echo "Run: open $APP"
