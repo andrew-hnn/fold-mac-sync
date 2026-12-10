@@ -12,6 +12,8 @@ struct MenuView: View {
             row("Pairing", state.pairingText)
             row("Bluetooth", state.bleText)
 
+            LiveSection(live: state.live)
+
             Divider()
 
             clipRow("Last sent", state.lastSent)

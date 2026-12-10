@@ -10,7 +10,7 @@ struct FoldSyncApp: App {
             MenuView()
                 .environmentObject(state)
         } label: {
-            Image(systemName: state.menuIcon)
+            MenuBarLabel(icon: state.menuIcon, live: state.live)
         }
         .menuBarExtraStyle(.window)
     }

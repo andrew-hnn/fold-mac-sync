@@ -1,4 +1,4 @@
-# Fold-Mac Sync protocol, v1 (+ v2-v6 additions)
+# Fold-Mac Sync protocol, v1 (+ v2-v7 additions)
 
 One message format over every transport (BLE, LAN TCP, later USB). Both apps
 must implement this file exactly; change it here first.
@@ -51,6 +51,8 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 | `call_action` | mac->fold (v3) | `{"id":"<call id>","action":"answer"|"decline"|"hangup"}` |
 | `hotspot` | mac->fold (v4) | `{"on":true|false}` |
 | `hotspot_state` | fold->mac (v4) | `{"on":bool,"ssid":"...","pass":"...","error":null|"..."}`; `pass` only while `on` |
+| `live` | fold->mac (v7) | `{"key","pkg","app","title","status","progress"?:0..1,"indeterminate"?,"clock"?:"up"|"down"|"paused","clockAt"?:ms,"clockFrom"?:ms,"clockText"?,"color"?:"#RRGGBB","actions"?:["..."],"postedAt"}` or `{"key","ended":true}` |
+| `live_action` | mac->fold (v7) | `{"key":"<sbn key>","i":0..2}` |
 | `audio_offer` | mac->fold (v5) | `{"addrs":["192.168.1.20",...],"port":N,"call":"<call id>","mic":bool}` |
 | `handoff` | fold->mac (v6) | `{"pkg":"..."\|null,"app":"...","link":"..."?,"icon":"<base64 png>"?}`; `pkg:null` = nothing open |
 | `handoff_open` | mac->fold (v6) | `{"pkg":"..."}` |
@@ -288,6 +290,26 @@ Plaintext = `[type u8][payload]`; integers big-endian, floats IEEE 754 binary32:
 Video goes Mac->Fold in `extend` and Fold->Mac in `mirror`; input goes the other way. Mirror mode maps the
 mouse to pointer 0 (left button = touch; right button = KEY BACK; middle = KEY HOME) and the scroll wheel to
 SCROLL. Extend mode sends one-finger touches as TOUCH and two-finger drags as SCROLL.
+
+### Live activities (v7)
+- `live`: Fold -> Mac for ongoing "live" cards: Android 16 promoted notifications (`FLAG_PROMOTED_ONGOING`,
+  `ProgressStyle`) and Samsung Now Bar cards (`android.ongoingActivityNoti.*` extras, e.g. Clock timer and
+  stopwatch). Sent before the normal filter, which still drops other ongoing notifications. Calls (CallStyle) and
+  group summaries are excluded. Same master and per-app switches as notifications.
+- `title`: Samsung `nowbarPrimaryInfo`/`primaryInfo`, else the title. `status`: Samsung `secondaryInfo`, else
+  `shortCriticalText`, else the text.
+- Clock: `up` counts from `clockAt`; `down` counts to `clockAt` (started at `clockFrom`, so the Mac draws the
+  remaining fraction); `paused` shows `clockText`. The Mac draws the ticking itself, so a running clock needs no
+  updates. For Samsung the Fold inflates `chronometerRemoteView` and reads its Chronometer (base and direction);
+  for the Clock timer it falls back to `when` + the total in `secondaryInfo` ("15 m / 14:36"). Paused = an action
+  titled Resume.
+- Rate: a visible change goes at once; progress-only changes at most once per 2 s (latest value flushed).
+- `{"key","ended":true}` when the notification is removed. Not queued while the Mac is not subscribed; instead the
+  Fold re-sends every live card on each new subscription. The Mac ends all cards when the link drops.
+- `actions`: up to 3 button titles (actions without a RemoteInput). `live_action` Mac -> Fold fires action `i` of
+  the notification `key`. On the Mac, Live Activity buttons are `foldsync://live/action?key=..&i=..` links.
+- Mac: a Live Activity per key (ActivityKit, macOS 27.3+, needs FoldSyncLive.appex built by `bundle.sh`), plus the
+  cards in the menu; without Live Activities the menu bar label shows the newest card's clock.
 
 ## BLE transport
 - The Fold is the GATT **peripheral/server**. It advertises only the service UUID (no name, to

@@ -34,6 +34,10 @@ class Message(
         const val T_CALL_ACTION = "call_action"
         const val T_HOTSPOT = "hotspot"
         const val T_HOTSPOT_STATE = "hotspot_state"
+        /** Live Update / Now Bar activity, Fold -> Mac (protocol v7). Start, update, or `"ended":true`. */
+        const val T_LIVE = "live"
+        /** Mac pressed a live card's button: `{"key","i"}`, Mac -> Fold (protocol v7). */
+        const val T_LIVE_ACTION = "live_action"
 
         const val PROTO = 1
         /** Clip text larger than this (UTF-8 bytes) is not sent. */
