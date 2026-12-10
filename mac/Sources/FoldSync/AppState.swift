@@ -222,9 +222,6 @@ final class AppState: ObservableObject {
         // Delegate + dismiss category only; permission is requested when the first `notif` arrives.
         notifier.setUp()
         applyHandsFree()
-        // Open the call-audio listener now (ephemeral port, no Bonjour) so a firewall prompt, if any,
-        // comes up before the first call rather than during it.
-        if hearCallsOnMac, codec != nil { callAudio.ensureListening { _ in } }
 
         AppState.current = self
         let urls = AppState.pendingURLs
@@ -245,8 +242,32 @@ final class AppState: ObservableObject {
 
     // MARK: Pairing
 
+    /// Reads the pairing key off the main thread: a keychain access prompt (another build saved the
+    /// item) must not freeze the app; BLE starts once the key arrives.
     private func loadPairing() {
-        guard let key = Keychain.load(account: Keys.keychainPairKey), key.count == 32 else {
+        let account = Keys.keychainPairKey
+        var loaded = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            if !loaded {
+                appLog.error("keychain: pairing key not read after 3 s; macOS is probably showing a keychain access prompt for FoldSync (choose Always Allow)")
+            }
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let key = Keychain.load(account: account)
+            Task { @MainActor [weak self] in
+                loaded = true
+                self?.applyPairing(key)
+            }
+        }
+    }
+
+    private func applyPairing(_ key: Data?) {
+        defer {
+            // Open the call-audio listener now (ephemeral port, no Bonjour) so a firewall prompt, if any,
+            // comes up before the first call rather than during it.
+            if hearCallsOnMac, codec != nil { callAudio.ensureListening { _ in } }
+        }
+        guard let key, key.count == 32 else {
             pairing = .unpaired
             central.setEnabled(false)
             callAudio.configure(pairKey: nil)
