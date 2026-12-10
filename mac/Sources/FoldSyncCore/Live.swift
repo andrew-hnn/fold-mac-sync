@@ -143,7 +143,7 @@ public struct LivePayload: Equatable {
         text = b["text"]?.stringValue ?? ""
         chip = b["chip"]?.stringValue ?? ""
         whenAt = date("whenAt")
-        func color(_ v: JSONValue?) -> String? {
+        func hexColor(_ v: JSONValue?) -> String? {
             guard let c = v?.stringValue, c.count == 7, c.hasPrefix("#"), UInt32(c.dropFirst(), radix: 16) != nil
             else { return nil }
             return c
@@ -158,7 +158,7 @@ public struct LivePayload: Equatable {
                 case .int(let i)?: f = Double(i)
                 default: return nil
                 }
-                return Mark(f: min(max(f, 0), 1), color: color(o["color"]))
+                return Mark(f: min(max(f, 0), 1), color: hexColor(o["color"]))
             }
         }
         segments = marks("segments", max: 24)
@@ -170,7 +170,7 @@ public struct LivePayload: Equatable {
                 let m = Metric(label: o["label"]?.stringValue ?? "", text: o["text"]?.stringValue ?? "",
                                unit: o["unit"]?.stringValue, clock: o["clock"]?.stringValue,
                                at: o["at"]?.intValue.map { Date(timeIntervalSince1970: Double($0) / 1000) },
-                               color: color(o["color"]))
+                               color: hexColor(o["color"]))
                 return m.label.isEmpty && m.text.isEmpty && m.clock == nil ? nil : m
             }
         }
