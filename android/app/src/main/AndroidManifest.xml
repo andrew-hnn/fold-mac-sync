@@ -17,6 +17,15 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
+    <!-- Call mirroring (protocol v3). Never requested at runtime: grant silently with
+         adb shell pm grant io.github.andrewhnn.foldsync android.permission.<NAME>
+         Without READ_PHONE_STATE the feature is inactive; the others add number, actions and contact names. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+
     <!-- Package visibility (Android 11+): only to tell "Shizuku not installed" from "not running". -->
     <queries>
         <package android:name="moe.shizuku.privileged.api" />

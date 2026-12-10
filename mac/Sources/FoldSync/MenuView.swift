@@ -28,6 +28,34 @@ struct MenuView: View {
 
             Divider()
 
+            Toggle("Mirror calls", isOn: $state.mirrorCalls)
+            Toggle("Hear calls on Mac", isOn: $state.hearCallsOnMac)
+            Toggle("Use Mac mic in calls", isOn: $state.useMacMicInCalls)
+                .disabled(!state.hearCallsOnMac)
+            if state.hearCallsOnMac {
+                Text(state.callAudioText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            if state.activeCallId != nil {
+                if state.callAudioOnMac {
+                    Button("Move audio to Fold") { state.moveAudioToFold() }
+                } else {
+                    Button("Move audio to Mac") { state.moveAudioToMac() }
+                }
+            }
+            Toggle("Bluetooth hands-free (legacy)", isOn: $state.useMacForCallAudio)
+            if state.useMacForCallAudio {
+                callAudioSection
+            }
+
+            Divider()
+
+            hotspotSection
+
+            Divider()
+
             Toggle("Pause sync", isOn: $state.paused)
             Button("Pair new phone…") { state.startPairing() }
             if case .paired = state.pairing {
@@ -42,6 +70,43 @@ struct MenuView: View {
         }
         .padding(12)
         .frame(width: 290)
+    }
+
+    /// Instant hotspot: asks the Fold to turn its hotspot on and joins it (off again on the Fold by itself
+    /// after 10 idle minutes or 2 minutes without the Bluetooth link).
+    private var hotspotSection: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle("Hotspot", isOn: Binding(
+                get: { state.hotspotWanted },
+                set: { state.setHotspot($0) }
+            ))
+            Text(state.hotspotText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+    }
+
+    /// Picks the Fold among the Mac's paired classic-Bluetooth devices (pair it in System Settings first).
+    @ViewBuilder
+    private var callAudioSection: some View {
+        let devices = state.pairedBluetoothDevices()
+        VStack(alignment: .leading, spacing: 4) {
+            if devices.isEmpty {
+                Text("Pair the Fold in System Settings > Bluetooth first.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Picker("Phone", selection: $state.handsFreeAddress) {
+                    Text("None").tag(String?.none)
+                    ForEach(devices) { d in
+                        Text(d.name).tag(String?.some(d.address))
+                    }
+                }
+            }
+            row("Hands-free", state.handsFreeText)
+                .font(.caption)
+        }
     }
 
     private func row(_ title: String, _ value: String) -> some View {

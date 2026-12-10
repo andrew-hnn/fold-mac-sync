@@ -46,6 +46,7 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.github.andrewhnn.foldsync.R
+import io.github.andrewhnn.foldsync.call.CallMirror
 import io.github.andrewhnn.foldsync.data.PairingStore
 import io.github.andrewhnn.foldsync.notif.NotifListener
 import io.github.andrewhnn.foldsync.notif.NotifPrefs
@@ -269,6 +270,37 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Call mirroring status only. No permission requests here: they are granted with `adb shell pm grant`. */
+    @Composable
+    @Suppress("UNUSED_PARAMETER") // refreshKey only forces recomposition so the reads below re-run
+    private fun CallsCard(refreshKey: Int, status: SyncState.Status) {
+        val p = CallMirror.permissions(this)
+        val state = when {
+            !p.phoneState -> "Inactive (READ_PHONE_STATE not granted)"
+            !status.serviceRunning -> "Ready (starts with the sync service)"
+            CallMirror.active -> "Active"
+            else -> "Starting…"
+        }
+        fun mark(ok: Boolean) = if (ok) "granted" else "not granted"
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Calls", style = MaterialTheme.typography.titleMedium)
+                Text("Status: $state", style = MaterialTheme.typography.bodyMedium)
+                Text("Phone state: ${mark(p.phoneState)}", style = MaterialTheme.typography.bodySmall)
+                Text("Number (call log): ${mark(p.callLog)}", style = MaterialTheme.typography.bodySmall)
+                Text("Answer/hang up: ${mark(p.answer)}", style = MaterialTheme.typography.bodySmall)
+                Text("Contact names: ${mark(p.contacts)}", style = MaterialTheme.typography.bodySmall)
+                if (!(p.phoneState && p.callLog && p.answer && p.contacts)) {
+                    Text(
+                        "Grant over adb: adb shell pm grant $packageName android.permission.READ_PHONE_STATE " +
+                            "(and READ_CALL_LOG, ANSWER_PHONE_CALLS, READ_CONTACTS), then reopen FoldSync.",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        }
+    }
+
     @Composable
     @Suppress("UNUSED_PARAMETER") // refreshKey only forces recomposition so the reads below re-run
     private fun SettingsScreen(refreshKey: Int, onChanged: () -> Unit) {
@@ -324,6 +356,8 @@ class MainActivity : ComponentActivity() {
                 ShizukuCard(status, onChanged)
 
                 NotificationsCard(refreshKey, onChanged)
+
+                CallsCard(refreshKey, status)
 
                 OutlinedButton(
                     onClick = { requestUnrestrictedBattery() },
