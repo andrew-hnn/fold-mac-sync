@@ -110,6 +110,16 @@
             android:taskAffinity="io.github.andrewhnn.foldsync.extend"
             android:theme="@style/Theme.FoldSync.Fullscreen" />
 
+        <!-- App mode: opens a notification's target on the session's own display (see the class).
+             Exported only for shell's "am start"; it does nothing without the session's one-time token. -->
+        <activity
+            android:name=".screen.LaunchOnDisplayActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity="io.github.andrewhnn.foldsync.applaunch"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <service
             android:name=".service.SyncService"
             android:exported="false"
