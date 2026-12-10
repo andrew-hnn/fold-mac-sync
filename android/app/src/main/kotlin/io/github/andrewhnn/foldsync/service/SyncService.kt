@@ -30,6 +30,7 @@ import io.github.andrewhnn.foldsync.handoff.HandoffWatcher
 import io.github.andrewhnn.foldsync.hotspot.HotspotManager
 import io.github.andrewhnn.foldsync.hotspot.HotspotMessages
 import io.github.andrewhnn.foldsync.notif.NotifBridge
+import io.github.andrewhnn.foldsync.notif.LiveMessages
 import io.github.andrewhnn.foldsync.notif.NotifListener
 import io.github.andrewhnn.foldsync.notif.NotifMessages
 import io.github.andrewhnn.foldsync.protocol.AudioOffer
@@ -327,6 +328,7 @@ class SyncService : Service(), BleGattServer.Listener {
         callMirror?.resendCurrent()
         hotspot?.resendCurrent()
         handoff?.onSubscribed()
+        NotifListener.resendLive()
     }
 
     override fun onEnvelope(envelope: ByteArray) {
@@ -354,6 +356,12 @@ class SyncService : Service(), BleGattServer.Listener {
             Message.T_NOTIF_DISMISS -> {
                 // The Mac dismissed a mirrored notification: clear it here (no-op without listener access).
                 NotifListener.cancelFromMac(msg.body.optString("key"))
+            }
+            Message.T_LIVE_ACTION -> {
+                // A live card's button (e.g. Pause, Lap, Stop) pressed on the Mac.
+                val a = LiveMessages.parseAction(msg.body)
+                if (a == null) Log.i(TAG, "live_action: bad key or index, ignored")
+                else NotifListener.liveActionFromMac(a.first, a.second)
             }
             Message.T_NOTIF_REPLY -> {
                 // Quick reply typed on the Mac: fill the notification's RemoteInput and fire its action.

@@ -557,4 +557,40 @@ final class CallAudioRouteTests: XCTestCase {
         r.clear()
         XCTAssertTrue(r.macCalls.isEmpty)
     }
+
+    // MARK: Live activities (v7)
+
+    func testLiveCountdownParses() throws {
+        let json = ##"{"id":"x","t":"live","ts":1,"from":"fold","body":{"key":"0|clock|0|null|1","app":"Clock","title":"Timer","status":"15 m / 14:36","clock":"down","clockAt":2000,"clockFrom":1000,"color":"#998E8E","actions":["Cancel","Pause","x","y"]}}"##
+        let msg = try JSONDecoder().decode(Message.self, from: Data(json.utf8))
+        guard case .update(let p)? = LivePayload.event(from: msg) else { return XCTFail("no update") }
+        XCTAssertEqual(p.clock, .down(until: Date(timeIntervalSince1970: 2), from: Date(timeIntervalSince1970: 1)))
+        XCTAssertEqual(p.actions, ["Cancel", "Pause", "x"])
+        XCTAssertEqual(p.remainingFraction(at: Date(timeIntervalSince1970: 1.5)) ?? -1, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(p.headline, "Timer")
+        XCTAssertNotNil(p.rgb)
+    }
+
+    func testLiveEndedAndPaused() throws {
+        let end = try JSONDecoder().decode(Message.self, from: Data(#"{"id":"x","t":"live","ts":1,"from":"f","body":{"key":"k","ended":true}}"#.utf8))
+        XCTAssertEqual(LivePayload.event(from: end), .ended(key: "k"))
+        let paused = try JSONDecoder().decode(Message.self, from: Data(#"{"id":"x","t":"live","ts":1,"from":"f","body":{"key":"k","clock":"paused","clockText":"09:41","progress":0.4,"color":"bad"}}"#.utf8))
+        guard case .update(let p)? = LivePayload.event(from: paused) else { return XCTFail("no update") }
+        XCTAssertEqual(p.clock, .paused(text: "09:41"))
+        XCTAssertEqual(p.progress, 0.4)
+        XCTAssertNil(p.color)
+        let noKey = try JSONDecoder().decode(Message.self, from: Data(#"{"id":"x","t":"live","ts":1,"from":"f","body":{}}"#.utf8))
+        XCTAssertNil(LivePayload.event(from: noKey))
+    }
+
+    func testLiveActionURLRoundTrip() throws {
+        let a = LiveActionURL(key: "0|com.sec.android.app.clockpackage|0|null|10123", index: 1)
+        XCTAssertEqual(LiveActionURL(url: a.url), a)
+        XCTAssertNil(LiveActionURL(url: URL(string: "foldsync://live/action?key=k&i=5")!))
+        XCTAssertNil(LiveActionURL(url: URL(string: "foldsync://hotspot/on")!))
+        let m = try XCTUnwrap(Message.liveAction(from: "mac", key: "k", index: 2))
+        XCTAssertEqual(m.t, "live_action")
+        XCTAssertEqual(m.body["i"], .int(2))
+        XCTAssertNil(Message.liveAction(from: "mac", key: "", index: 0))
+    }
 }
