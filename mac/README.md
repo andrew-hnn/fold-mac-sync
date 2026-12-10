@@ -89,8 +89,8 @@ were mirrored today.
 
 Screen sharing can be started and stopped without the menu, e.g. from Shortcuts (Run Shell Script)
 or a script, by posting a distributed notification named `io.github.andrewhnn.foldsync.screen`
-whose object is `extend`, `mirror` or `stop`, `app:<package>` (open that Fold app in a window, as a notification click does), (or `smooth` / `low-latency` to set the Playback option
-for the next session):
+whose object is `extend`, `mirror`, `stop`, `app:<package>` (open that Fold app in a window, as a
+notification click does), or `smooth` / `low-latency` (set the Playback option for the next session):
 
 ```sh
 osascript -l JavaScript -e 'ObjC.import("Foundation"); $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately("io.github.andrewhnn.foldsync.screen", "mirror", $(), true)'
@@ -98,6 +98,18 @@ osascript -l JavaScript -e 'ObjC.import("Foundation"); $.NSDistributedNotificati
 
 It does the same as the menu items (`extend` may show the one-time Screen Recording and
 Accessibility prompts). Any process of the logged-in user can post it; it carries no data.
+
+## Fold apps in the Dock (v6)
+
+With **Show Fold apps in the Dock** on (the default), FoldSync gets a Dock icon while an app is open on the Fold:
+the Android app's icon with a small phone badge, like macOS's Handoff icon. Click it to continue on the Mac:
+the page open in the Fold's browser, the place in Google Maps, a search for what's playing (YouTube, Spotify),
+the Mac version of the app if you have it (Notion, Telegram, Zalo, ChatGPT, Claude…), or the app's website.
+The icon goes away when the Fold goes to the home screen, locks or turns its screen off, when the Bluetooth
+link drops, or after 2 minutes without news from the Fold. It needs Shizuku on the Fold.
+
+macOS's real Handoff icon only shows activities from Apple devices on your iCloud account, so FoldSync uses
+its own Dock icon instead. While it is shown FoldSync also appears in Cmd-Tab.
 
 ## Instant hotspot (v4)
 

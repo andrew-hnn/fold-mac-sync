@@ -152,6 +152,15 @@ class ClipUserService : IClipService.Stub() {
 
     override fun hotspotCheckIe(reapply: Boolean): String = hotspot.checkIe(reapply)
 
+    // ---- Handoff (HandoffShell): top task and the deep read on a Mac click ----
+
+    private val handoff = HandoffShell()
+
+    override fun handoffTopTask(): Bundle = handoff.topTask()
+
+    override fun handoffRead(pkg: String?, screen: Boolean): Bundle =
+        if (pkg.isNullOrBlank()) Bundle() else handoff.read(pkg, screen)
+
     override fun start(cb: IClipCallback?, userId: Int): String = synchronized(lock) {
         if (cb == null) return "error no callback"
         stopLocked()
