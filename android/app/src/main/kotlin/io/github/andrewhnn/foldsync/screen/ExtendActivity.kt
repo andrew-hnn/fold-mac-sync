@@ -2,6 +2,7 @@ package io.github.andrewhnn.foldsync.screen
 
 import android.app.Activity
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.os.Build
@@ -73,7 +74,10 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
         window.setDecorFitsSystemWindows(false)
-        view = SurfaceView(this).apply { setBackgroundColor(Color.BLACK) }
+        // No background on the SurfaceView itself: a SurfaceView's background is drawn in the window,
+        // over the video surface, and hides it. Black comes from the window instead.
+        window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+        view = SurfaceView(this)
         view.holder.addCallback(this)
         setContentView(view)
         hideSystemBars()
@@ -251,10 +255,14 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
 
     private fun drain(d: MediaCodec) {
         val info = MediaCodec.BufferInfo()
+        var first = true
         try {
             while (true) {
                 val idx = d.dequeueOutputBuffer(info, 20_000)
-                if (idx >= 0) d.releaseOutputBuffer(idx, true)
+                if (idx >= 0) {
+                    d.releaseOutputBuffer(idx, true)
+                    if (first) { first = false; Log.i(TAG, "first frame rendered") }
+                }
             }
         } catch (_: IllegalStateException) {
             // released
