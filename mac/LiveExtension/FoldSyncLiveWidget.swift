@@ -16,7 +16,8 @@ struct FoldSyncLiveWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: FoldLiveAttributes.self) { context in
             LiveCardView(attrs: context.attributes, state: context.state)
-                .padding(12)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
@@ -49,18 +50,25 @@ struct LiveCardView: View {
     var compact = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Image(systemName: symbol(for: attrs, state: state)).foregroundStyle(accent(state))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: symbol(for: attrs, state: state))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(accent(state))
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(accent(state).opacity(0.18)))
                 VStack(alignment: .leading, spacing: 1) {
-                    if !compact { Text(attrs.app).font(.caption).foregroundStyle(.secondary) }
+                    if !compact {
+                        Text(attrs.app).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
                     Text(state.title).font(.headline).lineLimit(1)
                 }
-                Spacer()
-                ClockText(state: state).font(.title2.monospacedDigit())
-            }
-            if !state.status.isEmpty {
-                Text(state.status).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                Spacer(minLength: 8)
+                ClockText(state: state)
+                    .font(.system(size: 26, weight: .semibold).monospacedDigit())
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(1)
+                    .frame(minWidth: 70, alignment: .trailing)
             }
             if let p = state.progress {
                 ProgressView(value: p).tint(accent(state))
@@ -68,19 +76,41 @@ struct LiveCardView: View {
                 ProgressView(timerInterval: from...until, countsDown: true) { EmptyView() } currentValueLabel: { EmptyView() }
                     .tint(accent(state))
             } else if state.indeterminate {
-                ProgressView().progressViewStyle(.linear)
+                ProgressView().progressViewStyle(.linear).tint(accent(state))
             }
-            if !state.actions.isEmpty {
-                HStack {
-                    ForEach(Array(state.actions.enumerated()), id: \.offset) { i, title in
-                        Link(destination: actionURL(key: attrs.key, index: i)) {
-                            Text(title).font(.callout.weight(.medium))
-                                .padding(.horizontal, 10).padding(.vertical, 4)
-                                .background(Capsule().fill(accent(state).opacity(0.2)))
-                        }
+            HStack(alignment: .center, spacing: 8) {
+                StatusText(state: state)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                ForEach(Array(state.actions.enumerated()), id: \.offset) { i, title in
+                    Link(destination: actionURL(key: attrs.key, index: i)) {
+                        Text(title)
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(i == 0 ? Color.primary : accent(state))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(Color.primary.opacity(0.12)))
                     }
                 }
             }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Detail line: "Ends 17:56" for a countdown, else the Fold's status text.
+struct StatusText: View {
+    let state: FoldLiveAttributes.ContentState
+
+    var body: some View {
+        if state.clock == "down", let until = state.clockAt {
+            Text("Ends \(until, style: .time)")
+        } else if state.clock == "paused" {
+            Text("Paused")
+        } else {
+            Text(state.status)
         }
     }
 }
@@ -109,9 +139,15 @@ struct ClockText: View {
     }
 }
 
+/// The card's accent: the Fold's chip colour, brightened when it is too grey or dark to read on the
+/// dark Live Activity background (Samsung Clock's chip is #998E8E), else orange.
 func accent(_ s: FoldLiveAttributes.ContentState) -> Color {
-    guard let hex = s.color, hex.count == 7, let v = UInt32(hex.dropFirst(), radix: 16) else { return .accentColor }
-    return Color(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
+    guard let hex = s.color, hex.count == 7, let v = UInt32(hex.dropFirst(), radix: 16) else { return .orange }
+    let r = Double((v >> 16) & 0xFF) / 255, g = Double((v >> 8) & 0xFF) / 255, b = Double(v & 0xFF) / 255
+    let maxC = max(r, g, b), minC = min(r, g, b)
+    let saturation = maxC == 0 ? 0 : (maxC - minC) / maxC
+    if saturation < 0.3 || maxC < 0.35 { return .orange }
+    return Color(red: r, green: g, blue: b)
 }
 
 func symbol(for a: FoldLiveAttributes, state s: FoldLiveAttributes.ContentState) -> String {
