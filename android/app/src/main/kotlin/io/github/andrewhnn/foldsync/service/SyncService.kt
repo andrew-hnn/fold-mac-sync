@@ -25,6 +25,8 @@ import io.github.andrewhnn.foldsync.call.CallMessages
 import io.github.andrewhnn.foldsync.call.CallMirror
 import io.github.andrewhnn.foldsync.clip.ClipboardBridge
 import io.github.andrewhnn.foldsync.data.PairingStore
+import io.github.andrewhnn.foldsync.handoff.HandoffLogic
+import io.github.andrewhnn.foldsync.handoff.HandoffWatcher
 import io.github.andrewhnn.foldsync.hotspot.HotspotManager
 import io.github.andrewhnn.foldsync.hotspot.HotspotMessages
 import io.github.andrewhnn.foldsync.notif.NotifBridge
@@ -138,6 +140,8 @@ class SyncService : Service(), BleGattServer.Listener {
     @Volatile private var hotspot: HotspotManager? = null
     /** Call audio to the Mac over Wi-Fi (protocol v5), streamed by the Shizuku UserService on `audio_offer`. */
     @Volatile private var callAudio: CallAudioLink? = null
+    /** Handoff (protocol v6): the app open on the Fold, for the Mac's Dock icon. */
+    @Volatile private var handoff: HandoffWatcher? = null
 
     /** Incremented per Mac subscription (BLE thread); NotifListener re-sends app icons per generation. */
     @Volatile private var subscriptionGeneration = 0
@@ -208,6 +212,15 @@ class SyncService : Service(), BleGattServer.Listener {
                 .onEach { h.onLink(it) }
                 .launchIn(scope)
         }
+        if (handoff == null) {
+            val w = HandoffWatcher(this, shizukuClipboard!!, notifSink)
+            handoff = w
+            SyncState.status
+                .map { it.ble == SyncState.Ble.SUBSCRIBED }
+                .distinctUntilChanged()
+                .onEach { w.onLink(it) }
+                .launchIn(scope)
+        }
         // Re-checked on every start command so a `pm grant` takes effect on the next app open.
         if (callAudio == null) {
             callAudio = CallAudioLink(shizukuClipboard!!, store) { callMirror?.activeCallId }
@@ -231,6 +244,8 @@ class SyncService : Service(), BleGattServer.Listener {
         // Before the Shizuku stop, so a hotspot the Mac asked for is turned off first.
         hotspot?.shutdown()
         hotspot = null
+        handoff?.shutdown()
+        handoff = null
         callAudio?.stop("service stopping")
         callAudio = null
         shizukuClipboard?.stop()
@@ -301,6 +316,7 @@ class SyncService : Service(), BleGattServer.Listener {
         }
         callMirror?.resendCurrent()
         hotspot?.resendCurrent()
+        handoff?.onSubscribed()
     }
 
     override fun onEnvelope(envelope: ByteArray) {
@@ -366,6 +382,16 @@ class SyncService : Service(), BleGattServer.Listener {
                     offer == null -> Log.i(TAG, "audio_offer: bad body, ignored")
                     link == null -> Log.i(TAG, "audio_offer: not running")
                     else -> link.onOffer(offer)
+                }
+            }
+            HandoffLogic.T_HANDOFF_OPEN -> {
+                // The Mac's Handoff Dock icon was clicked: deep read and answer handoff_target.
+                val pkg = HandoffLogic.parseOpen(msg.body)
+                val w = handoff
+                when {
+                    pkg == null -> Log.i(TAG, "handoff_open: no pkg, ignored")
+                    w == null -> Log.i(TAG, "handoff_open: not running")
+                    else -> w.onOpen(pkg)
                 }
             }
             Message.T_ACK, Message.T_PING -> Unit

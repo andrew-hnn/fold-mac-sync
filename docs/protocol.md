@@ -1,4 +1,4 @@
-# Fold-Mac Sync protocol, v1 (+ v2-v5 additions)
+# Fold-Mac Sync protocol, v1 (+ v2-v6 additions)
 
 One message format over every transport (BLE, LAN TCP, later USB). Both apps
 must implement this file exactly; change it here first.
@@ -51,6 +51,9 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 | `hotspot` | mac->fold (v4) | `{"on":true|false}` |
 | `hotspot_state` | fold->mac (v4) | `{"on":bool,"ssid":"...","pass":"...","error":null|"..."}`; `pass` only while `on` |
 | `audio_offer` | mac->fold (v5) | `{"addrs":["192.168.1.20",...],"port":N,"call":"<call id>","mic":bool}` |
+| `handoff` | fold->mac (v6) | `{"pkg":"..."\|null,"app":"...","link":"..."?,"icon":"<base64 png>"?}`; `pkg:null` = nothing open |
+| `handoff_open` | mac->fold (v6) | `{"pkg":"..."}` |
+| `handoff_target` | fold->mac (v6) | `{"pkg":"...","live":bool,"link":"..."?,"url":"..."?,"place":"..."?,"media":{"title":"...","artist":"..."?}?,"web":["domain",...]?}` |
 
 ### Notifications (v2)
 - `notif`: Fold -> Mac when a notification is posted or updated. `key` is the StatusBarNotification key and
@@ -187,6 +190,39 @@ UserService (shell, uid 2000: CAPTURE_AUDIO_OUTPUT, CALL_AUDIO_INTERCEPTION, MOD
 - The Mac's Info.plist has `NSLocalNetworkUsageDescription` (local network privacy for the listener) and
   `NSMicrophoneUsageDescription` (asked when "Use Mac mic in calls" is turned on).
 - Logs on both sides: counts, RMS levels, sources, outcomes. Never audio, numbers, names or addresses.
+
+### Handoff (v6)
+A Handoff-style Dock icon on the Mac for the app open on the Fold. Like Handoff it is temporary: it shows only
+while an app is open on the Fold and clicking it opens the same thing on the Mac. macOS's own Handoff icon can't
+be fed by a third-party app (its activities come from `sharingd` over encrypted Apple-only adverts).
+- **Fold, foreground**: while the Mac is subscribed, the app polls the Shizuku UserService every 2 s for the top
+  task (`IActivityTaskManager.getTasks`, shell uid, ~0.4 ms; no dumpsys). Screen off or keyguard up skips the
+  call and counts as "nothing open". The home app (any `CATEGORY_HOME` package and Samsung's launcher, which
+  also hosts recents), FoldSync itself, and a failed read (Shizuku down) are "nothing open". Momentary windows
+  (`android` chooser, `com.android.systemui`, permission controller, share sheet) keep the previous app.
+- `handoff` Fold -> Mac on every change and, while an app stays open, every 30 s as a heartbeat. "Nothing open"
+  is sent once per change (`{"pkg":null}`), no heartbeat. Also re-sent on every new subscription.
+  `app` = the app label. `link` = the task's intent data when its scheme is `http`, `https`, `geo` or `mailto`
+  (max 2048 chars), i.e. the deep link the app was opened with (it doesn't follow navigation inside the app).
+  `icon` = 128x128 PNG of the app icon, base64, only the first time per `pkg` per subscription (the Mac caches it).
+- **Mac**: shows a Dock icon (the app becomes `.regular`; menu-bar-only `.accessory` again when hidden) with the
+  Android app's icon and a small phone badge. Hidden on `pkg:null`, when the BLE link drops, and 2 minutes after
+  the last `handoff`. Setting "Show Fold apps in the Dock" (default on).
+- `handoff_open` Mac -> Fold when the Dock icon is clicked. The Fold answers `handoff_target` after a deep read
+  for that `pkg` (Shizuku UserService, a few seconds at most):
+  - `media`: title/artist of that app's media session (`dumpsys media_session`; YouTube gives no video id).
+  - `web`: the app's verified web domains (`pm get-app-links`), shortest first, max 8.
+  - `url` (browsers) / `place` (Google Maps): from `uiautomator dump --windows` (2.5-3.3 s; fails while a
+    video plays, 6 s timeout), only when that app is still in front. `url` is the address-bar text with
+    `https://` added when the browser hides the scheme. `place` is the place in "Directions to <place>", else
+    the search box text (English UI strings).
+  - `link`: the link from the last `handoff`, when the app is still in front. `live` false = it no longer is.
+- The Mac opens, in order: `url` (http/https) in the default browser; `link` (http/https) the same way; a place
+  (`place`, or `link` with `geo:`) in Google Maps on the web; `mailto:` in the mail app; `media` as a search on
+  the app's site (YouTube, Spotify) or a web search; the matching Mac app if installed (fixed table by `pkg`);
+  the app's site (fixed table, else the first `web` domain). Nothing found: a short notification. If no
+  `handoff_target` arrives within 8 s the Mac uses what it has from `handoff`.
+- Logs on both sides: outcomes and counts only, never links, titles or places.
 
 Clipboard loop guard: after applying a received `clip`, each side remembers its text and does not
 send it back when its own watcher sees the same text.
