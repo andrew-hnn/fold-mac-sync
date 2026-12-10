@@ -32,6 +32,8 @@ BIN_DIR="$(swift build -c release ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"} --show-b
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/FoldSync" "$APP/Contents/MacOS/FoldSync"
+# App icon (Dock, Finder, and the large icon on every notification). Source: Resources/FoldSync-icon.svg.
+cp Resources/FoldSync.icns "$APP/Contents/Resources/FoldSync.icns"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -40,6 +42,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <dict>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
+    <key>CFBundleIconFile</key>
+    <string>FoldSync</string>
     <key>CFBundleExecutable</key>
     <string>FoldSync</string>
     <key>CFBundleIdentifier</key>
@@ -156,7 +160,41 @@ ENTS
 else
     echo "macOS SDK has no usable ActivityKit: building without Live Activities (menu bar fallback)"
 fi
-codesign --force --sign "$SIGN_ID" "$APP"
+
+# Communication notifications (mirrored notifications show the Fold app's icon large) need the
+# com.apple.developer.usernotifications.communication entitlement, which macOS only honours with a
+# provisioning profile from a paid Apple Developer Program team (personal teams are refused). Set
+# FOLDSYNC_PROVISIONING_PROFILE to a macOS development profile for ${BUNDLE_ID} that includes it (and
+# FOLDSYNC_SIGN_IDENTITY to a certificate in that profile). Without one the app is signed without
+# entitlements and notifications show the Fold app's icon as a thumbnail instead.
+ENT_ARGS=()
+if [ -n "${FOLDSYNC_PROVISIONING_PROFILE:-}" ]; then
+    PROFILE_PLIST="$(mktemp -t foldsyncprofile).plist"
+    security cms -D -i "$FOLDSYNC_PROVISIONING_PROFILE" > "$PROFILE_PLIST"
+    TEAM_ID="$(plutil -extract TeamIdentifier.0 raw -o - "$PROFILE_PLIST")"
+    if ! grep -q "com.apple.developer.usernotifications.communication" "$PROFILE_PLIST"; then
+        echo "warning: $FOLDSYNC_PROVISIONING_PROFILE lacks the communication notifications entitlement" >&2
+    fi
+    cp "$FOLDSYNC_PROVISIONING_PROFILE" "$APP/Contents/embedded.provisionprofile"
+    ENT_FILE="build/FoldSync.entitlements"
+    cat > "$ENT_FILE" <<ENT
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.application-identifier</key>
+    <string>${TEAM_ID}.${BUNDLE_ID}</string>
+    <key>com.apple.developer.team-identifier</key>
+    <string>${TEAM_ID}</string>
+    <key>com.apple.developer.usernotifications.communication</key>
+    <true/>
+</dict>
+</plist>
+ENT
+    rm -f "$PROFILE_PLIST"
+    ENT_ARGS=(--entitlements "$ENT_FILE")
+fi
+codesign --force --sign "$SIGN_ID" ${ENT_ARGS[@]+"${ENT_ARGS[@]}"} "$APP"
 
 echo "Built $APP"
 echo "Run: open $APP"
