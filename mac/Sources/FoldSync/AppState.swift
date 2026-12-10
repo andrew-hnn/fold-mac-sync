@@ -89,6 +89,7 @@ final class AppState: ObservableObject {
         central.onEnvelope = { [weak self] data in self?.handleEnvelope(data) }
         watcher.onText = { [weak self] text in self?.handleLocalCopy(text) }
         notifier.onUserDismiss = { [weak self] key in self?.handleUserDismiss(key) }
+        notifier.onUserReply = { [weak self] key, text in self?.handleUserReply(key: key, text: text) }
 
         loadPairing()
         watcher.start()
@@ -200,6 +201,14 @@ final class AppState: ObservableObject {
     /// Dismissed on the Mac: ask the Fold to cancel it (not queued if the link is down).
     private func handleUserDismiss(_ key: String) {
         _ = send(Message.notifDismiss(from: deviceId, key: key))
+    }
+
+    /// Quick reply typed on the Mac: the Fold fires the notification's reply action (not queued if the link is down).
+    private func handleUserReply(key: String, text: String) {
+        guard let msg = Message.notifReply(from: deviceId, key: key, text: text) else { return }
+        let ok = send(msg)
+        // No reply text in the log.
+        appLog.info("notif_reply sent=\(ok, privacy: .public)")
     }
 
     private func handleHello(_ msg: Message) {

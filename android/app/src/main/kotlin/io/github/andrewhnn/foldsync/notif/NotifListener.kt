@@ -1,12 +1,17 @@
 package io.github.andrewhnn.foldsync.notif
 
+import android.app.ActivityOptions
 import android.app.Notification
+import android.app.PendingIntent
+import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -50,6 +55,23 @@ class NotifListener : NotificationListenerService() {
                 }
             }
         }
+
+        /**
+         * Mac sent a quick reply for [key]: fill the reply action's RemoteInput with [text] and fire it.
+         * Safe from any thread. Logs the outcome only, never the text.
+         */
+        fun replyFromMac(key: String, text: String) {
+            if (key.isEmpty() || text.isBlank()) return
+            Handler(Looper.getMainLooper()).post {
+                val l = instance ?: run { Log.i(TAG, "reply from Mac: listener not connected"); return@post }
+                l.sendReply(key, text)
+            }
+        }
+    }
+
+    /** Reply action per mirrored key (fallback when the notification is no longer in the active list). */
+    private val replyActions = object : LinkedHashMap<String, Notification.Action>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Notification.Action>?) = size > 64
     }
 
     private val mirrored = BoundedKeySet(512)
@@ -86,6 +108,7 @@ class NotifListener : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         val key = sbn?.key ?: return
         throttle.forget(key)
+        replyActions.remove(key)
         if (!mirrored.remove(key)) return
         val sink = NotifBridge.sink ?: return
         if (!sink.macSubscribed) return // not queued (protocol)
@@ -151,6 +174,8 @@ class NotifListener : NotificationListenerService() {
         } else {
             null
         }
+        val replyAct = replyAction(n)
+        if (replyAct != null) replyActions[key] = replyAct else replyActions.remove(key)
         val content = NotifContent(
             key = key,
             pkg = pkg,
@@ -160,11 +185,63 @@ class NotifListener : NotificationListenerService() {
             sub = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
             conv = isMessaging,
             postedAt = sbn.postTime,
+            reply = replyAct != null,
         )
         if (sink.sendToMac(NotifMessages.notif(sink.deviceId, content, icon))) {
             mirrored.add(key)
         } else {
             throttle.forget(key)
+        }
+    }
+
+    /** The quick-reply action (free-form RemoteInput, REPLY semantic preferred), or null. */
+    private fun replyAction(n: Notification): Notification.Action? {
+        val actions = n.actions ?: return null
+        val idx = ReplyActionPicker.pick(
+            actions.map { a ->
+                ReplyActionPicker.ActionInfo(
+                    semanticAction = a.semanticAction,
+                    hasFreeFormInput = a.actionIntent != null && a.remoteInputs?.any { it.allowFreeFormInput } == true,
+                )
+            },
+        )
+        return if (idx >= 0) actions[idx] else null
+    }
+
+    private fun sendReply(key: String, text: String) {
+        // Prefer the live notification (its action may have been refreshed), else the cached action.
+        val live = runCatching { getActiveNotifications(arrayOf(key)) }.getOrNull()
+            ?.firstOrNull { it.key == key }?.notification?.let { replyAction(it) }
+        val action = live ?: replyActions[key]
+        if (action == null) {
+            Log.i(TAG, "reply from Mac: no reply action for key (live=${live != null})")
+            return
+        }
+        val inputs = action.remoteInputs?.filter { it.allowFreeFormInput }.orEmpty()
+        if (inputs.isEmpty() || action.actionIntent == null) {
+            Log.i(TAG, "reply from Mac: action has no free-form input")
+            return
+        }
+        val results = Bundle()
+        for (ri in inputs) results.putCharSequence(ri.resultKey, text)
+        val intent = Intent()
+        RemoteInput.addResultsToIntent(inputs.toTypedArray(), intent, results)
+        RemoteInput.setResultsSource(intent, RemoteInput.SOURCE_FREE_FORM_INPUT)
+        try {
+            val options = if (Build.VERSION.SDK_INT >= 34) {
+                ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                    .toBundle()
+            } else {
+                null
+            }
+            action.actionIntent.send(this, 0, intent, null, null, null, options)
+            Log.i(TAG, "reply from Mac: sent (live=${live != null})")
+        } catch (e: PendingIntent.CanceledException) {
+            Log.w(TAG, "reply from Mac: action intent canceled")
+            replyActions.remove(key)
+        } catch (e: Exception) {
+            Log.w(TAG, "reply from Mac: send failed: ${e.javaClass.simpleName}")
         }
     }
 

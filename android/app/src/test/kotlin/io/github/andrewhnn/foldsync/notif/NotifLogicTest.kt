@@ -138,4 +138,35 @@ class NotifLogicTest {
         assertTrue(s.remove("a"))
         assertFalse(s.remove("a"))
     }
+
+    private fun info(semantic: Int = 0, freeForm: Boolean = true) = ReplyActionPicker.ActionInfo(semantic, freeForm)
+
+    @Test
+    fun replyPicker_prefersSemanticReplyThenFirstFreeForm() {
+        val reply = ReplyActionPicker.SEMANTIC_ACTION_REPLY
+        assertEquals(-1, ReplyActionPicker.pick(emptyList()))
+        assertEquals(-1, ReplyActionPicker.pick(listOf(info(freeForm = false), info(reply, freeForm = false))))
+        assertEquals(1, ReplyActionPicker.pick(listOf(info(freeForm = false), info(), info())))
+        assertEquals(2, ReplyActionPicker.pick(listOf(info(), info(reply, freeForm = false), info(reply))))
+        assertEquals(0, ReplyActionPicker.pick(listOf(info(reply), info(reply))))
+    }
+
+    @Test
+    fun notifMessage_replyFlag() {
+        val c = NotifContent("k", "p", "App", "T", "x", sub = null, conv = true, postedAt = 1)
+        assertFalse(NotifMessages.body(c, null).has("reply"))
+        assertTrue(NotifMessages.body(c.copy(reply = true), null).getBoolean("reply"))
+    }
+
+    @Test
+    fun parseReply() {
+        val ok = NotifMessages.parseReply(org.json.JSONObject().put("key", "0|p|1|null|2").put("text", "on my way"))
+        assertEquals("0|p|1|null|2" to "on my way", ok)
+        assertNull(NotifMessages.parseReply(org.json.JSONObject().put("text", "hi")))
+        assertNull(NotifMessages.parseReply(org.json.JSONObject().put("key", "k").put("text", "  ")))
+        assertNull(NotifMessages.parseReply(org.json.JSONObject().put("key", "").put("text", "hi")))
+        val long = NotifMessages.parseReply(org.json.JSONObject().put("key", "k").put("text", "y".repeat(5000)))
+        assertEquals(NotifMessages.REPLY_MAX, long!!.second.length)
+        assertEquals("notif_reply", Message.T_NOTIF_REPLY)
+    }
 }

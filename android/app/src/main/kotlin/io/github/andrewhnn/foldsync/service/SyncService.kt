@@ -24,6 +24,7 @@ import io.github.andrewhnn.foldsync.clip.ClipboardBridge
 import io.github.andrewhnn.foldsync.data.PairingStore
 import io.github.andrewhnn.foldsync.notif.NotifBridge
 import io.github.andrewhnn.foldsync.notif.NotifListener
+import io.github.andrewhnn.foldsync.notif.NotifMessages
 import io.github.andrewhnn.foldsync.protocol.ClipSource
 import io.github.andrewhnn.foldsync.protocol.Crypto
 import io.github.andrewhnn.foldsync.protocol.Dedup
@@ -289,6 +290,12 @@ class SyncService : Service(), BleGattServer.Listener {
             Message.T_NOTIF_DISMISS -> {
                 // The Mac dismissed a mirrored notification: clear it here (no-op without listener access).
                 NotifListener.cancelFromMac(msg.body.optString("key"))
+            }
+            Message.T_NOTIF_REPLY -> {
+                // Quick reply typed on the Mac: fill the notification's RemoteInput and fire its action.
+                val reply = NotifMessages.parseReply(msg.body)
+                if (reply == null) Log.i(TAG, "notif_reply: empty key or text, ignored")
+                else NotifListener.replyFromMac(reply.first, reply.second)
             }
             Message.T_ACK, Message.T_PING -> Unit
             else -> Unit // unknown types are ignored (forward compatibility)

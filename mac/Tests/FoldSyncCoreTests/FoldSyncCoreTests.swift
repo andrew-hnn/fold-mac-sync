@@ -221,6 +221,46 @@ final class NotifTests: XCTestCase {
         XCTAssertEqual(NotifPayload(message: decoded), payload)
     }
 
+    func testReplyFlag() throws {
+        let p = try XCTUnwrap(NotifPayload(body: ["key": .string("k"), "reply": .bool(true)]))
+        XCTAssertTrue(p.reply)
+        XCTAssertEqual(p.body["reply"], .bool(true))
+        XCTAssertFalse(try XCTUnwrap(NotifPayload(body: ["key": .string("k")])).reply)
+        XCTAssertFalse(try XCTUnwrap(NotifPayload(body: ["key": .string("k"), "reply": .string("yes")])).reply)
+        XCTAssertNil(NotifPayload(key: "k", pkg: "p", app: "", title: "", text: "").body["reply"])
+
+        let json = #"{"id":"x","t":"notif","ts":1,"from":"fold","body":{"key":"k","reply":true,"conv":true}}"#
+        let m = try JSONDecoder().decode(Message.self, from: Data(json.utf8))
+        let parsed = try XCTUnwrap(NotifPayload(message: m))
+        XCTAssertTrue(parsed.reply)
+        XCTAssertTrue(parsed.conv)
+    }
+
+    func testNotifReplyBuildAndParse() throws {
+        let m = try XCTUnwrap(Message.notifReply(from: "mac", key: "0|com.whatsapp|1|null|2", text: "on my way"))
+        XCTAssertEqual(m.t, "notif_reply")
+        XCTAssertEqual(m.body, ["key": .string("0|com.whatsapp|1|null|2"), "text": .string("on my way")])
+
+        let data = try JSONEncoder().encode(m)
+        let back = try JSONDecoder().decode(Message.self, from: data)
+        XCTAssertEqual(back.notifReply?.key, "0|com.whatsapp|1|null|2")
+        XCTAssertEqual(back.notifReply?.text, "on my way")
+
+        let pairKey = Data(repeating: 5, count: 32)
+        let sealed = try MessageCodec(pairKey: pairKey, role: .mac).seal(m)
+        let opened = try MessageCodec(pairKey: pairKey, role: .fold).open(sealed)
+        XCTAssertEqual(opened.notifReply?.text, "on my way")
+
+        XCTAssertNil(Message.notifReply(from: "mac", key: "", text: "hi"))
+        XCTAssertNil(Message.notifReply(from: "mac", key: "k", text: " \n "))
+        let long = try XCTUnwrap(Message.notifReply(from: "mac", key: "k", text: String(repeating: "é", count: 5000)))
+        XCTAssertEqual(long.string("text")?.count, Message.notifReplyMaxChars)
+
+        XCTAssertNil(Message(t: MessageType.notifReply, from: "f", body: ["text": .string("hi")]).notifReply)
+        XCTAssertNil(Message(t: MessageType.notifDismiss, from: "f",
+                             body: ["key": .string("k"), "text": .string("hi")]).notifReply)
+    }
+
     func testNotifDismissBuildAndParse() throws {
         let m = Message.notifDismiss(from: "mac", key: "0|pkg|7|tag|1")
         XCTAssertEqual(m.t, "notif_dismiss")
