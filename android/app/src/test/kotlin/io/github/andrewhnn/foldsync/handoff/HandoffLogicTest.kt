@@ -231,4 +231,15 @@ class HandoffLogicTest {
         assertEquals(listOf("youtu.be"), HandoffLogic.parseAppLinks("  youtu.be: system_configured"))
         assertEquals(emptyList<String>(), HandoffLogic.parseAppLinks("Error: no package"))
     }
+
+    @Test
+    fun settingsFallbackHomeIsNotHome() {
+        val homes = HandoffLogic.homePackages(
+            listOf(
+                "com.sec.android.app.launcher" to "com.android.launcher3.uioverrides.QuickstepLauncher",
+                "com.android.settings" to "com.android.settings.FallbackHome",
+            ),
+        )
+        assertEquals(setOf("com.sec.android.app.launcher"), homes)
+    }
 }

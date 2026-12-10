@@ -20,7 +20,7 @@ import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
 import java.io.ByteArrayOutputStream
 
 /**
- * Handoff (protocol v6), app side. While the Mac is subscribed, polls the top task every 2 s through the
+ * Handoff (protocol v6), app side. While the Mac is subscribed, polls the top task every 0.5 s through the
  * Shizuku UserService (screen on and unlocked only) and sends `handoff` on every change, plus a heartbeat
  * every 30 s while an app stays open. Home screen, FoldSync itself, lock and screen off send "nothing open".
  * On `handoff_open` it runs the deep read and answers `handoff_target`.
@@ -57,7 +57,9 @@ class HandoffWatcher(
 
     private val homePkgs: Set<String> by lazy {
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val pkgs = pm.queryIntentActivities(home, PackageManager.MATCH_ALL).map { it.activityInfo.packageName }.toMutableSet()
+        val pkgs = HandoffLogic.homePackages(
+            pm.queryIntentActivities(home, PackageManager.MATCH_ALL).map { it.activityInfo.packageName to it.activityInfo.name },
+        ).toMutableSet()
         // Samsung's recents screen is its own task in the launcher package; keep it explicit.
         pkgs += "com.sec.android.app.launcher"
         pkgs

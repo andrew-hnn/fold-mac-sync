@@ -15,8 +15,11 @@ object HandoffLogic {
     const val T_HANDOFF_ICON_REQ = "handoff_icon_req"
     const val T_HANDOFF_ICON = "handoff_icon"
 
-    /** Foreground poll while the Mac is subscribed. One getTasks call is ~0.4 ms. */
-    const val POLL_MS = 2_000L
+    /**
+     * Foreground poll while the Mac is subscribed (screen on, unlocked). One getTasks call is ~0.4 ms. It was 2 s,
+     * which was most of the delay before the Dock icon showed (measured Dec 10: ~1 s on average, up to 2 s).
+     */
+    const val POLL_MS = 500L
     /** Re-send the open app this often while it stays open; the Mac hides the icon after 2 min of silence. */
     const val HEARTBEAT_MS = 30_000L
     const val LINK_MAX = 2048
@@ -36,6 +39,13 @@ object HandoffLogic {
     )
 
     const val MAPS_PKG = "com.google.android.apps.maps"
+
+    /**
+     * Home packages from the `CATEGORY_HOME` activities, minus fallback homes that are not launchers
+     * (Settings' `FallbackHome` only runs while the user is locked during boot), so Settings counts as an app.
+     */
+    fun homePackages(homeActivities: List<Pair<String, String>>): Set<String> =
+        homeActivities.filterNot { (_, cls) -> cls.endsWith(".FallbackHome") }.map { it.first }.toSet()
 
     /** Momentary windows over an app (chooser, permission dialog, share sheet): keep what was open. */
     val TRANSIENT_PKGS = setOf(

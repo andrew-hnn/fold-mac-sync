@@ -200,9 +200,9 @@ UserService (shell, uid 2000: CAPTURE_AUDIO_OUTPUT, CALL_AUDIO_INTERCEPTION, MOD
 A Handoff-style Dock icon on the Mac for the app open on the Fold. Like Handoff it is temporary: it shows only
 while an app is open on the Fold and clicking it opens the same thing on the Mac. macOS's own Handoff icon can't
 be fed by a third-party app (its activities come from `sharingd` over encrypted Apple-only adverts).
-- **Fold, foreground**: while the Mac is subscribed, the app polls the Shizuku UserService every 2 s for the top
+- **Fold, foreground**: while the Mac is subscribed, the app polls the Shizuku UserService every 0.5 s for the top
   task (`IActivityTaskManager.getTasks`, shell uid, ~0.4 ms; no dumpsys). Screen off or keyguard up skips the
-  call and counts as "nothing open". The home app (any `CATEGORY_HOME` package and Samsung's launcher, which
+  call and counts as "nothing open". The home app (any `CATEGORY_HOME` package except Settings' boot-time `FallbackHome`, and Samsung's launcher, which
   also hosts recents), FoldSync itself, and two failed reads in a row (Shizuku down; one alone keeps the
   previous app, so a stray empty read does not flicker the icon) are "nothing open". Momentary windows
   (`android` chooser, `com.android.systemui`, permission controller, share sheet) keep the previous app.
