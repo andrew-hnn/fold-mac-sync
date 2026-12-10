@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Screen sharing: one outgoing TCP connection to the Mac, only while a session runs. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Low-latency Wi-Fi lock during extend sessions (no power-save jitter). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Notification mirroring: labels and icons of the apps that post notifications (sideloaded app). -->

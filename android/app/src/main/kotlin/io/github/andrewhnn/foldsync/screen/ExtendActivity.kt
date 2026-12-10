@@ -5,8 +5,10 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.media.MediaCodec
 import android.media.MediaFormat
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
 import android.view.SurfaceHolder
@@ -52,6 +54,19 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
     private var drainThread: Thread? = null
     @Volatile private var needKeyframe = true
 
+    /** Keeps Wi-Fi out of power save while the session is on screen (frames otherwise arrive in bursts). */
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    // stats, logged about once a second (reader thread, except rendered: drain thread)
+    private var statReceived = 0
+    private var statQueued = 0
+    private var statSkipped = 0
+    private var statInputTimeouts = 0
+    @Volatile private var statRendered = 0
+    private var statMaxGapMs = 0L
+    private var statLastArrival = 0L
+    private var statSince = 0L
+
     // touch
     private var mode = 0 // 0 idle, 1 mouse, 2 scroll
     private var lastCx = 0f
@@ -70,6 +85,12 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        runCatching {
+            val wm = applicationContext.getSystemService(WifiManager::class.java)
+            val lockMode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                           else @Suppress("DEPRECATION") WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            wifiLock = wm.createWifiLock(lockMode, "FoldSync:extend").apply { setReferenceCounted(false); acquire() }
+        }.onFailure { Log.w(TAG, "no Wi-Fi lock", it) }
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
@@ -110,6 +131,8 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
         if (ScreenSessions.extendCloser != null && params != null) ScreenSessions.extendCloser = null
         if (params != null && endedReason == null) endSession("closed on the Fold", notify = true)
         releaseDecoder()
+        runCatching { wifiLock?.release() }
+        wifiLock = null
         super.onDestroy()
     }
 
@@ -196,7 +219,14 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
     private fun onFrame(type: Byte, payload: ByteArray) {
         when (type) {
             ScreenProto.VIDEO_CONFIG -> ScreenProto.parseVideoConfig(payload)?.let(::configure)
-            ScreenProto.VIDEO_FRAME -> ScreenProto.parseVideoFrame(payload)?.let(::decode)
+            ScreenProto.VIDEO_FRAME -> {
+                val now = SystemClock.elapsedRealtime()
+                if (statLastArrival != 0L) statMaxGapMs = maxOf(statMaxGapMs, now - statLastArrival)
+                statLastArrival = now
+                statReceived++
+                ScreenProto.parseVideoFrame(payload)?.let(::decode)
+                logStats(now)
+            }
             else -> Unit
         }
     }
@@ -230,13 +260,24 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    private fun logStats(now: Long) {
+        if (statSince == 0L) { statSince = now; return }
+        val dt = now - statSince
+        if (dt < 1000) return
+        Log.i(TAG, "stats ${dt}ms: received $statReceived queued $statQueued skipped $statSkipped " +
+            "inputTimeouts $statInputTimeouts rendered $statRendered maxGap ${statMaxGapMs}ms")
+        statReceived = 0; statQueued = 0; statSkipped = 0; statInputTimeouts = 0; statRendered = 0; statMaxGapMs = 0
+        statSince = now
+    }
+
     private fun decode(f: ScreenProto.VideoFrame) {
         synchronized(decoderLock) {
             val d = decoder ?: return
-            if (needKeyframe && !f.key) return
+            if (needKeyframe && !f.key) { statSkipped++; return }
             try {
                 val idx = d.dequeueInputBuffer(50_000)
                 if (idx < 0) {
+                    statInputTimeouts++
                     // Decoder backed up: drop and resync on the next key frame.
                     needKeyframe = true
                     link?.let { l -> sendQueue.execute { l.send(ScreenProto.KEYFRAME_REQ) } }
@@ -245,6 +286,7 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
                 val len = f.data.size - f.offset
                 d.getInputBuffer(idx)!!.apply { clear(); put(f.data, f.offset, len) }
                 d.queueInputBuffer(idx, 0, len, f.ptsUs, 0)
+                statQueued++
                 needKeyframe = false
             } catch (t: Throwable) {
                 Log.w(TAG, "decode failed", t)
@@ -261,6 +303,7 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
                 val idx = d.dequeueOutputBuffer(info, 20_000)
                 if (idx >= 0) {
                     d.releaseOutputBuffer(idx, true)
+                    statRendered++
                     if (first) { first = false; Log.i(TAG, "first frame rendered") }
                 }
             }
