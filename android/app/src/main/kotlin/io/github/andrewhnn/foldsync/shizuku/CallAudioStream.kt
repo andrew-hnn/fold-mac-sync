@@ -243,7 +243,7 @@ internal object CallAudioStream {
                 monitor?.let { releaseRecord(it) }
                 record?.let { releaseRecord(it) }
                 runCatching { socket?.close() }
-                runCatching { Log.i(TAG, "earpiece restore: ${CallVolumeGuard.restore(this, "session end", am)}") }
+                runCatching { Log.i(TAG, "earpiece restore: ${CallVolumeGuard.restore(this, "session end")}") }
                 sendKey.fill(0)
                 val secs = (SystemClock.elapsedRealtime() - startAt) / 1000
                 Log.i(TAG, "session end after ${secs}s sent=$sent rx=$received played=$played")
