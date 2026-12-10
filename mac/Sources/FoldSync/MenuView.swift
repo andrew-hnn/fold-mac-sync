@@ -25,6 +25,8 @@ struct MenuView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Toggle("Show Fold apps in the Dock", isOn: $state.handoffInDock)
+                .help("While an app is open on the Fold, its icon appears in the Dock; click it to continue on the Mac.")
 
             Divider()
 

@@ -55,6 +55,7 @@ final class AppState: ObservableObject {
         static let hearCallsOnMac = "hearCallsOnMac"
         static let useMacMicInCalls = "useMacMicInCalls"
         static let handsFreeAddress = "handsFreeAddress"
+        static let handoffInDock = "handoffInDock"
     }
 
     @Published private(set) var pairing: PairingState = .unpaired
@@ -69,6 +70,13 @@ final class AppState: ObservableObject {
     /// v2: show the Fold's notifications on the Mac. When off, incoming `notif` is ignored.
     @Published var mirrorNotifications = true {
         didSet { defaults.set(mirrorNotifications, forKey: Keys.mirrorNotifications) }
+    }
+    /// v6: show the app open on the Fold as a temporary Dock icon (Handoff-style).
+    @Published var handoffInDock = true {
+        didSet {
+            defaults.set(handoffInDock, forKey: Keys.handoffInDock)
+            dockHandoff.enabled = handoffInDock
+        }
     }
     /// v3: show the Fold's calls (Answer / Decline / Hang up). When off, incoming `call` is ignored.
     @Published var mirrorCalls = true {
@@ -157,6 +165,7 @@ final class AppState: ObservableObject {
     private let watcher = ClipboardWatcher()
     private let notifier = Notifier()
     private let handsFree = HandsFree()
+    private let dockHandoff = DockHandoff()
     private let pairWindow: PairWindowController
     /// Keys counted today (in memory; a restart may count an update of an older key again).
     private var countedKeys = Set<String>()
@@ -181,11 +190,21 @@ final class AppState: ObservableObject {
         defaults.register(defaults: [Keys.hearCallsOnMac: true])
         hearCallsOnMac = defaults.bool(forKey: Keys.hearCallsOnMac)
         useMacMicInCalls = defaults.bool(forKey: Keys.useMacMicInCalls)
+        defaults.register(defaults: [Keys.handoffInDock: true])
+        handoffInDock = defaults.bool(forKey: Keys.handoffInDock)
+        dockHandoff.enabled = handoffInDock
         if defaults.string(forKey: Keys.notifCountDay) == Self.dayString() {
             notifsToday = defaults.integer(forKey: Keys.notifCount)
         }
 
-        central.onStateChange = { [weak self] s in self?.ble = s }
+        central.onStateChange = { [weak self] s in
+            self?.ble = s
+            if s != .connected { self?.dockHandoff.linkDown() }
+        }
+        dockHandoff.sendOpen = { [weak self] pkg in
+            guard let self else { return false }
+            return self.send(Message.handoffOpen(from: self.deviceId, pkg: pkg))
+        }
         central.onReady = { [weak self] in self?.sendHello() }
         central.onEnvelope = { [weak self] data in self?.handleEnvelope(data) }
         watcher.onText = { [weak self] text in self?.handleLocalCopy(text) }
@@ -284,9 +303,20 @@ final class AppState: ObservableObject {
             if let s = HotspotState(message: msg) { handleHotspotState(s) }
         case MessageType.notifDismiss:
             if let key = msg.notifDismissKey { notifier.remove(key: key) }
+        case MessageType.handoff:
+            if let update = HandoffUpdate(message: msg) { dockHandoff.update(update) }
+        case MessageType.handoffTarget:
+            if let target = HandoffTarget(message: msg) { dockHandoff.target(target) }
         default:
             break // ack, ping and unknown types are ignored
         }
+    }
+
+    // MARK: Handoff (v6)
+
+    /// FoldSync's Dock icon (shown only while an app is open on the Fold) was clicked.
+    func handoffDockClicked() {
+        dockHandoff.clicked()
     }
 
     // MARK: Notifications (v2)

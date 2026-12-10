@@ -65,4 +65,16 @@ interface IClipService {
      * when the stream ends). No-op if nothing is saved. Returns "restored ...", "nothing saved" or an error.
      */
     String restoreCallVolume() = 10;
+
+    /**
+     * Handoff (protocol v6): the top task of the default display. "pkg", "cls", "data" (task intent data,
+     * optional), or "error". Cheap (~0.4 ms); polled every 2 s while the Mac is subscribed and the screen is on.
+     */
+    Bundle handoffTopTask() = 11;
+
+    /**
+     * Handoff deep read for [pkg], on a click on the Mac: "title"/"artist" (media session), "domains" (String[],
+     * verified app links), and with [screen] "url" (browser address bar) / "place" (Maps). Blocks up to ~10 s.
+     */
+    Bundle handoffRead(String pkg, boolean screen) = 12;
 }

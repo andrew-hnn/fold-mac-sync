@@ -85,6 +85,18 @@ notification; removing it on the phone removes it on the Mac, and closing it on 
 it on the phone. Turning the toggle off ignores incoming notifications. The menu shows how many
 were mirrored today.
 
+## Fold apps in the Dock (v6)
+
+With **Show Fold apps in the Dock** on (the default), FoldSync gets a Dock icon while an app is open on the Fold:
+the Android app's icon with a small phone badge, like macOS's Handoff icon. Click it to continue on the Mac:
+the page open in the Fold's browser, the place in Google Maps, a search for what's playing (YouTube, Spotify),
+the Mac version of the app if you have it (Notion, Telegram, Zalo, ChatGPT, Claude…), or the app's website.
+The icon goes away when the Fold goes to the home screen, locks or turns its screen off, when the Bluetooth
+link drops, or after 2 minutes without news from the Fold. It needs Shizuku on the Fold.
+
+macOS's real Handoff icon only shows activities from Apple devices on your iCloud account, so FoldSync uses
+its own Dock icon instead. While it is shown FoldSync also appears in Cmd-Tab.
+
 ## Instant hotspot (v4)
 
 The **Hotspot** toggle asks the Fold to turn on its Wi-Fi hotspot and joins it (CoreWLAN). The Fold
