@@ -47,6 +47,8 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        // IClipService / IClipCallback: app <-> Shizuku UserService (runs as shell, uid 2000).
+        aidl = true
     }
 }
 
@@ -56,6 +58,8 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
     implementation(libs.play.services.code.scanner)
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
 
     testImplementation(libs.junit)
     // Real org.json for JVM tests (android.jar only has stubs that throw).

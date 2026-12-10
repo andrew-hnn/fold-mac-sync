@@ -1,5 +1,6 @@
 package io.github.andrewhnn.foldsync.service
 
+import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -13,6 +14,9 @@ object SyncState {
         val ble: Ble = Ble.STOPPED,
         val detail: String? = null,
         val lastEvent: String? = null,
+        /** Automatic clipboard state while the service runs; null when the service is stopped. */
+        val shizuku: ShizukuClipboard.Status? = null,
+        val shizukuDetail: String? = null,
     )
 
     private val _status = MutableStateFlow(Status())

@@ -26,6 +26,7 @@ import io.github.andrewhnn.foldsync.protocol.ClipSource
 import io.github.andrewhnn.foldsync.protocol.Crypto
 import io.github.andrewhnn.foldsync.protocol.Dedup
 import io.github.andrewhnn.foldsync.protocol.Message
+import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
 import io.github.andrewhnn.foldsync.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +46,7 @@ class SyncService : Service(), BleGattServer.Listener {
         private const val NOTIFICATION_ID = 1
         private const val ACTION_SEND_CLIP = "io.github.andrewhnn.foldsync.SEND_CLIP"
         private const val ACTION_SEND_HELLO = "io.github.andrewhnn.foldsync.SEND_HELLO"
+        private const val ACTION_SHIZUKU_REFRESH = "io.github.andrewhnn.foldsync.SHIZUKU_REFRESH"
         private const val EXTRA_TEXT = "text"
         private const val EXTRA_SOURCE = "source"
         private const val PENDING_MAX_AGE_MS = 10 * 60 * 1000L
@@ -80,6 +82,13 @@ class SyncService : Service(), BleGattServer.Listener {
             }
         }
 
+        /** Re-reads the Shizuku toggle/permission and attaches or detaches the clipboard listener. */
+        fun refreshShizuku(context: Context) {
+            if (canRun(context)) {
+                context.startForegroundService(Intent(context, SyncService::class.java).setAction(ACTION_SHIZUKU_REFRESH))
+            }
+        }
+
         /** Sends a clip to the Mac. Returns false (and shows why) if it cannot be queued. */
         fun sendClip(context: Context, text: String, source: String): Boolean {
             val reason = when {
@@ -111,6 +120,11 @@ class SyncService : Service(), BleGattServer.Listener {
     /** Latest clip queued while the Mac was not subscribed; flushed on subscribe. */
     @Volatile private var pendingClip: Message? = null
     private var inForeground = false
+    private var shizukuClipboard: ShizukuClipboard? = null
+
+    /** Last text the automatic listener sent, to drop repeat callbacks for one copy. */
+    private var lastAutoText: String? = null
+    private var lastAutoAt = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -144,6 +158,11 @@ class SyncService : Service(), BleGattServer.Listener {
         if (ble == null) {
             ble = BleGattServer(this, this).also { it.start() }
         }
+        if (shizukuClipboard == null) {
+            // Automatic Fold -> Mac clipboard. Silently inactive unless Shizuku runs, permission is
+            // granted and the toggle is on; tile and share target keep working regardless.
+            shizukuClipboard = ShizukuClipboard(this) { text -> onShizukuClip(text) }.also { it.start() }
+        }
         when (intent?.action) {
             ACTION_SEND_CLIP -> {
                 val text = intent?.getStringExtra(EXTRA_TEXT)
@@ -151,12 +170,15 @@ class SyncService : Service(), BleGattServer.Listener {
                 if (!text.isNullOrEmpty()) sendClip(text, source)
             }
             ACTION_SEND_HELLO -> if (ble?.isSubscribed == true) sendMessage(helloMessage())
+            ACTION_SHIZUKU_REFRESH -> shizukuClipboard?.refresh()
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
         scope.cancel()
+        shizukuClipboard?.stop()
+        shizukuClipboard = null
         ble?.release()
         ble = null
         SyncState.update { it.copy(serviceRunning = false) }
@@ -165,17 +187,35 @@ class SyncService : Service(), BleGattServer.Listener {
 
     // ---- sending ----
 
-    private fun sendClip(text: String, source: String) {
-        // Loop guard: automatic sources must not echo what we just applied from the Mac.
-        if ((source == ClipSource.WATCHER || source == ClipSource.SHIZUKU) && ClipboardBridge.isEcho(text)) return
-        val msg = Message.clip(store.deviceId, text, source) ?: return
-        if (ble?.isSubscribed == true) {
-            sendMessage(msg)
-            toast(R.string.toast_sent)
-        } else {
-            pendingClip = msg
-            toast(R.string.toast_queued)
+    /** Main thread: the Shizuku listener saw a new non-sensitive text clip (already <= 32 KiB). */
+    private fun onShizukuClip(text: String) {
+        val now = System.currentTimeMillis()
+        if (text == lastAutoText && now - lastAutoAt < 2_000) {
+            Log.i(TAG, "shizuku clip: duplicate, dropped")
+            return
         }
+        lastAutoText = text
+        lastAutoAt = now
+        sendClip(text, ClipSource.SHIZUKU)
+    }
+
+    private fun sendClip(text: String, source: String) {
+        val automatic = source == ClipSource.WATCHER || source == ClipSource.SHIZUKU
+        // Loop guard: automatic sources must not echo what we just applied from the Mac.
+        if (automatic && ClipboardBridge.isEcho(text)) {
+            Log.i(TAG, "sendClip($source): echo of Mac clip, dropped")
+            return
+        }
+        val msg = Message.clip(store.deviceId, text, source)
+            ?: run { Log.i(TAG, "sendClip($source): over size cap, dropped"); return }
+        if (ble?.isSubscribed == true) {
+            val ok = sendMessage(msg)
+            Log.i(TAG, "sendClip($source): ${text.length} chars, sent=$ok")
+        } else {
+            Log.i(TAG, "sendClip($source): Mac not subscribed, queued")
+            pendingClip = msg
+        }
+        if (automatic) SyncState.update { it.copy(lastEvent = "Clipboard to Mac (${text.length} chars)") }
     }
 
     private fun sendMessage(msg: Message): Boolean {
@@ -231,7 +271,6 @@ class SyncService : Service(), BleGattServer.Listener {
 
     // ---- UI helpers ----
 
-    private fun toast(res: Int) = main.post { Toast.makeText(this, res, Toast.LENGTH_SHORT).show() }
 
     private fun buildNotification(status: SyncState.Status): Notification {
         val macName = store.macName?.takeIf { it.isNotBlank() } ?: getString(R.string.mac_default_name)

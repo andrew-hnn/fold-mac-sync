@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -26,6 +27,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -33,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -44,13 +47,29 @@ import io.github.andrewhnn.foldsync.data.PairingStore
 import io.github.andrewhnn.foldsync.protocol.PairingUri
 import io.github.andrewhnn.foldsync.service.SyncService
 import io.github.andrewhnn.foldsync.service.SyncState
+import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
+import rikka.shizuku.Shizuku
 
 class MainActivity : ComponentActivity() {
+    private companion object {
+        const val SHIZUKU_REQUEST_CODE = 7001
+    }
+
     /** Bumped on resume and after actions so non-observable state (permissions, battery) is re-read. */
     private val refresh = mutableIntStateOf(0)
 
+    private val shizukuBinderReceived = Shizuku.OnBinderReceivedListener { refresh.intValue++ }
+    private val shizukuBinderDead = Shizuku.OnBinderDeadListener { refresh.intValue++ }
+    private val shizukuPermissionResult = Shizuku.OnRequestPermissionResultListener { _, _ ->
+        refresh.intValue++
+        SyncService.refreshShizuku(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Shizuku.addBinderReceivedListener(shizukuBinderReceived)
+        Shizuku.addBinderDeadListener(shizukuBinderDead)
+        Shizuku.addRequestPermissionResultListener(shizukuPermissionResult)
         enableEdgeToEdge()
         setContent {
             val ctx = LocalContext.current
@@ -59,6 +78,13 @@ class MainActivity : ComponentActivity() {
                 SettingsScreen(refresh.intValue, onChanged = { refresh.intValue++ })
             }
         }
+    }
+
+    override fun onDestroy() {
+        Shizuku.removeBinderReceivedListener(shizukuBinderReceived)
+        Shizuku.removeBinderDeadListener(shizukuBinderDead)
+        Shizuku.removeRequestPermissionResultListener(shizukuPermissionResult)
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -94,6 +120,77 @@ class MainActivity : ComponentActivity() {
             .addOnFailureListener { e ->
                 Toast.makeText(this, getString(R.string.toast_scan_failed, e.message), Toast.LENGTH_LONG).show()
             }
+    }
+
+    private fun requestShizukuPermission() {
+        try {
+            if (Shizuku.shouldShowRequestPermissionRationale()) {
+                // "Deny and don't ask again" was chosen: only the Shizuku app can change it now.
+                Toast.makeText(this, R.string.toast_shizuku_denied, Toast.LENGTH_LONG).show()
+            } else {
+                Shizuku.requestPermission(SHIZUKU_REQUEST_CODE)
+            }
+        } catch (t: Throwable) {
+            Toast.makeText(this, R.string.toast_shizuku_not_running, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Composable
+    private fun ShizukuCard(status: SyncState.Status, onChanged: () -> Unit) {
+        val availability = ShizukuClipboard.availability(this)
+        val enabled = ShizukuClipboard.isEnabled(this)
+        val canToggle = availability == ShizukuClipboard.Availability.READY ||
+            availability == ShizukuClipboard.Availability.OFF
+        val state = when (availability) {
+            ShizukuClipboard.Availability.NOT_INSTALLED -> "Shizuku not installed"
+            ShizukuClipboard.Availability.NOT_RUNNING -> "Shizuku not running"
+            ShizukuClipboard.Availability.UNSUPPORTED -> "Shizuku too old (needs v11+)"
+            ShizukuClipboard.Availability.NEEDS_PERMISSION -> "Needs Shizuku permission"
+            ShizukuClipboard.Availability.OFF -> "Off"
+            ShizukuClipboard.Availability.READY -> when (status.shizuku) {
+                ShizukuClipboard.Status.ACTIVE -> "Active"
+                ShizukuClipboard.Status.ERROR -> "Error" + (status.shizukuDetail?.let { ": $it" } ?: "")
+                ShizukuClipboard.Status.STARTING -> "Starting…"
+                else -> if (status.serviceRunning) "Starting…" else "Ready (starts with the sync service)"
+            }
+        }
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Automatic clipboard (Shizuku)", style = MaterialTheme.typography.titleMedium)
+                        Text("Status: $state", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Switch(
+                        checked = enabled && canToggle,
+                        enabled = canToggle,
+                        onCheckedChange = {
+                            ShizukuClipboard.setEnabled(this@MainActivity, it)
+                            SyncService.refreshShizuku(this@MainActivity)
+                            onChanged()
+                        },
+                    )
+                }
+                when (availability) {
+                    ShizukuClipboard.Availability.NEEDS_PERMISSION -> Button(
+                        onClick = { requestShizukuPermission() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Grant Shizuku permission") }
+                    ShizukuClipboard.Availability.NOT_INSTALLED, ShizukuClipboard.Availability.NOT_RUNNING -> Text(
+                        "Install Shizuku and start it (wireless debugging or adb), then come back. " +
+                            "Until then use the tile or share sheet.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    else -> Text(
+                        "Sends every text you copy to the Mac. Passwords marked sensitive are skipped.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (status.shizuku == ShizukuClipboard.Status.ACTIVE) {
+                    status.shizukuDetail?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+                }
+            }
+        }
     }
 
     @Composable
@@ -148,6 +245,8 @@ class MainActivity : ComponentActivity() {
                     Text("Permissions: all granted")
                 }
 
+                ShizukuCard(status, onChanged)
+
                 OutlinedButton(
                     onClick = { requestUnrestrictedBattery() },
                     enabled = !batteryOk,
@@ -168,7 +267,8 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Text(
-                    "Fold → Mac: add the \"Send clipboard\" Quick Settings tile, or share text to FoldSync.\n" +
+                    "Fold → Mac: automatic with Shizuku; otherwise add the \"Send clipboard\" Quick Settings " +
+                        "tile, or share text to FoldSync.\n" +
                         "Mac → Fold: clips from the Mac are written to the clipboard automatically.",
                     style = MaterialTheme.typography.bodySmall,
                 )

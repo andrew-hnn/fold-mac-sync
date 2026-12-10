@@ -75,7 +75,7 @@ final class AppState: ObservableObject {
 
         loadPairing()
         watcher.start()
-        notifier.setUp()
+        // Notification permission is only needed for v2 notification mirroring; don't ask yet.
     }
 
     // MARK: Pairing
@@ -161,7 +161,7 @@ final class AppState: ObservableObject {
         pb.setString(text, forType: .string)
         let info = ClipInfo(text: text)
         lastReceived = info
-        notifier.post(title: "Clipboard from Fold", body: info.preview)
+        // Silent by design: no banner per clip (the user wants no prompts besides the OS's own).
     }
 
     // MARK: Outgoing
