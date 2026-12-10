@@ -30,15 +30,60 @@ final class ExtendPipeline: @unchecked Sendable {
         q.async { self.open(width, height, dpi) }
     }
 
+    /// The Fold's screen sizes seen before (most recent first), so one virtual display can carry the
+    /// modes for both the inner and the cover screen and switch between them in place.
+    private static let sizesKey = "screenExtendSizes"
+
+    private static func knownSizes() -> [(w: Int, h: Int)] {
+        (UserDefaults.standard.stringArray(forKey: sizesKey) ?? []).compactMap {
+            let p = $0.split(separator: "x").compactMap { Int($0) }
+            return p.count == 2 ? (p[0], p[1]) : nil
+        }
+    }
+
+    private static func remember(_ w: Int, _ h: Int) {
+        let key = "\(w)x\(h)"
+        var list = UserDefaults.standard.stringArray(forKey: sizesKey) ?? []
+        list.removeAll { $0 == key }
+        list.insert(key, at: 0)
+        UserDefaults.standard.set(Array(list.prefix(6)), forKey: sizesKey)
+    }
+
+    /// On `q`. Switches the running display's mode when it has one for this size (the Mac's own
+    /// screen is not reconfigured), else creates a new display.
+    private func resize(_ w: Int, _ h: Int, _ dpi: Int) {
+        guard !stopped else { return }
+        Self.remember(w, h)
+        streamer?.stop()
+        streamer = nil
+        if host.resize(width: w, height: h) {
+            size = (w, h, dpi)
+            startStreaming(w, h)
+        } else {
+            open(w, h, dpi)
+        }
+    }
+
     /// On `q`.
     private func open(_ w: Int, _ h: Int, _ dpi: Int) {
         guard !stopped else { return }
+        Self.remember(w, h)
         streamer?.stop()
         streamer = nil
         host.close()
         do {
-            displayID = try host.open(width: w, height: h, dpi: dpi)
+            displayID = try host.open(width: w, height: h, dpi: dpi, others: Self.knownSizes().filter { $0 != (w, h) })
             size = (w, h, dpi)
+            startStreaming(w, h)
+        } catch {
+            appLog.error("extend: \(String(describing: error), privacy: .public)")
+            onFailure?(String(describing: error))
+        }
+    }
+
+    /// On `q`.
+    private func startStreaming(_ w: Int, _ h: Int) {
+        do {
             let s = DisplayStreamer(displayID: displayID, width: w, height: h)
             s.onConfig = { [weak self] cfg in self?.link.send(.videoConfig, cfg.payload) }
             s.onFrame = { [weak self] f in self?.sendFrame(f, from: s) }
@@ -107,7 +152,7 @@ final class ExtendPipeline: @unchecked Sendable {
                 if w == self.size.w, h == self.size.h {
                     self.streamer?.requestKeyframe() // new surface on the Fold: config + key frame again
                 } else {
-                    self.open(w, h, dpi)
+                    self.resize(w, h, dpi)
                 }
             }
         case .keyframeRequest:
