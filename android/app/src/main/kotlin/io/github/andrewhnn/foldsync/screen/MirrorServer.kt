@@ -37,7 +37,12 @@ class MirrorServer(
     private val onEnded: (String) -> Unit,
 ) {
     /** App mode: the new display's size and how to open the app on it (called with the display id). */
-    class AppTarget(val w: Int, val h: Int, val dpi: Int, val launch: (Int) -> String?)
+    class AppTarget(
+        val w: Int, val h: Int, val dpi: Int,
+        val launch: (Int) -> String?,
+        /** Called with the display id just before the display is released. */
+        val beforeRelease: (Int) -> Unit = {},
+    )
 
     companion object {
         private const val TAG = "FoldSyncMirror"
@@ -168,6 +173,7 @@ class MirrorServer(
             codec = null
             runCatching { c.stop() }
             runCatching { c.release() }
+            if (vd != null) app?.let { a -> runCatching { a.beforeRelease(targetDisplay) } }
             vd?.let { v -> runCatching { v.javaClass.getMethod("release").invoke(v) } }
             surface?.release()
         }
