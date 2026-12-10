@@ -258,7 +258,7 @@ object LiveMessages {
 class LiveThrottle(private val maxKeys: Int = 64) {
     enum class Decision { SEND, LATER, DROP }
 
-    private class Last(val sig: String, val pct: Int?, val chip: String, var at: Long)
+    private class Last(val sig: String, val pct: Int?, val chip: String, val clockAt: Long?, var at: Long)
 
     private val last = object : LinkedHashMap<String, Last>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Last>?) = size > maxKeys
@@ -266,7 +266,7 @@ class LiveThrottle(private val maxKeys: Int = 64) {
 
     /** Signature of what the Mac shows, without progress. */
     fun signature(c: LiveContent): String =
-        listOf(c.title, c.status, c.indeterminate, c.clock, c.clockAt, c.clockText, c.clockFrom, c.color, c.actions,
+        listOf(c.title, c.status, c.indeterminate, c.clock, c.clockText, c.clockFrom, c.color, c.actions,
             c.sub, c.text, c.whenAt, c.segments, c.points, c.styledByProgress, c.metrics, c.critical)
             .joinToString("\u0001")
 
@@ -275,14 +275,21 @@ class LiveThrottle(private val maxKeys: Int = 64) {
         val pct = LiveMessages.fraction(c.progress, c.progressMax)?.let { (it * 100).toInt() }
         val prev = last[c.key]
         val d = when {
-            prev == null || prev.sig != sig -> Decision.SEND
+            prev == null || prev.sig != sig || clockMoved(prev.clockAt, c.clockAt) -> Decision.SEND
             prev.pct == pct && prev.chip == c.chip -> Decision.DROP
             pct == 100 || nowMs - prev.at >= PROGRESS_WINDOW_MS -> Decision.SEND
             else -> Decision.LATER
         }
-        if (d == Decision.SEND) last[c.key] = Last(sig, pct, c.chip, nowMs)
+        if (d == Decision.SEND) last[c.key] = Last(sig, pct, c.chip, c.clockAt, nowMs)
         return d
     }
+
+    /**
+     * Apps that tick their own countdown (Tomato) re-post every second with `when` recomputed as now +
+     * remaining, so it jitters by milliseconds; only a real jump (more than [CLOCK_SLACK_MS]) is a change.
+     */
+    private fun clockMoved(a: Long?, b: Long?): Boolean =
+        if (a == null || b == null) a != b else kotlin.math.abs(a - b) > CLOCK_SLACK_MS
 
     /** Lets the next progress change through at once (used by the delayed flush). */
     fun forgetTime(key: String) {
@@ -295,5 +302,6 @@ class LiveThrottle(private val maxKeys: Int = 64) {
 
     companion object {
         const val PROGRESS_WINDOW_MS = 2_000L
+        const val CLOCK_SLACK_MS = 1_500L
     }
 }

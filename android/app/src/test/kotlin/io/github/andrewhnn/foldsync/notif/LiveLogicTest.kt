@@ -181,4 +181,13 @@ class LiveLogicTest {
         assertEquals(Decision.SEND, t.check(content().copy(chip = "3 min"), 2_600))
         assertEquals(Decision.DROP, t.check(content().copy(chip = "3 min"), 2_700))
     }
+
+    @Test
+    fun throttle_clockJitterIsNotAChange() {
+        val t = LiveThrottle()
+        assertEquals(Decision.SEND, t.check(content(clock = LiveClock.DOWN, clockAt = 100_000), 0))
+        assertEquals(Decision.DROP, t.check(content(clock = LiveClock.DOWN, clockAt = 100_400), 1_000))
+        assertEquals(Decision.DROP, t.check(content(clock = LiveClock.DOWN, clockAt = 99_200), 2_000))
+        assertEquals(Decision.SEND, t.check(content(clock = LiveClock.DOWN, clockAt = 160_000), 3_000)) // skipped ahead
+    }
 }
