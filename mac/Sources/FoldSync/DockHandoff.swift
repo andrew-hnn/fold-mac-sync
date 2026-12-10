@@ -24,7 +24,7 @@ final class DockHandoff {
 
     private(set) var current: HandoffInfo?
     /// App icons by pkg; the Fold sends each once per connection.
-    private var icons: [String: NSImage] = [:]
+    private(set) var icons: [String: NSImage] = [:]
     private var staleTask: Task<Void, Never>?
     private var pending: (pkg: String, gen: Int)?
     private var pendingGen = 0
@@ -100,10 +100,9 @@ final class DockHandoff {
     // MARK: Dock icon
 
     private func show(_ info: HandoffInfo) {
-        NSApp.applicationIconImage = Self.dockImage(app: icons[info.pkg])
+        DockPresence.show(.handoff, icon: Self.dockImage(app: icons[info.pkg]))
         if !showing {
             showing = true
-            NSApp.setActivationPolicy(.regular)
             handoffLog.info("Dock icon shown")
         }
     }
@@ -115,8 +114,7 @@ final class DockHandoff {
         staleTask = nil
         guard showing else { return }
         showing = false
-        NSApp.setActivationPolicy(.accessory)
-        NSApp.applicationIconImage = nil
+        DockPresence.hide(.handoff)
         handoffLog.info("Dock icon hidden: \(reason, privacy: .public)")
     }
 

@@ -306,7 +306,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    private func icon(pkg: String) -> Data? {
+    /// The Fold app's icon (PNG) from notifications, if one has arrived.
+    func icon(pkg: String) -> Data? {
         if let d = iconCache[pkg] { return d }
         guard let name = NotifPayload.iconFileName(pkg: pkg), let dir = iconDir,
               let d = try? Data(contentsOf: dir.appendingPathComponent(name)) else { return nil }

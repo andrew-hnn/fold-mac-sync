@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import CryptoKit
 import Darwin
@@ -34,6 +35,8 @@ final class ScreenSharing: ObservableObject {
     /// Sends over BLE; false if the Fold is not connected.
     var sendToFold: ((Message) -> Bool)?
     var codecProvider: (() -> MessageCodec?)?
+    /// The Fold app's icon by pkg (from notifications or Handoff), for app mode's Dock icon.
+    var appIconProvider: ((String) -> NSImage?)?
 
     private var sid: String?
     private var mode: ScreenProto.Mode = .mirror
@@ -119,6 +122,16 @@ final class ScreenSharing: ObservableObject {
         stop(reason: "stopped on the Mac", notifyFold: true, isError: false)
     }
 
+    /// FoldSync's Dock icon was clicked: bring the screen window forward. False if there is none.
+    func bringWindowToFront() -> Bool {
+        guard let mirrorWindow else { return false }
+        mirrorWindow.bringToFront()
+        return true
+    }
+
+    /// The screen window is the key window (Cmd-Q there closes it instead of quitting FoldSync).
+    var windowIsKey: Bool { mirrorWindow?.isKeyWindow ?? false }
+
     /// `screen_stop` from the Fold (e.g. it could not start).
     func handleStop(_ msg: Message) {
         guard let s = msg.string("sid"), s == sid else { return }
@@ -195,7 +208,10 @@ final class ScreenSharing: ObservableObject {
             extend = p
             p.start(width: w, height: h, dpi: dpi, view: ExtendView(json: hello) ?? .extend)
         case .mirror, .app:
-            let win = MirrorWindowController(title: mode == .app ? (appTarget?.name ?? "App") + " — \(peerName)" : peerName)
+            let appIcon = mode == .app ? appTarget?.pkg.flatMap { appIconProvider?($0) } : nil
+            let win = MirrorWindowController(
+                title: mode == .app ? (appTarget?.name ?? "App") + " — \(peerName)" : peerName,
+                dockIcon: appIcon.map { DockHandoff.dockImage(app: $0) })
             if bufferMs > 0 { win.sink.enablePacing() }
             let p = MirrorPipeline(link: link, sink: win.sink, bufferUs: Int64(bufferMs) * 1000)
             p.onVideoSize = { [weak win] w, h in win?.setVideoSize(width: w, height: h) }
