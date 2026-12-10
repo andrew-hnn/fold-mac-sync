@@ -9,8 +9,25 @@ VERSION="0.1.0"
 BUNDLE_ID="io.github.andrewhnn.foldsync.mac"
 APP="build/FoldSync.app"
 
-swift build -c release
-BIN_DIR="$(swift build -c release --show-bin-path)"
+# Keychain, Screen Recording and Accessibility grants are tied to the signature, and ad-hoc signatures
+# change on every build. Set FOLDSYNC_SIGN_IDENTITY to a stable identity (e.g. "Apple Development: ...").
+SIGN_ID="${FOLDSYNC_SIGN_IDENTITY:--}"
+SDK="$(xcrun --sdk macosx --show-sdk-path)"
+# ActivityKit.framework is in the macOS SDK (for Catalyst) even where every API is macOS-unavailable
+# (true through the macOS 27.2 SDK), so probe whether a macOS target can actually use it.
+LIVE_PROBE="$(mktemp -t foldsynclive).swift"
+printf 'import ActivityKit\nstruct P: ActivityAttributes { struct ContentState: Codable, Hashable {} }\n' > "$LIVE_PROBE"
+LIVE=0
+SWIFT_FLAGS=()
+if xcrun swiftc -typecheck -sdk "$SDK" "$LIVE_PROBE" >/dev/null 2>&1; then
+    # A future SDK where Mac apps may start Live Activities: compile them in (FOLDSYNC_LIVE_ACTIVITIES).
+    LIVE=1
+    SWIFT_FLAGS=(-Xswiftc -DFOLDSYNC_LIVE_ACTIVITIES)
+fi
+rm -f "$LIVE_PROBE"
+
+swift build -c release ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"}
+BIN_DIR="$(swift build -c release ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"} --show-bin-path)"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -47,6 +64,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <string>13.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSSupportsLiveActivities</key>
+    <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
@@ -77,15 +96,77 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
-# Screen Recording and Accessibility grants are tied to the signature. Ad-hoc signatures change on
-# every build (so macOS asks again); set FOLDSYNC_SIGN_IDENTITY to a stable (e.g. self-signed)
-# code-signing identity to keep the grants across rebuilds.
-#
+# Screen Recording, Accessibility and keychain grants are tied to the signature (see SIGN_ID above).
+
+# Live Activities (protocol v7): a WidgetKit extension with the ActivityConfiguration. SwiftPM can't build
+# an .appex, so compile it here. Only with a macOS 27.3+ SDK; without it the app falls back to the menu bar.
+APPEX="$APP/Contents/PlugIns/FoldSyncLive.appex"
+if [ "$LIVE" = 1 ]; then
+    mkdir -p "$APPEX/Contents/MacOS"
+    xcrun swiftc -sdk "$SDK" -target "$(uname -m)-apple-macos27.3" -O \
+        -parse-as-library -application-extension -module-name FoldSyncLive -DFOLDSYNC_LIVE_ACTIVITIES \
+        -Xlinker -e -Xlinker _NSExtensionMain \
+        LiveExtension/FoldSyncLiveWidget.swift Sources/FoldSync/FoldLiveAttributes.swift \
+        -framework WidgetKit -framework SwiftUI -framework ActivityKit \
+        -o "$APPEX/Contents/MacOS/FoldSyncLive"
+    cat > "$APPEX/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>FoldSyncLive</string>
+    <key>CFBundleIdentifier</key>
+    <string>${BUNDLE_ID}.live</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>FoldSyncLive</string>
+    <key>CFBundleDisplayName</key>
+    <string>FoldSync</string>
+    <key>CFBundlePackageType</key>
+    <string>XPC!</string>
+    <key>CFBundleShortVersionString</key>
+    <string>${VERSION}</string>
+    <key>CFBundleVersion</key>
+    <string>${VERSION}</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>27.3</string>
+    <key>NSExtension</key>
+    <dict>
+        <key>NSExtensionPointIdentifier</key>
+        <string>com.apple.widgetkit-extension</string>
+    </dict>
+</dict>
+</plist>
+PLIST
+    plutil -lint "$APPEX/Contents/Info.plist" >/dev/null
+    ENT="$(mktemp -t foldsynclive).entitlements"
+    cat > "$ENT" <<ENTS
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.app-sandbox</key>
+    <true/>
+</dict>
+</plist>
+ENTS
+    # Extension first (sandboxed, as WidgetKit requires), then the app without --deep so it keeps them.
+    codesign --force --sign "$SIGN_ID" --entitlements "$ENT" "$APPEX"
+    rm -f "$ENT"
+else
+    echo "macOS SDK has no usable ActivityKit: building without Live Activities (menu bar fallback)"
+fi
+
 # Communication notifications (mirrored notifications show the Fold app's icon large) need the
 # com.apple.developer.usernotifications.communication entitlement, which macOS only honours with a
-# provisioning profile. Set FOLDSYNC_PROVISIONING_PROFILE to a macOS development profile for ${BUNDLE_ID}
-# that includes it (and FOLDSYNC_SIGN_IDENTITY to a certificate in that profile). Without one the
-# build is signed without entitlements and notifications show the icon as a thumbnail instead.
+# provisioning profile from a paid Apple Developer Program team (personal teams are refused). Set
+# FOLDSYNC_PROVISIONING_PROFILE to a macOS development profile for ${BUNDLE_ID} that includes it (and
+# FOLDSYNC_SIGN_IDENTITY to a certificate in that profile). Without one the app is signed without
+# entitlements and notifications show the Fold app's icon as a thumbnail instead.
 ENT_ARGS=()
 if [ -n "${FOLDSYNC_PROVISIONING_PROFILE:-}" ]; then
     PROFILE_PLIST="$(mktemp -t foldsyncprofile).plist"
@@ -113,7 +194,7 @@ ENT
     rm -f "$PROFILE_PLIST"
     ENT_ARGS=(--entitlements "$ENT_FILE")
 fi
-codesign --force --sign "${FOLDSYNC_SIGN_IDENTITY:--}" ${ENT_ARGS[@]+"${ENT_ARGS[@]}"} --deep "$APP"
+codesign --force --sign "$SIGN_ID" ${ENT_ARGS[@]+"${ENT_ARGS[@]}"} "$APP"
 
 echo "Built $APP"
 echo "Run: open $APP"

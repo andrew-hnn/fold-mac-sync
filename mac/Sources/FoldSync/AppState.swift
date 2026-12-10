@@ -69,7 +69,10 @@ final class AppState: ObservableObject {
     }
     /// v2: show the Fold's notifications on the Mac. When off, incoming `notif` is ignored.
     @Published var mirrorNotifications = true {
-        didSet { defaults.set(mirrorNotifications, forKey: Keys.mirrorNotifications) }
+        didSet {
+            defaults.set(mirrorNotifications, forKey: Keys.mirrorNotifications)
+            if !mirrorNotifications { live.clear() }
+        }
     }
     /// v6: show the app open on the Fold as a temporary Dock icon (Handoff-style).
     @Published var handoffInDock = true {
@@ -164,6 +167,8 @@ final class AppState: ObservableObject {
     private let central = BleCentral()
     private let watcher = ClipboardWatcher()
     private let notifier = Notifier()
+    /// v7: the Fold's live cards (timers, navigation, ...) as Live Activities / menu items.
+    let live = LiveController()
     private let handsFree = HandsFree()
     private let dockHandoff = DockHandoff()
     private let pairWindow: PairWindowController
@@ -205,6 +210,7 @@ final class AppState: ObservableObject {
         central.onStateChange = { [weak self] s in
             self?.ble = s
             if s != .connected { self?.dockHandoff.linkDown() }
+            self?.live.linkChanged(up: s == .connected)
         }
         dockHandoff.sendOpen = { [weak self] pkg in
             guard let self else { return false }
@@ -241,6 +247,8 @@ final class AppState: ObservableObject {
         // Delegate + dismiss category only; permission is requested when the first `notif` arrives.
         notifier.setUp()
         applyHandsFree()
+
+        live.endStaleActivities()
 
         AppState.current = self
         let urls = AppState.pendingURLs
@@ -359,6 +367,15 @@ final class AppState: ObservableObject {
             if let call = CallInfo(message: msg) { handleCall(call) }
         case MessageType.hotspotState:
             if let s = HotspotState(message: msg) { handleHotspotState(s) }
+        case MessageType.live:
+            let event = LivePayload.event(from: msg)
+            // No card content in the log, only what happened.
+            switch event {
+            case .update(let p)?: appLog.info("live update clock=\(p.clock != nil, privacy: .public) actions=\(p.actions.count, privacy: .public) mirror=\(self.mirrorNotifications, privacy: .public)")
+            case .ended?: appLog.info("live ended")
+            case nil: appLog.error("live: unparsable body")
+            }
+            if mirrorNotifications, let event { live.apply(event) }
         case MessageType.notifDismiss:
             if let key = msg.notifDismissKey { notifier.remove(key: key) }
         case MessageType.handoff:
@@ -439,6 +456,11 @@ final class AppState: ObservableObject {
     }
 
     func handleURL(_ url: URL) {
+        if let a = LiveActionURL(url: url) {
+            appLog.info("live action URL \(a.index, privacy: .public)")
+            sendLiveAction(key: a.key, index: a.index)
+            return
+        }
         guard let cmd = HotspotURLCommand(url: url) else {
             appLog.info("ignoring URL with host \(url.host ?? "-", privacy: .public)")
             return
@@ -653,6 +675,13 @@ final class AppState: ObservableObject {
     }
 
     /// Quick reply typed on the Mac: the Fold fires the notification's reply action (not queued if the link is down).
+    /// A live card's button (Live Activity link or menu button): run that action on the Fold.
+    func sendLiveAction(key: String, index: Int) {
+        guard let msg = Message.liveAction(from: deviceId, key: key, index: index) else { return }
+        let ok = send(msg)
+        appLog.info("live_action \(index, privacy: .public) sent=\(ok, privacy: .public)")
+    }
+
     private func handleUserReply(key: String, text: String) {
         guard let msg = Message.notifReply(from: deviceId, key: key, text: text) else { return }
         let ok = send(msg)
