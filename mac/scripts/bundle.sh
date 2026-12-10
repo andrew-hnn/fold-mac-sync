@@ -15,6 +15,8 @@ BIN_DIR="$(swift build -c release --show-bin-path)"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/FoldSync" "$APP/Contents/MacOS/FoldSync"
+# App icon (Dock, Finder, and the large icon on every notification). Source: Resources/FoldSync-icon.svg.
+cp Resources/FoldSync.icns "$APP/Contents/Resources/FoldSync.icns"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -23,6 +25,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <dict>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
+    <key>CFBundleIconFile</key>
+    <string>FoldSync</string>
     <key>CFBundleExecutable</key>
     <string>FoldSync</string>
     <key>CFBundleIdentifier</key>
