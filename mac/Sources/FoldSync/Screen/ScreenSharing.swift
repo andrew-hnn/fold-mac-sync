@@ -136,7 +136,7 @@ final class ScreenSharing: ObservableObject {
             guard !addrs.isEmpty else { fail("no network address"); return }
             let msg = Message.screenStart(from: deviceId, sid: sid, mode: mode, salt: salt, port: port, addrs: addrs,
                                           bufferMs: mode == .extend ? bufferMs : 0,
-                                          notifKey: mode == .app ? appTarget?.key : nil, pkg: mode == .app ? appTarget?.pkg : nil)
+                                          notifKey: mode == .app ? appTarget?.key.flatMap { $0.isEmpty ? nil : $0 } : nil, pkg: mode == .app ? appTarget?.pkg : nil)
             appLog.info("screen: \(self.mode.rawValue, privacy: .public) waiting on \(addrs.joined(separator: ","), privacy: .public):\(port, privacy: .public)")
             if sendToFold?(msg) != true { fail("\(peerName) is not connected over Bluetooth") }
         case .failed(let e):

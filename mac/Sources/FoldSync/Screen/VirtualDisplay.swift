@@ -70,9 +70,14 @@ final class VirtualDisplayHost {
                 buffer.removeSubrange(...nl)
                 return line
             }
-            let chunk = fh.availableData // blocks until data or EOF
-            if chunk.isEmpty { return nil }
-            buffer.append(chunk)
+            // availableData blocks until data or EOF: read on another thread so the timeout holds even
+            // when the helper hangs (the caller then closes it, which ends that read with EOF).
+            let got = DispatchSemaphore(value: 0)
+            let box = ChunkBox()
+            DispatchQueue.global().async { box.data = fh.availableData; got.signal() }
+            if got.wait(timeout: .now() + max(0, deadline.timeIntervalSinceNow)) == .timedOut { return nil }
+            if box.data.isEmpty { return nil }
+            buffer.append(box.data)
         }
         return nil
     }
@@ -88,6 +93,8 @@ final class VirtualDisplayHost {
 
     deinit { close() }
 }
+
+private final class ChunkBox: @unchecked Sendable { var data = Data() }
 
 struct ScreenError: Error, CustomStringConvertible {
     let description: String
@@ -197,7 +204,11 @@ enum VirtualDisplayHelper {
             CGGetOnlineDisplayList(0, nil, &count)
             var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
             CGGetOnlineDisplayList(count, &ids, &count)
-            let mirrored = ids.filter { $0 != id && CGDisplayMirrorsDisplay($0) == id }
+            // Only awake, active displays: with the lid closed, macOS keeps the sleeping built-in display
+            // in a mirror set with the new one, and reconfiguring it blocks forever (measured).
+            let mirrored = ids.filter {
+                $0 != id && CGDisplayMirrorsDisplay($0) == id && CGDisplayIsAsleep($0) == 0 && CGDisplayIsActive($0) != 0
+            }
             let selfMirrors = CGDisplayMirrorsDisplay(id) != kCGNullDirectDisplay
             let target = (CGDisplayCopyAllDisplayModes(id, opts) as? [CGDisplayMode])?.first {
                 $0.width == mode.points.w && $0.height == mode.points.h && $0.pixelWidth == mode.pixels.w

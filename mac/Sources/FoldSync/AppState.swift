@@ -235,6 +235,10 @@ final class AppState: ObservableObject {
         case "stop": screen.stop()
         case "smooth": screen.smooth = true
         case "low-latency": screen.smooth = false
+        case let c? where c.hasPrefix("app:"):
+            // "app:<package>": like clicking a notification of that app (testing without a notification).
+            let pkg = String(c.dropFirst(4))
+            screen.openApp(notifKey: "", pkg: pkg, name: pkg)
         case let c?: if let mode = ScreenProto.Mode(rawValue: c) { screen.start(mode) }
         case nil: break
         }
