@@ -55,6 +55,9 @@ final class DisplayStreamer: NSObject, SCStreamOutput, SCStreamDelegate {
         cfg.minimumFrameInterval = CMTime(value: 1, timescale: 60)
         cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         cfg.showsCursor = true
+        // Mirror view captures the Mac's main display into the Fold's size: letterbox, don't stretch.
+        if #available(macOS 14, *) { cfg.preservesAspectRatio = true }
+        cfg.backgroundColor = .black
         cfg.queueDepth = 4
         let s = SCStream(filter: filter, configuration: cfg, delegate: self)
         try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)

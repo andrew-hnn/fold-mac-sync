@@ -5,6 +5,9 @@ import Foundation
 
 /// Extend mode after the Fold has connected: virtual display (child process) -> ScreenCaptureKit ->
 /// VideoToolbox -> link; the Fold's touches -> mouse events. Blocking work runs on its own queue.
+/// The Fold's bottom bar can switch the session to the Mac's main display ("mirror" view): the
+/// virtual display is then removed (no empty extra screen on the Mac), the main display is captured
+/// letterboxed to the Fold's size, and touches are mapped back through the letterbox.
 final class ExtendPipeline: @unchecked Sendable {
     var onFailure: ((String) -> Void)?
 
@@ -15,6 +18,9 @@ final class ExtendPipeline: @unchecked Sendable {
     private var streamer: DisplayStreamer?
     private var displayID: CGDirectDisplayID = 0
     private var size = (w: 0, h: 0, dpi: 0)
+    private var view = ExtendView.extend
+    /// Where the captured display sits in the Fold's frame (mirror view letterboxes). On `q`.
+    private var box = Letterbox.full
     /// Set when a P-frame was dropped under backpressure; frames are skipped until the next key frame.
     private var dropping = false
     private var stopped = false
@@ -26,8 +32,31 @@ final class ExtendPipeline: @unchecked Sendable {
 
     init(link: ScreenLink) { self.link = link }
 
-    func start(width: Int, height: Int, dpi: Int) {
-        q.async { self.open(width, height, dpi) }
+    func start(width: Int, height: Int, dpi: Int, view: ExtendView = .extend) {
+        q.async {
+            self.view = view
+            if view == .mirror { self.openMain(width, height, dpi) } else { self.open(width, height, dpi) }
+        }
+    }
+
+    /// On `q`: shows the Mac's main display instead of a virtual one.
+    private func openMain(_ w: Int, _ h: Int, _ dpi: Int) {
+        guard !stopped else { return }
+        streamer?.stop()
+        streamer = nil
+        host.close()
+        displayID = CGMainDisplayID()
+        size = (w, h, dpi)
+        startStreaming(w, h)
+    }
+
+    /// On `q`.
+    private func switchView(_ v: ExtendView) {
+        guard v != view, !stopped, size.w > 0 else { return }
+        appLog.info("extend: view \(v.rawValue, privacy: .public)")
+        if displayID != 0 { input.releaseButton(display: displayID) }
+        view = v
+        if v == .mirror { openMain(size.w, size.h, size.dpi) } else { open(size.w, size.h, size.dpi) }
     }
 
     /// The Fold's screen sizes seen before (most recent first), so one virtual display can carry the
@@ -56,7 +85,10 @@ final class ExtendPipeline: @unchecked Sendable {
         Self.remember(w, h)
         streamer?.stop()
         streamer = nil
-        if host.resize(width: w, height: h) {
+        if view == .mirror {
+            size = (w, h, dpi)
+            startStreaming(w, h)
+        } else if host.resize(width: w, height: h) {
             size = (w, h, dpi)
             startStreaming(w, h)
         } else {
@@ -84,6 +116,12 @@ final class ExtendPipeline: @unchecked Sendable {
     /// On `q`.
     private func startStreaming(_ w: Int, _ h: Int) {
         do {
+            if view == .mirror {
+                let b = CGDisplayBounds(displayID)
+                box = Letterbox(source: (Double(b.width), Double(b.height)), frame: (Double(w), Double(h)))
+            } else {
+                box = .full
+            }
             let s = DisplayStreamer(displayID: displayID, width: w, height: h)
             s.onConfig = { [weak self] cfg in self?.link.send(.videoConfig, cfg.payload) }
             s.onFrame = { [weak self] f in self?.sendFrame(f, from: s) }
@@ -140,10 +178,13 @@ final class ExtendPipeline: @unchecked Sendable {
         switch type {
         case .touch:
             guard let t = TouchEvent(payload: payload) else { return }
-            q.async { if self.displayID != 0 { self.input.touch(t, display: self.displayID) } }
+            q.async { if self.displayID != 0 { self.input.touch(self.unbox(t), display: self.displayID) } }
         case .scroll:
             guard let s = ScrollEvent(payload: payload) else { return }
-            q.async { if self.displayID != 0 { self.input.scroll(s, display: self.displayID) } }
+            q.async { if self.displayID != 0 { self.input.scroll(self.unbox(s), display: self.displayID) } }
+        case .view:
+            guard let v = ExtendView(payload: payload) else { return }
+            q.async { self.switchView(v) }
         case .size:
             guard let o = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
                   let w = o["w"] as? Int, let h = o["h"] as? Int else { return }
@@ -160,6 +201,17 @@ final class ExtendPipeline: @unchecked Sendable {
         default:
             break
         }
+    }
+
+    /// On `q`: the Fold's frame coordinates -> the captured display's.
+    private func unbox(_ t: TouchEvent) -> TouchEvent {
+        let p = box.toSource(Double(t.x), Double(t.y))
+        return TouchEvent(action: t.action, pointer: t.pointer, x: Float(p.x), y: Float(p.y))
+    }
+
+    private func unbox(_ s: ScrollEvent) -> ScrollEvent {
+        let p = box.toSource(Double(s.x), Double(s.y))
+        return ScrollEvent(x: Float(p.x), y: Float(p.y), dx: s.dx, dy: s.dy)
     }
 
     func stop() {

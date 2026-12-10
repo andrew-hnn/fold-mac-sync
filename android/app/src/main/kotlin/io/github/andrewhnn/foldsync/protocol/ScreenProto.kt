@@ -1,5 +1,6 @@
 package io.github.andrewhnn.foldsync.protocol
 
+import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.IOException
@@ -24,6 +25,10 @@ object ScreenProto {
 
     const val HELLO: Byte = 0x01
     const val SIZE: Byte = 0x02
+    /** Fold -> Mac, extend sessions: `{"view": "extend"|"mirror"}`, which Mac screen to show. */
+    const val VIEW: Byte = 0x03
+    const val VIEW_EXTEND = "extend"
+    const val VIEW_MIRROR = "mirror"
     const val VIDEO_CONFIG: Byte = 0x10
     const val VIDEO_FRAME: Byte = 0x11
     const val KEYFRAME_REQ: Byte = 0x12
@@ -116,6 +121,15 @@ object ScreenProto {
     }
 
     // ---- payload codecs ----
+
+    fun view(view: String): ByteArray = JSONObject().put("view", view).toString().toByteArray(Charsets.UTF_8)
+
+    /** "extend" or "mirror", or null for anything else. */
+    fun parseView(p: ByteArray): String? = try {
+        JSONObject(String(p, Charsets.UTF_8)).optString("view").takeIf { it == VIEW_EXTEND || it == VIEW_MIRROR }
+    } catch (e: org.json.JSONException) {
+        null
+    }
 
     fun touch(action: Int, pointer: Int, x: Float, y: Float): ByteArray =
         ByteBuffer.allocate(10).put(action.toByte()).put(pointer.toByte()).putFloat(x).putFloat(y).array()

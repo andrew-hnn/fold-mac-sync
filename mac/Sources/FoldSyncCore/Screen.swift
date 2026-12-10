@@ -15,6 +15,8 @@ public enum ScreenProto {
     public enum FrameType: UInt8, Sendable {
         case hello = 0x01
         case size = 0x02
+        /// Fold -> Mac, extend sessions: which Mac screen to show (JSON {"view": "extend"|"mirror"}).
+        case view = 0x03
         case videoConfig = 0x10
         case videoFrame = 0x11
         case keyframeRequest = 0x12

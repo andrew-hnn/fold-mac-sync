@@ -233,8 +233,9 @@ Plaintext = `[type u8][payload]`; integers big-endian, floats IEEE 754 binary32:
 
 | type | name | direction | payload |
 |---|---|---|---|
-| 0x01 | HELLO | fold->mac, first frame | UTF-8 JSON `{"sid":"...","mode":"...","w":px,"h":px,"dpi":n}`; w/h = Fold surface (extend) or screen (mirror) size |
+| 0x01 | HELLO | fold->mac, first frame | UTF-8 JSON `{"sid":"...","mode":"...","w":px,"h":px,"dpi":n}` (+ `"view"` in extend, see VIEW); w/h = Fold surface (extend) or screen (mirror) size |
 | 0x02 | SIZE | fold->mac (extend) | UTF-8 JSON `{"w":px,"h":px,"dpi":n}` when the Fold's surface changes (folded/unfolded, rotated) |
+| 0x03 | VIEW | fold->mac (extend) | UTF-8 JSON `{"view":"extend"\|"mirror"}`: show the virtual display, or the Mac's main display letterboxed to the Fold's size (the Mac then removes the virtual display, maps touches through the letterbox and sends a new VIDEO_CONFIG). Sent from the Fold's bottom bar; the HELLO carries the last choice |
 | 0x10 | VIDEO_CONFIG | sender of video | `[w u32][h u32]` + H.264 SPS and PPS in Annex B (start codes). Sent before the first frame and on every size change |
 | 0x11 | VIDEO_FRAME | sender of video | `[flags u8: bit0 = key frame][pts u64, microseconds]` + one H.264 access unit in Annex B |
 | 0x12 | KEYFRAME_REQ | receiver of video | empty: send a key frame soon |

@@ -60,4 +60,13 @@ class ScreenProtoTest {
         assertEquals(ScreenProto.Scroll(0.5f, 0.5f, -1f, 2.5f), ScreenProto.parseScroll(ScreenProto.scroll(0.5f, 0.5f, -1f, 2.5f)))
         assertEquals(16, ScreenProto.decodeSalt("oKGio6SlpqeoqaqrrK2urw")!!.size)
     }
+
+    @Test fun viewCodec() {
+        assertEquals("mirror", ScreenProto.parseView(ScreenProto.view(ScreenProto.VIEW_MIRROR)))
+        assertEquals("extend", ScreenProto.parseView("{\"view\":\"extend\"}".toByteArray()))
+        assertNull(ScreenProto.parseView("{\"view\":\"tv\"}".toByteArray()))
+        assertNull(ScreenProto.parseView("nope".toByteArray()))
+        // Same bytes the Mac sends/parses (ExtendView.payload).
+        assertEquals("{\"view\":\"mirror\"}", String(ScreenProto.view("mirror")))
+    }
 }

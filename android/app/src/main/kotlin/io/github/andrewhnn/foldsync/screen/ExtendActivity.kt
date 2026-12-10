@@ -3,6 +3,11 @@ package io.github.andrewhnn.foldsync.screen
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.net.wifi.WifiManager
@@ -29,6 +34,11 @@ import kotlin.math.abs
  * the Mac that size (HELLO, then SIZE when folding/unfolding/rotating), decodes the Mac's H.264
  * stream onto the surface and sends touches back: one finger = mouse, two fingers = scroll.
  * Back ends the session.
+ *
+ * A bottom bar (shown for a few seconds at the start, then from the small handle at the bottom
+ * edge: tap it or swipe up from it) switches between "Extended" (the Mac's virtual display) and
+ * "Mirrored" (the Mac's main screen, letterboxed) and disconnects. Touches on the bar and the handle
+ * stay on the Fold; every other touch goes to the Mac. The last choice is remembered.
  */
 class ExtendActivity : Activity(), SurfaceHolder.Callback {
 
@@ -37,11 +47,25 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
         private const val TAG = "FoldSyncExtend"
         /** Finger pixels per scroll notch (the Mac turns a notch into 30 points; HiDPI = 2 px per point). */
         private const val PX_PER_NOTCH = 60f
+        private const val PREFS = "screen"
+        private const val KEY_VIEW = "extend_view"
+        private const val BAR_HIDE_MS = 3_000L
     }
+
+    // bottom bar (UI thread)
+    private lateinit var bar: LinearLayout
+    private lateinit var handle: FrameLayout
+    private lateinit var segExtend: TextView
+    private lateinit var segMirror: TextView
+    private var view = ScreenProto.VIEW_EXTEND
+    /** The current gesture started on the bar or the handle: it stays on the Fold. */
+    private var uiGesture = false
+    private var handleDownY = 0f
+    private val hideBar = Runnable { setBarVisible(false) }
 
     private var params: ScreenSessions.Params? = null
     private var link: ScreenLink? = null
-    private lateinit var view: SurfaceView
+    private lateinit var surfaceView: SurfaceView
     @Volatile private var holder: SurfaceHolder? = null
     @Volatile private var surfaceW = 0
     @Volatile private var surfaceH = 0
@@ -101,10 +125,15 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
         // No background on the SurfaceView itself: a SurfaceView's background is drawn in the window,
         // over the video surface, and hides it. Black comes from the window instead.
         window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
-        view = SurfaceView(this)
-        view.holder.addCallback(this)
-        setContentView(view)
+        this.view = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_VIEW, ScreenProto.VIEW_EXTEND)!!
+        surfaceView = SurfaceView(this)
+        surfaceView.holder.addCallback(this)
+        val root = FrameLayout(this)
+        root.addView(surfaceView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        buildBar(root)
+        setContentView(root)
         hideSystemBars()
+        setBarVisible(true)
         ScreenSessions.extendCloser = { reason -> runOnUiThread { endSession(reason, notify = false) } }
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
@@ -185,7 +214,7 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
             }
             runOnUiThread {
                 if (endedReason != null) { l.close(); return@runOnUiThread }
-                val hello = sizeJson().put("sid", p.sid).put("mode", ScreenProto.MODE_EXTEND)
+                val hello = sizeJson().put("sid", p.sid).put("mode", ScreenProto.MODE_EXTEND).put("view", view)
                 helloSent = true
                 sendJson(ScreenProto.HELLO, hello)
                 startPacing()
@@ -375,9 +404,115 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
         drainThread = null
     }
 
+    // ---- bottom bar ----
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun buildBar(root: FrameLayout) {
+        fun pill(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
+        fun label(text: String) = TextView(this).apply {
+            this.text = text
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+        }
+        segExtend = label("Extended").apply { setOnClickListener { chooseView(ScreenProto.VIEW_EXTEND) } }
+        segMirror = label("Mirrored").apply { setOnClickListener { chooseView(ScreenProto.VIEW_MIRROR) } }
+        val seg = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = pill(0x33FFFFFF, 18)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            addView(segExtend)
+            addView(segMirror)
+        }
+        val disconnect = label("Disconnect").apply {
+            setTextColor(0xFFFF6B6B.toInt())
+            setOnClickListener { endSession("closed on the Fold", notify = true) }
+        }
+        bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = pill(0xE6202124.toInt(), 22)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            elevation = dp(6).toFloat()
+            addView(seg)
+            addView(disconnect, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) })
+        }
+        root.addView(bar, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(20) })
+        // Handle: a faint pill in a slightly larger touch target at the bottom centre.
+        handle = FrameLayout(this).apply {
+            addView(View(context).apply { background = pill(0x59FFFFFF, 3) },
+                FrameLayout.LayoutParams(dp(56), dp(5), Gravity.CENTER))
+        }
+        root.addView(handle, FrameLayout.LayoutParams(dp(112), dp(24), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        updateSegments()
+    }
+
+    private fun updateSegments() {
+        val on = GradientDrawable().apply { setColor(0xFF3A6FF7.toInt()); cornerRadius = dp(15).toFloat() }
+        segExtend.background = if (view == ScreenProto.VIEW_EXTEND) on else null
+        segMirror.background = if (view == ScreenProto.VIEW_MIRROR) on else null
+    }
+
+    private fun setBarVisible(visible: Boolean) {
+        bar.removeCallbacks(hideBar)
+        bar.animate().cancel()
+        if (visible) {
+            bar.visibility = View.VISIBLE
+            bar.animate().alpha(1f).translationY(0f).setDuration(150).start()
+            handle.visibility = View.INVISIBLE
+            bar.postDelayed(hideBar, BAR_HIDE_MS)
+        } else {
+            bar.animate().alpha(0f).translationY(dp(16).toFloat()).setDuration(150)
+                .withEndAction { bar.visibility = View.GONE }.start()
+            handle.visibility = View.VISIBLE
+        }
+    }
+
+    private fun chooseView(v: String) {
+        setBarVisible(true)
+        if (v == view) return
+        view = v
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_VIEW, v).apply()
+        updateSegments()
+        Log.i(TAG, "view $v")
+        if (helloSent) sendAsync(ScreenProto.VIEW, ScreenProto.view(v))
+    }
+
+    private fun hits(v: View, ev: MotionEvent): Boolean {
+        if (v.visibility != View.VISIBLE) return false
+        val loc = IntArray(2)
+        v.getLocationOnScreen(loc)
+        return ev.rawX >= loc[0] && ev.rawX < loc[0] + v.width && ev.rawY >= loc[1] && ev.rawY < loc[1] + v.height
+    }
+
+    /** Gestures on the bar go to its buttons; on the handle, a tap or a swipe up opens the bar. */
+    private fun dispatchUi(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            uiGesture = hits(bar, ev) || hits(handle, ev)
+            handleDownY = ev.rawY
+            if (uiGesture && bar.visibility == View.VISIBLE) bar.removeCallbacks(hideBar)
+        }
+        if (!uiGesture) return false
+        if (bar.visibility == View.VISIBLE) {
+            super.dispatchTouchEvent(ev)
+            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                bar.removeCallbacks(hideBar)
+                bar.postDelayed(hideBar, BAR_HIDE_MS)
+            }
+        } else if (ev.actionMasked == MotionEvent.ACTION_UP || (ev.actionMasked == MotionEvent.ACTION_MOVE && handleDownY - ev.rawY > dp(24))) {
+            setBarVisible(true)
+        }
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) uiGesture = false
+        return true
+    }
+
     // ---- touch -> Mac ----
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (dispatchUi(ev)) return true
         if (surfaceW == 0 || surfaceH == 0 || link == null) return true
         val w = surfaceW.toFloat()
         val h = surfaceH.toFloat()

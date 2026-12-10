@@ -181,7 +181,7 @@ final class ScreenSharing: ObservableObject {
             }
             link.onFrame = { [p] t, payload in p.handle(t, payload) }
             extend = p
-            p.start(width: w, height: h, dpi: dpi)
+            p.start(width: w, height: h, dpi: dpi, view: ExtendView(json: hello) ?? .extend)
         case .mirror:
             let win = MirrorWindowController(title: peerName)
             if bufferMs > 0 { win.sink.enablePacing() }
