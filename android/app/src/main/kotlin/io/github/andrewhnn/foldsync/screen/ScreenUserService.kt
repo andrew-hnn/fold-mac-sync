@@ -16,7 +16,6 @@ class ScreenUserService : IScreenService.Stub() {
 
     companion object {
         private const val TAG = "FoldSyncScreenSvc"
-        private val ROOT = Regex("^RootTask id=(\\d+) .*displayId=(\\d+)")
     }
 
     private val lock = Any()
@@ -74,11 +73,7 @@ class ScreenUserService : IScreenService.Stub() {
     ): String? {
         val token = launch?.getString("token")
         val pkg = launch?.getString("pkg")
-        val pulled = PulledTasks(pkg)
-        val target = MirrorServer.AppTarget(w, h, dpi,
-            launch = { displayId -> openOn(displayId, token, pkg).also { if (it == null) pulled.watch(displayId) } },
-            beforeRelease = { pulled.giveBack() },
-        )
+        val target = MirrorServer.AppTarget(w, h, dpi) { displayId -> openOn(displayId, token, pkg) }
         return startServer(sid, addrs, port, sendKey, recvKey, cb, target)
     }
 
@@ -103,63 +98,6 @@ class ScreenUserService : IScreenService.Stub() {
         val (code, out) = run("am", "start", "--display", displayId.toString(), "-f", "0x10000000", "-n", comp)
         Log.i(TAG, "am start --display $displayId $comp: exit $code")
         return if (code == 0 && !out.contains("Error")) null else out.trim().ifEmpty { "exit $code" }
-    }
-
-    /**
-     * Some apps open a notification through a trampoline that then brings the app's existing task to the
-     * front where it already is, on the phone's screen, leaving the session's display black (measured with
-     * Zalo: its task stayed on display 0). For a few seconds after the launch this moves any task of [pkg]
-     * that comes up visible on another display onto the session's display, and moves those tasks back to
-     * the phone's screen when the session ends (the session's display destroys what it still holds).
-     */
-    private inner class PulledTasks(private val pkg: String?) {
-        private val moved = mutableListOf<Int>()
-        @Volatile private var displayId = -1
-        @Volatile private var done = false
-
-        fun watch(display: Int) {
-            if (pkg.isNullOrEmpty()) return
-            displayId = display
-            Thread({
-                val end = System.currentTimeMillis() + 5_000
-                while (!done && System.currentTimeMillis() < end) {
-                    for (id in visibleRootTasksElsewhere()) {
-                        val (code, out) = run("am", "display", "move-stack", id.toString(), display.toString())
-                        Log.i(TAG, "moved task $id of $pkg to display $display: exit $code")
-                        if (code == 0 && !out.contains("Exception")) synchronized(moved) { moved += id }
-                    }
-                    Thread.sleep(250)
-                }
-            }, "app-pull").apply { isDaemon = true }.start()
-        }
-
-        /** Root task ids whose task runs [pkg], visible, on a display other than ours. */
-        private fun visibleRootTasksElsewhere(): List<Int> {
-            val out = run("am", "stack", "list").second
-            val ids = mutableListOf<Int>()
-            var root = -1
-            var rootDisplay = -1
-            for (line in out.lines()) {
-                val r = ROOT.find(line)
-                if (r != null) {
-                    root = r.groupValues[1].toInt(); rootDisplay = r.groupValues[2].toInt(); continue
-                }
-                val t = line.trim()
-                if (root >= 0 && rootDisplay != displayId && t.startsWith("taskId=") &&
-                    t.contains(": $pkg/") && t.contains("visible=true") && root !in ids
-                ) ids += root
-            }
-            return ids
-        }
-
-        fun giveBack() {
-            done = true
-            val ids = synchronized(moved) { moved.toList().also { moved.clear() } }
-            for (id in ids) {
-                val (code, _) = run("am", "display", "move-stack", id.toString(), "0")
-                Log.i(TAG, "moved task $id back to the phone's screen: exit $code")
-            }
-        }
     }
 
     private fun run(vararg cmd: String): Pair<Int, String> = try {
