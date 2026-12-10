@@ -68,7 +68,10 @@ final class ScreenSharing: ObservableObject {
 
         let l: NWListener
         do {
-            l = try NWListener(using: .tcp, on: .any)
+            // No Nagle: small P-frames must not wait for the Fold's delayed ACK (stutter).
+            let tcp = NWProtocolTCP.Options()
+            tcp.noDelay = true
+            l = try NWListener(using: NWParameters(tls: nil, tcp: tcp), on: .any)
         } catch {
             fail("cannot listen: \(error)")
             return

@@ -21,6 +21,12 @@ final class DisplayStreamer: NSObject, SCStreamOutput, SCStreamDelegate {
     private var lastPixelBuffer: CVPixelBuffer?
     private var lastPTS = CMTime.zero
     private var forceKey = true
+    /// Frames from ScreenCaptureKit since the last stats line (on `queue`).
+    private(set) var captured = 0
+    /// On `queue`: returns and resets the captured-frame count.
+    func takeCaptured(_ done: @escaping (Int) -> Void) {
+        queue.async { [self] in let n = captured; captured = 0; done(n) }
+    }
     /// Written by `requestKeyframe` (on `queue`) and by `emit` (VideoToolbox's output thread): guarded by `paramLock`.
     private var lastParameterSets: Data?
     private let paramLock = NSLock()
@@ -94,6 +100,7 @@ final class DisplayStreamer: NSObject, SCStreamOutput, SCStreamDelegate {
               let pb = sb.imageBuffer else { return }
         lastPixelBuffer = pb
         lastPTS = sb.presentationTimeStamp
+        captured += 1
         encode(pb, pts: lastPTS)
     }
 

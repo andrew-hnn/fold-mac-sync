@@ -20,6 +20,9 @@ final class ExtendPipeline: @unchecked Sendable {
     private var stopped = false
     /// VideoToolbox callback thread only: for the "first frame" log line.
     private var sentFirst = false
+    // Stats (VideoToolbox callback thread), logged about once a second.
+    private var statSent = 0, statDropped = 0, statKeys = 0, statBytes = 0
+    private var statSince = Date()
 
     init(link: ScreenLink) { self.link = link }
 
@@ -58,16 +61,32 @@ final class ExtendPipeline: @unchecked Sendable {
 
     /// VideoToolbox callback thread (serial per session).
     private func sendFrame(_ f: VideoFrame, from s: DisplayStreamer) {
-        if dropping && !f.key { return }
+        defer { logStats(s) }
+        if dropping && !f.key { statDropped += 1; return }
         if link.send(.videoFrame, f.payload, droppable: !f.key) {
+            statSent += 1
+            statBytes += f.payload.count
+            if f.key { statKeys += 1 }
             if !sentFirst {
                 sentFirst = true
                 appLog.info("extend: first frame sent (\(f.payload.count, privacy: .public) bytes, key=\(f.key, privacy: .public))")
             }
             if f.key { dropping = false }
         } else {
+            statDropped += 1
             dropping = true
             s.requestKeyframe()
+        }
+    }
+
+    private func logStats(_ s: DisplayStreamer) {
+        let dt = Date().timeIntervalSince(statSince)
+        guard dt >= 1 else { return }
+        let sent = statSent, dropped = statDropped, keys = statKeys, kb = statBytes / 1024
+        statSent = 0; statDropped = 0; statKeys = 0; statBytes = 0
+        statSince = Date()
+        s.takeCaptured { captured in
+            appLog.info("extend stats \(String(format: "%.1f", dt), privacy: .public)s: captured \(captured, privacy: .public) sent \(sent, privacy: .public) (keys \(keys, privacy: .public)) dropped \(dropped, privacy: .public) \(kb, privacy: .public) KB")
         }
     }
 
