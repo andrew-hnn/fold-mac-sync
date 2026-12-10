@@ -1,5 +1,7 @@
 import FoldSyncCore
 import Foundation
+import Intents
+import Security
 import UniformTypeIdentifiers
 import UserNotifications
 
@@ -228,14 +230,64 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.userInfo = ["pkg": p.pkg, "app": p.app]
         content.categoryIdentifier = p.reply ? Self.replyCategoryId : Self.categoryId
         // No sound: the phone already made one.
-        if let attachment = iconAttachment(pkg: p.pkg) { content.attachments = [attachment] }
+        // Communication notification: the Fold app's icon becomes the large picture and FoldSync's icon a
+        // small badge. Without the communication entitlement macOS shows a plain notification, so the
+        // icon also goes in as an attachment (thumbnail) in that case.
+        let final: UNNotificationContent
+        if let styled = communicationContent(content, p) {
+            final = styled
+        } else {
+            if let attachment = iconAttachment(pkg: p.pkg) { content.attachments = [attachment] }
+            final = content
+        }
 
         // Same identifier replaces the delivered notification (updates on the Fold).
-        let request = UNNotificationRequest(identifier: p.key, content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: p.key, content: final, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             if let error {
                 appLog.error("Notification failed: \(String(describing: error), privacy: .public)")
             }
+        }
+    }
+
+    // MARK: Communication notifications
+
+    /// Whether the signed bundle carries the communication-notifications entitlement. Without it
+    /// `updating(from:)` may succeed but macOS still draws FoldSync's icon, so the attachment is kept.
+    /// `defaults write io.github.andrewhnn.foldsync.mac forceCommunicationNotifications -bool YES` skips the check (testing).
+    private lazy var hasCommunicationEntitlement: Bool = {
+        if UserDefaults.standard.bool(forKey: "forceCommunicationNotifications") { return true }
+        guard let task = SecTaskCreateFromSelf(nil),
+              let v = SecTaskCopyValueForEntitlement(task, "com.apple.developer.usernotifications.communication" as CFString, nil)
+        else { return false }
+        return (v as? Bool) == true
+    }()
+
+    /// `content` restyled as an incoming message from "the app" (sender picture = the Fold app's icon),
+    /// or nil when that isn't possible (no icon, no entitlement, or the system refused).
+    private func communicationContent(_ content: UNMutableNotificationContent, _ p: NotifPayload) -> UNNotificationContent? {
+        guard hasCommunicationEntitlement, let png = icon(pkg: p.pkg) else { return nil }
+        let image = INImage(imageData: png)
+        let name = p.displayTitle
+        // One sender per app (stable handle = pkg) so Notification Center keeps one picture per app.
+        let sender = INPerson(personHandle: INPersonHandle(value: p.pkg, type: .unknown),
+                              nameComponents: nil, displayName: name, image: image,
+                              contactIdentifier: nil, customIdentifier: p.pkg)
+        let intent = INSendMessageIntent(recipients: nil, outgoingMessageType: .outgoingMessageText,
+                                         content: p.text, speakableGroupName: nil,
+                                         conversationIdentifier: p.pkg, serviceName: p.app.isEmpty ? nil : p.app,
+                                         sender: sender, attachments: nil)
+        // (INIntent.setImage(_:forParameterNamed:) is iOS/watchOS only; the sender's INPerson image is what macOS draws.)
+        let interaction = INInteraction(intent: intent, response: nil)
+        interaction.direction = .incoming
+        interaction.donate { error in
+            if let error { appLog.debug("Intent donation failed: \(String(describing: error), privacy: .public)") }
+        }
+        do {
+            return try content.updating(from: intent)
+        } catch {
+            appLog.error("Communication notification failed: \(String(describing: error), privacy: .public)")
+            return nil
         }
     }
 
