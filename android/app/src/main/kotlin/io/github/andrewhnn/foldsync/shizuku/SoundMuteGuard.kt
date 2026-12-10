@@ -2,6 +2,7 @@ package io.github.andrewhnn.foldsync.shizuku
 
 import android.annotation.SuppressLint
 import android.media.AudioManager
+import android.os.Binder
 import android.util.Log
 import java.io.File
 
@@ -50,11 +51,14 @@ internal object SoundMuteGuard {
         try {
             if (who != null && owner !== who) return "not owner"
             if (owner == null && !MARKER.exists()) return "not muted"
-            val how = set(false, am)
-            runCatching { MARKER.delete() }
+            var how = set(false, am)
+            var state = read(am)
+            if (state == true) { Thread.sleep(200); how = set(false, am); state = read(am) }
+            // Keep the marker unless the HAL confirms it is off (or can't say), so startup recovery retries.
+            if (state != true) runCatching { MARKER.delete() }
             owner = null
-            Log.i(TAG, "all-sound mute off ($reason) via $how")
-            how
+            Log.i(TAG, "all-sound mute off ($reason) via $how, now=${state ?: "unknown"}")
+            if (state == true) "still muted" else how
         } catch (t: Throwable) {
             Log.w(TAG, "all-sound unmute ($reason) failed: ${t.javaClass.simpleName}")
             "error"
@@ -69,7 +73,27 @@ internal object SoundMuteGuard {
         }, "FoldSyncSoundMute").start()
     }
 
-    private fun set(on: Boolean, am: AudioManager?): String {
+    /**
+     * Runs [block] as the shell uid. Calls arriving from the app over Binder (restoreCallVolume) otherwise carry the
+     * app's uid, and Samsung's HAL refuses the parameter for it ("Permission Denied cuid=<app uid>").
+     */
+    private inline fun <T> asShell(block: () -> T): T {
+        val token = Binder.clearCallingIdentity()
+        try { return block() } finally { Binder.restoreCallingIdentity(token) }
+    }
+
+    /** The HAL's current value, or null if it can't be read. */
+    private fun read(am: AudioManager?): Boolean? = asShell {
+        runCatching {
+            val manager = am ?: CallAudioProbe.shellAudioManager(CallAudioProbe.shellContext())
+            val v = manager?.getParameters(KEY)?.substringAfter('=', "")?.trim()?.lowercase()
+            when (v) { "true", "1" -> true; "false", "0" -> false; else -> null }
+        }.getOrNull()
+    }
+
+    private fun set(on: Boolean, am: AudioManager?): String = asShell { set0(on, am) }
+
+    private fun set0(on: Boolean, am: AudioManager?): String {
         val kv = "$KEY=$on"
         val manager = am ?: runCatching { CallAudioProbe.shellAudioManager(CallAudioProbe.shellContext()) }.getOrNull()
         if (manager != null) {
