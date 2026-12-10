@@ -32,6 +32,9 @@ final class AppState: ObservableObject {
         static let peerName = "peerName"
         static let paused = "pauseSync"
         static let keychainPairKey = "pairKey"
+        static let mirrorNotifications = "mirrorNotifications"
+        static let notifCountDay = "notifCountDay"
+        static let notifCount = "notifCount"
     }
 
     @Published private(set) var pairing: PairingState = .unpaired
@@ -43,6 +46,12 @@ final class AppState: ObservableObject {
     @Published var paused = false {
         didSet { defaults.set(paused, forKey: Keys.paused) }
     }
+    /// v2: show the Fold's notifications on the Mac. When off, incoming `notif` is ignored.
+    @Published var mirrorNotifications = true {
+        didSet { defaults.set(mirrorNotifications, forKey: Keys.mirrorNotifications) }
+    }
+    /// Distinct Fold notifications mirrored today (updates to the same key count once).
+    @Published private(set) var notifsToday = 0
 
     let deviceId: String
     let macName: String = Host.current().localizedName ?? "Mac"
@@ -55,6 +64,8 @@ final class AppState: ObservableObject {
     private let watcher = ClipboardWatcher()
     private let notifier = Notifier()
     private let pairWindow: PairWindowController
+    /// Keys counted today (in memory; a restart may count an update of an older key again).
+    private var countedKeys = Set<String>()
 
     init() {
         pairWindow = PairWindowController()
@@ -67,15 +78,22 @@ final class AppState: ObservableObject {
             deviceId = id
         }
         paused = defaults.bool(forKey: Keys.paused)
+        defaults.register(defaults: [Keys.mirrorNotifications: true])
+        mirrorNotifications = defaults.bool(forKey: Keys.mirrorNotifications)
+        if defaults.string(forKey: Keys.notifCountDay) == Self.dayString() {
+            notifsToday = defaults.integer(forKey: Keys.notifCount)
+        }
 
         central.onStateChange = { [weak self] s in self?.ble = s }
         central.onReady = { [weak self] in self?.sendHello() }
         central.onEnvelope = { [weak self] data in self?.handleEnvelope(data) }
         watcher.onText = { [weak self] text in self?.handleLocalCopy(text) }
+        notifier.onUserDismiss = { [weak self] key in self?.handleUserDismiss(key) }
 
         loadPairing()
         watcher.start()
-        // Notification permission is only needed for v2 notification mirroring; don't ask yet.
+        // Delegate + dismiss category only; permission is requested when the first `notif` arrives.
+        notifier.setUp()
     }
 
     // MARK: Pairing
@@ -139,9 +157,49 @@ final class AppState: ObservableObject {
             handleHello(msg)
         case MessageType.clip:
             if let text = msg.string("text") { applyClip(text) }
+        case MessageType.notif:
+            if let payload = NotifPayload(message: msg) { showNotif(payload) }
+        case MessageType.notifDismiss:
+            if let key = msg.notifDismissKey { notifier.remove(key: key) }
         default:
-            break // ack, ping, notif (v2) and unknown types are ignored for now
+            break // ack, ping and unknown types are ignored
         }
+    }
+
+    // MARK: Notifications (v2)
+
+    private func showNotif(_ payload: NotifPayload) {
+        guard mirrorNotifications else { return }
+        notifier.show(payload)
+        countNotif(key: payload.key)
+    }
+
+    private func countNotif(key: String) {
+        let today = Self.dayString()
+        if defaults.string(forKey: Keys.notifCountDay) != today {
+            defaults.set(today, forKey: Keys.notifCountDay)
+            countedKeys.removeAll()
+            notifsToday = 0
+        }
+        guard countedKeys.insert(key).inserted else { return }
+        notifsToday += 1
+        defaults.set(notifsToday, forKey: Keys.notifCount)
+    }
+
+    /// The menu re-reads this when opened, so a count from yesterday is not shown after midnight.
+    var notifsTodayText: String {
+        let n = defaults.string(forKey: Keys.notifCountDay) == Self.dayString() ? notifsToday : 0
+        return n == 1 ? "1 today" : "\(n) today"
+    }
+
+    private static func dayString(_ date: Date = Date()) -> String {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return "\(c.year ?? 0)-\(c.month ?? 0)-\(c.day ?? 0)"
+    }
+
+    /// Dismissed on the Mac: ask the Fold to cancel it (not queued if the link is down).
+    private func handleUserDismiss(_ key: String) {
+        _ = send(Message.notifDismiss(from: deviceId, key: key))
     }
 
     private func handleHello(_ msg: Message) {

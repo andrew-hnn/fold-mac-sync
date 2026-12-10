@@ -46,6 +46,18 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 | `notif` | fold->mac (v2) | `{"key":"<sbn key>","pkg":"...","app":"...","title":"...","text":"...","postedAt":ms,"icon":"<base64 png, <=4 KiB>"?}` |
 | `notif_dismiss` | both (v2) | `{"key":"<sbn key>"}` |
 
+### Notifications (v2)
+- `notif`: Fold -> Mac when a notification is posted or updated. `key` is the StatusBarNotification key and
+  is the identity on both sides (an update with the same key replaces the Mac notification). Extra optional
+  body fields: `"sub":"<subText>"`, `"conv":true` for messaging-style. `icon` is the app icon as a 48x48 PNG,
+  base64, sent only the first time per `pkg` per connection (the Mac caches it by `pkg`).
+- `notif_dismiss`: either direction. Fold -> Mac when the notification is removed on the phone (any reason);
+  Mac -> Fold when the user dismisses it on the Mac (the Fold calls `cancelNotification(key)`).
+- Filtering happens on the Fold only: skip ongoing (`FLAG_ONGOING_EVENT`/foreground-service),
+  group summaries, `IMPORTANCE_MIN`/`LOW` channels, notifications with no title and no text, FoldSync's own,
+  and apps the user turned off. Per-app setting is a single "Mirror to Mac" switch, default on.
+- Notifications posted while the Mac is not subscribed are not queued (stale on reconnect); dismissals aren't either.
+
 Clipboard loop guard: after applying a received `clip`, each side remembers its text and does not
 send it back when its own watcher sees the same text.
 

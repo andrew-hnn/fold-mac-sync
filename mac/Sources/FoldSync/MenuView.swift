@@ -18,6 +18,16 @@ struct MenuView: View {
 
             Divider()
 
+            HStack {
+                Toggle("Mirror notifications", isOn: $state.mirrorNotifications)
+                Spacer()
+                Text(state.notifsTodayText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Divider()
+
             Toggle("Pause sync", isOn: $state.paused)
             Button("Pair new phone…") { state.startPairing() }
             if case .paired = state.pairing {
