@@ -38,6 +38,9 @@ object ScreenProto {
     const val SCROLL: Byte = 0x21
     const val KEY: Byte = 0x22
     const val TEXT: Byte = 0x23
+    /** Mac -> Fold: an 8-byte HID boot keyboard report, when the HELLO offered `"kbd":"hid"`. */
+    const val HID_REPORT: Byte = 0x24
+    const val KBD_HID = "hid"
     const val PING: Byte = 0x30
     const val BYE: Byte = 0x3F
 

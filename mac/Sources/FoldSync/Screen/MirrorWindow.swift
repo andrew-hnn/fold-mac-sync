@@ -62,8 +62,12 @@ final class MirrorWindowController: NSObject, NSWindowDelegate {
 
     func close() {
         closingFromCode = true
+        view.keyboard.releaseAll()
         window.close()
     }
+
+    /// The Fold offers a HID keyboard for this session (HELLO `"kbd":"hid"`).
+    func setHidKeyboard(_ on: Bool) { view.keyboard.hid = on }
 
     /// New stream size: keep the window's aspect, fit within 85% of the screen height.
     func setVideoSize(width: Int, height: Int) {
@@ -134,6 +138,12 @@ final class MirrorView: NSView {
         displayLayer.videoGravity = .resizeAspect
         displayLayer.frame = bounds
         layer?.addSublayer(displayLayer)
+        addSubview(markedLabel)
+        NSLayoutConstraint.activate([
+            markedLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
+            markedLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+        ])
+        keyboard.send = { [weak self] t, p in self?.onInput?(t, p) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -167,10 +177,10 @@ final class MirrorView: NSView {
     override func mouseDown(with event: NSEvent) { touch(.down, event) }
     override func mouseDragged(with event: NSEvent) { touch(.move, event) }
     override func mouseUp(with event: NSEvent) { touch(.up, event) }
-    override func rightMouseDown(with event: NSEvent) { key(AndroidKey.back, down: true) }
-    override func rightMouseUp(with event: NSEvent) { key(AndroidKey.back, down: false) }
-    override func otherMouseDown(with event: NSEvent) { key(AndroidKey.home, down: true) }
-    override func otherMouseUp(with event: NSEvent) { key(AndroidKey.home, down: false) }
+    override func rightMouseDown(with event: NSEvent) { keyboard.androidKey(AndroidKey.back, down: true) }
+    override func rightMouseUp(with event: NSEvent) { keyboard.androidKey(AndroidKey.back, down: false) }
+    override func otherMouseDown(with event: NSEvent) { keyboard.androidKey(AndroidKey.home, down: true) }
+    override func otherMouseUp(with event: NSEvent) { keyboard.androidKey(AndroidKey.home, down: false) }
 
     override func scrollWheel(with event: NSEvent) {
         let (x, y) = normalized(event)
@@ -183,87 +193,19 @@ final class MirrorView: NSView {
         onInput?(.scroll, ScrollEvent(x: x, y: y, dx: dx, dy: dy).payload)
     }
 
-    // MARK: Keyboard
+    // MARK: Keyboard (MirrorKeyboard.swift)
 
-    private func key(_ code: UInt32, down: Bool, meta: UInt32 = 0) {
-        onInput?(.key, KeyPayload.make(down: down, keycode: code, meta: meta))
-    }
-
-    override func keyDown(with event: NSEvent) { handleKey(event, down: true) }
-    override func keyUp(with event: NSEvent) { handleKey(event, down: false) }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        // Cmd+C/X/V/A go to the Fold (copy/cut/paste/select all) while this view has focus.
-        guard window?.firstResponder === self, event.modifierFlags.contains(.command),
-              let c = event.charactersIgnoringModifiers?.lowercased(), ["c", "x", "v", "a", "z"].contains(c),
-              event.type == .keyDown else { return super.performKeyEquivalent(with: event) }
-        handleKey(event, down: true)
-        handleKey(event, down: false)
-        return true
-    }
-
-    private func handleKey(_ event: NSEvent, down: Bool) {
-        let flags = event.modifierFlags
-        var meta: UInt32 = 0
-        if flags.contains(.shift) { meta |= AndroidKey.metaShift }
-        if flags.contains(.control) { meta |= AndroidKey.metaCtrl }
-        if flags.contains(.option) { meta |= AndroidKey.metaAlt }
-
-        if flags.contains(.command), let c = event.charactersIgnoringModifiers?.lowercased() {
-            let code: UInt32?
-            switch c {
-            case "c": code = AndroidKey.copy
-            case "x": code = AndroidKey.cut
-            case "v": code = AndroidKey.paste
-            case "a": code = AndroidKey.letter("a"); meta |= AndroidKey.metaCtrl
-            case "z": code = AndroidKey.letter("z"); meta |= AndroidKey.metaCtrl
-            default: code = nil
-            }
-            if let code { key(code, down: down, meta: meta) }
-            return
-        }
-        if let code = AndroidKey.special[event.keyCode] {
-            key(code, down: down, meta: meta)
-            return
-        }
-        if flags.contains(.control), let c = event.charactersIgnoringModifiers?.lowercased(), let code = AndroidKey.letter(c) {
-            key(code, down: down, meta: meta)
-            return
-        }
-        // Printable text: typed on key down only.
-        if down, let s = event.characters, !s.isEmpty, s.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7F && !(0xF700...0xF8FF).contains($0.value) }) {
-            onInput?(.text, Data(s.utf8))
-        }
-    }
-}
-
-/// Android KeyEvent constants used by mirror mode.
-enum AndroidKey {
-    static let home: UInt32 = 3
-    static let back: UInt32 = 4
-    static let cut: UInt32 = 277
-    static let copy: UInt32 = 278
-    static let paste: UInt32 = 279
-    static let metaShift: UInt32 = 0x1 | 0x40
-    static let metaAlt: UInt32 = 0x2 | 0x10
-    static let metaCtrl: UInt32 = 0x1000 | 0x2000
-
-    /// KEYCODE_A = 29 ... KEYCODE_Z = 54
-    static func letter(_ s: String) -> UInt32? {
-        guard s.count == 1, let v = s.unicodeScalars.first?.value, (97...122).contains(v) else { return nil }
-        return 29 + (v - 97)
-    }
-
-    /// macOS virtual key code -> Android keycode.
-    static let special: [UInt16: UInt32] = [
-        36: 66,   // return -> ENTER
-        76: 66,   // keypad enter
-        51: 67,   // delete -> DEL
-        117: 112, // forward delete -> FORWARD_DEL
-        48: 61,   // tab
-        53: 4,    // esc -> BACK
-        123: 21, 124: 22, 125: 20, 126: 19, // arrows
-        115: 122, 119: 123, // home, end -> MOVE_HOME, MOVE_END
-        116: 92, 121: 93,   // page up/down
-    ]
+    /// Keyboard state; `hid` is set from the Fold's HELLO.
+    let keyboard = MirrorKeyboard()
+    /// What the Mac's input method is composing (Telex, dead keys), shown over the bottom of the video.
+    let markedLabel: NSTextField = {
+        let l = NSTextField(labelWithString: "")
+        l.font = .systemFont(ofSize: 15, weight: .medium)
+        l.textColor = .white
+        l.backgroundColor = NSColor.black.withAlphaComponent(0.65)
+        l.drawsBackground = true
+        l.isHidden = true
+        l.translatesAutoresizingMaskIntoConstraints = false
+        return l
+    }()
 }

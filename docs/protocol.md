@@ -283,13 +283,40 @@ Plaintext = `[type u8][payload]`; integers big-endian, floats IEEE 754 binary32:
 | 0x20 | TOUCH | input sender | `[action u8: 0 down, 1 up, 2 move, 3 cancel][pointer u8][x f32][y f32]`; x, y in 0..1 of the video frame |
 | 0x21 | SCROLL | input sender | `[x f32][y f32][dx f32][dy f32]`; position in 0..1, dx/dy in wheel notches (positive = right/up) |
 | 0x22 | KEY | mac->fold (mirror) | `[action u8: 0 down, 1 up][keycode u32 (Android KeyEvent)][meta u32 (Android meta state)]` |
-| 0x23 | TEXT | mac->fold (mirror) | UTF-8 text to type |
+| 0x23 | TEXT | mac->fold (mirror) | UTF-8 text to type (from the Mac's input method; see Keyboard) |
+| 0x24 | HID_REPORT | mac->fold (mirror, app) | 8-byte HID boot keyboard report `[modifiers][0][key1..key6]`; only when the HELLO had `"kbd":"hid"` |
 | 0x30 | PING | both | empty, every 2 s; a side that hears nothing for 6 s ends the session |
 | 0x3F | BYE | both | empty; then close |
 
 Video goes Mac->Fold in `extend` and Fold->Mac in `mirror`; input goes the other way. Mirror mode maps the
 mouse to pointer 0 (left button = touch; right button = KEY BACK; middle = KEY HOME) and the scroll wheel to
 SCROLL. Extend mode sends one-finger touches as TOUCH and two-finger drags as SCROLL.
+
+### Keyboard (mirror and app sessions)
+For each mirror or app session the Fold creates a virtual USB-style boot keyboard with the kernel's UHID driver
+(`/dev/uhid`, open to the shell user, as in scrcpy's `--keyboard=uhid`), named "FoldSync Mac keyboard", and
+removes it when the session ends. It is created on the USB bus (BUS_USB): Android counts only USB and Bluetooth
+keyboards as external, and only an external keyboard counts as "a hardware keyboard is connected". While a
+session holds it, the Fold also turns the secure setting `show_ime_with_hard_keyboard` (Physical keyboard >
+Show on-screen keyboard) off if it was on, and turns it back on when the last session ends; a marker file
+(`/data/local/tmp/foldsync-show-ime-restore`) puts it back after a session that did not end cleanly, when the
+screen service next starts. So the on-screen keyboard stays hidden from the start of the session, not only after
+the first key. Android treats it as a real hardware keyboard: Ctrl shortcuts work, and the layout set for it under Settings > General management > Physical keyboard
+applies (leave it at English (US)). When the keyboard exists the HELLO carries `"kbd":"hid"`; a Fold that can't
+create it (or an older build) leaves it out and the Mac falls back to KEY events.
+
+The Mac window sends:
+- Raw keys (Return, Tab, Delete, Esc, arrows, Home/End/Page, F-keys, and any key with Control or Command) as
+  HID_REPORTs carrying the whole keyboard state. Shift = Shift, Command and Control = Ctrl, Option = Alt. Mac
+  text navigation is translated: Option+arrow/Delete = Ctrl+arrow/Delete, Command+Left/Right = Home/End,
+  Command+Up/Down = Ctrl+Home/End. Command+Q/H/M/W/`/, stay on the Mac. Android repeats held keys itself.
+- Everything else goes through the Mac's input method first (Vietnamese Telex, dead keys, other layouts); the
+  text being composed is shown over the bottom of the window. Committed text that is plain ASCII is typed as
+  HID key taps on the US layout; anything else is sent as TEXT.
+- TEXT on the Fold: typed as key events when every character is on the virtual key map, else pasted: the Fold
+  puts it on the clipboard as shell (marked sensitive, with SystemUI's suppress-overlay extra and
+  `io.github.andrewhnn.foldsync.TYPING`), sends Ctrl+V (or KEYCODE_PASTE without the HID keyboard), and puts the
+  user's clip back 1.5 s after the last paste. Clipboard sync skips clips with the TYPING extra.
 
 ### Live activities (v7)
 - `live`: Fold -> Mac for ongoing "live" cards: Android 16 promoted notifications (`FLAG_PROMOTED_ONGOING`,
