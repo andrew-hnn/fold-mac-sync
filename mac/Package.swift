@@ -7,16 +7,30 @@ let package = Package(
     targets: [
         // Protocol, crypto, chunking, dedup. Foundation + CryptoKit only, no AppKit.
         .target(name: "FoldSyncCore"),
+        // Declarations of the private CGVirtualDisplay classes (screen sharing, extend mode).
+        .target(
+            name: "CGVirtualDisplayBridge",
+            linkerSettings: [.linkedFramework("CoreGraphics")]
+        ),
         // Menu bar app (SwiftUI + AppKit + CoreBluetooth + IOBluetooth).
         // IOBluetooth: legacy hands-free (HFP), HandsFree.swift only.
         // AVFoundation + Network: call audio over Wi-Fi (protocol v5), CallAudio.swift only.
         // CoreWLAN + CoreLocation: joining the Fold's instant hotspot, HotspotController.swift only.
-        .executableTarget(name: "FoldSync", dependencies: ["FoldSyncCore"],
-                          linkerSettings: [.linkedFramework("IOBluetooth"),
-                                           .linkedFramework("AVFoundation"),
-                                           .linkedFramework("Network"),
-                                           .linkedFramework("CoreWLAN"),
-                                           .linkedFramework("CoreLocation")]),
+        // ScreenCaptureKit + VideoToolbox + CoreMedia (+ AVFoundation, Network): screen sharing.
+        .executableTarget(
+            name: "FoldSync",
+            dependencies: ["FoldSyncCore", "CGVirtualDisplayBridge"],
+            linkerSettings: [
+                .linkedFramework("IOBluetooth"),
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("Network"),
+                .linkedFramework("CoreWLAN"),
+                .linkedFramework("CoreLocation"),
+                .linkedFramework("ScreenCaptureKit"),
+                .linkedFramework("VideoToolbox"),
+                .linkedFramework("CoreMedia"),
+            ]
+        ),
         .testTarget(name: "FoldSyncCoreTests", dependencies: ["FoldSyncCore"]),
     ]
 )

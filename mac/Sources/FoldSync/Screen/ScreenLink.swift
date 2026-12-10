@@ -1,0 +1,156 @@
+import CryptoKit
+import FoldSyncCore
+import Foundation
+import Network
+
+/// The Mac's end of one session's TCP connection: `[len u32][sealed]` frames, counter-nonce
+/// AES-GCM per direction, pings, and drop-under-backpressure for video. All callbacks run on `queue`.
+final class ScreenLink {
+    var onFrame: ((ScreenProto.FrameType, Data) -> Void)?
+    var onClose: ((String) -> Void)?
+
+    let queue = DispatchQueue(label: "foldsync.screen-link", qos: .userInteractive)
+    private let connection: NWConnection
+    private let sendCipher: CounterCipher
+    private let recvCipher: CounterCipher
+    private var closed = false
+    private var closeReason: String?
+    private var lastHeard = Date()
+    private var pinger: DispatchSourceTimer?
+    /// Bytes handed to the connection and not yet sent.
+    private var inFlight = 0
+    private static let maxInFlight = 3 * 1024 * 1024
+    private let onQueueKey = DispatchSpecificKey<Bool>()
+
+    init(connection: NWConnection, sendKey: SymmetricKey, recvKey: SymmetricKey) {
+        self.connection = connection
+        sendCipher = CounterCipher(key: sendKey)
+        recvCipher = CounterCipher(key: recvKey)
+        queue.setSpecific(key: onQueueKey, value: true)
+    }
+
+    /// Starts the connection and reads the first frame; `onFirst` gets it (or nil on failure) on `queue`.
+    /// Nothing more is read until `startReading()`, so frames that follow HELLO (e.g. VIDEO_CONFIG)
+    /// wait in the socket until `onFrame`/`onClose` are set.
+    func start(onFirst: @escaping ((ScreenProto.FrameType, Data)?) -> Void) {
+        connection.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .failed(let e): self?.finish("connection failed: \(e)")
+            case .cancelled: self?.finish("connection closed")
+            default: break
+            }
+        }
+        connection.start(queue: queue)
+        readFrame { frame in onFirst(frame) }
+    }
+
+    /// Any thread, once, after `onFrame` and `onClose` are set: reads the frames after HELLO and starts pinging.
+    func startReading() {
+        queue.async { [self] in
+            if closed {
+                onClose?(closeReason ?? "connection closed")
+                return
+            }
+            readLoop()
+            startPinger()
+        }
+    }
+
+    private func readLoop() {
+        readFrame { [weak self] frame in
+            guard let self, !self.closed else { return }
+            guard let (type, payload) = frame else { self.finish("Fold closed the connection"); return }
+            self.lastHeard = Date()
+            switch type {
+            case .ping: break
+            case .bye: self.finish("Fold ended the session"); return
+            default: self.onFrame?(type, payload)
+            }
+            self.readLoop()
+        }
+    }
+
+    private func readFrame(_ done: @escaping ((ScreenProto.FrameType, Data)?) -> Void) {
+        receive(4) { [weak self] header in
+            guard let self, let header else { done(nil); return }
+            let b = [UInt8](header)
+            let len = Int(UInt32(b[0]) << 24 | UInt32(b[1]) << 16 | UInt32(b[2]) << 8 | UInt32(b[3]))
+            guard len >= 17, len <= ScreenProto.maxFrame else { done(nil); return }
+            self.receive(len) { sealed in
+                guard let sealed, let plain = try? self.recvCipher.open(sealed),
+                      let first = plain.first, let type = ScreenProto.FrameType(rawValue: first) else {
+                    if sealed != nil { appLog.error("screen: frame failed to decrypt or unknown type") }
+                    done(nil)
+                    return
+                }
+                done((type, Data(plain.dropFirst())))
+            }
+        }
+    }
+
+    private func receive(_ n: Int, _ done: @escaping (Data?) -> Void) {
+        connection.receive(minimumIncompleteLength: n, maximumLength: n) { data, _, _, error in
+            if let data, data.count == n, error == nil { done(data) } else { done(nil) }
+        }
+    }
+
+    private func startPinger() {
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + ScreenProto.pingInterval, repeating: ScreenProto.pingInterval)
+        t.setEventHandler { [weak self] in
+            guard let self else { return }
+            if Date().timeIntervalSince(self.lastHeard) > ScreenProto.peerTimeout {
+                self.finish("Fold stopped responding")
+            } else {
+                self.send(.ping)
+            }
+        }
+        t.resume()
+        pinger = t
+    }
+
+    /// Any thread. With `droppable`, the frame is skipped (returns false) while the socket is backed up.
+    @discardableResult
+    func send(_ type: ScreenProto.FrameType, _ payload: Data = Data(), droppable: Bool = false) -> Bool {
+        if DispatchQueue.getSpecific(key: onQueueKey) == true {
+            return sendOnQueue(type, payload, droppable: droppable)
+        }
+        return queue.sync { sendOnQueue(type, payload, droppable: droppable) }
+    }
+
+    private func sendOnQueue(_ type: ScreenProto.FrameType, _ payload: Data, droppable: Bool) -> Bool {
+        guard !closed else { return false }
+        if droppable, inFlight > Self.maxInFlight { return false }
+        guard let frame = try? sendCipher.frame(type, payload) else { return false }
+        inFlight += frame.count
+        let n = frame.count
+        connection.send(content: frame, completion: .contentProcessed { [weak self] error in
+            guard let self else { return }
+            self.inFlight -= n
+            if let error { self.finish("send failed: \(error)") }
+        })
+        return true
+    }
+
+    /// Any thread. Sends BYE, then closes.
+    func close(_ reason: String) {
+        queue.async { [self] in
+            guard !closed else { return }
+            _ = sendOnQueue(.bye, Data(), droppable: false)
+            // Let BYE go out, then cancel.
+            queue.asyncAfter(deadline: .now() + 0.2) { self.finish(reason) }
+        }
+    }
+
+    /// On `queue`.
+    private func finish(_ reason: String) {
+        guard !closed else { return }
+        closed = true
+        closeReason = reason
+        pinger?.cancel()
+        pinger = nil
+        connection.cancel()
+        appLog.info("screen link closed: \(reason, privacy: .public)")
+        onClose?(reason)
+    }
+}

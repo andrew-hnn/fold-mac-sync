@@ -45,6 +45,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>FoldSync streams screen sharing sessions with your paired phone over the local network.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>FoldSync uses Bluetooth to sync your clipboard with your paired phone.</string>
     <key>NSMicrophoneUsageDescription</key>
@@ -71,7 +73,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
-codesign --force --sign - --deep "$APP"
+# Screen Recording and Accessibility grants are tied to the signature. Ad-hoc signatures change on
+# every build (so macOS asks again); set FOLDSYNC_SIGN_IDENTITY to a stable (e.g. self-signed)
+# code-signing identity to keep the grants across rebuilds.
+codesign --force --sign "${FOLDSYNC_SIGN_IDENTITY:--}" --deep "$APP"
 
 echo "Built $APP"
 echo "Run: open $APP"

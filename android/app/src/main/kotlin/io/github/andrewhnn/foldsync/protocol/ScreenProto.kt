@@ -1,0 +1,192 @@
+package io.github.andrewhnn.foldsync.protocol
+
+import org.json.JSONObject
+import java.io.DataInputStream
+import java.io.EOFException
+import java.io.IOException
+import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.util.Base64
+import javax.crypto.AEADBadTagException
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * Screen sharing stream (docs/protocol.md "Screen sharing"). Pure JVM: used by the app (extend
+ * mode) and by the Shizuku UserService process (mirror mode).
+ */
+object ScreenProto {
+    const val T_SCREEN_START = "screen_start"
+    const val T_SCREEN_STOP = "screen_stop"
+
+    const val MODE_EXTEND = "extend"
+    const val MODE_MIRROR = "mirror"
+    /** One app on its own virtual display on the Fold, shown in a Mac window (screen_start "notif_key"/"pkg"). */
+    const val MODE_APP = "app"
+
+    const val HELLO: Byte = 0x01
+    const val SIZE: Byte = 0x02
+    /** Fold -> Mac, extend sessions: `{"view": "extend"|"mirror"}`, which Mac screen to show. */
+    const val VIEW: Byte = 0x03
+    const val VIEW_EXTEND = "extend"
+    const val VIEW_MIRROR = "mirror"
+    const val VIDEO_CONFIG: Byte = 0x10
+    const val VIDEO_FRAME: Byte = 0x11
+    const val KEYFRAME_REQ: Byte = 0x12
+    const val TOUCH: Byte = 0x20
+    const val SCROLL: Byte = 0x21
+    const val KEY: Byte = 0x22
+    const val TEXT: Byte = 0x23
+    const val PING: Byte = 0x30
+    const val BYE: Byte = 0x3F
+
+    const val TOUCH_DOWN = 0
+    const val TOUCH_UP = 1
+    const val TOUCH_MOVE = 2
+    const val TOUCH_CANCEL = 3
+
+    const val MAX_FRAME = 16 * 1024 * 1024
+    const val PING_INTERVAL_MS = 2_000L
+    const val PEER_TIMEOUT_MS = 6_000L
+
+    private val SALT_PREFIX = "foldsync-screen-v1".toByteArray(Charsets.US_ASCII)
+    private val INFO = "screen".toByteArray(Charsets.US_ASCII)
+
+    /** Session key for one direction from that direction's pairing key and the session salt. */
+    fun sessionKey(directionKey: ByteArray, salt: ByteArray): ByteArray =
+        Crypto.hkdfSha256(ikm = directionKey, salt = SALT_PREFIX + salt, info = INFO, length = Crypto.KEY_LEN)
+
+    fun decodeSalt(b64url: String): ByteArray? = try {
+        Base64.getUrlDecoder().decode(b64url).takeIf { it.size == 16 }
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+
+    /** AES-256-GCM with a counter nonce (4 zero bytes || u64 BE counter). One instance per direction. */
+    class CounterCipher(key: ByteArray) {
+        private val spec = SecretKeySpec(key, "AES")
+        private val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        private var counter = 0L
+
+        @Synchronized
+        fun seal(plain: ByteArray): ByteArray {
+            cipher.init(Cipher.ENCRYPT_MODE, spec, GCMParameterSpec(128, nonce(counter++)))
+            return cipher.doFinal(plain)
+        }
+
+        /** Null if authentication fails (wrong key, tampering, reordering). */
+        @Synchronized
+        fun open(sealed: ByteArray): ByteArray? = try {
+            cipher.init(Cipher.DECRYPT_MODE, spec, GCMParameterSpec(128, nonce(counter++)))
+            cipher.doFinal(sealed)
+        } catch (e: AEADBadTagException) {
+            null
+        } catch (e: java.security.GeneralSecurityException) {
+            null
+        }
+
+        private fun nonce(c: Long): ByteArray = ByteBuffer.allocate(12).putInt(0).putLong(c).array()
+    }
+
+    /** Writes `[len u32][sealed]` frames. Thread-safe; one writer per socket. */
+    class FrameWriter(private val out: OutputStream, private val cipher: CounterCipher) {
+        @Synchronized
+        fun write(type: Byte, payload: ByteArray = ByteArray(0), offset: Int = 0, length: Int = payload.size) {
+            val plain = ByteArray(1 + length)
+            plain[0] = type
+            System.arraycopy(payload, offset, plain, 1, length)
+            val sealed = cipher.seal(plain)
+            val header = ByteBuffer.allocate(4).putInt(sealed.size).array()
+            out.write(header)
+            out.write(sealed)
+            out.flush()
+        }
+    }
+
+    /** Reads frames; returns `type` and payload. Throws on EOF, oversize or a frame that fails to decrypt. */
+    class FrameReader(input: java.io.InputStream, private val cipher: CounterCipher) {
+        private val data = DataInputStream(input)
+
+        fun read(): Pair<Byte, ByteArray> {
+            val len = try {
+                data.readInt()
+            } catch (e: EOFException) {
+                throw EOFException("peer closed")
+            }
+            if (len < 17 || len > MAX_FRAME) throw IOException("bad frame length $len")
+            val sealed = ByteArray(len)
+            data.readFully(sealed)
+            val plain = cipher.open(sealed) ?: throw IOException("frame failed to decrypt")
+            return plain[0] to plain.copyOfRange(1, plain.size)
+        }
+    }
+
+    // ---- payload codecs ----
+
+    fun view(view: String): ByteArray = JSONObject().put("view", view).toString().toByteArray(Charsets.UTF_8)
+
+    /** "extend" or "mirror", or null for anything else. */
+    fun parseView(p: ByteArray): String? = try {
+        JSONObject(String(p, Charsets.UTF_8)).optString("view").takeIf { it == VIEW_EXTEND || it == VIEW_MIRROR }
+    } catch (e: org.json.JSONException) {
+        null
+    }
+
+    fun touch(action: Int, pointer: Int, x: Float, y: Float): ByteArray =
+        ByteBuffer.allocate(10).put(action.toByte()).put(pointer.toByte()).putFloat(x).putFloat(y).array()
+
+    data class Touch(val action: Int, val pointer: Int, val x: Float, val y: Float)
+
+    fun parseTouch(p: ByteArray): Touch? {
+        if (p.size < 10) return null
+        val b = ByteBuffer.wrap(p)
+        return Touch(b.get().toInt() and 0xFF, b.get().toInt() and 0xFF, b.float, b.float)
+    }
+
+    fun scroll(x: Float, y: Float, dx: Float, dy: Float): ByteArray =
+        ByteBuffer.allocate(16).putFloat(x).putFloat(y).putFloat(dx).putFloat(dy).array()
+
+    data class Scroll(val x: Float, val y: Float, val dx: Float, val dy: Float)
+
+    fun parseScroll(p: ByteArray): Scroll? {
+        if (p.size < 16) return null
+        val b = ByteBuffer.wrap(p)
+        return Scroll(b.float, b.float, b.float, b.float)
+    }
+
+    data class Key(val action: Int, val keycode: Int, val meta: Int)
+
+    fun parseKey(p: ByteArray): Key? {
+        if (p.size < 9) return null
+        val b = ByteBuffer.wrap(p)
+        return Key(b.get().toInt() and 0xFF, b.int, b.int)
+    }
+
+    /** `[w u32][h u32][annex B SPS/PPS]` */
+    fun videoConfig(w: Int, h: Int, csd: ByteArray): ByteArray =
+        ByteBuffer.allocate(8 + csd.size).putInt(w).putInt(h).put(csd).array()
+
+    data class VideoConfig(val w: Int, val h: Int, val csd: ByteArray)
+
+    fun parseVideoConfig(p: ByteArray): VideoConfig? {
+        if (p.size < 8) return null
+        val b = ByteBuffer.wrap(p)
+        return VideoConfig(b.int, b.int, p.copyOfRange(8, p.size))
+    }
+
+    const val FRAME_HEADER = 9
+
+    /** Header for VIDEO_FRAME: `[flags u8][pts u64]`, followed by the access unit. */
+    fun frameHeader(into: ByteArray, key: Boolean, ptsUs: Long) {
+        into[0] = if (key) 1 else 0
+        ByteBuffer.wrap(into, 1, 8).putLong(ptsUs)
+    }
+
+    data class VideoFrame(val key: Boolean, val ptsUs: Long, val data: ByteArray, val offset: Int)
+
+    fun parseVideoFrame(p: ByteArray): VideoFrame? {
+        if (p.size < FRAME_HEADER) return null
+        return VideoFrame((p[0].toInt() and 1) != 0, ByteBuffer.wrap(p, 1, 8).long, p, FRAME_HEADER)
+    }
+}

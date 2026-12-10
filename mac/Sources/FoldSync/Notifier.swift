@@ -25,6 +25,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     var onUserDismiss: ((String) -> Void)?
     /// The user typed a quick reply (key, text) on a mirrored notification. Called on main.
     var onUserReply: ((String, String) -> Void)?
+    /// Body clicked: (key, pkg, app name).
+    var onOpenApp: ((String, String?, String?) -> Void)?
     /// The user pressed Answer / Decline / Hang up on a call notification (call id, action). Called on main.
     var onCallAction: ((String, CallActionKind) -> Void)?
     /// The user pressed "Move audio to Mac" on an active-call banner (call id). Called on main.
@@ -223,6 +225,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if let sub = p.sub { content.subtitle = sub }
         content.body = p.text
         content.threadIdentifier = p.pkg
+        content.userInfo = ["pkg": p.pkg, "app": p.app]
         content.categoryIdentifier = p.reply ? Self.replyCategoryId : Self.categoryId
         // No sound: the phone already made one.
         if let attachment = iconAttachment(pkg: p.pkg) { content.attachments = [attachment] }
@@ -309,8 +312,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         } else if response.actionIdentifier == Self.replyActionId,
                   let text = (response as? UNTextInputNotificationResponse)?.userText {
             DispatchQueue.main.async { self.onUserReply?(key, text) }
+        } else if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            // Clicking the body: open the notification's app from the Fold in a Mac window.
+            let info = response.notification.request.content.userInfo
+            let pkg = info["pkg"] as? String, app = info["app"] as? String
+            DispatchQueue.main.async { self.onOpenApp?(key, pkg, app) }
         }
-        // Clicking the body (UNNotificationDefaultActionIdentifier): nothing for now.
         completionHandler()
     }
 }

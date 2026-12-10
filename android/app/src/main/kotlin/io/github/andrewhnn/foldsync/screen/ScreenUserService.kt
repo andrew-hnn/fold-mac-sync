@@ -1,0 +1,131 @@
+package io.github.andrewhnn.foldsync.screen
+
+import android.app.ActivityOptions
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import android.util.Log
+import kotlin.system.exitProcess
+
+/**
+ * Shizuku UserService for screen sharing, started only for a session and run as shell (uid 2000)
+ * in its own process. Separate from the clipboard UserService so neither restarts the other.
+ * Must keep a public no-argument constructor (Shizuku instantiates it reflectively).
+ */
+class ScreenUserService : IScreenService.Stub() {
+
+    companion object {
+        private const val TAG = "FoldSyncScreenSvc"
+    }
+
+    private val lock = Any()
+    private var mirror: MirrorServer? = null
+    private var callback: IScreenCallback? = null
+
+    private val callbackDeath = IBinder.DeathRecipient {
+        Log.i(TAG, "app died, exiting")
+        synchronized(lock) { mirror?.stop("app process died") }
+        exitProcess(0)
+    }
+
+    override fun destroy() {
+        synchronized(lock) { mirror?.stop("service destroyed") }
+        exitProcess(0)
+    }
+
+    override fun startMirror(
+        sid: String, addrs: Array<String>, port: Int, sendKey: ByteArray, recvKey: ByteArray, cb: IScreenCallback,
+    ): String? = startServer(sid, addrs, port, sendKey, recvKey, cb, null)
+
+    private fun startServer(
+        sid: String, addrs: Array<String>, port: Int, sendKey: ByteArray, recvKey: ByteArray, cb: IScreenCallback,
+        app: MirrorServer.AppTarget?,
+    ): String? {
+        val server: MirrorServer
+        synchronized(lock) {
+            mirror?.stop("replaced by a new session")
+            if (callback == null) {
+                runCatching { cb.asBinder().linkToDeath(callbackDeath, 0) }
+            }
+            callback = cb
+            lateinit var srv: MirrorServer
+            srv = MirrorServer(sid, sendKey, recvKey, app) { reason ->
+                synchronized(lock) { if (mirror === srv) mirror = null }
+                runCatching { cb.onEnded(sid, reason) }
+            }
+            server = srv
+            mirror = srv
+        }
+        val err = try {
+            server.start(addrs.toList(), port)
+        } catch (t: Throwable) {
+            Log.e(TAG, "mirror start failed", t)
+            "${t.javaClass.simpleName}: ${t.message}"
+        }
+        if (err != null) synchronized(lock) { if (mirror === server) mirror = null }
+        Log.i(TAG, "startMirror: ${err ?: "ok"}")
+        return err
+    }
+
+    override fun startApp(
+        sid: String, addrs: Array<String>, port: Int, sendKey: ByteArray, recvKey: ByteArray, cb: IScreenCallback,
+        w: Int, h: Int, dpi: Int, launch: Bundle?,
+    ): String? {
+        @Suppress("DEPRECATION")
+        val intent = launch?.getParcelable<PendingIntent>("intent")
+        val pkg = launch?.getString("pkg")
+        val target = MirrorServer.AppTarget(w, h, dpi) { displayId -> openOn(displayId, intent, pkg) }
+        return startServer(sid, addrs, port, sendKey, recvKey, cb, target)
+    }
+
+    /** Opens the notification's target (or the package's launcher activity) on [displayId], as shell. */
+    private fun openOn(displayId: Int, intent: PendingIntent?, pkg: String?): String? {
+        if (intent != null) {
+            try {
+                val opts = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
+                if (Build.VERSION.SDK_INT >= 34) {
+                    opts.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                }
+                val fill = Intent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                intent.send(ShellContext.context, 0, fill, null, null, null, opts.toBundle())
+                Log.i(TAG, "sent the notification's intent to display $displayId")
+                return null
+            } catch (t: Throwable) {
+                Log.w(TAG, "notification intent failed, falling back to the launcher activity", t)
+            }
+        }
+        if (pkg.isNullOrEmpty()) return "no intent and no package"
+        val comp = run("cmd", "package", "resolve-activity", "--brief", "-a", Intent.ACTION_MAIN,
+            "-c", Intent.CATEGORY_LAUNCHER, pkg).second.lines().map { it.trim() }.lastOrNull { it.contains('/') }
+            ?: return "$pkg has no launcher activity"
+        val (code, out) = run("am", "start", "--display", displayId.toString(), "-f", "0x10000000", "-n", comp)
+        Log.i(TAG, "am start --display $displayId $comp: exit $code")
+        return if (code == 0 && !out.contains("Error")) null else out.trim().ifEmpty { "exit $code" }
+    }
+
+    private fun run(vararg cmd: String): Pair<Int, String> = try {
+        val p = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText()
+        p.waitFor() to out
+    } catch (t: Throwable) {
+        -1 to "${t.javaClass.simpleName}: ${t.message}"
+    }
+
+    override fun stopMirror() {
+        synchronized(lock) { mirror }?.stop("stopped on the Fold")
+    }
+
+    override fun startActivity(component: String, sid: String, userId: Int): String? = try {
+        val p = ProcessBuilder("am", "start", "--user", userId.toString(), "-n", component, "--es", "sid", sid)
+            .redirectErrorStream(true)
+            .start()
+        val out = p.inputStream.bufferedReader().readText()
+        val code = p.waitFor()
+        Log.i(TAG, "am start $component: exit $code")
+        if (code == 0 && !out.contains("Error")) null else out.trim().ifEmpty { "exit $code" }
+    } catch (t: Throwable) {
+        "${t.javaClass.simpleName}: ${t.message}"
+    }
+}

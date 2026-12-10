@@ -85,6 +85,20 @@ notification; removing it on the phone removes it on the Mac, and closing it on 
 it on the phone. Turning the toggle off ignores incoming notifications. The menu shows how many
 were mirrored today.
 
+## Automation
+
+Screen sharing can be started and stopped without the menu, e.g. from Shortcuts (Run Shell Script)
+or a script, by posting a distributed notification named `io.github.andrewhnn.foldsync.screen`
+whose object is `extend`, `mirror`, `stop`, `app:<package>` (open that Fold app in a window, as a
+notification click does), or `smooth` / `low-latency` (set the Playback option for the next session):
+
+```sh
+osascript -l JavaScript -e 'ObjC.import("Foundation"); $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately("io.github.andrewhnn.foldsync.screen", "mirror", $(), true)'
+```
+
+It does the same as the menu items (`extend` may show the one-time Screen Recording and
+Accessibility prompts). Any process of the logged-in user can post it; it carries no data.
+
 ## Fold apps in the Dock (v6)
 
 With **Show Fold apps in the Dock** on (the default), FoldSync gets a Dock icon while an app is open on the Fold:

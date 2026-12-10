@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 
-@main
 struct FoldSyncApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var state = AppState()
@@ -41,5 +40,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+}
+
+/// Entry point: the same binary also runs extend mode's virtual display as a child process
+/// (see VirtualDisplayHost), which must not start the menu bar app.
+@main
+enum Entry {
+    static func main() {
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: VirtualDisplayHost.argument) {
+            VirtualDisplayHelper.run(Array(args[(i + 1)...]))
+        }
+        FoldSyncApp.main()
     }
 }

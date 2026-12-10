@@ -10,6 +10,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Screen sharing: one outgoing TCP connection to the Mac, only while a session runs. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Low-latency Wi-Fi lock during extend sessions (no power-save jitter). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Notification mirroring: labels and icons of the apps that post notifications (sideloaded app). -->
@@ -91,6 +95,20 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <!-- Screen sharing, extend mode: the Fold as a second display for the Mac. Exported only
+             because shell ("am start" from the Shizuku UserService) cannot start non-exported
+             activities; it closes at once unless the intent carries the running session's id. -->
+        <activity
+            android:name=".screen.ExtendActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:screenOrientation="unspecified"
+            android:taskAffinity="io.github.andrewhnn.foldsync.extend"
+            android:theme="@style/Theme.FoldSync.Fullscreen" />
 
         <service
             android:name=".service.SyncService"

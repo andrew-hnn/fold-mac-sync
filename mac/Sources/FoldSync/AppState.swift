@@ -167,8 +167,13 @@ final class AppState: ObservableObject {
     private let handsFree = HandsFree()
     private let dockHandoff = DockHandoff()
     private let pairWindow: PairWindowController
+    /// Screen sharing (v3): Fold as a display, or the Fold mirrored in a window.
+    let screen = ScreenSharing()
     /// Keys counted today (in memory; a restart may count an update of an older key again).
     private var countedKeys = Set<String>()
+    /// Automation hook (Shortcuts, scripts): see "Automation" in README.md.
+    static let screenNotification = Notification.Name("io.github.andrewhnn.foldsync.screen")
+    private var screenObserver: NSObjectProtocol?
 
     init() {
         pairWindow = PairWindowController()
@@ -210,20 +215,32 @@ final class AppState: ObservableObject {
         watcher.onText = { [weak self] text in self?.handleLocalCopy(text) }
         notifier.onUserDismiss = { [weak self] key in self?.handleUserDismiss(key) }
         notifier.onUserReply = { [weak self] key, text in self?.handleUserReply(key: key, text: text) }
+        notifier.onOpenApp = { [weak self] key, pkg, app in self?.screen.openApp(notifKey: key, pkg: pkg, name: app) }
         notifier.onCallAction = { [weak self] id, action in self?.handleCallAction(id: id, action: action) }
         notifier.onMoveAudioToMac = { [weak self] id in self?.moveAudioToMac(callId: id) }
         handsFree.onStatus = { [weak self] s in self?.handsFreeStatus = s }
         callAudio.onStatus = { [weak self] s in self?.callAudioStatus = s }
         hotspot.onLocationChange = { [weak self] status in self?.hotspotLocationChanged(status) }
 
+        screen.deviceId = deviceId
+        screen.sendToFold = { [weak self] msg in self?.send(msg) ?? false }
+        screen.codecProvider = { [weak self] in self?.codec }
+        if let name = defaults.string(forKey: Keys.peerName) { screen.peerName = name }
+
+        // `object` is the command: "extend", "mirror", "stop", or the playback setting "smooth" / "low-latency". Posted with
+        // DistributedNotificationCenter by any local process (no payload, nothing secret).
+        screenObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Self.screenNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let command = note.object as? String
+            MainActor.assumeIsolated { self?.handleScreenCommand(command) }
+        }
+
         loadPairing()
         watcher.start()
         // Delegate + dismiss category only; permission is requested when the first `notif` arrives.
         notifier.setUp()
         applyHandsFree()
-        // Open the call-audio listener now (ephemeral port, no Bonjour) so a firewall prompt, if any,
-        // comes up before the first call rather than during it.
-        if hearCallsOnMac, codec != nil { callAudio.ensureListening { _ in } }
 
         AppState.current = self
         let urls = AppState.pendingURLs
@@ -231,10 +248,49 @@ final class AppState: ObservableObject {
         for url in urls { handleURL(url) }
     }
 
+    private func handleScreenCommand(_ command: String?) {
+        appLog.info("screen: automation command \(command ?? "nil", privacy: .public)")
+        switch command {
+        case "stop": screen.stop()
+        case "smooth": screen.smooth = true
+        case "low-latency": screen.smooth = false
+        case let c? where c.hasPrefix("app:"):
+            // "app:<package>": like clicking a notification of that app (testing without a notification).
+            let pkg = String(c.dropFirst(4))
+            screen.openApp(notifKey: "", pkg: pkg, name: pkg)
+        case let c?: if let mode = ScreenProto.Mode(rawValue: c) { screen.start(mode) }
+        case nil: break
+        }
+    }
+
     // MARK: Pairing
 
+    /// Reads the pairing key off the main thread: a keychain access prompt (another build saved the
+    /// item) must not freeze the app; BLE starts once the key arrives.
     private func loadPairing() {
-        guard let key = Keychain.load(account: Keys.keychainPairKey), key.count == 32 else {
+        let account = Keys.keychainPairKey
+        var loaded = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            if !loaded {
+                appLog.error("keychain: pairing key not read after 3 s; macOS is probably showing a keychain access prompt for FoldSync (choose Always Allow)")
+            }
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let key = Keychain.load(account: account)
+            Task { @MainActor [weak self] in
+                loaded = true
+                self?.applyPairing(key)
+            }
+        }
+    }
+
+    private func applyPairing(_ key: Data?) {
+        defer {
+            // Open the call-audio listener now (ephemeral port, no Bonjour) so a firewall prompt, if any,
+            // comes up before the first call rather than during it.
+            if hearCallsOnMac, codec != nil { callAudio.ensureListening { _ in } }
+        }
+        guard let key, key.count == 32 else {
             pairing = .unpaired
             central.setEnabled(false)
             callAudio.configure(pairKey: nil)
@@ -297,6 +353,8 @@ final class AppState: ObservableObject {
             if let text = msg.string("text") { applyClip(text) }
         case MessageType.notif:
             if let payload = NotifPayload(message: msg) { showNotif(payload) }
+        case ScreenProto.screenStop:
+            screen.handleStop(msg)
         case MessageType.call:
             if let call = CallInfo(message: msg) { handleCall(call) }
         case MessageType.hotspotState:
@@ -607,6 +665,7 @@ final class AppState: ObservableObject {
         defaults.set(msg.from, forKey: Keys.peerDeviceId)
         defaults.set(name, forKey: Keys.peerName)
         pairing = .paired(name: name)
+        screen.peerName = name
         pairURI = nil
         appLog.info("hello from \(name, privacy: .public)")
     }
