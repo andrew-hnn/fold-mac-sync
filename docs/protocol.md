@@ -173,8 +173,13 @@ UserService (shell, uid 2000: CAPTURE_AUDIO_OUTPUT, CALL_AUDIO_INTERCEPTION, MOD
   (USAGE_VOICE_COMMUNICATION, CONTENT_TYPE_SPEECH, 16 kHz mono) with `setPreferredDevice` = the
   `AudioDeviceInfo` of type `TYPE_TELEPHONY` (18) from `getDevices(GET_DEVICES_OUTPUTS)` and plays the frames.
   It logs whether the sink exists, `setPreferredDevice`'s result and the routed device type. The Fold's own mic
-  is not muted (`setMicrophoneMute` mutes the whole uplink on most HALs, injected audio included) and the
-  earpiece is left as is (its volume is not changed).
+  is not muted (`setMicrophoneMute` mutes the whole uplink on most HALs, injected audio included).
+- **Fold earpiece**: while a stream runs, the UserService sets Samsung's HAL parameter
+  `l_all_sound_mute_enable=true` (`SoundMuteGuard`) and sets it back to `false` when the session ends, when the
+  service/app dies, and at UserService start if a marker file (`/data/local/tmp/foldsync_all_sound_mute`) shows it
+  was left on. Tested on the Fold 6: it silences the earpiece while `VOICE_DOWNLINK` capture keeps the caller's
+  voice. It mutes every sound on the phone for the call's duration. The framework STREAM_VOICE_CALL volume/mute
+  is accepted by AudioService but ignored by the modem path, so it is no longer used.
 - **Mac playback**: AVAudioEngine + AVAudioPlayerNode (16 kHz mono float, the mixer resamples) to the default
   output; starts after 100 ms (5 frames) are buffered and drops frames while more than 400 ms is queued.
   **Mac mic**: the same engine's input node with voice processing (echo cancelling) enabled, converted to

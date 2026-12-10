@@ -26,8 +26,8 @@ import java.net.Socket
  * One session at a time. The Fold connects out to the Mac (never listens), sends the far end's voice as
  * 20 ms PCM16 frames, and, if the Mac sends its mic ("Use Mac mic in calls"), plays it on an AudioTrack routed
  * to the TELEPHONY sink (experimental uplink injection). The session ends on [stop], when the socket closes, on
- * an end frame, or when the phone has not been in a call for 5 s. While it streams, the Fold's voice-call volume is
- * silenced ([CallVolumeGuard]) and restored when it ends.
+ * an end frame, or when the phone has not been in a call for 5 s. While it streams, the Fold's output is
+ * muted ([SoundMuteGuard]) and unmuted when it ends.
  *
  * Logs (tag FoldSyncCallAudio) carry counts, levels and outcomes only: never audio, numbers or addresses.
  */
@@ -141,7 +141,7 @@ internal object CallAudioStream {
                 out = s.getOutputStream()
                 if (!send(AudioFrames.TYPE_START, callId.toByteArray(Charsets.UTF_8))) return
                 // The Mac has the call now: silence the Fold's earpiece (voice-call stream) until the session ends.
-                Log.i(TAG, "earpiece silence: ${CallVolumeGuard.silence(this, am)}")
+                Log.i(TAG, "earpiece silence: ${SoundMuteGuard.mute(this, am)}")
 
                 val reader = Thread({ runReceive(s, am) }, "FoldSyncCallAudioRx")
                 reader.start()
@@ -243,7 +243,7 @@ internal object CallAudioStream {
                 monitor?.let { releaseRecord(it) }
                 record?.let { releaseRecord(it) }
                 runCatching { socket?.close() }
-                runCatching { Log.i(TAG, "earpiece restore: ${CallVolumeGuard.restore(this, "session end")}") }
+                runCatching { Log.i(TAG, "earpiece restore: ${SoundMuteGuard.unmute(this, "session end")}") }
                 sendKey.fill(0)
                 val secs = (SystemClock.elapsedRealtime() - startAt) / 1000
                 Log.i(TAG, "session end after ${secs}s sent=$sent rx=$received played=$played")

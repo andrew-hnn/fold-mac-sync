@@ -60,6 +60,7 @@ class ClipUserService : IClipService.Stub() {
         // The app process died: nothing left to report to.
         Log.i(TAG, "app callback died, exiting")
         runCatching { CallAudioStream.stop("app died") }
+        runCatching { SoundMuteGuard.unmute(null, "app died") }
         runCatching { CallVolumeGuard.restore(null, "app died") }
         synchronized(lock) { stopLocked() }
         exitProcess(0)
@@ -78,6 +79,7 @@ class ClipUserService : IClipService.Stub() {
 
     override fun destroy() {
         runCatching { CallAudioStream.stop("service destroyed") }
+        runCatching { SoundMuteGuard.unmute(null, "service destroyed") }
         runCatching { CallVolumeGuard.restore(null, "service destroyed") }
         synchronized(lock) { stopLocked() }
         exitProcess(0)
@@ -93,6 +95,8 @@ class ClipUserService : IClipService.Stub() {
 
     init {
         // A previous UserService process may have died mid-call with the earpiece silenced: put it back.
+        runCatching { SoundMuteGuard.recoverOnStart() }
+        // Older builds changed the voice-call volume instead; put any state they left back too.
         runCatching { CallVolumeGuard.recoverOnStart() }
     }
 
@@ -127,7 +131,9 @@ class ClipUserService : IClipService.Stub() {
     }
 
     override fun restoreCallVolume(): String = try {
-        CallVolumeGuard.restore(null, "app asked")
+        val mute = SoundMuteGuard.unmute(null, "app asked")
+        val vol = CallVolumeGuard.restore(null, "app asked")
+        "mute: $mute; volume: $vol"
     } catch (t: Throwable) {
         "error ${t.javaClass.simpleName}"
     }
