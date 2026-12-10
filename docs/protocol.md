@@ -198,7 +198,8 @@ be fed by a third-party app (its activities come from `sharingd` over encrypted 
 - **Fold, foreground**: while the Mac is subscribed, the app polls the Shizuku UserService every 2 s for the top
   task (`IActivityTaskManager.getTasks`, shell uid, ~0.4 ms; no dumpsys). Screen off or keyguard up skips the
   call and counts as "nothing open". The home app (any `CATEGORY_HOME` package and Samsung's launcher, which
-  also hosts recents), FoldSync itself, and a failed read (Shizuku down) are "nothing open". Momentary windows
+  also hosts recents), FoldSync itself, and two failed reads in a row (Shizuku down; one alone keeps the
+  previous app, so a stray empty read does not flicker the icon) are "nothing open". Momentary windows
   (`android` chooser, `com.android.systemui`, permission controller, share sheet) keep the previous app.
 - `handoff` Fold -> Mac on every change and, while an app stays open, every 30 s as a heartbeat. "Nothing open"
   is sent once per change (`{"pkg":null}`), no heartbeat. Also re-sent on every new subscription.

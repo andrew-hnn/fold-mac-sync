@@ -23,7 +23,21 @@ class HandoffLogicTest {
         assertNull(HandoffLogic.next(reddit, task("com.sec.android.app.launcher"), home, own))
         assertNull(HandoffLogic.next(reddit, Observation.Locked, home, own))
         assertNull(HandoffLogic.next(reddit, task(own), home, own))
-        assertNull(HandoffLogic.next(reddit, Observation.Unknown, home, own))
+        assertNull(HandoffLogic.next(reddit, Observation.Unknown, home, own, unknownStreak = 2))
+    }
+
+    @Test
+    fun oneFailedReadKeepsTheAppTwoHideIt() {
+        val canary = Current("com.chrome.canary", null)
+        // A single empty top-task read (seen once right after a deep read) must not flicker the Mac's icon.
+        assertEquals(canary, HandoffLogic.next(canary, Observation.Unknown, home, own, unknownStreak = 1))
+        assertNull(HandoffLogic.next(canary, Observation.Unknown, home, own, unknownStreak = 2))
+        assertNull(HandoffLogic.next(canary, Observation.Unknown, home, own, unknownStreak = 5))
+        // Nothing was open: still nothing.
+        assertNull(HandoffLogic.next(null, Observation.Unknown, home, own, unknownStreak = 1))
+        // Certain reasons stay instant, whatever the streak.
+        assertNull(HandoffLogic.next(canary, Observation.Locked, home, own, unknownStreak = 0))
+        assertNull(HandoffLogic.next(canary, task("com.sec.android.app.launcher"), home, own, unknownStreak = 0))
     }
 
     @Test

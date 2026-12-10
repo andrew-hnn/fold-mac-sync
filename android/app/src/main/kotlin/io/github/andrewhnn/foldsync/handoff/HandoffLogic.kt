@@ -20,6 +20,11 @@ object HandoffLogic {
     const val LINK_MAX = 2048
     const val TITLE_MAX = 300
     const val DOMAINS_MAX = 8
+    /**
+     * Consecutive failed top-task reads before "nothing open" is sent. One empty read happens now and then
+     * (seen right after a deep read), and must not hide the Mac's icon. Home, lock and screen off stay instant.
+     */
+    const val UNKNOWN_GRACE = 2
 
     /** Address-bar resource ids (suffix after ":id/") of common browsers. */
     val URL_BAR_IDS = setOf(
@@ -50,18 +55,28 @@ object HandoffLogic {
     sealed class Observation {
         /** Screen off or keyguard up. */
         object Locked : Observation()
-        /** Top task could not be read (Shizuku down): treated as nothing open, so a stale icon goes away. */
+        /**
+         * Top task could not be read (Shizuku down). The previous app is kept for the first
+         * [UNKNOWN_GRACE] - 1 reads in a row, then it is nothing open, so a stale icon goes away.
+         */
         object Unknown : Observation()
         data class Task(val top: Top) : Observation()
     }
 
     /**
      * The new [Current] for an observation, given the previous one. [homePkgs] (launchers, recents) and
-     * [ownPkg] mean nothing is open; [TRANSIENT_PKGS] keep [previous].
+     * [ownPkg] mean nothing is open; [TRANSIENT_PKGS] keep [previous]. [unknownStreak] counts the failed reads
+     * in a row, this one included.
      */
-    fun next(previous: Current?, obs: Observation, homePkgs: Set<String>, ownPkg: String): Current? = when (obs) {
+    fun next(
+        previous: Current?,
+        obs: Observation,
+        homePkgs: Set<String>,
+        ownPkg: String,
+        unknownStreak: Int = 1,
+    ): Current? = when (obs) {
         Observation.Locked -> null
-        Observation.Unknown -> null
+        Observation.Unknown -> if (unknownStreak < UNKNOWN_GRACE) previous else null
         is Observation.Task -> {
             val pkg = obs.top.pkg
             when {

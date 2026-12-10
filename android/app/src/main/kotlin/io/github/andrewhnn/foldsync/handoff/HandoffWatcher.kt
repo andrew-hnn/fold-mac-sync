@@ -48,6 +48,8 @@ class HandoffWatcher(
     private var linkUp = false
     private var pollInFlight = false
     private var current: Current? = null
+    /** Failed top-task reads in a row (see [HandoffLogic.UNKNOWN_GRACE]). */
+    private var unknownStreak = 0
     private var iconsGeneration = -1
     private val iconsSent = HashSet<String>()
     private val iconCache = HashMap<String, String>()
@@ -83,6 +85,7 @@ class HandoffWatcher(
             main.removeCallbacks(tick)
             sender.reset()
             current = null
+            unknownStreak = 0
             if (up) {
                 shizuku.setHold(true, HOLD)
                 main.post(tick)
@@ -136,7 +139,8 @@ class HandoffWatcher(
     }
 
     private fun observe(obs: Observation) {
-        current = HandoffLogic.next(current, obs, homePkgs, app.packageName)
+        unknownStreak = if (obs == Observation.Unknown) unknownStreak + 1 else 0
+        current = HandoffLogic.next(current, obs, homePkgs, app.packageName, unknownStreak)
         val cur = current
         if (!sender.shouldSend(cur, System.currentTimeMillis())) return
         if (sink.subscriptionGeneration != iconsGeneration) {
