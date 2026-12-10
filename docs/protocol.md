@@ -90,10 +90,11 @@ connects to it. The Mac closes the listener as soon as the Fold has connected (o
 | `screen_stop` | both | `{"sid":"<uuid>","reason":"..."?}` (the Fold also sends it when it cannot start, with `reason`) |
 
 `buffer_ms` (optional, extend only; absent or 0 = low latency) asks the Fold for smooth playback: each decoded
-frame is shown at an even cadence `buffer_ms` behind its arrival, so delivery gaps shorter than that are hidden
-(FramePacer on both sides: first frame at now + buffer, later ones at the same offset from their pts; a frame
-whose slot has passed re-anchors at now + buffer; an offset more than 1.5 x buffer ahead shrinks by at most 1 ms
-per frame). In mirror mode the Mac applies the same pacing to its own display; nothing changes on the wire.
+frame is shown at the cadence of its pts, starting `buffer_ms` behind its arrival, so delivery gaps shorter than
+the delay are hidden (FramePacer on both sides). The delay then adapts: a frame whose slot has passed is shown at
+once and shifts the schedule by its lateness (nothing is dropped or bunched); every 3 s the delay moves towards the
+largest gap seen plus 8 ms, at most 1 ms per frame; it never exceeds 300 ms. The Fold paces compressed frames
+before decoding and renders each one as soon as it is decoded. In mirror mode the Mac applies the same pacing to its own display; nothing changes on the wire.
 The Mac menu's Playback setting (Low latency / Smooth, 120 ms) picks it.
 
 `addrs` are the Mac's IPv4 addresses, best first (Wi-Fi/Ethernet, then Tailscale). The Fold tries each with a

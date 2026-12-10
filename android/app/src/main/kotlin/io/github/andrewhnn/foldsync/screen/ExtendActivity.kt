@@ -188,6 +188,7 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
                 val hello = sizeJson().put("sid", p.sid).put("mode", ScreenProto.MODE_EXTEND)
                 helloSent = true
                 sendJson(ScreenProto.HELLO, hello)
+                startPacing()
                 l.startReading()
             }
         }, "extend-connect").start()
@@ -210,6 +211,8 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
     private fun endSession(reason: String, notify: Boolean) {
         if (endedReason != null) return
         endedReason = reason
+        paceThread?.interrupt()
+        paceThread = null
         link?.close(reason)
         link = null
         params?.let { ScreenSessions.ended(it.sid, reason, notifyMac = notify) }
@@ -221,13 +224,20 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
 
     private fun onFrame(type: Byte, payload: ByteArray) {
         when (type) {
-            ScreenProto.VIDEO_CONFIG -> ScreenProto.parseVideoConfig(payload)?.let(::configure)
+            ScreenProto.VIDEO_CONFIG -> ScreenProto.parseVideoConfig(payload)?.let { cfg ->
+                val p = pacer
+                if (p == null) configure(cfg) else { p.reset(); paceQueue.put(Paced(cfg, null, 0)) }
+            }
             ScreenProto.VIDEO_FRAME -> {
                 val now = SystemClock.elapsedRealtime()
                 if (statLastArrival != 0L) statMaxGapMs = maxOf(statMaxGapMs, now - statLastArrival)
                 statLastArrival = now
                 statReceived++
-                ScreenProto.parseVideoFrame(payload)?.let(::decode)
+                ScreenProto.parseVideoFrame(payload)?.let { f ->
+                    val p = pacer
+                    if (p == null) decode(f)
+                    else paceQueue.put(Paced(null, f, p.schedule(f.ptsUs, System.nanoTime() / 1000) * 1000))
+                }
                 logStats(now)
             }
             else -> Unit
@@ -261,6 +271,40 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
                 decoder = null
             }
         }
+    }
+
+    // ---- smooth playback ----
+    // Frames wait here (compressed) until their show time and only then go to the decoder, which
+    // renders each one as soon as it is decoded. Holding decoded frames instead (releaseOutputBuffer
+    // with a future timestamp) ties up the decoder's few output buffers and makes it stall and burst.
+
+    private class Paced(val cfg: ScreenProto.VideoConfig?, val frame: ScreenProto.VideoFrame?, val dueNs: Long)
+
+    /** Smooth playback only (reader thread). */
+    private val pacer: FramePacer? by lazy {
+        params?.bufferMs?.takeIf { it > 0 }?.let { FramePacer(it * 1000L) }
+    }
+    private val paceQueue = java.util.concurrent.LinkedBlockingQueue<Paced>()
+    private var paceThread: Thread? = null
+
+    private fun startPacing() {
+        if (pacer == null || paceThread != null) return
+        paceThread = Thread({
+            try {
+                while (true) {
+                    val item = paceQueue.take()
+                    while (true) {
+                        val wait = item.dueNs - System.nanoTime()
+                        if (wait <= 0) break
+                        java.util.concurrent.locks.LockSupport.parkNanos(wait)
+                        if (Thread.interrupted()) return@Thread
+                    }
+                    item.cfg?.let(::configure)
+                    item.frame?.let(::decode)
+                }
+            } catch (_: InterruptedException) {
+            }
+        }, "extend-pace").apply { isDaemon = true; start() }
     }
 
     private fun logStats(now: Long) {
@@ -303,17 +347,13 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
     private fun drain(d: MediaCodec) {
         val info = MediaCodec.BufferInfo()
         var first = true
-        // Smooth playback: each frame gets a show time on the System.nanoTime clock (MediaCodec's).
-        val bufferUs = (params?.bufferMs ?: 0) * 1000L
-        val pacer = if (bufferUs > 0) FramePacer(bufferUs) else null
         var lastShowUs = 0L
         try {
             while (true) {
                 val idx = d.dequeueOutputBuffer(info, 20_000)
                 if (idx >= 0) {
-                    val nowUs = System.nanoTime() / 1000
-                    val showUs = pacer?.schedule(info.presentationTimeUs, nowUs) ?: nowUs
-                    if (pacer != null) d.releaseOutputBuffer(idx, showUs * 1000) else d.releaseOutputBuffer(idx, true)
+                    val showUs = System.nanoTime() / 1000
+                    d.releaseOutputBuffer(idx, true)
                     if (lastShowUs != 0L) statMaxShowGapMs = maxOf(statMaxShowGapMs, (showUs - lastShowUs) / 1000)
                     lastShowUs = showUs
                     statRendered++

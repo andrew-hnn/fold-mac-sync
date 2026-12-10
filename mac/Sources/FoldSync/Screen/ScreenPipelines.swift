@@ -150,7 +150,7 @@ final class MirrorPipeline: @unchecked Sendable {
     init(link: ScreenLink, sink: VideoSink, bufferUs: Int64 = 0) {
         self.link = link
         self.sink = sink
-        if bufferUs > 0 { pacer = FramePacer(bufferUs: bufferUs) }
+        if bufferUs > 0 { pacer = FramePacer(startBufferUs: bufferUs) }
     }
 
     /// Link queue.

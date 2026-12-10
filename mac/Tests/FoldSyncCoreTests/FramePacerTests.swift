@@ -3,40 +3,61 @@ import XCTest
 
 // Same cases as FramePacerTest.kt.
 final class FramePacerTests: XCTestCase {
-    private let b: Int64 = 120_000
+    private let frame: Int64 = 16_667
 
-    func testSteadyStreamKeepsCadence() {
-        var p = FramePacer(bufferUs: b)
-        for i in 0..<10 {
-            let pts = Int64(i) * 16_667
-            XCTAssertEqual(p.schedule(ptsUs: pts, nowUs: 1_000_000 + 5_000 + pts), 1_000_000 + 5_000 + b + pts)
+    /// The measured trace: 60 fps, frames 5 ms after their pts, and once a second the next `gap`
+    /// frames held and delivered together with the one after them.
+    private func run(_ p: inout FramePacer, seconds: Int, gapFrames: (Int) -> Int) -> [Int64] {
+        let n = seconds * 60
+        var shows = [Int64](repeating: 0, count: n)
+        var i = 0
+        while i < n {
+            let g = i % 60 == 30 ? gapFrames(i / 60) : 0
+            let release = 1_000_000 + Int64(i + g) * frame + 5_000
+            for k in 0...g where i + k < n { shows[i + k] = p.schedule(ptsUs: Int64(i + k) * frame, nowUs: release) }
+            i += g + 1
         }
+        return shows
     }
 
-    func testGapShorterThanBufferIsHidden() {
-        var p = FramePacer(bufferUs: b)
-        XCTAssertEqual(p.schedule(ptsUs: 0, nowUs: 1_000_000), 1_120_000)
-        for i in 1...6 {
-            let pts = Int64(i) * 16_667
-            XCTAssertEqual(p.schedule(ptsUs: pts, nowUs: 1_100_000 + 16_667), 1_120_000 + pts)
-        }
+    private func gaps(_ s: [Int64], from: Int) -> [Int64] { (from + 1..<s.count).map { s[$0] - s[$0 - 1] } }
+
+    func testSteadyStreamKeepsCadenceAndShrinksToMargin() {
+        var p = FramePacer(startBufferUs: 120_000)
+        let s = run(&p, seconds: 10) { _ in 0 }
+        XCTAssertEqual(s[0], 1_125_000)
+        XCTAssertTrue(gaps(s, from: 0).allSatisfy { (15_000...18_000).contains($0) })
+        XCTAssertEqual(s[599], 1_000_000 + 599 * frame + 5_000 + 8_000)
     }
 
-    func testStallLongerThanBufferReanchors() {
-        var p = FramePacer(bufferUs: b)
-        _ = p.schedule(ptsUs: 0, nowUs: 1_000_000)
-        XCTAssertEqual(p.schedule(ptsUs: 16_667, nowUs: 1_316_667), 1_316_667 + b)
-        XCTAssertEqual(p.schedule(ptsUs: 33_334, nowUs: 1_320_000), 1_316_667 + b + 16_667)
+    func testMeasured100msGapsAreHidden() {
+        var p = FramePacer(startBufferUs: 120_000)
+        let s = run(&p, seconds: 20) { _ in 6 }
+        let g = gaps(s, from: 0)
+        XCTAssertTrue(g.allSatisfy { (15_000...18_000).contains($0) }, "show gaps \(g.min()!)..\(g.max()!)")
+        let delay = s[1199] - (1_000_000 + 1199 * frame + 5_000)
+        XCTAssertTrue((100_000...130_000).contains(delay), "delay \(delay)")
     }
 
-    func testLateFirstFrameShrinksTowardsBuffer() {
-        var p = FramePacer(bufferUs: b)
-        XCTAssertEqual(p.schedule(ptsUs: 0, nowUs: 1_100_000), 1_220_000)
-        XCTAssertEqual(p.schedule(ptsUs: 16_667, nowUs: 1_000_000 + 16_667), 1_000_000 + 16_667 + b + 100_000 - 1_000)
+    func testGapLongerThanTheDelayStretchesOnceThenIsHidden() {
+        var p = FramePacer(startBufferUs: 60_000)
+        let s = run(&p, seconds: 12) { _ in 9 }
+        let g = gaps(s, from: 0)
+        XCTAssertLessThanOrEqual(g.max()!, 115_000)
+        XCTAssertLessThanOrEqual(g.filter { $0 > 20_000 }.count, 2)
+        XCTAssertTrue(gaps(s, from: 240).allSatisfy { (15_000...18_000).contains($0) })
+        XCTAssertTrue(g.allSatisfy { $0 >= 15_000 })
     }
 
-    func testRenderTimesNeverGoBackwards() {
-        var p = FramePacer(bufferUs: b)
+    func testDelayNeverExceedsMax() {
+        var p = FramePacer(startBufferUs: 120_000, maxUs: 150_000)
+        let s = run(&p, seconds: 12) { _ in 14 }
+        let delay = s[700] - (1_000_000 + 700 * frame + 5_000)
+        XCTAssertLessThanOrEqual(delay, 150_000 + 18_000, "delay \(delay)")
+    }
+
+    func testShowTimesNeverGoBackwards() {
+        var p = FramePacer(startBufferUs: 120_000)
         let t0 = p.schedule(ptsUs: 50_000, nowUs: 1_000_000)
         XCTAssertEqual(p.schedule(ptsUs: 40_000, nowUs: 1_000_100), t0 + 1)
     }
