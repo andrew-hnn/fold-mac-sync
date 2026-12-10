@@ -1,4 +1,4 @@
-# Fold-Mac Sync protocol, v1
+# Fold-Mac Sync protocol, v1 (+ v2-v5 additions)
 
 One message format over every transport (BLE, LAN TCP, later USB). Both apps
 must implement this file exactly; change it here first.
@@ -50,6 +50,7 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 | `call_action` | mac->fold (v3) | `{"id":"<call id>","action":"answer"|"decline"|"hangup"}` |
 | `hotspot` | mac->fold (v4) | `{"on":true|false}` |
 | `hotspot_state` | fold->mac (v4) | `{"on":bool,"ssid":"...","pass":"...","error":null|"..."}`; `pass` only while `on` |
+| `audio_offer` | mac->fold (v5) | `{"addrs":["192.168.1.20",...],"port":N,"call":"<call id>","mic":bool}` |
 
 ### Notifications (v2)
 - `notif`: Fold -> Mac when a notification is posted or updated. `key` is the StatusBarNotification key and
@@ -92,9 +93,9 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
   Without READ_PHONE_STATE call mirroring is inactive. While it is active the notification listener skips
   `CATEGORY_CALL` notifications (the dialer's incoming/ongoing call) so the Mac doesn't get both.
 - The Mac shows `ringing` as a time-sensitive notification with Answer / Decline, `active` with Hang up,
-  and removes it on `ended`. With "Use Mac for call audio" on and the Fold connected over Bluetooth
-  hands-free (HFP, classic Bluetooth, separate from this BLE link), Answer / Hang up go over HFP and the
-  call audio moves to the Mac; otherwise `call_action` is sent.
+  and removes it on `ended`. With the legacy "Bluetooth hands-free" toggle on (default off; macOS refuses the
+  HFP audio link (SCO) with the Fold, so it only carries Answer / Hang up) those go over HFP; otherwise
+  `call_action` is sent. Call audio goes over Wi-Fi instead, see "Call audio (v5)".
 - Logs on both sides never contain numbers or names.
 
 ### Hotspot (v4)
@@ -131,6 +132,57 @@ the Fold turns AirDrop off while its hotspot runs, so it never turns the hotspot
   Location permission to see SSIDs; it asks for it the first time the user presses Hotspot. Turning it off
   only sends `on:false`; macOS rejoins its usual network by itself.
 
+### Call audio (v5)
+"Hear calls on Mac" (Mac, default on) plays the active cell call on the Mac; "Use Mac mic in calls" (Mac, default
+off, experimental) sends the Mac's mic into the call. macOS refuses Bluetooth HFP audio (SCO) with the Fold and
+Samsung's `AudioManager.getCallDownlinkExtractionAudioRecord` / `getCallUplinkInjectionAudioTrack` throw
+UnsupportedOperationException, so the audio goes over Wi-Fi, captured and played by the Fold's Shizuku
+UserService (shell, uid 2000: CAPTURE_AUDIO_OUTPUT, CALL_AUDIO_INTERCEPTION, MODIFY_AUDIO_ROUTING).
+- **No mDNS/Bonjour** (KDE Connect's mDNS is the AirDrop suspect). While FoldSync runs the Mac listens on one
+  TCP port, ephemeral, on all interfaces; nothing is advertised.
+- When a `call` with `state:"active"` arrives (including a repeat after a BLE reconnect while not streaming)
+  and "Hear calls on Mac" is on, the Mac sends `audio_offer` **over BLE only**: `addrs` = its non-loopback IPv4
+  addresses of interfaces that are up, VPN tunnels excluded, `en*` first, at most 8; `port`; `call` = the call
+  id; `mic` = "Use Mac mic in calls" (informational: the Fold plays whatever mic frames arrive).
+- The Fold accepts an offer only for its current active call id and only with Shizuku usable. The app passes
+  the addresses, port, call id and both direction keys (`kFoldToMac`, `kMacToFold`, from PairingStore) to the
+  UserService over AIDL (`startCallAudio` / `stopCallAudio`). The UserService connects out (the Fold never
+  listens), trying each address with a 1.5 s connect timeout, streams, and closes when the phone leaves the
+  call (app: call state IDLE -> `stopCallAudio`; UserService: `AudioManager.getMode()` not IN_CALL for 5 s),
+  on an end frame or when the socket closes. An offer for the call that is already streaming is answered
+  `busy same call`; an offer for another call replaces the stream. No reconnect: the Mac re-offers.
+- **Stream framing** on that socket, both directions: `[u32 big-endian length][envelope]`, envelope exactly as
+  above (Fold -> Mac sealed with `kFoldToMac`, Mac -> Fold with `kMacToFold`), length 1..16384. Envelope
+  plaintext is `[u8 type][payload]`:
+
+  | type | dir | payload |
+  |---|---|---|
+  | 1 `pcm` | both | PCM16 **little-endian**, 16 kHz, mono, normally 20 ms (320 samples, 640 bytes) |
+  | 2 `end` | both | empty; the sender closes after it |
+  | 3 `start` | fold->mac | UTF-8 call id; must be the first frame |
+
+  The Mac accepts a connection only while it expects an offered call, closes it unless the first frame is a
+  `start` (within 5 s) that decrypts and names that call, and closes after more than 5 frames that fail to
+  decrypt. One stream at a time. Raw PCM (32 KB/s each way) is fine on a LAN; no codec.
+- **Fold capture**: `AudioRecord` built with the shell Context (scrcpy-style FakeContext, `CallAudioProbe`)
+  at 16 kHz mono PCM16. Prefers `VOICE_DOWNLINK` (3), with a `VOICE_UPLINK` (2) record as a level monitor;
+  per 2 s window, if the downlink RMS is < 30 while the uplink RMS is >= 200 (or, without a monitor, after
+  three silent windows) it switches to `VOICE_CALL` (4, both sides mixed) for the rest of the call and starts
+  later calls on it (per UserService process). A downlink window with RMS >= 30 settles on the downlink.
+- **Uplink injection (experimental)**: on the first Mac mic frame the UserService creates an `AudioTrack`
+  (USAGE_VOICE_COMMUNICATION, CONTENT_TYPE_SPEECH, 16 kHz mono) with `setPreferredDevice` = the
+  `AudioDeviceInfo` of type `TYPE_TELEPHONY` (18) from `getDevices(GET_DEVICES_OUTPUTS)` and plays the frames.
+  It logs whether the sink exists, `setPreferredDevice`'s result and the routed device type. The Fold's own mic
+  is not muted (`setMicrophoneMute` mutes the whole uplink on most HALs, injected audio included) and the
+  earpiece is left as is (its volume is not changed).
+- **Mac playback**: AVAudioEngine + AVAudioPlayerNode (16 kHz mono float, the mixer resamples) to the default
+  output; starts after 100 ms (5 frames) are buffered and drops frames while more than 400 ms is queued.
+  **Mac mic**: the same engine's input node with voice processing (echo cancelling) enabled, converted to
+  16 kHz mono PCM16 and sent in 20 ms frames.
+- The Mac's Info.plist has `NSLocalNetworkUsageDescription` (local network privacy for the listener) and
+  `NSMicrophoneUsageDescription` (asked when "Use Mac mic in calls" is turned on).
+- Logs on both sides: counts, RMS levels, sources, outcomes. Never audio, numbers, names or addresses.
+
 Clipboard loop guard: after applying a received `clip`, each side remembers its text and does not
 send it back when its own watcher sees the same text.
 
@@ -162,4 +214,4 @@ send it back when its own watcher sees the same text.
 
 ## Things neither app may do (from the KDE Connect diagnosis)
 No WifiLock, no MulticastLock, no Wi-Fi Direct/P2P or Wi-Fi Aware, no long-lived sockets on the
-Fold, and no hotspot except the instant hotspot above (only on the Mac's explicit request, with auto-off). See `kde-connect-diagnosis.md` once it is written.
+Fold (the call-audio connection lives only for one call, outgoing from the Fold), no mDNS, and no hotspot except the instant hotspot above (only on the Mac's explicit request, with auto-off). See `kde-connect-diagnosis.md` once it is written.

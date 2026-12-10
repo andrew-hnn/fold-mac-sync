@@ -88,8 +88,9 @@ class ShizukuClipboard(context: Context, private val onText: (String) -> Unit) {
     @Volatile private var service: IClipService? = null
     /** The clipboard listener was started on [service]. */
     private var listening = false
-    /** Keep the UserService bound for the hotspot even with the clipboard toggle off. */
-    private var hold = false
+    /** Reasons ("hotspot", "callAudio") to keep the UserService bound even with the clipboard toggle off. */
+    private val holds = HashSet<String>()
+    private val hold: Boolean get() = holds.isNotEmpty()
     /** [withService] calls waiting for the UserService to connect. */
     private val pending = ArrayList<(IClipService?) -> Unit>()
     private val pendingTimeout = Runnable { failPending("bind timeout") }
@@ -188,12 +189,11 @@ class ShizukuClipboard(context: Context, private val onText: (String) -> Unit) {
         if (!enabled || !usable()) publishAvailability()
     }
 
-    /** Keeps the UserService bound (hotspot in use) or lets [refresh] unbind it if the toggle is off. */
-    fun setHold(on: Boolean) {
+    /** Keeps the UserService bound for [reason] (hotspot, call audio) or lets [refresh] unbind it once nothing holds it and the toggle is off. */
+    fun setHold(on: Boolean, reason: String = "hotspot") {
         main.post {
-            if (hold == on) return@post
-            hold = on
-            refresh()
+            val changed = if (on) holds.add(reason) else holds.remove(reason)
+            if (changed) refresh()
         }
     }
 

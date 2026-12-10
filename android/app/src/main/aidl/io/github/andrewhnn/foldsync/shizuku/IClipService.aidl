@@ -48,4 +48,15 @@ interface IClipService {
      * background; returns "started", "busy" or "error <reason>" at once. Call when a call becomes active.
      */
     String probeCallAudio() = 7;
+
+    /**
+     * Call audio to the Mac (protocol v5): connects to the first reachable of [addrsCsv] (IPv4, comma separated)
+     * on [port], sends the call's far-end audio sealed with [sendKey] (kFoldToMac) and, if [mic], plays the
+     * Mac's mic frames (sealed with [recvKey], kMacToFold) into the call (experimental). Returns at once:
+     * "started ...", "busy same call" or "error <reason>". Logs counts and levels only (tag FoldSyncCallAudio).
+     */
+    String startCallAudio(String addrsCsv, int port, String callId, in byte[] sendKey, in byte[] recvKey, boolean mic) = 8;
+
+    /** Ends the call-audio stream, if any. Returns "stopping" or "idle". */
+    String stopCallAudio() = 9;
 }

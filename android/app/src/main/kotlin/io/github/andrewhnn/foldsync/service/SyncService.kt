@@ -20,6 +20,7 @@ import io.github.andrewhnn.foldsync.BuildConfig
 import io.github.andrewhnn.foldsync.FoldSyncApp
 import io.github.andrewhnn.foldsync.R
 import io.github.andrewhnn.foldsync.ble.BleGattServer
+import io.github.andrewhnn.foldsync.call.CallAudioLink
 import io.github.andrewhnn.foldsync.call.CallMessages
 import io.github.andrewhnn.foldsync.call.CallMirror
 import io.github.andrewhnn.foldsync.clip.ClipboardBridge
@@ -29,6 +30,7 @@ import io.github.andrewhnn.foldsync.hotspot.HotspotMessages
 import io.github.andrewhnn.foldsync.notif.NotifBridge
 import io.github.andrewhnn.foldsync.notif.NotifListener
 import io.github.andrewhnn.foldsync.notif.NotifMessages
+import io.github.andrewhnn.foldsync.protocol.AudioOffer
 import io.github.andrewhnn.foldsync.protocol.ClipSource
 import io.github.andrewhnn.foldsync.protocol.Crypto
 import io.github.andrewhnn.foldsync.protocol.Dedup
@@ -134,6 +136,8 @@ class SyncService : Service(), BleGattServer.Listener {
     @Volatile private var callMirror: CallMirror? = null
     /** Instant hotspot (Mac asks, Fold turns on via Shizuku); never turns on by itself. */
     @Volatile private var hotspot: HotspotManager? = null
+    /** Call audio to the Mac over Wi-Fi (protocol v5), streamed by the Shizuku UserService on `audio_offer`. */
+    @Volatile private var callAudio: CallAudioLink? = null
 
     /** Incremented per Mac subscription (BLE thread); NotifListener re-sends app icons per generation. */
     @Volatile private var subscriptionGeneration = 0
@@ -205,7 +209,10 @@ class SyncService : Service(), BleGattServer.Listener {
                 .launchIn(scope)
         }
         // Re-checked on every start command so a `pm grant` takes effect on the next app open.
-        (callMirror ?: CallMirror(this, notifSink) { probeCallAudio() }.also { callMirror = it }).ensureStarted()
+        if (callAudio == null) {
+            callAudio = CallAudioLink(shizukuClipboard!!, store) { callMirror?.activeCallId }
+        }
+        (callMirror ?: CallMirror(this, notifSink) { callAudio?.stop("call ended") }.also { callMirror = it }).ensureStarted()
         when (intent?.action) {
             ACTION_SEND_CLIP -> {
                 val text = intent?.getStringExtra(EXTRA_TEXT)
@@ -224,6 +231,8 @@ class SyncService : Service(), BleGattServer.Listener {
         // Before the Shizuku stop, so a hotspot the Mac asked for is turned off first.
         hotspot?.shutdown()
         hotspot = null
+        callAudio?.stop("service stopping")
+        callAudio = null
         shizukuClipboard?.stop()
         shizukuClipboard = null
         callMirror?.stop()
@@ -237,19 +246,6 @@ class SyncService : Service(), BleGattServer.Listener {
     // ---- sending ----
 
     /** Main thread: the Shizuku listener saw a new non-sensitive text clip (already <= 32 KiB). */
-    /** Call became active: ask the Shizuku UserService to run its call-audio probe (logs only). */
-    private fun probeCallAudio() {
-        val shizuku = shizukuClipboard ?: return
-        shizuku.withService { svc ->
-            val r = try {
-                svc?.probeCallAudio() ?: "no service"
-            } catch (t: Throwable) {
-                "error ${t.javaClass.simpleName}"
-            }
-            Log.i("FoldSyncCallAudio", "probeCallAudio: $r")
-        }
-    }
-
     private fun onShizukuClip(text: String) {
         val now = System.currentTimeMillis()
         if (text == lastAutoText && now - lastAutoAt < 2_000) {
@@ -360,6 +356,16 @@ class SyncService : Service(), BleGattServer.Listener {
                         Log.i(TAG, "hotspot: Mac asked on=$on")
                         h.onRequest(on)
                     }
+                }
+            }
+            AudioOffer.T_AUDIO_OFFER -> {
+                // The Mac listens for this call's audio (only sent over this encrypted link).
+                val offer = AudioOffer.parse(msg.body)
+                val link = callAudio
+                when {
+                    offer == null -> Log.i(TAG, "audio_offer: bad body, ignored")
+                    link == null -> Log.i(TAG, "audio_offer: not running")
+                    else -> link.onOffer(offer)
                 }
             }
             Message.T_ACK, Message.T_PING -> Unit

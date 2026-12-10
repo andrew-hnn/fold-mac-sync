@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import FoldSyncCore
 import Foundation
 import os
@@ -49,7 +50,10 @@ final class AppState: ObservableObject {
         static let notifCountDay = "notifCountDay"
         static let notifCount = "notifCount"
         static let mirrorCalls = "mirrorCalls"
-        static let useMacForCallAudio = "useMacForCallAudio"
+        /// Legacy Bluetooth hands-free (HFP); a new key so it starts off for everyone (macOS refuses SCO).
+        static let useMacForCallAudio = "useHandsFreeLegacy"
+        static let hearCallsOnMac = "hearCallsOnMac"
+        static let useMacMicInCalls = "useMacMicInCalls"
         static let handsFreeAddress = "handsFreeAddress"
     }
 
@@ -92,6 +96,33 @@ final class AppState: ObservableObject {
         }
     }
     @Published private(set) var handsFreeStatus: HandsFree.Status = .off
+    /// v5: play the active call's audio on the Mac (streamed by the Fold over Wi-Fi).
+    @Published var hearCallsOnMac = true {
+        didSet {
+            defaults.set(hearCallsOnMac, forKey: Keys.hearCallsOnMac)
+            guard hearCallsOnMac != oldValue else { return }
+            if hearCallsOnMac {
+                if let id = activeCallId { offerCallAudio(callId: id) }
+            } else {
+                callAudio.stop(reason: "turned off")
+            }
+        }
+    }
+    /// v5, experimental: send the Mac's mic into the call (the Fold injects it into the uplink).
+    @Published var useMacMicInCalls = false {
+        didSet {
+            defaults.set(useMacMicInCalls, forKey: Keys.useMacMicInCalls)
+            guard useMacMicInCalls != oldValue else { return }
+            if useMacMicInCalls, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+                AVCaptureDevice.requestAccess(for: .audio) { ok in
+                    appLog.info("microphone access granted=\(ok, privacy: .public)")
+                }
+            }
+            if let id = activeCallId, hearCallsOnMac { callAudio.expect(call: id, mic: useMacMicInCalls) }
+        }
+    }
+    @Published private(set) var callAudioStatus: CallAudio.Status = .off
+    private let callAudio = CallAudio()
     /// Calls in progress on the Fold, by id.
     private var calls: [String: CallInfo] = [:]
 
@@ -142,6 +173,9 @@ final class AppState: ObservableObject {
         mirrorCalls = defaults.bool(forKey: Keys.mirrorCalls)
         handsFreeAddress = defaults.string(forKey: Keys.handsFreeAddress)
         useMacForCallAudio = defaults.bool(forKey: Keys.useMacForCallAudio)
+        defaults.register(defaults: [Keys.hearCallsOnMac: true])
+        hearCallsOnMac = defaults.bool(forKey: Keys.hearCallsOnMac)
+        useMacMicInCalls = defaults.bool(forKey: Keys.useMacMicInCalls)
         if defaults.string(forKey: Keys.notifCountDay) == Self.dayString() {
             notifsToday = defaults.integer(forKey: Keys.notifCount)
         }
@@ -154,6 +188,7 @@ final class AppState: ObservableObject {
         notifier.onUserReply = { [weak self] key, text in self?.handleUserReply(key: key, text: text) }
         notifier.onCallAction = { [weak self] id, action in self?.handleCallAction(id: id, action: action) }
         handsFree.onStatus = { [weak self] s in self?.handsFreeStatus = s }
+        callAudio.onStatus = { [weak self] s in self?.callAudioStatus = s }
         hotspot.onLocationChange = { [weak self] status in self?.hotspotLocationChanged(status) }
 
         loadPairing()
@@ -161,6 +196,9 @@ final class AppState: ObservableObject {
         // Delegate + dismiss category only; permission is requested when the first `notif` arrives.
         notifier.setUp()
         applyHandsFree()
+        // Open the call-audio listener now (ephemeral port, no Bonjour) so a firewall prompt, if any,
+        // comes up before the first call rather than during it.
+        if hearCallsOnMac, codec != nil { callAudio.ensureListening { _ in } }
 
         AppState.current = self
         let urls = AppState.pendingURLs
@@ -174,9 +212,11 @@ final class AppState: ObservableObject {
         guard let key = Keychain.load(account: Keys.keychainPairKey), key.count == 32 else {
             pairing = .unpaired
             central.setEnabled(false)
+            callAudio.configure(pairKey: nil)
             return
         }
         codec = MessageCodec(pairKey: key, role: .mac)
+        callAudio.configure(pairKey: key)
         if let name = defaults.string(forKey: Keys.peerName), defaults.string(forKey: Keys.peerDeviceId) != nil {
             pairing = .paired(name: name)
         } else {
@@ -198,6 +238,7 @@ final class AppState: ObservableObject {
         defaults.removeObject(forKey: Keys.peerDeviceId)
         defaults.removeObject(forKey: Keys.peerName)
         codec = MessageCodec(pairKey: key, role: .mac)
+        callAudio.configure(pairKey: key)
         recentIds = RecentIds()
         pairing = .waitingForPhone
         pairURI = PairInfo(macDeviceId: deviceId, name: macName, pairKey: key).uri
@@ -379,23 +420,66 @@ final class AppState: ObservableObject {
     private func handleCall(_ call: CallInfo) {
         if call.state == .ended {
             calls[call.id] = nil
+            if !calls.values.contains(where: { $0.state == .active }) { callAudio.stop(reason: "call ended") }
             notifier.showCall(call) // removes it (also when mirroring calls is off)
             notifier.removeStaleCallNotifications(keeping: Set(calls.keys))
             appLog.info("call ended")
             return
         }
         guard mirrorCalls else { return }
-        if calls[call.id] == call { return } // the Fold can send the same state twice
+        let repeated = calls[call.id] == call // the Fold can send the same state twice
         calls[call.id] = call
+        // Also on a repeat: after a BLE reconnect the Fold re-sends the active call; offer again if not streaming.
+        if call.state == .active, hearCallsOnMac, callAudioStatus != .streaming { offerCallAudio(callId: call.id) }
+        if repeated { return }
         notifier.showCall(call)
         // No number or name in the log.
         appLog.info("call \(call.state.rawValue, privacy: .public) dir=\(call.dir.rawValue, privacy: .public)")
         if call.state == .ringing, useMacForCallAudio { handsFree.connect() }
     }
 
+    private var activeCallId: String? {
+        calls.values.first(where: { $0.state == .active })?.id
+    }
+
+    /// v5: listen (ephemeral port) and tell the Fold where, over BLE. The Fold connects and streams.
+    private func offerCallAudio(callId: String) {
+        guard codec != nil, central.isReady else { return }
+        callAudio.ensureListening { [weak self] port in
+            guard let self else { return }
+            guard let port else {
+                self.callAudioStatus = .failed("Could not open a local port")
+                return
+            }
+            guard self.hearCallsOnMac, self.calls[callId]?.state == .active else { return }
+            let addrs = CallAudio.localIPv4Addresses()
+            guard !addrs.isEmpty else {
+                appLog.info("audio_offer: no IPv4 address")
+                self.callAudioStatus = .failed("Mac is not on a Wi-Fi/LAN network")
+                return
+            }
+            let mic = self.useMacMicInCalls
+            self.callAudio.expect(call: callId, mic: mic)
+            let offer = AudioOffer(addrs: addrs, port: port, call: callId, mic: mic)
+            let ok = self.send(Message.audioOffer(from: self.deviceId, offer))
+            // Counts only: no addresses in the log.
+            appLog.info("audio_offer addrs=\(addrs.count, privacy: .public) mic=\(mic, privacy: .public) sent=\(ok, privacy: .public)")
+        }
+    }
+
+    var callAudioText: String {
+        switch callAudioStatus {
+        case .off, .idle: return hearCallsOnMac ? "Ready" : "Off"
+        case .waiting: return "Waiting for the phone…"
+        case .streaming: return useMacMicInCalls ? "Playing call (Mac mic on, experimental)" : "Playing call"
+        case .failed(let why): return why
+        }
+    }
+
     private func clearCalls() {
         for id in calls.keys { notifier.showCall(CallInfo(id: id, state: .ended)) }
         calls.removeAll()
+        callAudio.stop(reason: "calls cleared")
     }
 
     /// Answer / Decline / Hang up pressed on the Mac. With "Use Mac for call audio" on and HFP connected,

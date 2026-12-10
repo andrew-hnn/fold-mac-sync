@@ -29,7 +29,16 @@ struct MenuView: View {
             Divider()
 
             Toggle("Mirror calls", isOn: $state.mirrorCalls)
-            Toggle("Use Mac for call audio", isOn: $state.useMacForCallAudio)
+            Toggle("Hear calls on Mac", isOn: $state.hearCallsOnMac)
+            Toggle("Use Mac mic in calls", isOn: $state.useMacMicInCalls)
+                .disabled(!state.hearCallsOnMac)
+            if state.hearCallsOnMac {
+                Text(state.callAudioText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Toggle("Bluetooth hands-free (legacy)", isOn: $state.useMacForCallAudio)
             if state.useMacForCallAudio {
                 callAudioSection
             }

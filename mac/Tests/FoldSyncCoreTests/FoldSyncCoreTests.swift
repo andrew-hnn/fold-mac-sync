@@ -432,3 +432,101 @@ final class HotspotTests: XCTestCase {
         XCTAssertFalse(HotspotURLCommand.off.resolve(current: false))
     }
 }
+
+final class AudioFrameTests: XCTestCase {
+    private func hex(_ s: String) -> Data {
+        var data = Data()
+        var idx = s.startIndex
+        while idx < s.endIndex {
+            let next = s.index(idx, offsetBy: 2)
+            data.append(UInt8(s[idx..<next], radix: 16)!)
+            idx = next
+        }
+        return data
+    }
+
+    private var keys: SessionKeys { SessionKeys(pairKey: Data((0..<32).map { UInt8($0) })) }
+
+    /// Shared with the Android tests (AudioFramesTest.vector_pcmFrame).
+    func testVector() throws {
+        let nonce = try AES.GCM.Nonce(data: Data((0..<12).map { UInt8($0) }))
+        let frame = try AudioFrame.encode(type: AudioFrame.Kind.pcm.rawValue, payload: hex("1000f0ff"),
+                                          key: keys.foldToMac, nonce: nonce)
+        XCTAssertEqual(frame, hex("0000002201000102030405060708090a0b29dc20e921d9a9e29e096f5a7e33161a199a06c7b9"))
+        var reader = AudioFrameReader()
+        reader.append(frame)
+        let env = try XCTUnwrap(try reader.next())
+        let opened = try AudioFrame.open(env, key: keys.foldToMac)
+        XCTAssertEqual(opened.type, 1)
+        XCTAssertEqual(AudioFrame.pcmSamples(opened.payload), [16, -16])
+    }
+
+    func testReaderHandlesSplitAndJoinedFrames() throws {
+        let k = keys.macToFold
+        var stream = Data()
+        stream.append(try AudioFrame.encode(type: AudioFrame.Kind.start.rawValue, payload: Data("call-1".utf8), key: k))
+        stream.append(try AudioFrame.encode(type: AudioFrame.Kind.pcm.rawValue, payload: Data(count: 640), key: k))
+        stream.append(try AudioFrame.encode(type: AudioFrame.Kind.end.rawValue, key: k))
+        var reader = AudioFrameReader()
+        var got: [(UInt8, Data)] = []
+        // Feed 7 bytes at a time.
+        var i = stream.startIndex
+        while i < stream.endIndex {
+            let j = min(i + 7, stream.endIndex)
+            reader.append(stream[i..<j])
+            while let env = try reader.next() {
+                let f = try AudioFrame.open(env, key: k)
+                got.append((f.type, f.payload))
+            }
+            i = j
+        }
+        XCTAssertEqual(got.map { $0.0 }, [3, 1, 2])
+        XCTAssertEqual(String(data: got[0].1, encoding: .utf8), "call-1")
+        XCTAssertEqual(got[1].1.count, 640)
+        XCTAssertEqual(got[2].1.count, 0)
+        XCTAssertNil(try reader.next())
+    }
+
+    func testWrongKeyAndBadLength() throws {
+        let f = try AudioFrame.encode(type: 1, payload: Data([1, 2]), key: keys.foldToMac)
+        XCTAssertThrowsError(try AudioFrame.open(Data(f.dropFirst(4)), key: keys.macToFold))
+        var reader = AudioFrameReader()
+        reader.append(Data([0x00, 0x01, 0x00, 0x00, 0x01]))
+        XCTAssertThrowsError(try reader.next())
+        var zero = AudioFrameReader()
+        zero.append(Data([0, 0, 0, 0]))
+        XCTAssertThrowsError(try zero.next())
+    }
+
+    func testPCMHelpers() {
+        let s: [Int16] = [1, -1, 0x1234, Int16.min]
+        let b = AudioFrame.pcmBytes(s)
+        XCTAssertEqual(b, hex("0100ffff34120080"))
+        XCTAssertEqual(AudioFrame.pcmSamples(b), s)
+        XCTAssertEqual(AudioFrame.rms([]), 0)
+        XCTAssertEqual(AudioFrame.rms([1000, -1000, 1000, -1000]), 1000)
+        var framer = PCMFramer()
+        XCTAssertEqual(framer.push([Int16](repeating: 1, count: 300)).count, 0)
+        let frames = framer.push([Int16](repeating: 2, count: 700))
+        XCTAssertEqual(frames.count, 3)
+        XCTAssertTrue(frames.allSatisfy { $0.count == 320 })
+        XCTAssertEqual(framer.push([]).count, 0)
+    }
+
+    func testOfferRoundTrip() throws {
+        let offer = AudioOffer(addrs: ["192.168.1.20", "10.0.0.5"], port: 50123, call: "abc", mic: true)
+        let pairKey = Data(repeating: 3, count: 32)
+        let mac = MessageCodec(pairKey: pairKey, role: .mac)
+        let fold = MessageCodec(pairKey: pairKey, role: .fold)
+        let msg = Message.audioOffer(from: "mac", offer)
+        XCTAssertEqual(msg.t, "audio_offer")
+        XCTAssertEqual(AudioOffer(message: try fold.open(mac.seal(msg))), offer)
+        let bad = Message(t: MessageType.audioOffer, from: "m", body: [
+            "addrs": .array([.string("fe80::1"), .string("300.1.1.1")]), "port": .int(1), "call": .string("x"),
+        ])
+        XCTAssertNil(AudioOffer(message: bad))
+        XCTAssertTrue(AudioOffer.isIPv4("10.0.0.1"))
+        XCTAssertFalse(AudioOffer.isIPv4("10.0.0"))
+        XCTAssertFalse(AudioOffer.isIPv4("a.b.c.d"))
+    }
+}

@@ -12,6 +12,7 @@ public enum MessageType {
     public static let callAction = "call_action"
     public static let hotspot = "hotspot"
     public static let hotspotState = "hotspot_state"
+    public static let audioOffer = "audio_offer"
 }
 
 /// Plaintext JSON message: {"id","t","ts","from","body"}.

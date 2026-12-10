@@ -32,8 +32,8 @@ import java.util.concurrent.Executor
 class CallMirror(
     private val context: Context,
     private val sink: NotifBridge.Sink,
-    /** Called (on the call thread) when a call becomes active; must not block. Used for the call-audio probe. */
-    private val onActive: (() -> Unit)? = null,
+    /** Called (on the call thread) when the phone goes back to idle (no call left); must not block. Ends call audio. */
+    private val onIdle: (() -> Unit)? = null,
 ) {
 
     companion object {
@@ -70,6 +70,10 @@ class CallMirror(
     /** Contact names by number for the calls in progress ("" = no match). */
     private val names = HashMap<String, String>()
     private var stopped = false
+
+    /** Id of the active (answered / dialing) call, or null. Read from any thread (call audio offers). */
+    @Volatile var activeCallId: String? = null
+        private set
 
     private fun has(p: String) = context.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
@@ -132,6 +136,7 @@ class CallMirror(
             receiver?.let { runCatching { context.unregisterReceiver(it) } }
             receiver = null
             active = false
+            activeCallId = null
             names.clear()
             coalescer.clear()
             handler.removeCallbacks(flush)
@@ -176,11 +181,12 @@ class CallMirror(
 
     /** Tracker output: coalesced so a ringing call without a number waits briefly for it (CallCoalescer). */
     private fun emit(events: List<CallEvent>) {
-        if (events.any { it.state == CallState.ACTIVE }) {
+        activeCallId = tracker.activeId()
+        if (!tracker.hasCall && events.any { it.state == CallState.ENDED }) {
             try {
-                onActive?.invoke()
+                onIdle?.invoke()
             } catch (t: Throwable) {
-                Log.w(TAG, "onActive failed: ${t.javaClass.simpleName}")
+                Log.w(TAG, "onIdle failed: ${t.javaClass.simpleName}")
             }
         }
         val now = SystemClock.elapsedRealtime()

@@ -48,7 +48,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>FoldSync uses Bluetooth to sync your clipboard with your paired phone.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>FoldSync uses the microphone when you take a phone call on the Mac (Use Mac for call audio).</string>
+    <string>FoldSync sends your voice into phone calls when you turn on Use Mac mic in calls.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>FoldSync receives your phone's call audio over your local network when you turn on Hear calls on Mac.</string>
     <key>NSLocationUsageDescription</key>
     <string>FoldSync needs Location to see Wi-Fi network names, so it can join your phone's hotspot when you turn on Hotspot.</string>
     <key>NSLocationWhenInUseUsageDescription</key>

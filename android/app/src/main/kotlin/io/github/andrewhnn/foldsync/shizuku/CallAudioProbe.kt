@@ -50,6 +50,40 @@ internal object CallAudioProbe {
     private var context: Context? = null
     private var contextTried = false
 
+    /**
+     * The shell Context (built once, on the probe thread, which has a Looper), for [CallAudioStream].
+     * Waits up to [timeoutMs] (a running probe finishes first). Null if it can't be built.
+     */
+    fun shellContext(timeoutMs: Long = 4_000): Context? = try {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var out: Context? = null
+        handler.post {
+            try {
+                out = context()
+            } finally {
+                latch.countDown()
+            }
+        }
+        latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        out
+    } catch (t: Throwable) {
+        Log.w(TAG, "shellContext: ${describe(t)}")
+        null
+    }
+
+    /** AudioManager bound to the shell context. */
+    fun shellAudioManager(ctx: Context?): AudioManager? = audioManager(ctx)
+
+    /** AudioRecord on [source] at 16 kHz mono PCM16, built with the shell context. */
+    fun buildCallRecord(ctx: Context?, source: Int): AudioRecord {
+        val format = AudioFormat.Builder()
+            .setSampleRate(SAMPLE_RATE)
+            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .build()
+        return buildRecord(ctx, source, format)
+    }
+
     /** Starts a probe in the background unless one is running. Returns at once. Never throws. */
     fun probeAsync(reason: String): String = try {
         if (!running.compareAndSet(false, true)) {
@@ -308,7 +342,7 @@ internal object CallAudioProbe {
         null
     }
 
-    private fun describe(t: Throwable): String {
+    fun describe(t: Throwable): String {
         val c = (t as? InvocationTargetException)?.targetException ?: t
         return "${c.javaClass.simpleName}: ${c.message}"
     }

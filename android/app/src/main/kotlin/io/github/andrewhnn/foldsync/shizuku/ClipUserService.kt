@@ -75,6 +75,7 @@ class ClipUserService : IClipService.Stub() {
     }
 
     override fun destroy() {
+        runCatching { CallAudioStream.stop("service destroyed") }
         synchronized(lock) { stopLocked() }
         exitProcess(0)
     }
@@ -87,18 +88,38 @@ class ClipUserService : IClipService.Stub() {
 
     private val hotspot = HotspotShell()
 
-    // ---- call-audio feasibility probe (CallAudioProbe); isolated, logs only ----
+    // ---- call audio: feasibility probe (CallAudioProbe, logs only) and the stream to the Mac (CallAudioStream) ----
 
-    init {
-        try {
-            CallAudioProbe.probeAsync("service start")
-        } catch (t: Throwable) {
-            Log.w(TAG, "call audio probe failed to start", t)
-        }
-    }
+    // Not run automatically any more: during a call it would hold the voice-call capture sources that
+    // CallAudioStream uses. Still callable through probeCallAudio() for diagnostics.
 
     override fun probeCallAudio(): String = try {
         CallAudioProbe.probeAsync("call active")
+    } catch (t: Throwable) {
+        "error ${t.javaClass.simpleName}"
+    }
+
+    override fun startCallAudio(
+        addrsCsv: String?,
+        port: Int,
+        callId: String?,
+        sendKey: ByteArray?,
+        recvKey: ByteArray?,
+        mic: Boolean,
+    ): String = try {
+        val addrs = addrsCsv.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        when {
+            addrs.isEmpty() || port !in 1..65535 -> "error bad address"
+            callId.isNullOrEmpty() -> "error no call id"
+            sendKey == null || sendKey.size != 32 || recvKey == null || recvKey.size != 32 -> "error bad keys"
+            else -> CallAudioStream.start(addrs, port, callId, sendKey, recvKey, mic)
+        }
+    } catch (t: Throwable) {
+        "error ${t.javaClass.simpleName}"
+    }
+
+    override fun stopCallAudio(): String = try {
+        CallAudioStream.stop("app asked")
     } catch (t: Throwable) {
         "error ${t.javaClass.simpleName}"
     }
