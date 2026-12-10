@@ -38,6 +38,13 @@ struct MenuView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
+            if state.activeCallId != nil {
+                if state.callAudioOnMac {
+                    Button("Move audio to Fold") { state.moveAudioToFold() }
+                } else {
+                    Button("Move audio to Mac") { state.moveAudioToMac() }
+                }
+            }
             Toggle("Bluetooth hands-free (legacy)", isOn: $state.useMacForCallAudio)
             if state.useMacForCallAudio {
                 callAudioSection

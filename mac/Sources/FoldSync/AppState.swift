@@ -96,13 +96,14 @@ final class AppState: ObservableObject {
         }
     }
     @Published private(set) var handsFreeStatus: HandsFree.Status = .off
-    /// v5: play the active call's audio on the Mac (streamed by the Fold over Wi-Fi).
+    /// v5: allow a call's audio on the Mac (streamed by the Fold over Wi-Fi). Only calls answered on the Mac,
+    /// or moved with "Move audio to Mac", stream; others stay on the Fold.
     @Published var hearCallsOnMac = true {
         didSet {
             defaults.set(hearCallsOnMac, forKey: Keys.hearCallsOnMac)
             guard hearCallsOnMac != oldValue else { return }
             if hearCallsOnMac {
-                if let id = activeCallId { offerCallAudio(callId: id) }
+                if let id = activeCallId, callRoute.wantsMac(id) { offerCallAudio(callId: id) }
             } else {
                 callAudio.stop(reason: "turned off")
             }
@@ -118,13 +119,17 @@ final class AppState: ObservableObject {
                     appLog.info("microphone access granted=\(ok, privacy: .public)")
                 }
             }
-            if let id = activeCallId, hearCallsOnMac { callAudio.expect(call: id, mic: useMacMicInCalls) }
+            if let id = activeCallId, hearCallsOnMac, callRoute.wantsMac(id) {
+                callAudio.expect(call: id, mic: useMacMicInCalls)
+            }
         }
     }
     @Published private(set) var callAudioStatus: CallAudio.Status = .off
     private let callAudio = CallAudio()
+    /// Calls whose audio belongs on the Mac (answered here or moved here).
+    @Published private(set) var callRoute = CallAudioRoute()
     /// Calls in progress on the Fold, by id.
-    private var calls: [String: CallInfo] = [:]
+    @Published private(set) var calls: [String: CallInfo] = [:]
 
     /// v4: the user wants the Fold's hotspot on (the menu toggle). The Fold's answer sets it.
     @Published private(set) var hotspotWanted = false
@@ -187,6 +192,7 @@ final class AppState: ObservableObject {
         notifier.onUserDismiss = { [weak self] key in self?.handleUserDismiss(key) }
         notifier.onUserReply = { [weak self] key, text in self?.handleUserReply(key: key, text: text) }
         notifier.onCallAction = { [weak self] id, action in self?.handleCallAction(id: id, action: action) }
+        notifier.onMoveAudioToMac = { [weak self] id in self?.moveAudioToMac(callId: id) }
         handsFree.onStatus = { [weak self] s in self?.handsFreeStatus = s }
         callAudio.onStatus = { [weak self] s in self?.callAudioStatus = s }
         hotspot.onLocationChange = { [weak self] status in self?.hotspotLocationChanged(status) }
@@ -420,6 +426,7 @@ final class AppState: ObservableObject {
     private func handleCall(_ call: CallInfo) {
         if call.state == .ended {
             calls[call.id] = nil
+            callRoute.ended(call.id)
             if !calls.values.contains(where: { $0.state == .active }) { callAudio.stop(reason: "call ended") }
             notifier.showCall(call) // removes it (also when mirroring calls is off)
             notifier.removeStaleCallNotifications(keeping: Set(calls.keys))
@@ -430,7 +437,10 @@ final class AppState: ObservableObject {
         let repeated = calls[call.id] == call // the Fold can send the same state twice
         calls[call.id] = call
         // Also on a repeat: after a BLE reconnect the Fold re-sends the active call; offer again if not streaming.
-        if call.state == .active, hearCallsOnMac, callAudioStatus != .streaming { offerCallAudio(callId: call.id) }
+        if callRoute.shouldOffer(callId: call.id, active: call.state == .active, enabled: hearCallsOnMac,
+                                 streaming: callAudioStatus == .streaming) {
+            offerCallAudio(callId: call.id)
+        }
         if repeated { return }
         notifier.showCall(call)
         // No number or name in the log.
@@ -438,7 +448,8 @@ final class AppState: ObservableObject {
         if call.state == .ringing, useMacForCallAudio { handsFree.connect() }
     }
 
-    private var activeCallId: String? {
+    /// The active call's id, for the menu's "Move audio" button.
+    var activeCallId: String? {
         calls.values.first(where: { $0.state == .active })?.id
     }
 
@@ -451,7 +462,8 @@ final class AppState: ObservableObject {
                 self.callAudioStatus = .failed("Could not open a local port")
                 return
             }
-            guard self.hearCallsOnMac, self.calls[callId]?.state == .active else { return }
+            guard self.hearCallsOnMac, self.callRoute.wantsMac(callId),
+                  self.calls[callId]?.state == .active else { return }
             let addrs = CallAudio.localIPv4Addresses()
             guard !addrs.isEmpty else {
                 appLog.info("audio_offer: no IPv4 address")
@@ -467,9 +479,34 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// "Move audio to Mac": stream the current call's audio to the Mac.
+    func moveAudioToMac(callId: String? = nil) {
+        guard let id = callId ?? activeCallId, calls[id]?.state == .active else { return }
+        if !hearCallsOnMac { hearCallsOnMac = true }
+        callRoute.moveToMac(id)
+        appLog.info("move audio to Mac")
+        if callAudioStatus != .streaming { offerCallAudio(callId: id) }
+    }
+
+    /// "Move audio to Fold": end the stream; the Fold restores its call volume when the socket closes.
+    func moveAudioToFold() {
+        if let id = activeCallId { callRoute.moveToFold(id) }
+        appLog.info("move audio to Fold")
+        callAudio.stop(reason: "moved to Fold")
+    }
+
+    /// Whether the menu shows "Move audio to Fold" (true) or "Move audio to Mac" (false).
+    var callAudioOnMac: Bool {
+        guard let id = activeCallId, callRoute.wantsMac(id) else { return false }
+        switch callAudioStatus {
+        case .waiting, .streaming: return true
+        default: return false
+        }
+    }
+
     var callAudioText: String {
         switch callAudioStatus {
-        case .off, .idle: return hearCallsOnMac ? "Ready" : "Off"
+        case .off, .idle: return hearCallsOnMac ? "Calls answered on the Mac play here" : "Off"
         case .waiting: return "Waiting for the phone…"
         case .streaming: return useMacMicInCalls ? "Playing call (Mac mic on, experimental)" : "Playing call"
         case .failed(let why): return why
@@ -479,12 +516,15 @@ final class AppState: ObservableObject {
     private func clearCalls() {
         for id in calls.keys { notifier.showCall(CallInfo(id: id, state: .ended)) }
         calls.removeAll()
+        callRoute.clear()
         callAudio.stop(reason: "calls cleared")
     }
 
     /// Answer / Decline / Hang up pressed on the Mac. With "Use Mac for call audio" on and HFP connected,
     /// the action goes over HFP (audio moves to the Mac); otherwise the Fold does it (`call_action`).
     private func handleCallAction(id: String, action: CallActionKind) {
+        // Answered here: this call's audio comes to the Mac once it is active.
+        if action == .answer { callRoute.answeredOnMac(id) }
         if useMacForCallAudio, handsFree.isConnected {
             let ok: Bool
             switch action {

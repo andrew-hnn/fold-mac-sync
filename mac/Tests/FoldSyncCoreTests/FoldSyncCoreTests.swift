@@ -530,3 +530,31 @@ final class AudioFrameTests: XCTestCase {
         XCTAssertFalse(AudioOffer.isIPv4("a.b.c.d"))
     }
 }
+
+final class CallAudioRouteTests: XCTestCase {
+    func testOnlyCallsAnsweredOrMovedToMacAreOffered() {
+        var r = CallAudioRoute()
+        // Answered on the Fold: never offered.
+        XCTAssertFalse(r.shouldOffer(callId: "a", active: true, enabled: true, streaming: false))
+        r.answeredOnMac("b")
+        XCTAssertFalse(r.shouldOffer(callId: "b", active: false, enabled: true, streaming: false)) // still ringing
+        XCTAssertTrue(r.shouldOffer(callId: "b", active: true, enabled: true, streaming: false))
+        XCTAssertFalse(r.shouldOffer(callId: "b", active: true, enabled: true, streaming: true))
+        XCTAssertFalse(r.shouldOffer(callId: "b", active: true, enabled: false, streaming: false))
+        r.moveToMac("a")
+        XCTAssertTrue(r.shouldOffer(callId: "a", active: true, enabled: true, streaming: false))
+    }
+
+    func testMoveToFoldAndEndStopOffers() {
+        var r = CallAudioRoute()
+        r.answeredOnMac("a")
+        r.moveToFold("a")
+        XCTAssertFalse(r.shouldOffer(callId: "a", active: true, enabled: true, streaming: false))
+        r.moveToMac("a")
+        r.ended("a")
+        XCTAssertFalse(r.wantsMac("a"))
+        r.moveToMac("b")
+        r.clear()
+        XCTAssertTrue(r.macCalls.isEmpty)
+    }
+}

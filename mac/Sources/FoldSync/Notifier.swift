@@ -19,6 +19,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let answerActionId = "foldsync.call.answer"
     static let declineActionId = "foldsync.call.decline"
     static let hangupActionId = "foldsync.call.hangup"
+    static let moveAudioToMacActionId = "foldsync.call.audio.mac"
 
     /// The user dismissed (closed / cleared) a mirrored notification on the Mac. Called on main.
     var onUserDismiss: ((String) -> Void)?
@@ -26,6 +27,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     var onUserReply: ((String, String) -> Void)?
     /// The user pressed Answer / Decline / Hang up on a call notification (call id, action). Called on main.
     var onCallAction: ((String, CallActionKind) -> Void)?
+    /// The user pressed "Move audio to Mac" on an active-call banner (call id). Called on main.
+    var onMoveAudioToMac: ((String) -> Void)?
 
     let available: Bool = Bundle.main.bundleIdentifier != nil && Bundle.main.bundleURL.pathExtension == "app"
 
@@ -81,7 +84,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let hangup = UNNotificationAction(identifier: Self.hangupActionId, title: "Hang up", options: [.destructive])
         let ringing = UNNotificationCategory(identifier: Self.callRingingCategoryId, actions: [answer, decline],
                                              intentIdentifiers: [], options: [])
-        let active = UNNotificationCategory(identifier: Self.callActiveCategoryId, actions: [hangup],
+        let moveAudio = UNNotificationAction(identifier: Self.moveAudioToMacActionId, title: "Move audio to Mac",
+                                             options: [])
+        let active = UNNotificationCategory(identifier: Self.callActiveCategoryId, actions: [moveAudio, hangup],
                                             intentIdentifiers: [], options: [])
         center.setNotificationCategories([category, replyCategory, ringing, active])
         // No call is known at launch, so any call banner on screen is from an earlier run.
@@ -283,6 +288,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let key = response.notification.request.identifier
         if let callId = CallInfo.callId(fromNotificationId: key) {
+            if response.actionIdentifier == Self.moveAudioToMacActionId {
+                DispatchQueue.main.async { self.onMoveAudioToMac?(callId) }
+                completionHandler()
+                return
+            }
             let action: CallActionKind?
             switch response.actionIdentifier {
             case Self.answerActionId: action = .answer
