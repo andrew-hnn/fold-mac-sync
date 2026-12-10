@@ -106,4 +106,62 @@ class LiveLogicTest {
         t.forgetTime("k")
         assertEquals(Decision.SEND, t.check(content(progress = 20, max = 100), 20))
     }
+
+    @Test
+    fun marks_segmentsAndPoints() {
+        // Pomodoro-like: 25 m focus (blue), 5 m break (grey), twice; a point at the first break.
+        val (segs, pts) = LiveMessages.marks(
+            listOf(25 to 0x3D8BFF, 5 to null, 25 to 0x3D8BFF, 5 to null, 0 to null),
+            listOf(25 to 0xFF0000, 999 to null), max = 100,
+        )
+        assertEquals(4, segs.size) // the zero-length one is dropped
+        assertEquals(25.0 / 60, segs[0].f, 1e-9)
+        assertEquals(0x3D8BFF, segs[0].color)
+        assertEquals(1, pts.size) // past the end is dropped
+        assertEquals(25.0 / 60, pts[0].f, 1e-9)
+        // A single plain segment is just a bar.
+        assertTrue(LiveMessages.marks(listOf(100 to null), emptyList(), 100).first.isEmpty())
+        // No segments: points are placed on max.
+        assertEquals(0.5, LiveMessages.marks(emptyList(), listOf(50 to null), 100).second[0].f, 1e-9)
+    }
+
+    @Test
+    fun body_richFields() {
+        val c = content(title = "Focus", status = "").copy(
+            sub = "Tomato", text = "Up next: Short break (05:00)", chip = "24m", whenAt = 5_000L,
+            segments = listOf(LiveMark(0.5, 0x3D8BFF), LiveMark(0.5)), points = listOf(LiveMark(0.25)),
+            styledByProgress = false,
+            metrics = listOf(LiveMetric("Left", clock = LiveClock.DOWN, at = 9_000L), LiveMetric("Steps", "1,204", "steps")),
+            critical = 0,
+        )
+        val b = LiveMessages.body(c)
+        assertEquals("Tomato", b.getString("sub"))
+        assertEquals("Up next: Short break (05:00)", b.getString("text"))
+        assertEquals("24m", b.getString("chip"))
+        assertEquals(5_000L, b.getLong("whenAt"))
+        assertEquals("#3D8BFF", b.getJSONArray("segments").getJSONObject(0).getString("color"))
+        assertFalse(b.getJSONArray("segments").getJSONObject(1).has("color"))
+        assertEquals(0.25, b.getJSONArray("points").getJSONObject(0).getDouble("f"), 1e-9)
+        assertFalse(b.getBoolean("styled"))
+        val m0 = b.getJSONArray("metrics").getJSONObject(0)
+        assertEquals("down", m0.getString("clock"))
+        assertEquals(9_000L, m0.getLong("at"))
+        assertEquals("steps", b.getJSONArray("metrics").getJSONObject(1).getString("unit"))
+        assertEquals(0, b.getInt("critical"))
+        // Plain cards stay as before.
+        val plain = LiveMessages.body(content())
+        assertFalse(plain.has("segments") || plain.has("metrics") || plain.has("styled") || plain.has("sub"))
+    }
+
+    @Test
+    fun semanticColours() {
+        assertEquals(0xFF453A, LiveMessages.semanticRgb(4))
+        assertNull(LiveMessages.semanticRgb(0))
+    }
+
+    @Test
+    fun liveIncludesIconOnlyWhenGiven() {
+        assertEquals("AAA=", LiveMessages.live("d", content(), "AAA=", 1L).body.getString("icon"))
+        assertFalse(LiveMessages.live("d", content(), null, 1L).body.has("icon"))
+    }
 }

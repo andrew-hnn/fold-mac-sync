@@ -19,6 +19,7 @@ object LiveDetect {
     const val SAMSUNG_PREFIX = "android.ongoingActivityNoti."
     const val PROGRESS_STYLE = "android.app.Notification\$ProgressStyle"
     const val CALL_STYLE = "android.app.Notification\$CallStyle"
+    const val METRIC_STYLE = "android.app.Notification\$MetricStyle"
 
     /**
      * True if this ongoing notification is a live activity to mirror. [promoted]: the system set
@@ -30,12 +31,28 @@ object LiveDetect {
         if (template == CALL_STYLE) return false
         if (promoted) return true
         if (!ongoing) return false
-        return hasSamsungNowBar || template == PROGRESS_STYLE
+        return hasSamsungNowBar || template == PROGRESS_STYLE || template == METRIC_STYLE
     }
 }
 
 /** How the live card's clock runs. The Mac renders the running time itself, so updates are only on change. */
 enum class LiveClock { NONE, UP, DOWN, PAUSED }
+
+/** A ProgressStyle segment ([f] = its share of the bar) or point ([f] = its position), 0..1. */
+data class LiveMark(val f: Double, val color: Int? = null)
+
+/**
+ * A MetricStyle metric. Fixed values arrive already formatted in [text]; a timer/stopwatch has [clock]
+ * (UP from [at], DOWN to [at], or PAUSED with the frozen value in [text]).
+ */
+data class LiveMetric(
+    val label: String,
+    val text: String = "",
+    val unit: String? = null,
+    val clock: LiveClock = LiveClock.NONE,
+    val at: Long? = null,
+    val color: Int? = null,
+)
 
 /** Fields of a `live` body, already extracted from the StatusBarNotification. */
 data class LiveContent(
@@ -64,6 +81,21 @@ data class LiveContent(
     /** Action titles, in order (index is the action id for a later `live_action`). */
     val actions: List<String> = emptyList(),
     val postedAt: Long,
+    /** Header sub-text (subText). */
+    val sub: String = "",
+    /** Body line (contentText / bigText). */
+    val text: String = "",
+    /** Status-chip text (shortCriticalText). */
+    val chip: String = "",
+    /** Header time when it lies in the future (an end or arrival time), ms. */
+    val whenAt: Long? = null,
+    val segments: List<LiveMark> = emptyList(),
+    val points: List<LiveMark> = emptyList(),
+    /** ProgressStyle.isStyledByProgress (default true). */
+    val styledByProgress: Boolean = true,
+    val metrics: List<LiveMetric> = emptyList(),
+    /** Index into [metrics] of the critical metric, or null. */
+    val critical: Int? = null,
 )
 
 object LiveMessages {
@@ -71,6 +103,32 @@ object LiveMessages {
     const val STATUS_MAX = 256
     const val ACTION_MAX = 40
     const val ACTIONS_MAX = 3
+    const val SEGMENTS_MAX = 24
+    const val POINTS_MAX = 12
+    const val METRICS_MAX = 3
+
+    /** Notification.SEMANTIC_STYLE_* (INFO 1, SAFE 2, CAUTION 3, DANGER 4) as 0xRRGGBB, or null. */
+    fun semanticRgb(style: Int): Int? = when (style) {
+        1 -> 0x3D8BFF
+        2 -> 0x34C759
+        3 -> 0xFFB020
+        4 -> 0xFF453A
+        else -> null
+    }
+
+    /**
+     * Segments ([lengths] with their colours) and points ([positions]) as fractions of the bar. The bar is
+     * as long as the segments together, else [max]. Zero-length segments and points outside the bar are dropped.
+     */
+    fun marks(lengths: List<Pair<Int, Int?>>, positions: List<Pair<Int, Int?>>, max: Int): Pair<List<LiveMark>, List<LiveMark>> {
+        val sum = lengths.sumOf { it.first.coerceAtLeast(0).toLong() }
+        val total = if (sum > 0) sum else max.toLong()
+        if (total <= 0) return emptyList<LiveMark>() to emptyList()
+        val segs = if (lengths.size < 2 && lengths.all { it.second == null }) emptyList()
+        else lengths.filter { it.first > 0 }.take(SEGMENTS_MAX).map { LiveMark(it.first.toDouble() / total, it.second) }
+        val pts = positions.filter { it.first in 0..total }.take(POINTS_MAX).map { LiveMark(it.first.toDouble() / total, it.second) }
+        return segs to pts
+    }
 
     /** Determinate progress as 0..1, or null when there is no usable bar. */
     fun fraction(progress: Int?, max: Int?): Double? {
@@ -114,6 +172,34 @@ object LiveMessages {
         c.color?.let { b.put("color", String.format("#%06X", it and 0xFFFFFF)) }
         val acts = c.actions.filter { it.isNotBlank() }.take(ACTIONS_MAX).map { it.take(ACTION_MAX) }
         if (acts.isNotEmpty()) b.put("actions", org.json.JSONArray(acts))
+        if (c.sub.isNotBlank()) b.put("sub", c.sub.take(TITLE_MAX))
+        if (c.text.isNotBlank()) b.put("text", c.text.take(STATUS_MAX))
+        if (c.chip.isNotBlank()) b.put("chip", c.chip.take(16))
+        c.whenAt?.let { b.put("whenAt", it) }
+        fun hex(rgb: Int) = String.format("#%06X", rgb and 0xFFFFFF)
+        fun marks(list: List<LiveMark>) = org.json.JSONArray().also { a ->
+            for (m in list) a.put(JSONObject().put("f", Math.round(m.f * 10_000) / 10_000.0).also { o -> m.color?.let { o.put("color", hex(it)) } })
+        }
+        if (c.segments.isNotEmpty()) b.put("segments", marks(c.segments))
+        if (c.points.isNotEmpty()) b.put("points", marks(c.points))
+        if (!c.styledByProgress) b.put("styled", false)
+        val ms = c.metrics.take(METRICS_MAX)
+        if (ms.isNotEmpty()) {
+            val a = org.json.JSONArray()
+            for (m in ms) {
+                val o = JSONObject().put("label", m.label.take(40)).put("text", m.text.take(40))
+                m.unit?.takeIf { it.isNotBlank() }?.let { o.put("unit", it.take(16)) }
+                when (m.clock) {
+                    LiveClock.UP, LiveClock.DOWN -> if (m.at != null) o.put("clock", if (m.clock == LiveClock.UP) "up" else "down").put("at", m.at)
+                    LiveClock.PAUSED -> o.put("clock", "paused")
+                    LiveClock.NONE -> Unit
+                }
+                m.color?.let { o.put("color", hex(it)) }
+                a.put(o)
+            }
+            b.put("metrics", a)
+            c.critical?.takeIf { it in ms.indices }?.let { b.put("critical", it) }
+        }
         return b
     }
 
@@ -151,8 +237,9 @@ object LiveMessages {
         return key to i
     }
 
-    fun live(from: String, c: LiveContent, nowMs: Long = System.currentTimeMillis()) =
-        Message.new(Message.T_LIVE, from, body(c), nowMs)
+    /** [icon]: base64 PNG of the app icon, sent once per app per subscription. */
+    fun live(from: String, c: LiveContent, icon: String? = null, nowMs: Long = System.currentTimeMillis()) =
+        Message.new(Message.T_LIVE, from, body(c).also { b -> icon?.let { b.put("icon", it) } }, nowMs)
 
     fun ended(from: String, key: String, nowMs: Long = System.currentTimeMillis()) =
         Message.new(Message.T_LIVE, from, JSONObject().put("key", key).put("ended", true), nowMs)
@@ -175,7 +262,8 @@ class LiveThrottle(private val maxKeys: Int = 64) {
 
     /** Signature of what the Mac shows, without progress. */
     fun signature(c: LiveContent): String =
-        listOf(c.title, c.status, c.indeterminate, c.clock, c.clockAt, c.clockText, c.clockFrom, c.color, c.actions)
+        listOf(c.title, c.status, c.indeterminate, c.clock, c.clockAt, c.clockText, c.clockFrom, c.color, c.actions,
+            c.sub, c.text, c.chip, c.whenAt, c.segments, c.points, c.styledByProgress, c.metrics, c.critical)
             .joinToString("\u0001")
 
     fun check(c: LiveContent, nowMs: Long): Decision {

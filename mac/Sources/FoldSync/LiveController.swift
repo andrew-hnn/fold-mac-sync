@@ -38,17 +38,28 @@ final class LiveController: ObservableObject {
         // FOLDSYNC_LIVE_DEMO=1: a fake 5-minute countdown, to check the UI without a phone.
         if ProcessInfo.processInfo.environment["FOLDSYNC_LIVE_DEMO"] == "1" {
             let now = Date()
-            apply(.update(LivePayload(key: "demo", app: "Clock", title: "Timer", status: "5 m demo",
-                                      clock: .down(until: now.addingTimeInterval(300), from: now),
-                                      color: "#998E8E", actions: ["Cancel", "Pause"])))
+            var p = LivePayload(key: "demo", app: "Tomato", title: "Focus", status: "",
+                                clock: .down(until: now.addingTimeInterval(300), from: now),
+                                color: "#3D8BFF", actions: ["Stop", "Exit", "Skip"])
+            p.sub = "Focus"
+            p.text = "Up next: Short break (05:00)"
+            p.progress = 0.1
+            p.segments = [.init(f: 0.3, color: "#3D8BFF"), .init(f: 0.06, color: "#8E8E93"),
+                          .init(f: 0.3, color: "#3D8BFF"), .init(f: 0.06, color: "#8E8E93"),
+                          .init(f: 0.28, color: "#3D8BFF")]
+            p.points = [.init(f: 0.36, color: "#FFB020")]
+            apply(.update(p))
         }
     }
 
     func apply(_ event: LivePayload.Event) {
         defer { refreshMenuBar() }
         switch event {
-        case .update(let p):
+        case .update(var p):
             unconfirmed.remove(p.key)
+            // The Fold sends each app's icon once per connection; keep it (downscaled for ActivityKit).
+            if let png = p.icon { icons[p.pkg] = Self.smallIcon(png) ?? png }
+            p.icon = icons[p.pkg]
             if let i = items.firstIndex(where: { $0.key == p.key }) { items[i] = p } else { items.append(p) }
             updateActivity(p)
         case .ended(let key):
@@ -62,6 +73,24 @@ final class LiveController: ObservableObject {
         for p in items where p.key != "demo" { endActivity(key: p.key) }
         items.removeAll { $0.key != "demo" }
         refreshMenuBar()
+    }
+
+    /// App icons by pkg, about 40 px PNG (ActivityKit payloads must stay small).
+    private var icons: [String: Data] = [:]
+
+    private static func smallIcon(_ png: Data) -> Data? {
+        guard let src = NSImage(data: png) else { return nil }
+        let side = 40
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSGraphicsContext.current?.imageInterpolation = .high
+        src.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])
     }
 
     private var linkDownClear: DispatchWorkItem?
@@ -130,6 +159,7 @@ final class LiveController: ObservableObject {
         case .down(let until, _)?: return fmt(until.timeIntervalSince(now).rounded(.up))
         case .paused(let text)?: return text ?? "Paused"
         case nil:
+            if !p.chip.isEmpty { return String(p.chip.prefix(10)) }
             if let f = p.progress { return "\(Int((f * 100).rounded()))%" }
             return String(p.headline.prefix(18))
         }
@@ -184,8 +214,15 @@ final class LiveController: ObservableObject {
     #if FOLDSYNC_LIVE_ACTIVITIES
     @available(macOS 27.3, *)
     private func request(_ p: LivePayload, content: ActivityContent<FoldLiveAttributes.ContentState>) throws {
-        let attrs = FoldLiveAttributes(key: p.key, app: p.app, pkg: p.pkg)
-        activities[p.key] = try Activity.request(attributes: attrs, content: content, pushType: nil)
+        do {
+            let attrs = FoldLiveAttributes(key: p.key, app: p.app, pkg: p.pkg, icon: p.icon)
+            activities[p.key] = try Activity.request(attributes: attrs, content: content, pushType: nil)
+        } catch where p.icon != nil && !String(describing: error).contains("visibility") {
+            // Perhaps too large with the icon: try once more without it.
+            appLog.error("Live Activity with icon refused: \(String(describing: error), privacy: .public)")
+            let attrs = FoldLiveAttributes(key: p.key, app: p.app, pkg: p.pkg, icon: nil)
+            activities[p.key] = try Activity.request(attributes: attrs, content: content, pushType: nil)
+        }
         activityProblem = nil
     }
 
@@ -267,7 +304,14 @@ final class LiveController: ObservableObject {
     private static func state(_ p: LivePayload) -> FoldLiveAttributes.ContentState {
         var s = FoldLiveAttributes.ContentState(
             title: p.headline, status: p.status, progress: p.progress, indeterminate: p.indeterminate,
-            clock: nil, clockAt: nil, clockFrom: nil, clockText: nil, color: p.color, actions: p.actions)
+            clock: nil, clockAt: nil, clockFrom: nil, clockText: nil, color: p.color, actions: p.actions,
+            sub: p.sub, text: p.detail, chip: p.chip, whenAt: p.whenAt,
+            segments: p.segments.map { .init(f: $0.f, color: $0.color) },
+            points: p.points.map { .init(f: $0.f, color: $0.color) },
+            styledByProgress: p.styledByProgress,
+            metrics: p.metrics.map { .init(label: $0.label, text: $0.text, unit: $0.unit, clock: $0.clock,
+                                           at: $0.at, color: $0.color) },
+            critical: p.critical)
         switch p.clock {
         case .up(let since)?: s.clock = "up"; s.clockAt = since
         case .down(let until, let from)?: s.clock = "down"; s.clockAt = until; s.clockFrom = from

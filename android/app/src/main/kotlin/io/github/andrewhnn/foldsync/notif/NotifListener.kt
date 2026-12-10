@@ -254,6 +254,8 @@ class NotifListener : NotificationListenerService() {
 
     /** Latest unsent live content per key, flushed by [flushLive] after the progress throttle window. */
     private val pendingLive = HashMap<String, LiveContent>()
+    private val liveIconsSent = HashSet<String>()
+    private var liveIconsGeneration = -1
     private val handler = Handler(Looper.getMainLooper())
 
     private fun handleLive(sbn: StatusBarNotification, n: Notification, extras: Bundle, pkg: String) {
@@ -279,8 +281,15 @@ class NotifListener : NotificationListenerService() {
             LiveThrottle.Decision.SEND -> Unit
         }
         pendingLive.remove(c.key)
-        if (sink.sendToMac(LiveMessages.live(sink.deviceId, c))) {
+        // The app icon goes with the first card of each app per subscription (the Mac keeps it).
+        if (sink.subscriptionGeneration != liveIconsGeneration) {
+            liveIconsGeneration = sink.subscriptionGeneration
+            liveIconsSent.clear()
+        }
+        val icon = if (c.pkg !in liveIconsSent) iconFor(c.pkg, appInfo(c.pkg, Bundle.EMPTY)) else null
+        if (sink.sendToMac(LiveMessages.live(sink.deviceId, c, icon))) {
             mirroredLive.add(c.key)
+            if (icon != null) liveIconsSent.add(c.pkg)
         } else {
             liveThrottle.forget(c.key)
         }
@@ -301,9 +310,11 @@ class NotifListener : NotificationListenerService() {
         val status = secondary ?: cs("android.shortCriticalText") ?: cs(Notification.EXTRA_TEXT) ?: ""
         val actionTitles = n.actions.orEmpty().map { it.title?.toString().orEmpty() }
 
-        val max = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
-        val indeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
-        val progress: Int? = if (max > 0) extras.getInt(Notification.EXTRA_PROGRESS, 0) else null
+        // ProgressStyle (segments, points) and MetricStyle, read through the recovered style.
+        val (ps, metricStyle) = LiveStyleReader.read(this, n, extras.getString(Notification.EXTRA_TEMPLATE))
+        val max = ps?.max ?: extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
+        val indeterminate = ps?.indeterminate ?: extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+        val progress: Int? = if (max > 0) ps?.progress ?: extras.getInt(Notification.EXTRA_PROGRESS, 0) else null
         val progressMax: Int? = if (max > 0) max else null
 
         // Clock: Samsung's own chronometer RemoteViews first (exact base and direction), then the standard extras.
@@ -363,6 +374,20 @@ class NotifListener : NotificationListenerService() {
             actions = n.actions.orEmpty().filter { it.remoteInputs.isNullOrEmpty() }
                 .map { it.title?.toString().orEmpty() },
             postedAt = sbn.postTime,
+            sub = cs(Notification.EXTRA_SUB_TEXT).orEmpty(),
+            // Samsung cards put their detail in secondaryInfo (already in status); others use contentText.
+            text = if (secondary != null) "" else (cs(Notification.EXTRA_TEXT) ?: cs(Notification.EXTRA_BIG_TEXT)).orEmpty(),
+            chip = cs("android.shortCriticalText").orEmpty(),
+            // The header time, only when it lies ahead (an end or arrival time; a past one is just the post time).
+            whenAt = n.`when`.takeIf {
+                clock == LiveClock.NONE && extras.getBoolean(Notification.EXTRA_SHOW_WHEN, true) &&
+                    it > System.currentTimeMillis() + 30_000
+            },
+            segments = ps?.segments.orEmpty(),
+            points = ps?.points.orEmpty(),
+            styledByProgress = ps?.styledByProgress ?: true,
+            metrics = metricStyle?.metrics.orEmpty(),
+            critical = metricStyle?.critical,
         )
     }
 

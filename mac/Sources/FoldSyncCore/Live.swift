@@ -27,6 +27,56 @@ public struct LivePayload: Equatable {
     public var actions: [String]
     public var postedAt: Int64?
 
+    // Richer fields (v7, optional; older Folds send only the ones above).
+    /// Header sub-text (Notification.subText), e.g. "Focus".
+    public var sub: String = ""
+    /// Body line (contentText), e.g. "Up next: Short break (05:00)". Falls back to `status`.
+    public var text: String = ""
+    /// Status-chip text (shortCriticalText), e.g. "24m".
+    public var chip: String = ""
+    /// Header time (Notification.when, when shown and not a chronometer), e.g. an arrival or end time.
+    public var whenAt: Date?
+    /// ProgressStyle segments: fractions of the bar (summing to 1) and their colours.
+    public var segments: [Mark] = []
+    /// ProgressStyle points: positions 0...1 and their colours.
+    public var points: [Mark] = []
+    /// ProgressStyle.isStyledByProgress: the part after the progress is drawn faded.
+    public var styledByProgress = true
+    /// MetricStyle: up to 3 label/value pairs; `critical` is the one the chip shows.
+    public var metrics: [Metric] = []
+    public var critical: Int?
+    /// App icon PNG (the Fold sends it once per app per connection).
+    public var icon: Data?
+
+    /// A ProgressStyle segment (`f` = its length as a fraction) or point (`f` = its position).
+    public struct Mark: Equatable, Codable, Hashable {
+        public var f: Double
+        public var color: String?
+        public init(f: Double, color: String? = nil) {
+            self.f = f
+            self.color = color
+        }
+    }
+
+    /// A MetricStyle metric. `clock` is set for timers/stopwatches (`text` then holds the paused value).
+    public struct Metric: Equatable, Codable, Hashable {
+        public var label: String
+        public var text: String
+        public var unit: String?
+        public var clock: String?
+        public var at: Date?
+        public var color: String?
+        public init(label: String, text: String = "", unit: String? = nil, clock: String? = nil, at: Date? = nil,
+                    color: String? = nil) {
+            self.label = label
+            self.text = text
+            self.unit = unit
+            self.clock = clock
+            self.at = at
+            self.color = color
+        }
+    }
+
     public init(key: String, pkg: String = "", app: String = "", title: String = "", status: String = "",
                 progress: Double? = nil, indeterminate: Bool = false, clock: Clock? = nil,
                 color: String? = nil, actions: [String] = [], postedAt: Int64? = nil) {
@@ -89,7 +139,47 @@ public struct LivePayload: Equatable {
             actions = []
         }
         postedAt = b["postedAt"]?.intValue
+        sub = b["sub"]?.stringValue ?? ""
+        text = b["text"]?.stringValue ?? ""
+        chip = b["chip"]?.stringValue ?? ""
+        whenAt = date("whenAt")
+        func color(_ v: JSONValue?) -> String? {
+            guard let c = v?.stringValue, c.count == 7, c.hasPrefix("#"), UInt32(c.dropFirst(), radix: 16) != nil
+            else { return nil }
+            return c
+        }
+        func marks(_ k: String, max n: Int) -> [Mark] {
+            guard case .array(let a)? = b[k] else { return [] }
+            return a.prefix(n).compactMap { v -> Mark? in
+                guard case .object(let o) = v else { return nil }
+                let f: Double
+                switch o["f"] {
+                case .double(let d)?: f = d
+                case .int(let i)?: f = Double(i)
+                default: return nil
+                }
+                return Mark(f: min(max(f, 0), 1), color: color(o["color"]))
+            }
+        }
+        segments = marks("segments", max: 24)
+        points = marks("points", max: 12)
+        if case .bool(let v)? = b["styled"] { styledByProgress = v }
+        if case .array(let a)? = b["metrics"] {
+            metrics = a.prefix(3).compactMap { v -> Metric? in
+                guard case .object(let o) = v else { return nil }
+                let m = Metric(label: o["label"]?.stringValue ?? "", text: o["text"]?.stringValue ?? "",
+                               unit: o["unit"]?.stringValue, clock: o["clock"]?.stringValue,
+                               at: o["at"]?.intValue.map { Date(timeIntervalSince1970: Double($0) / 1000) },
+                               color: color(o["color"]))
+                return m.label.isEmpty && m.text.isEmpty && m.clock == nil ? nil : m
+            }
+        }
+        if let i = b["critical"]?.intValue.map({ Int($0) }), i >= 0, i < metrics.count { critical = i }
+        if let s = b["icon"]?.stringValue { icon = Data(base64Encoded: s) }
     }
+
+    /// Body line: contentText, else the older `status`.
+    public var detail: String { text.isEmpty ? status : text }
 
     /// Headline: title, else the app name.
     public var headline: String { title.isEmpty ? (app.isEmpty ? pkg : app) : title }
