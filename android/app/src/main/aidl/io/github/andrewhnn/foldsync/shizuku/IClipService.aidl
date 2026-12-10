@@ -42,4 +42,10 @@ interface IClipService {
      * "apState" in hotspotInfo is derived from several sources (state API, AP interface up).
      */
     String hotspotCheckIe(boolean reapply) = 6;
+
+    /**
+     * Feasibility probe for cell-call audio (logs only, tag FoldSyncCallAudio; no audio content). Runs in the
+     * background; returns "started", "busy" or "error <reason>" at once. Call when a call becomes active.
+     */
+    String probeCallAudio() = 7;
 }

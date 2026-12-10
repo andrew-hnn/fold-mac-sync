@@ -29,7 +29,12 @@ import java.util.concurrent.Executor
  *
  * All state lives on one HandlerThread (callback, phone-state broadcast and actions run there).
  */
-class CallMirror(private val context: Context, private val sink: NotifBridge.Sink) {
+class CallMirror(
+    private val context: Context,
+    private val sink: NotifBridge.Sink,
+    /** Called (on the call thread) when a call becomes active; must not block. Used for the call-audio probe. */
+    private val onActive: (() -> Unit)? = null,
+) {
 
     companion object {
         private const val TAG = "FoldSyncCall"
@@ -171,6 +176,13 @@ class CallMirror(private val context: Context, private val sink: NotifBridge.Sin
 
     /** Tracker output: coalesced so a ringing call without a number waits briefly for it (CallCoalescer). */
     private fun emit(events: List<CallEvent>) {
+        if (events.any { it.state == CallState.ACTIVE }) {
+            try {
+                onActive?.invoke()
+            } catch (t: Throwable) {
+                Log.w(TAG, "onActive failed: ${t.javaClass.simpleName}")
+            }
+        }
         val now = SystemClock.elapsedRealtime()
         val out = ArrayList<CallEvent>()
         for (e in events) {

@@ -87,6 +87,22 @@ class ClipUserService : IClipService.Stub() {
 
     private val hotspot = HotspotShell()
 
+    // ---- call-audio feasibility probe (CallAudioProbe); isolated, logs only ----
+
+    init {
+        try {
+            CallAudioProbe.probeAsync("service start")
+        } catch (t: Throwable) {
+            Log.w(TAG, "call audio probe failed to start", t)
+        }
+    }
+
+    override fun probeCallAudio(): String = try {
+        CallAudioProbe.probeAsync("call active")
+    } catch (t: Throwable) {
+        "error ${t.javaClass.simpleName}"
+    }
+
     override fun hotspotStart(): String = hotspot.start()
 
     override fun hotspotStop(): String = hotspot.stop()
