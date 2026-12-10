@@ -101,7 +101,7 @@ final class AppState: ObservableObject {
         screen.codecProvider = { [weak self] in self?.codec }
         if let name = defaults.string(forKey: Keys.peerName) { screen.peerName = name }
 
-        // `object` is the command: "extend", "mirror" or "stop". Posted with
+        // `object` is the command: "extend", "mirror", "stop", or the playback setting "smooth" / "low-latency". Posted with
         // DistributedNotificationCenter by any local process (no payload, nothing secret).
         screenObserver = DistributedNotificationCenter.default().addObserver(
             forName: Self.screenNotification, object: nil, queue: .main
@@ -120,6 +120,8 @@ final class AppState: ObservableObject {
         appLog.info("screen: automation command \(command ?? "nil", privacy: .public)")
         switch command {
         case "stop": screen.stop()
+        case "smooth": screen.smooth = true
+        case "low-latency": screen.smooth = false
         case let c?: if let mode = ScreenProto.Mode(rawValue: c) { screen.start(mode) }
         case nil: break
         }

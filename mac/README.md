@@ -85,7 +85,8 @@ were mirrored today.
 
 Screen sharing can be started and stopped without the menu, e.g. from Shortcuts (Run Shell Script)
 or a script, by posting a distributed notification named `io.github.andrewhnn.foldsync.screen`
-whose object is `extend`, `mirror` or `stop`:
+whose object is `extend`, `mirror` or `stop` (or `smooth` / `low-latency` to set the Playback option
+for the next session):
 
 ```sh
 osascript -l JavaScript -e 'ObjC.import("Foundation"); $.NSDistributedNotificationCenter.defaultCenter.postNotificationNameObjectUserInfoDeliverImmediately("io.github.andrewhnn.foldsync.screen", "mirror", $(), true)'
