@@ -19,12 +19,21 @@ final class MirrorWindowController: NSObject, NSWindowDelegate {
     /// Decoding/display layer, usable from the network queue.
     nonisolated let sink = VideoSink()
 
-    init(title: String) {
+    /// Dock and Cmd-Tab icon while this window is open (nil = FoldSync's icon).
+    private let dockIcon: NSImage?
+
+    init(title: String, dockIcon: NSImage? = nil) {
+        self.dockIcon = dockIcon
         view = MirrorView(frame: NSRect(x: 0, y: 0, width: 420, height: 380), displayLayer: sink.layer)
         window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         super.init()
         window.title = title
+        // A real app window: listed in the Window menu, Mission Control and Cmd-` cycling, can go full screen.
+        window.collectionBehavior = [.managed, .participatesInCycle, .fullScreenPrimary]
+        window.tabbingMode = .disallowed
+        window.isExcludedFromWindowsMenu = false
+        if let dockIcon { window.miniwindowImage = dockIcon }
         window.contentView = view
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -33,11 +42,23 @@ final class MirrorWindowController: NSObject, NSWindowDelegate {
     }
 
     func show() {
+        // FoldSync turns into a regular app while the window is open, so Cmd-Tab and the Dock reach it.
+        DockPresence.show(.screenWindow, icon: dockIcon)
         window.center()
+        DockPresence.activate()
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(view)
+    }
+
+    /// Dock click or reopen: un-minimize and bring the window to the front.
+    func bringToFront() {
+        if window.isMiniaturized { window.deminiaturize(nil) }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
     }
+
+    var isKeyWindow: Bool { window.isKeyWindow }
 
     func close() {
         closingFromCode = true
@@ -63,6 +84,7 @@ final class MirrorWindowController: NSObject, NSWindowDelegate {
 
 
     func windowWillClose(_ notification: Notification) {
+        DockPresence.hide(.screenWindow)
         if !closingFromCode { onClose?() }
     }
 }

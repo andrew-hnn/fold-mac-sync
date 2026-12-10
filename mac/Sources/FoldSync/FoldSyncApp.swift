@@ -22,10 +22,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApplication.shared.setActivationPolicy(.accessory)
     }
 
-    /// A Dock click while running. The Dock icon only exists while the Fold has an app open (Handoff, v6).
+    /// A Dock click while running. The Dock icon only exists while a screen window is open or the Fold
+    /// has an app open (Handoff, v6).
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        Task { @MainActor in AppState.current?.handoffDockClicked() }
+        Task { @MainActor in AppState.current?.dockClicked() }
         return false
+    }
+
+    /// Cmd-Q in a Fold screen window closes that window, like quitting the app it shows; FoldSync keeps
+    /// running in the menu bar. Quit from FoldSync's menu (or Cmd-Q elsewhere) still quits.
+    @MainActor
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let event = NSApp.currentEvent, event.type == .keyDown,
+              event.modifierFlags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "q",
+              let state = AppState.current, state.screen.windowIsKey else { return .terminateNow }
+        state.screen.stop()
+        return .terminateCancel
     }
 
     /// foldsync://hotspot/toggle (also /on, /off): lets Shortcuts, and through a Shortcut Control Centre,
