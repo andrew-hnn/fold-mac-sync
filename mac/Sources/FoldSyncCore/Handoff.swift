@@ -4,6 +4,8 @@ extension MessageType {
     public static let handoff = "handoff"
     public static let handoffOpen = "handoff_open"
     public static let handoffTarget = "handoff_target"
+    public static let handoffIconRequest = "handoff_icon_req"
+    public static let handoffIcon = "handoff_icon"
 }
 
 /// Body of `handoff` (Fold -> Mac, protocol v6): the app open on the Fold. See docs/protocol.md, "Handoff (v6)".
@@ -12,13 +14,16 @@ public struct HandoffInfo: Equatable {
     public var app: String
     /// http/https/geo/mailto deep link the app's task was opened with.
     public var link: String?
-    /// Decoded 128x128 PNG, only sent the first time per `pkg` per connection.
+    /// Content hash of the app icon; the bytes come separately (`handoff_icon`) when the Mac lacks them.
+    public var iconHash: String?
+    /// Decoded PNG sent inline (Fold builds before the icon cache).
     public var icon: Data?
 
-    public init(pkg: String, app: String, link: String? = nil, icon: Data? = nil) {
+    public init(pkg: String, app: String, link: String? = nil, iconHash: String? = nil, icon: Data? = nil) {
         self.pkg = pkg
         self.app = app
         self.link = link
+        self.iconHash = iconHash
         self.icon = icon
     }
 }
@@ -45,10 +50,52 @@ public enum HandoffUpdate: Equatable {
             if let b64 = body["icon"]?.stringValue, !b64.isEmpty {
                 icon = Data(base64Encoded: b64, options: .ignoreUnknownCharacters)
             }
-            self = .open(HandoffInfo(pkg: pkg, app: app, link: link, icon: icon))
+            let hash = body["iconHash"]?.stringValue.flatMap(HandoffIcon.validHash)
+            self = .open(HandoffInfo(pkg: pkg, app: app, link: link, iconHash: hash, icon: icon))
         default:
             return nil
         }
+    }
+}
+
+/// Body of `handoff_icon` (Fold -> Mac): the app icon the Mac asked for with `handoff_icon_req`.
+public struct HandoffIcon: Equatable {
+    public var pkg: String
+    public var hash: String
+    /// Decoded PNG.
+    public var png: Data
+
+    public init(pkg: String, hash: String, png: Data) {
+        self.pkg = pkg
+        self.hash = hash
+        self.png = png
+    }
+
+    public init?(message: Message) {
+        guard message.t == MessageType.handoffIcon else { return nil }
+        self.init(body: message.body)
+    }
+
+    public init?(body: [String: JSONValue]) {
+        guard let pkg = body["pkg"]?.stringValue, !pkg.isEmpty,
+              let hash = body["hash"]?.stringValue.flatMap(Self.validHash),
+              let b64 = body["icon"]?.stringValue, !b64.isEmpty,
+              let png = Data(base64Encoded: b64, options: .ignoreUnknownCharacters), !png.isEmpty
+        else { return nil }
+        self.init(pkg: pkg, hash: hash, png: png)
+    }
+
+    /// Lowercase hex, 8-64 chars (it becomes part of a file name), else nil.
+    public static func validHash(_ s: String) -> String? {
+        let h = s.lowercased()
+        guard (8...64).contains(h.count), h.allSatisfy({ $0.isHexDigit && $0.isASCII }) else { return nil }
+        return h
+    }
+
+    /// Cache file name for an icon: "<safe pkg>@<hash>.png". Nil for an empty pkg or bad hash.
+    public static func fileName(pkg: String, hash: String) -> String? {
+        guard let h = validHash(hash), let base = NotifPayload.iconFileName(pkg: pkg) else { return nil }
+        return String(base.dropLast(4)) + "@" + h + ".png"
     }
 }
 
@@ -107,6 +154,11 @@ extension Message {
     /// `handoff_open` (Mac -> Fold): the Dock icon for `pkg` was clicked.
     public static func handoffOpen(from: String, pkg: String) -> Message {
         Message(t: MessageType.handoffOpen, from: from, body: ["pkg": .string(pkg)])
+    }
+
+    /// `handoff_icon_req` (Mac -> Fold): the Mac has no cached icon for `pkg` with `hash`.
+    public static func handoffIconRequest(from: String, pkg: String, hash: String) -> Message {
+        Message(t: MessageType.handoffIconRequest, from: from, body: ["pkg": .string(pkg), "hash": .string(hash)])
     }
 }
 

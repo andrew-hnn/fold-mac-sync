@@ -68,7 +68,7 @@ interface IClipService {
 
     /**
      * Handoff (protocol v6): the top task of the default display. "pkg", "cls", "data" (task intent data,
-     * optional), or "error". Cheap (~0.4 ms); polled every 2 s while the Mac is subscribed and the screen is on.
+     * optional), or "error". Cheap (~0.4 ms); polled every 0.5 s while the Mac is subscribed and the screen is on.
      */
     Bundle handoffTopTask() = 11;
 

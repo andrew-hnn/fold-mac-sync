@@ -87,15 +87,32 @@ class HandoffLogicTest {
     fun handoffBodies() {
         val none = HandoffLogic.handoffBody(null, null, null)
         assertTrue(none.isNull("pkg"))
-        val b = HandoffLogic.handoffBody(Current("com.x", "https://x.com/1"), "X", "aWNvbg==")
+        val b = HandoffLogic.handoffBody(Current("com.x", "https://x.com/1"), "X", "0123456789abcdef")
         assertEquals("com.x", b.getString("pkg"))
         assertEquals("X", b.getString("app"))
         assertEquals("https://x.com/1", b.getString("link"))
-        assertEquals("aWNvbg==", b.getString("icon"))
+        assertEquals("0123456789abcdef", b.getString("iconHash"))
+        assertFalse(b.has("icon"))
         val noIcon = HandoffLogic.handoffBody(Current("com.x", null), null, null)
         assertEquals("com.x", noIcon.getString("app"))
         assertFalse(noIcon.has("link"))
-        assertFalse(noIcon.has("icon"))
+        assertFalse(noIcon.has("iconHash"))
+    }
+
+    @Test
+    fun iconMessages() {
+        val b = HandoffLogic.iconBody("com.x", "0123456789abcdef", "aWNvbg==")
+        assertEquals("com.x", b.getString("pkg"))
+        assertEquals("0123456789abcdef", b.getString("hash"))
+        assertEquals("aWNvbg==", b.getString("icon"))
+        val h = HandoffLogic.iconHash("icon".toByteArray())
+        assertEquals(16, h.length)
+        assertEquals(h, HandoffLogic.iconHash("icon".toByteArray()))
+        assertFalse(h == HandoffLogic.iconHash("icon2".toByteArray()))
+        // sha256("icon") starts with these bytes.
+        assertEquals(java.security.MessageDigest.getInstance("SHA-256").digest("icon".toByteArray()).take(8)
+            .joinToString("") { "%02x".format(it) }, h)
+        assertEquals("com.x", HandoffLogic.parseOpen(org.json.JSONObject().put("pkg", "com.x").put("hash", "ab")))
     }
 
     @Test
@@ -213,5 +230,16 @@ class HandoffLogicTest {
         assertEquals(listOf("reddit.com", "www.reddit.com", "old.reddit.com"), HandoffLogic.parseAppLinks(out))
         assertEquals(listOf("youtu.be"), HandoffLogic.parseAppLinks("  youtu.be: system_configured"))
         assertEquals(emptyList<String>(), HandoffLogic.parseAppLinks("Error: no package"))
+    }
+
+    @Test
+    fun settingsFallbackHomeIsNotHome() {
+        val homes = HandoffLogic.homePackages(
+            listOf(
+                "com.sec.android.app.launcher" to "com.android.launcher3.uioverrides.QuickstepLauncher",
+                "com.android.settings" to "com.android.settings.FallbackHome",
+            ),
+        )
+        assertEquals(setOf("com.sec.android.app.launcher"), homes)
     }
 }
