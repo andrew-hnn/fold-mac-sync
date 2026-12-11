@@ -366,7 +366,8 @@ The Mac window sends:
 
 ### Universal Control (v8, `control` sessions)
 The Mac's own keyboard and mouse drive the Fold when the pointer is pushed past the Mac's screen edge on the
-side where the Fold sits (Settings → Screen → Universal Control, Fold on the left/right/above/below). No video is sent: the
+side where the Fold sits (Settings → Screen → Universal Control). A fixed placement uses that edge. Auto uses
+the first left or right edge that successfully hands off the pointer and keeps it for the session. No video is sent: the
 user looks at the Fold itself. It is a screen session with mode `control`, started by the Mac the first time
 the pointer is pushed past the edge (`screen_start` as above, without `buffer_ms`). If the pointer stays
 at that edge, it crosses as soon as the Fold connects. Moving away or clicking cancels the pending crossing.

@@ -114,8 +114,9 @@ Accessibility prompts). Any process of the logged-in user can post it; it carrie
 
 ## Universal Control (v8)
 
-In **FoldSync → Settings → Screen**, turn on **Universal Control** and pick which side of your screens the Fold
-is on. Push the pointer past that edge and the Mac's mouse, trackpad and keyboard drive the Fold: the Fold shows a pointer, clicks and
+In **FoldSync → Settings → Screen**, turn on **Universal Control** and set **Fold position** to **Auto** or a
+fixed side. In Auto, push past the left or right edge. The first handoff sets that side until the session ends.
+The Mac's mouse, trackpad and keyboard then drive the Fold: the Fold shows a pointer, clicks and
 scrolls go to whatever is under it, and typing goes to the Fold as a hardware keyboard. Move back past the
 Fold's edge facing the Mac to return, or press Control+Option+Command together. Right-click is Back, the middle
 button is Home. It needs Shizuku on the Fold, both devices on the same network, and **Accessibility** for

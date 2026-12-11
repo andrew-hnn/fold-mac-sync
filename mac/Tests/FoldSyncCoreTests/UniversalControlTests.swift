@@ -49,6 +49,20 @@ final class UniversalControlTests: XCTestCase {
         XCTAssertNotNil(ControlGeometry.edgeHit(CGPoint(x: p.x + 1, y: p.y), displays: [main], side: .right))
     }
 
+    func testAutomaticPlacementUsesEitherHorizontalOuterEdge() {
+        let displays = [main, external]
+        let left = CGPoint(x: -1920, y: 400)
+        let right = CGPoint(x: 1511, y: 400)
+        let top = CGPoint(x: 700, y: 0)
+
+        XCTAssertEqual(ControlGeometry.edgeHit(left, displays: displays, placement: nil)?.side, .left)
+        XCTAssertEqual(ControlGeometry.edgeHit(right, displays: displays, placement: nil)?.side, .right)
+        XCTAssertNil(ControlGeometry.edgeHit(CGPoint(x: 0, y: 400), displays: displays, placement: nil))
+        XCTAssertNil(ControlGeometry.edgeHit(top, displays: displays, placement: nil))
+        XCTAssertNil(ControlGeometry.edgeHit(left, displays: displays, placement: .right))
+        XCTAssertEqual(ControlGeometry.edgeHit(top, displays: displays, placement: .above)?.side, .above)
+    }
+
     func testPushNeedsThresholdAndNoButton() {
         var push = EdgePush(threshold: 24)
         XCTAssertFalse(push.feed(atEdge: true, towards: 10, buttonHeld: false))

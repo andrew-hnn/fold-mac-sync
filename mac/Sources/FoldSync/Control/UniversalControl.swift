@@ -29,10 +29,10 @@ final class UniversalControl: ObservableObject {
         }
     }
 
-    @Published var side: ControlSide = ControlSide(rawValue: UserDefaults.standard.string(forKey: "ucSide") ?? "") ?? .right {
+    @Published var placement: ControlSide? = UserDefaults.standard.string(forKey: "ucSide").flatMap(ControlSide.init(rawValue:)) {
         didSet {
-            UserDefaults.standard.set(side.rawValue, forKey: "ucSide")
-            input.update(side: side, speed: speed)
+            UserDefaults.standard.set(placement?.rawValue ?? "auto", forKey: "ucSide")
+            input.update(placement: placement, speed: speed)
         }
     }
 
@@ -81,19 +81,20 @@ final class UniversalControl: ObservableObject {
         switch status {
         case .off: return "Off"
         case .needsPermission: return "Allow FoldSync in Accessibility"
-        case .ready: return lastError.map { "Ready (last: \($0))" } ?? "Push the pointer past the \(sideName) edge"
+        case .ready: return lastError.map { "Ready (last: \($0))" } ?? edgeHint
         case .connecting: return "Connecting to \(peerName)…"
         case .connected: return "Connected to \(peerName)"
         case .onFold: return "Controlling \(peerName)"
         }
     }
 
-    private var sideName: String {
-        switch side {
-        case .left: return "left"
-        case .right: return "right"
-        case .above: return "top"
-        case .below: return "bottom"
+    private var edgeHint: String {
+        switch placement {
+        case .left: return "Push the pointer past the left edge"
+        case .right: return "Push the pointer past the right edge"
+        case .above: return "Push the pointer past the top edge"
+        case .below: return "Push the pointer past the bottom edge"
+        case nil: return "Push the pointer past the left or right edge"
         }
     }
 
@@ -128,7 +129,7 @@ final class UniversalControl: ObservableObject {
         // The event tap swallows input, which needs Accessibility. Ask (system prompt) only when the
         // user turns the feature on, then wait for the grant.
         let trusted = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): userAction] as CFDictionary)
-        if trusted, input.start(side: side, speed: speed) {
+        if trusted, input.start(placement: placement, speed: speed) {
             status = sessionStatus
             return
         }

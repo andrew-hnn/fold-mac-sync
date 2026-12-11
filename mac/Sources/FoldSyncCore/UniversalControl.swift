@@ -46,6 +46,17 @@ public struct ControlPointer: Equatable, Sendable {
 }
 
 public enum ControlGeometry {
+    /// A fixed placement uses its configured edge. Automatic placement looks at the outer
+    /// horizontal edges, including when the Mac has more than one display.
+    public static func edgeHit(_ p: CGPoint, displays: [CGRect], placement: ControlSide?)
+        -> (display: CGRect, fraction: Double, side: ControlSide)? {
+        func hit(on side: ControlSide) -> (display: CGRect, fraction: Double, side: ControlSide)? {
+            edgeHit(p, displays: displays, side: side).map { ($0.display, $0.fraction, side) }
+        }
+        if let placement { return hit(on: placement) }
+        return hit(on: .left) ?? hit(on: .right)
+    }
+
     /// Where the pointer touches the outer edge of the Mac's screens on `side`: the display it is on
     /// and how far along that edge (0..1, top-to-bottom or left-to-right). Nil when it isn't at that
     /// edge, or when another display continues past it (the pointer can just move on there).

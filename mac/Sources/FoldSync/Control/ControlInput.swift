@@ -11,6 +11,8 @@ import Foundation
 ///
 /// All state below the public API belongs to the tap thread; the main thread reaches it with `perform`.
 final class ControlInput {
+    private typealias EdgeHit = (display: CGRect, fraction: Double, side: ControlSide)
+
     /// Tap thread: the session is wanted (a push completed while none was running).
     var onWantSession: (() -> Void)?
     /// Tap thread: the pointer entered (true) or left (false) the Fold.
@@ -24,12 +26,14 @@ final class ControlInput {
 
     // MARK: Tap-thread state
 
-    private var side: ControlSide = .right
+    private var placement: ControlSide?
+    private var sessionSide: ControlSide?
     private var speed = 1.0
     /// The running session: Fold display size and how to send frames. Nil = no session.
     private var fold: (w: Int, h: Int, dpi: Int)?
     private var send: ((ScreenProto.FrameType, Data) -> Void)?
     private var push = EdgePush()
+    private var pushSide: ControlSide?
     private var edgeCue: ControlEdgeCue.State?
     private var pendingEntry: ControlEdgeRequest?
     private var requestingSession = false
@@ -49,9 +53,9 @@ final class ControlInput {
     // MARK: Main thread API
 
     /// Creates the tap and its thread. False when macOS refuses it (no Accessibility permission).
-    func start(side: ControlSide, speed: Double) -> Bool {
-        if tap != nil { update(side: side, speed: speed); return true }
-        self.side = side
+    func start(placement: ControlSide?, speed: Double) -> Bool {
+        if tap != nil { update(placement: placement, speed: speed); return true }
+        self.placement = placement
         self.speed = speed
         lastSessionRequest = -Double.infinity
         let types: [CGEventType] = [
@@ -101,6 +105,7 @@ final class ControlInput {
             lastFoldPosition = nil
             updateEdgeCue(nil)
             fold = nil
+            sessionSide = nil
             send = nil
             pendingEntry = nil
             requestingSession = false
@@ -119,13 +124,14 @@ final class ControlInput {
         appLog.info("control: event tap off")
     }
 
-    func update(side: ControlSide, speed: Double) {
+    func update(placement: ControlSide?, speed: Double) {
         perform { [self] in
-            if side != self.side {
+            if placement != self.placement {
                 if tracker != nil { leave(fraction: nil) }
                 pendingEntry = nil
+                sessionSide = nil
             }
-            self.side = side
+            self.placement = placement
             self.speed = speed
             push.reset()
             updateEdgeCue(nil)
@@ -148,8 +154,8 @@ final class ControlInput {
             } else if let request = pendingEntry {
                 pendingEntry = nil
                 if let location = CGEvent(source: nil)?.location,
-                   let hit = ControlGeometry.edgeHit(location, displays: Self.displays(), side: side),
-                   request.matches(display: hit.display, side: side, now: ProcessInfo.processInfo.systemUptime) {
+                   let hit = ControlGeometry.edgeHit(location, displays: Self.displays(), placement: placement ?? sessionSide),
+                   request.matches(display: hit.display, side: hit.side, now: ProcessInfo.processInfo.systemUptime) {
                     enter(hit, flags: CGEventSource.flagsState(.combinedSessionState))
                 }
             }
@@ -161,6 +167,7 @@ final class ControlInput {
         perform { [self] in
             if tracker != nil { leave(fraction: nil) }
             fold = nil
+            sessionSide = nil
             send = nil
             pendingEntry = nil
             requestingSession = false
@@ -214,15 +221,19 @@ final class ControlInput {
             return
         }
 
-        let hit = ControlGeometry.edgeHit(event.location, displays: Self.displays(), side: side)
+        let hit = ControlGeometry.edgeHit(event.location, displays: Self.displays(), placement: placement ?? sessionSide)
         let now = ProcessInfo.processInfo.systemUptime
         if let request = pendingEntry {
-            if type == .mouseMoved, request.matches(display: hit?.display, side: side, now: now) { return }
+            if type == .mouseMoved, let hit, request.matches(display: hit.display, side: hit.side, now: now) { return }
             pendingEntry = nil
         }
 
         let dx = event.getDoubleValueField(.mouseEventDeltaX), dy = event.getDoubleValueField(.mouseEventDeltaY)
-        let towards = side.towards(dx: dx, dy: dy)
+        let towards = hit?.side.towards(dx: dx, dy: dy) ?? 0
+        if hit?.side != pushSide {
+            push.reset()
+            pushSide = hit?.side
+        }
         if fold == nil {
             guard let hit, type == .mouseMoved, towards >= 0,
                   requestingSession || now - lastSessionRequest > 2 else {
@@ -231,7 +242,7 @@ final class ControlInput {
                 return
             }
             // Contact with the edge arms the first push. A fast approach alone cannot connect.
-            if edgeCue?.display != hit.display {
+            if edgeCue?.display != hit.display || edgeCue?.side != hit.side {
                 push.reset()
                 showEdgeCue(hit, progress: 0)
                 return
@@ -244,7 +255,7 @@ final class ControlInput {
         if fold != nil {
             enter(hit, flags: event.flags)
         } else {
-            pendingEntry = ControlEdgeRequest(display: hit.display, side: side, now: now)
+            pendingEntry = ControlEdgeRequest(display: hit.display, side: hit.side, now: now)
             if !requestingSession {
                 requestingSession = true
                 lastSessionRequest = now
@@ -253,8 +264,8 @@ final class ControlInput {
         }
     }
 
-    private func showEdgeCue(_ hit: (display: CGRect, fraction: Double), progress: Double) {
-        updateEdgeCue(.init(display: hit.display, side: side, fraction: hit.fraction, progress: progress))
+    private func showEdgeCue(_ hit: EdgeHit, progress: Double) {
+        updateEdgeCue(.init(display: hit.display, side: hit.side, fraction: hit.fraction, progress: progress))
     }
 
     private func updateEdgeCue(_ cue: ControlEdgeCue.State?) {
@@ -263,8 +274,10 @@ final class ControlInput {
         onEdgeCueChanged?(cue)
     }
 
-    private func enter(_ hit: (display: CGRect, fraction: Double), flags: CGEventFlags) {
+    private func enter(_ hit: EdgeHit, flags: CGEventFlags) {
         guard let fold, let send else { return }
+        let side = hit.side
+        sessionSide = side
         var t = ControlTracker(side: side, width: fold.w, height: fold.h, scale: ControlTracker.scale(dpi: fold.dpi, speed: speed))
         if let lastFoldPosition {
             t.restore(position: lastFoldPosition)
@@ -280,7 +293,7 @@ final class ControlInput {
         CGAssociateMouseAndMouseCursorPosition(0)
         if !cursorHidden { CGDisplayHideCursor(CGMainDisplayID()); cursorHidden = true }
         send(.pointer, t.pointer(buttons: 0).payload)
-        appLog.info("control: pointer entered the Fold (\(self.side.rawValue, privacy: .public) edge)")
+        appLog.info("control: pointer entered the Fold (\(side.rawValue, privacy: .public) edge)")
         onActiveChanged?(true)
     }
 
@@ -297,6 +310,7 @@ final class ControlInput {
         buttons = 0
         keys = []
         push.reset()
+        let side = t.side
         let f = fraction ?? Self.fraction(of: CGEvent(source: nil)?.location ?? .zero, along: entryDisplay, side: side)
         CGWarpMouseCursorPosition(ControlGeometry.edgePoint(display: entryDisplay, side: side, fraction: f, inset: 3))
         // Re-associating right after a warp also skips the short freeze macOS applies after warps.

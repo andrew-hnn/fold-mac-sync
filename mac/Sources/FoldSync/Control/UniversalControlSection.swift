@@ -10,11 +10,12 @@ struct UniversalControlSection: View {
             Toggle("Enable Universal Control", isOn: $control.enabled)
                 .help("Push the pointer past the screen edge to use this Mac's keyboard and mouse on the Fold.")
             if control.enabled {
-                Picker("Fold is", selection: $control.side) {
-                    Text("Left").tag(ControlSide.left)
-                    Text("Right").tag(ControlSide.right)
-                    Text("Above").tag(ControlSide.above)
-                    Text("Below").tag(ControlSide.below)
+                Picker("Fold position", selection: $control.placement) {
+                    Text("Auto").tag(ControlSide?.none)
+                    Text("Left").tag(ControlSide?.some(.left))
+                    Text("Right").tag(ControlSide?.some(.right))
+                    Text("Above").tag(ControlSide?.some(.above))
+                    Text("Below").tag(ControlSide?.some(.below))
                 }
                 .pickerStyle(.segmented)
                 Text(control.statusText)
