@@ -57,6 +57,8 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
+    // Material 3 XML parent (Theme.Material3.DayNight) for the app window theme / splash background.
+    implementation(libs.material)
     implementation(libs.play.services.code.scanner)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
