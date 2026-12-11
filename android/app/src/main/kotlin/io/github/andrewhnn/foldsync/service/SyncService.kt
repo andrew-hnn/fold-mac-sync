@@ -27,6 +27,8 @@ import io.github.andrewhnn.foldsync.clip.ClipboardBridge
 import io.github.andrewhnn.foldsync.data.PairingStore
 import io.github.andrewhnn.foldsync.handoff.HandoffLogic
 import io.github.andrewhnn.foldsync.handoff.HandoffWatcher
+import io.github.andrewhnn.foldsync.handoff.MacHandoffInbox
+import io.github.andrewhnn.foldsync.handoff.MacHandoffMessages
 import io.github.andrewhnn.foldsync.hotspot.HotspotManager
 import io.github.andrewhnn.foldsync.hotspot.HotspotMessages
 import io.github.andrewhnn.foldsync.notif.NotifBridge
@@ -228,7 +230,10 @@ class SyncService : Service(), BleGattServer.Listener {
             SyncState.status
                 .map { it.ble == SyncState.Ble.SUBSCRIBED }
                 .distinctUntilChanged()
-                .onEach { w.onLink(it) }
+                .onEach { connected ->
+                    w.onLink(connected)
+                    if (!connected) MacHandoffInbox.clear(applicationContext)
+                }
                 .launchIn(scope)
         }
         // Re-checked on every start command so a `pm grant` takes effect on the next app open.
@@ -250,6 +255,7 @@ class SyncService : Service(), BleGattServer.Listener {
 
     override fun onDestroy() {
         scope.cancel()
+        MacHandoffInbox.clear(applicationContext)
         if (NotifBridge.sink === notifSink) NotifBridge.sink = null
         if (ScreenSessions.sink === screenSink) ScreenSessions.sink = null
         // Before the Shizuku stop, so a hotspot the Mac asked for is turned off first.
@@ -313,7 +319,9 @@ class SyncService : Service(), BleGattServer.Listener {
 
     private fun helloMessage(): Message {
         val name = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
-        return Message.hello(store.deviceId, name, BuildConfig.VERSION_NAME)
+        return Message.hello(store.deviceId, name, BuildConfig.VERSION_NAME).apply {
+            body.put("macHandoff", true).put("macHandoffIconBytes", MacHandoffMessages.ICON_MAX_BYTES)
+        }
     }
 
     // ---- BleGattServer.Listener (BLE thread) ----
@@ -404,6 +412,10 @@ class SyncService : Service(), BleGattServer.Listener {
                     else -> link.onOffer(offer)
                 }
             }
+            MacHandoffMessages.OFFER -> main.post {
+                MacHandoffInbox.receiveOffer(applicationContext, msg.body)
+            }
+            MacHandoffMessages.TARGET -> main.post { MacHandoffInbox.receiveTarget(msg.body) }
             HandoffLogic.T_HANDOFF_OPEN -> {
                 // The Mac's Handoff Dock icon was clicked: deep read and answer handoff_target.
                 val pkg = HandoffLogic.parseOpen(msg.body)
@@ -413,6 +425,12 @@ class SyncService : Service(), BleGattServer.Listener {
                     w == null -> Log.i(TAG, "handoff_open: not running")
                     else -> w.onOpen(pkg)
                 }
+            }
+            HandoffLogic.T_HANDOFF_ICON_REQ -> {
+                // The Mac lacks the icon for the app in its Dock tile: send it once.
+                val pkg = HandoffLogic.parseOpen(msg.body)
+                val w = handoff
+                if (pkg != null && w != null) w.onIconRequest(pkg)
             }
             Message.T_ACK, Message.T_PING -> Unit
             else -> Unit // unknown types are ignored (forward compatibility)

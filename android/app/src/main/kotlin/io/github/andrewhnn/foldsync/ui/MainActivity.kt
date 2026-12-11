@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
+import io.github.andrewhnn.foldsync.handoff.MacHandoffInbox
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -514,6 +515,18 @@ class MainActivity : ComponentActivity() {
                 ShizukuCard(status, onChanged)
 
                 NotificationsCard(refreshKey, onChanged)
+
+                if (paired && getSystemService(android.content.pm.ShortcutManager::class.java).isRequestPinShortcutSupported) {
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            if (!MacHandoffInbox.pinShortcut(this@MainActivity)) {
+                                android.widget.Toast.makeText(this@MainActivity, R.string.mac_handoff_pin_unavailable,
+                                    android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                    ) { Text(getString(R.string.mac_handoff_pin)) }
+                }
 
                 CallsCard(refreshKey, status)
 

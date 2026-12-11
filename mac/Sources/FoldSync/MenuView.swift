@@ -30,6 +30,8 @@ struct MenuView: View {
             }
             Toggle("Show Fold apps in the Dock", isOn: $state.handoffInDock)
                 .help("While an app is open on the Fold, its icon appears in the Dock; click it to continue on the Mac.")
+            Toggle("Offer Mac apps on the Fold", isOn: $state.handoffToFold)
+                .help("Continue from Mac opens supported apps and browser pages. Browser pages use Fold Sync’s Accessibility permission.")
 
             Divider()
 

@@ -72,6 +72,20 @@
         </activity>
 
         <activity
+            android:name=".handoff.ContinueFromMacActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/mac_handoff_title"
+            android:taskAffinity="io.github.andrewhnn.foldsync.macHandoff"
+            android:theme="@style/Theme.FoldSync.Transparent" />
+
+        <!-- Keeps existing Android pinned shortcuts valid until their intent is updated. -->
+        <activity-alias
+            android:name=".handoff.ContinueFromMac"
+            android:exported="false"
+            android:targetActivity=".handoff.ContinueFromMacActivity" />
+
+        <activity
             android:name=".clip.ClipSendActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density"
             android:excludeFromRecents="true"

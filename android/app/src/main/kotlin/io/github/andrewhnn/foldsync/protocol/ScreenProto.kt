@@ -31,13 +31,29 @@ object ScreenProto {
     const val VIEW: Byte = 0x03
     const val VIEW_EXTEND = "extend"
     const val VIEW_MIRROR = "mirror"
+    const val DISPLAY_CONTROLS: Byte = 0x04
     const val VIDEO_CONFIG: Byte = 0x10
     const val VIDEO_FRAME: Byte = 0x11
     const val KEYFRAME_REQ: Byte = 0x12
+    const val TOUCH_BAR_FRAME: Byte = 0x13
     const val TOUCH: Byte = 0x20
     const val SCROLL: Byte = 0x21
     const val KEY: Byte = 0x22
     const val TEXT: Byte = 0x23
+    /** Mac -> Fold: an 8-byte HID boot keyboard report, when the HELLO offered `"kbd":"hid"`. */
+    const val HID_REPORT: Byte = 0x24
+    const val KBD_HID = "hid"
+    const val DISPLAY_SHORTCUT: Byte = 0x25
+    const val TOUCH_BAR_TOGGLE: Byte = 0x26
+    const val TOUCH_BAR_INPUT: Byte = 0x27
+    const val TOUCH_BAR_MAX_IMAGE = 512 * 1024
+    const val SHORTCUT_UNDO: Byte = 0
+    const val SHORTCUT_REDO: Byte = 1
+    const val SHORTCUT_ESCAPE: Byte = 2
+    const val SHORTCUT_PAINT: Byte = 3
+    const val SHORTCUT_ERASE: Byte = 4
+    const val SHORTCUT_BRUSH_SMALLER: Byte = 5
+    const val SHORTCUT_BRUSH_LARGER: Byte = 6
     const val PING: Byte = 0x30
     const val BYE: Byte = 0x3F
 
@@ -45,6 +61,10 @@ object ScreenProto {
     const val TOUCH_UP = 1
     const val TOUCH_MOVE = 2
     const val TOUCH_CANCEL = 3
+    const val TOUCH_HOVER = 4
+    const val TOUCH_PROXIMITY_EXIT = 5
+    const val TOOL_PEN: Byte = 1
+    const val TOOL_ERASER: Byte = 2
 
     const val MAX_FRAME = 16 * 1024 * 1024
     const val PING_INTERVAL_MS = 2_000L
@@ -135,6 +155,12 @@ object ScreenProto {
 
     fun touch(action: Int, pointer: Int, x: Float, y: Float): ByteArray =
         ByteBuffer.allocate(10).put(action.toByte()).put(pointer.toByte()).putFloat(x).putFloat(y).array()
+
+    fun penTouch(
+        action: Int, x: Float, y: Float, tool: Byte, pressure: Float, tilt: Float, orientation: Float
+    ): ByteArray = ByteBuffer.allocate(23)
+        .put(action.toByte()).put(0.toByte()).putFloat(x).putFloat(y)
+        .put(tool).putFloat(pressure).putFloat(tilt).putFloat(orientation).array()
 
     data class Touch(val action: Int, val pointer: Int, val x: Float, val y: Float)
 

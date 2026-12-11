@@ -19,6 +19,31 @@ final class HandoffTests: XCTestCase {
                        .open(HandoffInfo(pkg: "com.y", app: "com.y")))
     }
 
+    func testIconHashAndIconMessage() {
+        let open = HandoffUpdate(message: msg("handoff", [
+            "pkg": .string("com.x"), "app": .string("X"), "iconHash": .string("0123456789ABCDEF"),
+        ]))
+        XCTAssertEqual(open, .open(HandoffInfo(pkg: "com.x", app: "X", iconHash: "0123456789abcdef")))
+        // A hash that can't be a file name part is dropped, the update still parses.
+        XCTAssertEqual(HandoffUpdate(message: msg("handoff", ["pkg": .string("com.x"), "iconHash": .string("../../x")])),
+                       .open(HandoffInfo(pkg: "com.x", app: "com.x")))
+
+        let icon = HandoffIcon(message: msg("handoff_icon", [
+            "pkg": .string("com.x"), "hash": .string("0123456789abcdef"), "icon": .string("aWNvbg=="),
+        ]))
+        XCTAssertEqual(icon, HandoffIcon(pkg: "com.x", hash: "0123456789abcdef", png: Data("icon".utf8)))
+        XCTAssertNil(HandoffIcon(message: msg("handoff_icon", ["pkg": .string("com.x"), "hash": .string("zz"), "icon": .string("aWNvbg==")])))
+        XCTAssertNil(HandoffIcon(message: msg("handoff_icon", ["pkg": .string("com.x"), "hash": .string("0123456789abcdef")])))
+
+        XCTAssertEqual(HandoffIcon.fileName(pkg: "com.x", hash: "0123456789abcdef"), "com.x@0123456789abcdef.png")
+        XCTAssertNil(HandoffIcon.fileName(pkg: "com.x", hash: "nothex!!"))
+
+        let req = Message.handoffIconRequest(from: "mac", pkg: "com.x", hash: "0123456789abcdef")
+        XCTAssertEqual(req.t, "handoff_icon_req")
+        XCTAssertEqual(req.string("pkg"), "com.x")
+        XCTAssertEqual(req.string("hash"), "0123456789abcdef")
+    }
+
     func testTargetParsing() {
         let t = HandoffTarget(message: msg("handoff_target", [
             "pkg": .string("com.google.android.youtube"), "live": .bool(true),

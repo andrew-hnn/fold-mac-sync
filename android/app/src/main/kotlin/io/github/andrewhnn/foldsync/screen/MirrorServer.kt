@@ -44,6 +44,8 @@ class MirrorServer(
         private const val BIT_RATE = 12_000_000
         private const val MAX_FPS = 60
         private const val MAX_SIDE = 2560
+        /** InputManager.INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH */
+        private const val WAIT_FOR_FINISH = 2
     }
 
     private val link = ScreenLink(sendKey, recvKey, ::onFrame, ::onLinkClosed)
@@ -66,13 +68,21 @@ class MirrorServer(
     @Volatile private var targetDisplay = 0
     private var launched = false
 
+    /** The Mac's keyboard as a hardware keyboard on the Fold, for this session (null if UHID is refused). */
+    @Volatile private var keyboard: UhidKeyboard? = null
+    /** Pastes text no key can type (Vietnamese). */
+    private val paster = TextPaster(::pasteKey)
+
     /** Blocking connect; returns null on success or an error message. */
     fun start(addrs: List<String>, port: Int): String? {
         disp = if (app != null) Disp(app.w, app.h, app.dpi) else readDisplay() ?: return "cannot read display 0"
         if (!link.connect(addrs, port)) return "could not reach the Mac on ${addrs.joinToString()}:$port"
         running = true
+        keyboard = UhidKeyboard.open()
+        if (keyboard != null) HideSoftKeyboard.acquire()
         val hello = JSONObject().put("sid", sid).put("mode", if (app != null) ScreenProto.MODE_APP else ScreenProto.MODE_MIRROR)
             .put("w", disp.w).put("h", disp.h).put("dpi", disp.dpi)
+        if (keyboard != null) hello.put("kbd", ScreenProto.KBD_HID)
         link.send(ScreenProto.HELLO, hello.toString().toByteArray(Charsets.UTF_8))
         link.startReading()
         wake()
@@ -87,6 +97,9 @@ class MirrorServer(
 
     private fun onLinkClosed(reason: String) {
         running = false
+        keyboard?.let { it.close(); HideSoftKeyboard.release() }
+        keyboard = null
+        runCatching { paster.restoreNow() }
         codec?.let { runCatching { it.signalEndOfInputStream() } }
         watchThread?.interrupt()
         onEnded(reason)
@@ -260,6 +273,7 @@ class MirrorServer(
                 inject(KeyEvent(now, now, action, k.keycode, 0, k.meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD))
             }
             ScreenProto.TEXT -> injectText(String(payload, Charsets.UTF_8))
+            ScreenProto.HID_REPORT -> keyboard?.report(payload)
             ScreenProto.KEYFRAME_REQ -> codec?.let { c ->
                 runCatching { c.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) }
             }
@@ -300,16 +314,35 @@ class MirrorServer(
         ev.recycle()
     }
 
+    /**
+     * Text from the Mac's input method. When every character has a key on the virtual keyboard map it is
+     * typed as key events; otherwise (Vietnamese diacritics, emoji...) the whole text is pasted, keeping
+     * its order with the keys around it.
+     */
     private fun injectText(text: String) {
         val map = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
-        var skipped = 0
-        // Per character, so one unmappable character (e.g. Vietnamese diacritics) doesn't drop the rest.
-        for (ch in text) {
-            val events = map.getEvents(charArrayOf(ch))
-            if (events == null) { skipped++; continue }
+        val events = map.getEvents(text.toCharArray())
+        if (events != null) {
             for (e in events) inject(e)
+            return
         }
-        if (skipped > 0) Log.i(TAG, "text: $skipped characters have no key mapping, skipped")
+        paster.type(text)
+    }
+
+    /**
+     * Paste into the focused field: Ctrl+V on the HID keyboard (what a real keyboard does, and in order with
+     * the keys typed before it), else KEYCODE_PASTE, waiting until the app has handled it.
+     */
+    private fun pasteKey() {
+        keyboard?.let { kb ->
+            kb.report(byteArrayOf(0x01, 0, 0x19, 0, 0, 0, 0, 0))
+            kb.report(ByteArray(8))
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        for (action in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            inject(KeyEvent(now, now, action, KeyEvent.KEYCODE_PASTE, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD), WAIT_FOR_FINISH)
+        }
     }
 
     private fun wake() {
@@ -333,11 +366,11 @@ class MirrorServer(
         runCatching { InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType) }.getOrNull()
     }
 
-    private fun inject(ev: InputEvent) {
+    private fun inject(ev: InputEvent, mode: Int = 0) {
         val (target, m) = injector ?: return
         if (targetDisplay != 0) runCatching { setDisplayId?.invoke(ev, targetDisplay) }
         try {
-            m.invoke(target, ev, 0)
+            m.invoke(target, ev, mode)
         } catch (t: Throwable) {
             Log.w(TAG, "inject failed", t)
         }

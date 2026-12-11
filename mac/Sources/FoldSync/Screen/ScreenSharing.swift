@@ -206,7 +206,8 @@ final class ScreenSharing: ObservableObject {
             }
             link.onFrame = { [p] t, payload in p.handle(t, payload) }
             extend = p
-            p.start(width: w, height: h, dpi: dpi, view: ExtendView(json: hello) ?? .extend)
+            p.start(width: w, height: h, dpi: dpi, view: ExtendView(json: hello) ?? .extend,
+                    supportsTouchBar: hello["touchBar"] as? Bool == true)
         case .mirror, .app:
             let appIcon = mode == .app ? appTarget?.pkg.flatMap { appIconProvider?($0) } : nil
             let win = MirrorWindowController(
@@ -216,6 +217,7 @@ final class ScreenSharing: ObservableObject {
             let p = MirrorPipeline(link: link, sink: win.sink, bufferUs: Int64(bufferMs) * 1000)
             p.onVideoSize = { [weak win] w, h in win?.setVideoSize(width: w, height: h) }
             win.onInput = { [weak link] t, payload in link?.send(t, payload) }
+            win.setHidKeyboard(hello["kbd"] as? String == "hid")
             win.onClose = { [weak self] in self?.stop() }
             link.onFrame = { [p] t, payload in p.handle(t, payload) }
             mirror = p

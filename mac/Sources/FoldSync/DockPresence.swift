@@ -24,6 +24,10 @@ enum DockPresence {
         applyIcon()
         guard !wasRegular else { return }
         NSApp.setActivationPolicy(.regular)
+        // The Dock tile is created by the policy change and starts with the bundle icon: set ours again on it,
+        // now and once the Dock has picked the app up, so it doesn't sit on FoldSync's icon for a moment.
+        applyIcon()
+        DispatchQueue.main.async { applyIcon() }
         dockLog.info("Dock icon shown (\(String(describing: reason), privacy: .public))")
     }
 

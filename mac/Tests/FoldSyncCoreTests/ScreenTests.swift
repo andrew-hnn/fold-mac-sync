@@ -43,6 +43,17 @@ final class ScreenTests: XCTestCase {
         XCTAssertTrue(g.key); XCTAssertEqual(g.ptsUs, 123_456_789); XCTAssertEqual(g.annexB, f.annexB)
     }
 
+    func testPenPayloadFromAndroid() {
+        let payload = Data(hexString: "02003e8000003f400000013f0000003f000000bf000000")
+        let pen = TouchEvent.Pen(tool: .pen, pressure: 0.5, tilt: 0.5, orientation: -0.5)
+        let contact = TouchEvent(action: .move, x: 0.25, y: 0.75, pen: pen)
+        XCTAssertEqual(TouchEvent(payload: payload), contact)
+        XCTAssertEqual(contact.payload, payload)
+        XCTAssertEqual(TouchEvent(payload: Data(payload.prefix(10))),
+                       TouchEvent(action: .move, x: 0.25, y: 0.75))
+        XCTAssertNil(TouchEvent(payload: Data(payload.dropLast())))
+    }
+
     func testAnnexBAvccRoundTrip() {
         let sps = Data([0x67, 1, 2]), pps = Data([0x68, 3]), idr = Data([0x65, 9, 9, 9])
         let annexB = H264.annexB(parameterSets: [sps, pps]) + Data([0, 0, 1]) + idr

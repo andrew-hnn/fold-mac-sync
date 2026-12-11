@@ -54,9 +54,29 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 | `live` | fold->mac (v7) | `{"key","pkg","app","title","status","progress"?:0..1,"indeterminate"?,"clock"?:"up"|"down"|"paused","clockAt"?:ms,"clockFrom"?:ms,"clockText"?,"color"?:"#RRGGBB","actions"?:["..."],"postedAt"}` or `{"key","ended":true}` |
 | `live_action` | mac->fold (v7) | `{"key":"<sbn key>","i":0..2}` |
 | `audio_offer` | mac->fold (v5) | `{"addrs":["192.168.1.20",...],"port":N,"call":"<call id>","mic":bool}` |
-| `handoff` | fold->mac (v6) | `{"pkg":"..."\|null,"app":"...","link":"..."?,"icon":"<base64 png>"?}`; `pkg:null` = nothing open |
+| `handoff` | fold->mac (v6) | `{"pkg":"..."\|null,"app":"...","link":"..."?,"iconHash":"<16 hex>"?}`; `pkg:null` = nothing open |
+| `handoff_icon_req` | mac->fold (v6) | `{"pkg":"...","hash":"..."}`: the Mac has no cached icon with that hash |
+| `handoff_icon` | fold->mac (v6) | `{"pkg":"...","hash":"<16 hex>","icon":"<base64 png>"}` |
 | `handoff_open` | mac->fold (v6) | `{"pkg":"..."}` |
 | `handoff_target` | fold->mac (v6) | `{"pkg":"...","live":bool,"link":"..."?,"url":"..."?,"place":"..."?,"media":{"title":"...","artist":"..."?}?,"web":["domain",...]?}` |
+| `mac_handoff` | mac->fold | `{"offerId":"<uuid>","app":"...","icon":"<base64 PNG, max negotiated in hello>"?}` or `{}` to clear |
+| `mac_handoff_open` | fold->mac | `{"offerId":"<uuid>","requestId":"<uuid>"}` |
+| `mac_handoff_target` | mac->fold | `{"requestId":"<uuid>","url":"..."?,"pkg":"..."?}`; absence of both means unavailable |
+
+### Mac-to-Fold Handoff
+
+A Fold that supports this feature includes `"macHandoff":true` in `hello`. The offer contains
+the app display name, an opaque ID and an optional PNG app icon. Android can advertise
+`"macHandoffIconBytes":20480` to receive icons up to 128 pixels on a side. The previous default is
+3 KiB at 32 pixels. The Mac sizes the PNG to fit the transport and periodically resends it with the same offer.
+The Mac refreshes a live offer every
+25 seconds and clears it on lock, sleep, or a switch to an unsupported app. The Fold forgets offers
+after 70 seconds without a refresh or at disconnect. A user action on the Fold requests the target
+for the current offer. The Mac checks that the same app is still active before it reads a browser
+URL or returns a companion app. The Fold accepts a target only for its outstanding request and
+opens it from the Continue activity. URLs must be HTTP(S) with a host and without URL credentials.
+For companion apps, the Fold tries the Android package first and uses the URL if it is unavailable.
+
 
 ### Notifications (v2)
 - `notif`: Fold -> Mac when a notification is posted or updated. `key` is the StatusBarNotification key and
@@ -198,9 +218,9 @@ UserService (shell, uid 2000: CAPTURE_AUDIO_OUTPUT, CALL_AUDIO_INTERCEPTION, MOD
 A Handoff-style Dock icon on the Mac for the app open on the Fold. Like Handoff it is temporary: it shows only
 while an app is open on the Fold and clicking it opens the same thing on the Mac. macOS's own Handoff icon can't
 be fed by a third-party app (its activities come from `sharingd` over encrypted Apple-only adverts).
-- **Fold, foreground**: while the Mac is subscribed, the app polls the Shizuku UserService every 2 s for the top
+- **Fold, foreground**: while the Mac is subscribed, the app polls the Shizuku UserService every 0.5 s for the top
   task (`IActivityTaskManager.getTasks`, shell uid, ~0.4 ms; no dumpsys). Screen off or keyguard up skips the
-  call and counts as "nothing open". The home app (any `CATEGORY_HOME` package and Samsung's launcher, which
+  call and counts as "nothing open". The home app (any `CATEGORY_HOME` package except Settings' boot-time `FallbackHome`, and Samsung's launcher, which
   also hosts recents), FoldSync itself, and two failed reads in a row (Shizuku down; one alone keeps the
   previous app, so a stray empty read does not flicker the icon) are "nothing open". Momentary windows
   (`android` chooser, `com.android.systemui`, permission controller, share sheet) keep the previous app.
@@ -208,7 +228,11 @@ be fed by a third-party app (its activities come from `sharingd` over encrypted 
   is sent once per change (`{"pkg":null}`), no heartbeat. Also re-sent on every new subscription.
   `app` = the app label. `link` = the task's intent data when its scheme is `http`, `https`, `geo` or `mailto`
   (max 2048 chars), i.e. the deep link the app was opened with (it doesn't follow navigation inside the app).
-  `icon` = 128x128 PNG of the app icon, base64, only the first time per `pkg` per subscription (the Mac caches it).
+  `iconHash` = first 16 hex chars of the SHA-256 of the app icon rendered as a 128x128 PNG (re-rendered when the
+  app updates). The icon bytes (~10-40 KB of base64) are not on `handoff`, so the tile shows without waiting for
+  them: the Mac keeps icons on disk by pkg and hash (`~/Library/Caches/io.github.andrewhnn.foldsync.mac/handoff-icons/`)
+  and sends `handoff_icon_req` once per connection for a hash it lacks; the Fold answers `handoff_icon`. Until it
+  arrives the tile shows an older icon of that app, else its notification icon, else a generic one.
 - **Mac**: shows a Dock icon (the app becomes `.regular`; menu-bar-only `.accessory` again when hidden) with the
   Android app's icon and a small phone badge. Hidden on `pkg:null`, when the BLE link drops, and 2 minutes after
   the last `handoff`. Setting "Show Fold apps in the Dock" (default on).
@@ -277,19 +301,68 @@ Plaintext = `[type u8][payload]`; integers big-endian, floats IEEE 754 binary32:
 | 0x01 | HELLO | fold->mac, first frame | UTF-8 JSON `{"sid":"...","mode":"...","w":px,"h":px,"dpi":n}` (+ `"view"` in extend, see VIEW); w/h = Fold surface (extend) or screen (mirror) size |
 | 0x02 | SIZE | fold->mac (extend) | UTF-8 JSON `{"w":px,"h":px,"dpi":n}` when the Fold's surface changes (folded/unfolded, rotated) |
 | 0x03 | VIEW | fold->mac (extend) | UTF-8 JSON `{"view":"extend"\|"mirror"}`: show the virtual display, or the Mac's main display letterboxed to the Fold's size (the Mac then removes the virtual display, maps touches through the letterbox and sends a new VIDEO_CONFIG). Sent from the Fold's bottom bar; the HELLO carries the last choice |
+| 0x04 | DISPLAY_CONTROLS | mac->fold (extend) | First optional byte: 0 for general controls, 1 when Pixelmator Pro is active. Second optional byte: 1 if the Mac can start the Touch Bar simulator. |
 | 0x10 | VIDEO_CONFIG | sender of video | `[w u32][h u32]` + H.264 SPS and PPS in Annex B (start codes). Sent before the first frame and on every size change |
 | 0x11 | VIDEO_FRAME | sender of video | `[flags u8: bit0 = key frame][pts u64, microseconds]` + one H.264 access unit in Annex B |
 | 0x12 | KEYFRAME_REQ | receiver of video | empty: send a key frame soon |
-| 0x20 | TOUCH | input sender | `[action u8: 0 down, 1 up, 2 move, 3 cancel][pointer u8][x f32][y f32]`; x, y in 0..1 of the video frame |
+| 0x13 | TOUCH_BAR_FRAME | mac->fold (extend) | JPEG of the simulator controls (up to 512 KiB). Empty hides the strip. |
+| 0x20 | TOUCH | input sender | `[action u8: 0 down, 1 up, 2 move, 3 cancel][pointer u8][x f32][y f32]`; x, y in 0..1 of the video frame. Extend can append S Pen data (below). |
 | 0x21 | SCROLL | input sender | `[x f32][y f32][dx f32][dy f32]`; position in 0..1, dx/dy in wheel notches (positive = right/up) |
 | 0x22 | KEY | mac->fold (mirror) | `[action u8: 0 down, 1 up][keycode u32 (Android KeyEvent)][meta u32 (Android meta state)]` |
-| 0x23 | TEXT | mac->fold (mirror) | UTF-8 text to type |
+| 0x23 | TEXT | mac->fold (mirror) | UTF-8 text to type (from the Mac's input method; see Keyboard) |
+| 0x24 | HID_REPORT | mac->fold (mirror, app) | 8-byte HID boot keyboard report `[modifiers][0][key1..key6]`; only when the HELLO had `"kbd":"hid"` |
+| 0x25 | DISPLAY_SHORTCUT | fold->mac (extend) | One byte: 0 Undo, 1 Redo, 2 Escape, 3 Paint, 4 Erase, 5 Smaller Brush, 6 Larger Brush. Drawing shortcuts require active Pixelmator Pro. |
+| 0x26 | TOUCH_BAR_TOGGLE | fold->mac (extend) | One byte: 0 close, 1 open. Only sent when DISPLAY_CONTROLS advertises the simulator. |
+| 0x27 | TOUCH_BAR_INPUT | fold->mac (extend) | The original 10-byte TOUCH payload in strip coordinates, with pointer 0 and action 0–3. |
 | 0x30 | PING | both | empty, every 2 s; a side that hears nothing for 6 s ends the session |
 | 0x3F | BYE | both | empty; then close |
 
 Video goes Mac->Fold in `extend` and Fold->Mac in `mirror`; input goes the other way. Mirror mode maps the
 mouse to pointer 0 (left button = touch; right button = KEY BACK; middle = KEY HOME) and the scroll wheel to
 SCROLL. Extend mode sends one-finger touches as TOUCH and two-finger drags as SCROLL.
+
+### S Pen and display controls (extend sessions)
+
+S Pen input uses the standard TOUCH prefix, then appends `[tool u8: 1 pen, 2 eraser][pressure f32][tilt f32][orientation f32]`.
+The pressure is normalized to 0..1. Angles are in radians, with tilt measured from vertical and orientation measured
+clockwise from the top of the Fold. Actions 4 and 5 on pen frames mean hover and proximity exit. An older Mac applies
+the original mouse behavior to contact events and ignores hover and exit. Finger input keeps the original payload.
+The Mac posts tablet-tagged mouse events and advertises pressure and tilt capabilities in proximity events. It releases any active
+stroke on a display change or disconnect.
+
+The Fold reserves a bottom bar inside Android's gesture insets. Its menu contains display mode, disconnect
+and Mac keyboard shortcuts. Paint, Erase and brush size appear in that menu when Pixelmator Pro is active.
+When the Fold includes `"touchBar":true` in its extend HELLO and an installed Xcode bundles
+`IDETouchBarSimulatorService.xpc`, the Fold starts the native Touch Bar automatically. The Mac runs the
+simulator in a child process, keeps its window on a separate virtual display and captures its content without
+the title bar. The native controls reflect the foreground Mac app. The Fold preserves the strip's aspect ratio
+and keeps the Fold Sync menu alongside it. The virtual display is released when the screen session ends.
+
+### Keyboard (mirror and app sessions)
+For each mirror or app session the Fold creates a virtual USB-style boot keyboard with the kernel's UHID driver
+(`/dev/uhid`, open to the shell user, as in scrcpy's `--keyboard=uhid`), named "FoldSync Mac keyboard", and
+removes it when the session ends. It is created on the USB bus (BUS_USB): Android counts only USB and Bluetooth
+keyboards as external, and only an external keyboard counts as "a hardware keyboard is connected". While a
+session holds it, the Fold also turns the secure setting `show_ime_with_hard_keyboard` (Physical keyboard >
+Show on-screen keyboard) off if it was on, and turns it back on when the last session ends; a marker file
+(`/data/local/tmp/foldsync-show-ime-restore`) puts it back after a session that did not end cleanly, when the
+screen service next starts. So the on-screen keyboard stays hidden from the start of the session, not only after
+the first key. Android treats it as a real hardware keyboard: Ctrl shortcuts work, and the layout set for it under Settings > General management > Physical keyboard
+applies (leave it at English (US)). When the keyboard exists the HELLO carries `"kbd":"hid"`; a Fold that can't
+create it (or an older build) leaves it out and the Mac falls back to KEY events.
+
+The Mac window sends:
+- Raw keys (Return, Tab, Delete, Esc, arrows, Home/End/Page, F-keys, and any key with Control or Command) as
+  HID_REPORTs carrying the whole keyboard state. Shift = Shift, Command and Control = Ctrl, Option = Alt. Mac
+  text navigation is translated: Option+arrow/Delete = Ctrl+arrow/Delete, Command+Left/Right = Home/End,
+  Command+Up/Down = Ctrl+Home/End. Command+Q/H/M/W/`/, stay on the Mac. Android repeats held keys itself.
+- Everything else goes through the Mac's input method first (Vietnamese Telex, dead keys, other layouts); the
+  text being composed is shown over the bottom of the window. Committed text that is plain ASCII is typed as
+  HID key taps on the US layout; anything else is sent as TEXT.
+- TEXT on the Fold: typed as key events when every character is on the virtual key map, else pasted: the Fold
+  puts it on the clipboard as shell (marked sensitive, with SystemUI's suppress-overlay extra and
+  `io.github.andrewhnn.foldsync.TYPING`), sends Ctrl+V (or KEYCODE_PASTE without the HID keyboard), and puts the
+  user's clip back 1.5 s after the last paste. Clipboard sync skips clips with the TYPING extra.
 
 ### Live activities (v7)
 - `live`: Fold -> Mac for ongoing "live" cards: Android 16 promoted notifications (`FLAG_PROMOTED_ONGOING`,

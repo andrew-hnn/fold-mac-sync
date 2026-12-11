@@ -19,6 +19,11 @@ class ScreenUserService : IScreenService.Stub() {
     }
 
     private val lock = Any()
+
+    init {
+        // A session killed before it could end cleanly may have left the on-screen keyboard setting off.
+        HideSoftKeyboard.restoreIfStale()
+    }
     private var mirror: MirrorServer? = null
     private var callback: IScreenCallback? = null
 

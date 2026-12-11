@@ -19,19 +19,31 @@ public enum ScreenProto {
         case size = 0x02
         /// Fold -> Mac, extend sessions: which Mac screen to show (JSON {"view": "extend"|"mirror"}).
         case view = 0x03
+        case displayControls = 0x04
         case videoConfig = 0x10
         case videoFrame = 0x11
         case keyframeRequest = 0x12
+        case touchBarFrame = 0x13
         case touch = 0x20
         case scroll = 0x21
         case key = 0x22
         case text = 0x23
+        /// Mac -> Fold, when the Fold's HELLO has `"kbd":"hid"`: an 8-byte boot keyboard report (HidKeyboard).
+        case hidReport = 0x24
+        case displayShortcut = 0x25
+        case touchBarToggle = 0x26
+        case touchBarInput = 0x27
         case ping = 0x30
         case bye = 0x3F
     }
 
     public enum TouchAction: UInt8, Sendable {
-        case down = 0, up = 1, move = 2, cancel = 3
+        case down = 0, up = 1, move = 2, cancel = 3, hover = 4, proximityExit = 5
+    }
+
+    public enum DisplayShortcut: UInt8, Sendable {
+        case undo = 0, redo = 1, escape = 2
+        case paint = 3, erase = 4, smallerBrush = 5, largerBrush = 6
     }
 
     public static let maxFrame = 16 * 1024 * 1024
@@ -107,13 +119,37 @@ public struct TouchEvent: Equatable, Sendable {
     public var x: Float
     public var y: Float
 
-    public init(action: ScreenProto.TouchAction, pointer: UInt8 = 0, x: Float, y: Float) {
-        self.action = action; self.pointer = pointer; self.x = x; self.y = y
+    public struct Pen: Equatable, Sendable {
+        public enum Tool: UInt8, Sendable {
+            case pen = 1, eraser = 2
+        }
+
+        public var tool: Tool
+        public var pressure: Float
+        public var tilt: Float
+        public var orientation: Float
+
+        public init(tool: Tool, pressure: Float, tilt: Float, orientation: Float) {
+            self.tool = tool
+            self.pressure = pressure
+            self.tilt = tilt
+            self.orientation = orientation
+        }
+    }
+
+    public var pen: Pen?
+
+    public init(action: ScreenProto.TouchAction, pointer: UInt8 = 0, x: Float, y: Float, pen: Pen? = nil) {
+        self.action = action; self.pointer = pointer; self.x = x; self.y = y; self.pen = pen
     }
 
     public var payload: Data {
         var d = Data([action.rawValue, pointer])
         d.appendBE(x.bitPattern); d.appendBE(y.bitPattern)
+        if let pen {
+            d.append(pen.tool.rawValue)
+            for value in [pen.pressure, pen.tilt, pen.orientation] { d.appendBE(value.bitPattern) }
+        }
         return d
     }
 
@@ -122,6 +158,16 @@ public struct TouchEvent: Equatable, Sendable {
         guard b.count >= 10, let a = ScreenProto.TouchAction(rawValue: b[0]) else { return nil }
         action = a; pointer = b[1]
         x = Float(bitPattern: b.readBE32(2)); y = Float(bitPattern: b.readBE32(6))
+        guard x.isFinite, y.isFinite else { return nil }
+        if b.count > 10 {
+            guard b.count == 23, let tool = Pen.Tool(rawValue: b[10]) else { return nil }
+            let pressure = Float(bitPattern: b.readBE32(11))
+            let tilt = Float(bitPattern: b.readBE32(15))
+            let orientation = Float(bitPattern: b.readBE32(19))
+            guard pressure.isFinite, tilt.isFinite, orientation.isFinite else { return nil }
+            pen = Pen(tool: tool, pressure: pressure, tilt: tilt, orientation: orientation)
+        }
+        if pen == nil && (a == .hover || a == .proximityExit) { return nil }
     }
 }
 
