@@ -119,6 +119,23 @@ While Fold Mirroring is open FoldSync itself stays out of the Dock. Without Fold
 FoldSync.app (or anywhere Launch Services knows it), **Use my phone** opens the window in FoldSync as before.
 Its icon is drawn by `scripts/make-mirroring-icon.py`.
 
+## "Use Fold as display" in Control Centre
+
+macOS has no way for an app to add itself to Control Centre's **Screen Mirroring** list: it only shows
+AirPlay receivers and Sidecar iPads. FoldSync instead offers `foldsync://display/toggle` (also `/on`,
+`/off`), which does what **Use as display** does (launching FoldSync if needed and waiting up to 10 s for
+Bluetooth); pressing it again ends the session.
+
+To get a Control Centre button (macOS 26):
+
+1. In Shortcuts, make a shortcut named **Use Fold as display** with one action, **Open URLs**:
+   `foldsync://display/toggle`. Give it the `display` symbol.
+2. Control Centre > **Edit Controls** > **Shortcuts**, and drag **Use Fold as display** in. It can also go
+   in the menu bar the same way.
+
+A native control (WidgetKit `ControlWidget` with an App Intent) would need an Xcode project and a signing
+team, for the same reasons as the hotspot toggle (see "Design note" below), so it is not built here.
+
 ## Fold apps in the Dock (v6)
 
 With **Show Fold apps in the Dock** on (the default), FoldSync gets a Dock icon while an app is open on the Fold:

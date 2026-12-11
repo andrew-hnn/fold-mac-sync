@@ -53,6 +53,8 @@ final class ScreenSharing: ObservableObject {
     private var phoneApp = false
 
     var isRunning: Bool { phase != .idle }
+    /// The Fold is a display, or is connecting as one.
+    var isExtending: Bool { phase == .waiting(.extend) || phase == .active(.extend) }
 
     var statusText: String {
         switch phase {

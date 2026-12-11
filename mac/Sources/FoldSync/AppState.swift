@@ -362,15 +362,16 @@ final class AppState: ObservableObject {
         if !PhoneApp.open() { screen.start(.mirror) }
     }
 
-    /// Fold Mirroring may have just launched FoldSync: give the Bluetooth link a few seconds to come up
-    /// before asking the Fold for its screen.
-    private func openPhoneWhenConnected(tries: Int = 20) {
+    /// A URL may have just launched FoldSync (Fold Mirroring, a Control Centre shortcut): give the Bluetooth
+    /// link up to 10 s to come up before asking the Fold for its screen.
+    private func whenConnected(tries: Int = 20, _ action: @escaping @MainActor () -> Void) {
         if ble == .connected || tries == 0 || pairing == .unpaired {
-            screen.openPhone()
+            action()
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            self?.openPhoneWhenConnected(tries: tries - 1)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            self?.whenConnected(tries: tries - 1, action)
         }
     }
 
@@ -508,7 +509,21 @@ final class AppState: ObservableObject {
         // foldsync://phone/open from Fold Mirroring.app (see PhoneApp).
         if url.host == "phone" {
             appLog.info("phone URL \(url.path, privacy: .public)")
-            if url.path == "/stop" { screen.stopPhone() } else { openPhoneWhenConnected() }
+            if url.path == "/stop" {
+                screen.stopPhone()
+            } else {
+                whenConnected { [weak self] in self?.screen.openPhone() }
+            }
+            return
+        }
+        // foldsync://display/toggle|on|off: "Use as display" from Shortcuts / a Control Centre shortcut.
+        if let cmd = DisplayURLCommand(url: url) {
+            appLog.info("display URL \(url.path, privacy: .public)")
+            if cmd.resolve(current: screen.isExtending) {
+                if !screen.isExtending { whenConnected { [weak self] in self?.screen.start(.extend) } }
+            } else if screen.isExtending {
+                screen.stop()
+            }
             return
         }
         if let a = LiveActionURL(url: url) {
