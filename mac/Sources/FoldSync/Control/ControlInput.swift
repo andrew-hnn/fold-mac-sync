@@ -29,9 +29,9 @@ final class ControlInput {
     private var fold: (w: Int, h: Int, dpi: Int)?
     private var send: ((ScreenProto.FrameType, Data) -> Void)?
     private var push = EdgePush()
-    /// When a push completed with no session yet: the next push towards the edge enters at once.
-    private var entryWantedAt: Date?
-    private var lastSessionRequest = Date.distantPast
+    private var pendingEntry: ControlEdgeRequest?
+    private var requestingSession = false
+    private var lastSessionRequest = -Double.infinity
 
     private var tracker: ControlTracker?
     /// The Mac display the pointer left from, and where it waits.
@@ -50,6 +50,7 @@ final class ControlInput {
         if tap != nil { update(side: side, speed: speed); return true }
         self.side = side
         self.speed = speed
+        lastSessionRequest = -Double.infinity
         let types: [CGEventType] = [
             .mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
             .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged, .scrollWheel,
@@ -96,6 +97,9 @@ final class ControlInput {
             if tracker != nil { leave(fraction: nil) }
             fold = nil
             send = nil
+            pendingEntry = nil
+            requestingSession = false
+            push.reset()
             CGEvent.tapEnable(tap: port, enable: false)
             if let source { CFRunLoopRemoveSource(rl, source, .commonModes) }
             CFMachPortInvalidate(port)
@@ -112,7 +116,10 @@ final class ControlInput {
 
     func update(side: ControlSide, speed: Double) {
         perform { [self] in
-            if side != self.side, tracker != nil { leave(fraction: nil) }
+            if side != self.side {
+                if tracker != nil { leave(fraction: nil) }
+                pendingEntry = nil
+            }
             self.side = side
             self.speed = speed
             push.reset()
@@ -124,10 +131,20 @@ final class ControlInput {
     func sessionReady(width: Int, height: Int, dpi: Int, send: @escaping (ScreenProto.FrameType, Data) -> Void) {
         perform { [self] in
             fold = (width, height, dpi)
+            requestingSession = false
             self.send = send
             tracker?.resize(width: width, height: height)
             tracker?.scale = ControlTracker.scale(dpi: dpi, speed: speed)
-            if let tracker { send(.pointer, tracker.pointer(buttons: buttons).payload) }
+            if let tracker {
+                send(.pointer, tracker.pointer(buttons: buttons).payload)
+            } else if let request = pendingEntry {
+                pendingEntry = nil
+                if let location = CGEvent(source: nil)?.location,
+                   let hit = ControlGeometry.edgeHit(location, displays: Self.displays(), side: side),
+                   request.matches(display: hit.display, side: side, now: ProcessInfo.processInfo.systemUptime) {
+                    enter(hit, flags: CGEventSource.flagsState(.combinedSessionState))
+                }
+            }
         }
     }
 
@@ -137,7 +154,9 @@ final class ControlInput {
             if tracker != nil { leave(fraction: nil) }
             fold = nil
             send = nil
-            entryWantedAt = nil
+            pendingEntry = nil
+            requestingSession = false
+            push.reset()
         }
     }
 
@@ -166,21 +185,38 @@ final class ControlInput {
 
     /// Pointer on the Mac: entering needs a push past the Fold's edge.
     private func watchEdge(_ type: CGEventType, _ event: CGEvent) {
-        guard type == .mouseMoved || type == .leftMouseDragged || type == .rightMouseDragged || type == .otherMouseDragged else { return }
-        let dx = event.getDoubleValueField(.mouseEventDeltaX), dy = event.getDoubleValueField(.mouseEventDeltaY)
-        let hit = ControlGeometry.edgeHit(event.location, displays: Self.displays(), side: side)
-        let towards = side.towards(dx: dx, dy: dy)
-        if let hit, let at = entryWantedAt, fold != nil, type == .mouseMoved, towards > 0 {
-            entryWantedAt = nil
-            if Date().timeIntervalSince(at) < 4 { enter(hit, flags: event.flags); return }
+        switch type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown:
+            pendingEntry = nil
+            push.reset()
+            return
+        case .flagsChanged:
+            if Self.mods(event.flags).isSuperset(of: [.control, .option, .command]) { pendingEntry = nil }
+            return
+        case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+            break
+        default:
+            return
         }
+
+        let hit = ControlGeometry.edgeHit(event.location, displays: Self.displays(), side: side)
+        let now = ProcessInfo.processInfo.systemUptime
+        if let request = pendingEntry {
+            if type == .mouseMoved, request.matches(display: hit?.display, side: side, now: now) { return }
+            pendingEntry = nil
+        }
+
+        let dx = event.getDoubleValueField(.mouseEventDeltaX), dy = event.getDoubleValueField(.mouseEventDeltaY)
+        let towards = side.towards(dx: dx, dy: dy)
         guard push.feed(atEdge: hit != nil, towards: towards, buttonHeld: type != .mouseMoved), let hit else { return }
         if fold != nil {
             enter(hit, flags: event.flags)
         } else {
-            entryWantedAt = Date()
-            if Date().timeIntervalSince(lastSessionRequest) > 2 {
-                lastSessionRequest = Date()
+            guard requestingSession || now - lastSessionRequest > 2 else { return }
+            pendingEntry = ControlEdgeRequest(display: hit.display, side: side, now: now)
+            if !requestingSession {
+                requestingSession = true
+                lastSessionRequest = now
                 onWantSession?()
             }
         }

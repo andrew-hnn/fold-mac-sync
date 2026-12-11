@@ -6,6 +6,16 @@ final class UniversalControlTests: XCTestCase {
     private let main = CGRect(x: 0, y: 0, width: 1512, height: 982)
     private let external = CGRect(x: -1920, y: -100, width: 1920, height: 1080)
 
+    func testPendingEdgeRequestRequiresTheOriginalEdgeBeforeItsDeadline() {
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let request = ControlEdgeRequest(display: screen, side: .right, now: 100)
+        XCTAssertTrue(request.matches(display: screen, side: .right, now: 101))
+        XCTAssertFalse(request.matches(display: nil, side: .right, now: 101))
+        XCTAssertFalse(request.matches(display: screen.offsetBy(dx: 1512, dy: 0), side: .right, now: 101))
+        XCTAssertFalse(request.matches(display: screen, side: .left, now: 101))
+        XCTAssertFalse(request.matches(display: screen, side: .right, now: 100 + ScreenProto.listenTimeout))
+    }
+
     func testPointerPayloadRoundTripMatchesAndroid() {
         let p = ControlPointer(buttons: 1, x: 0.25, y: 1)
         // Same bytes as Android ScreenProtoTest.pointerPayload.

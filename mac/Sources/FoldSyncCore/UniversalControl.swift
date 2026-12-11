@@ -93,6 +93,24 @@ public enum ControlGeometry {
     }
 }
 
+/// Remembers the completed gesture while the Fold connects. Moving to another edge or waiting
+/// past the connection deadline invalidates the request.
+public struct ControlEdgeRequest: Sendable {
+    private let display: CGRect
+    private let side: ControlSide
+    private let deadline: TimeInterval
+
+    public init(display: CGRect, side: ControlSide, now: TimeInterval) {
+        self.display = display
+        self.side = side
+        deadline = now + ScreenProto.listenTimeout
+    }
+
+    public func matches(display: CGRect?, side: ControlSide, now: TimeInterval) -> Bool {
+        self.display == display && self.side == side && now < deadline
+    }
+}
+
 /// Resistance at the edge: the pointer has to be pushed `threshold` points past it, with no button
 /// held, before it goes to the Fold (so a scroll bar at the screen edge stays usable).
 public struct EdgePush: Sendable {

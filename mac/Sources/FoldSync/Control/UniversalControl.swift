@@ -157,10 +157,18 @@ final class UniversalControl: ObservableObject {
     // MARK: Session (same handshake as ScreenSharing, mode "control")
 
     private func startSession() {
-        guard enabled, sid == nil, let codec = codecProvider?() else { return }
+        guard enabled, sid == nil else { return }
+        guard let codec = codecProvider?() else {
+            input.sessionEnded()
+            lastError = "Pair with the Fold first"
+            return
+        }
         lastError = nil
         var salt = Data(count: 16)
-        guard salt.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }) == errSecSuccess else { return }
+        guard salt.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }) == errSecSuccess else {
+            input.sessionEnded()
+            return
+        }
         let sid = Message.newId()
         self.sid = sid
         keys = (ScreenProto.sessionKey(directionKey: codec.sendKey, salt: salt),
