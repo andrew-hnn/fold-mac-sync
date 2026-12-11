@@ -31,6 +31,9 @@ let package = Package(
                 .linkedFramework("CoreMedia"),
             ]
         ),
+        // Fold Mirroring.app: "Use my phone" as its own Dock app. AppKit only; talks to FoldSync by URL and
+        // distributed notifications (Sources/FoldSync/PhoneApp.swift).
+        .executableTarget(name: "FoldMirroring"),
         .testTarget(name: "FoldSyncCoreTests", dependencies: ["FoldSyncCore"]),
     ]
 )

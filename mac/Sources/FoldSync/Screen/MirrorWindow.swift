@@ -21,9 +21,12 @@ final class MirrorWindowController: NSObject, NSWindowDelegate {
 
     /// Dock and Cmd-Tab icon while this window is open (nil = FoldSync's icon).
     private let dockIcon: NSImage?
+    /// False when Fold Mirroring.app holds the Dock icon for this window (FoldSync stays a menu bar app).
+    private let inDock: Bool
 
-    init(title: String, dockIcon: NSImage? = nil) {
+    init(title: String, dockIcon: NSImage? = nil, inDock: Bool = true) {
         self.dockIcon = dockIcon
+        self.inDock = inDock
         view = MirrorView(frame: NSRect(x: 0, y: 0, width: 420, height: 380), displayLayer: sink.layer)
         window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
@@ -42,10 +45,15 @@ final class MirrorWindowController: NSObject, NSWindowDelegate {
     }
 
     func show() {
-        // FoldSync turns into a regular app while the window is open, so Cmd-Tab and the Dock reach it.
-        DockPresence.show(.screenWindow, icon: dockIcon)
         window.center()
-        DockPresence.activate()
+        if inDock {
+            // FoldSync turns into a regular app while the window is open, so Cmd-Tab and the Dock reach it.
+            DockPresence.show(.screenWindow, icon: dockIcon)
+            DockPresence.activate()
+        } else {
+            // Fold Mirroring.app is in the Dock and Cmd-Tab and forwards its activation here.
+            NSApp.activate(ignoringOtherApps: true)
+        }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
     }

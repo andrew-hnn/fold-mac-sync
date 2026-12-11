@@ -26,17 +26,6 @@ enum HotspotPhase: Equatable {
     case error(String)
 }
 
-struct ClipInfo: Equatable {
-    var preview: String
-    var date: Date
-
-    init(text: String, date: Date = Date()) {
-        let oneLine = text.replacingOccurrences(of: "\n", with: " ")
-        preview = oneLine.count > 60 ? String(oneLine.prefix(60)) + "…" : oneLine
-        self.date = date
-    }
-}
-
 /// Wires the clipboard watcher, BLE central, crypto and UI together. Everything runs on main.
 @MainActor
 final class AppState: ObservableObject {
@@ -61,8 +50,6 @@ final class AppState: ObservableObject {
 
     @Published private(set) var pairing: PairingState = .unpaired
     @Published private(set) var ble: BleState = .off
-    @Published private(set) var lastSent: ClipInfo?
-    @Published private(set) var lastReceived: ClipInfo?
     /// Only set while a pairing QR is on screen (it contains the key).
     @Published private(set) var pairURI: String?
     @Published var paused = false {
@@ -183,8 +170,11 @@ final class AppState: ObservableObject {
     private let dockHandoff = DockHandoff()
     private let macHandoff = MacHandoffSource()
     private let pairWindow: PairWindowController
+    private let settingsWindow = SettingsWindowController()
     /// Screen sharing (v3): Fold as a display, or the Fold mirrored in a window.
     let screen = ScreenSharing()
+    /// Universal Control (v8): this Mac's keyboard and mouse on the Fold, past the screen edge.
+    let control = UniversalControl()
     /// Keys counted today (in memory; a restart may count an update of an older key again).
     private var countedKeys = Set<String>()
     /// Automation hook (Shortcuts, scripts): see "Automation" in README.md.
@@ -267,6 +257,12 @@ final class AppState: ObservableObject {
 
         // `object` is the command: "extend", "mirror", "stop", or the playback setting "smooth" / "low-latency". Posted with
         // DistributedNotificationCenter by any local process (no payload, nothing secret).
+        control.deviceId = deviceId
+        control.sendToFold = { [weak self] msg in self?.send(msg) ?? false }
+        control.codecProvider = { [weak self] in self?.codec }
+        if let name = defaults.string(forKey: Keys.peerName) { control.peerName = name }
+        control.resume()
+
         screenObserver = DistributedNotificationCenter.default().addObserver(
             forName: Self.screenNotification, object: nil, queue: .main
         ) { [weak self] note in
@@ -292,6 +288,7 @@ final class AppState: ObservableObject {
         appLog.info("screen: automation command \(command ?? "nil", privacy: .public)")
         switch command {
         case "stop": screen.stop()
+        case "phone-stop": screen.stopPhone()
         case "smooth": screen.smooth = true
         case "low-latency": screen.smooth = false
         case let c? where c.hasPrefix("app:"):
@@ -367,6 +364,29 @@ final class AppState: ObservableObject {
         pairWindow.show(state: self)
     }
 
+    /// "Use my phone": Fold Mirroring.app when it is installed (its own Dock icon), else the Fold's screen in
+    /// a FoldSync window as before.
+    func openPhone() {
+        if !PhoneApp.open() { screen.start(.mirror) }
+    }
+
+    /// A URL may have just launched FoldSync (Fold Mirroring, a Control Centre shortcut): give the Bluetooth
+    /// link up to 10 s to come up before asking the Fold for its screen.
+    private func whenConnected(tries: Int = 20, _ action: @escaping @MainActor () -> Void) {
+        if ble == .connected || tries == 0 || pairing == .unpaired {
+            action()
+            return
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            self?.whenConnected(tries: tries - 1, action)
+        }
+    }
+
+    func openSettings() {
+        settingsWindow.show(state: self)
+    }
+
     private static func randomKey() -> Data? {
         var bytes = [UInt8](repeating: 0, count: 32)
         let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
@@ -395,6 +415,7 @@ final class AppState: ObservableObject {
             if let payload = NotifPayload(message: msg) { showNotif(payload) }
         case ScreenProto.screenStop:
             screen.handleStop(msg)
+            control.handleStop(msg)
         case MessageType.call:
             if let call = CallInfo(message: msg) { handleCall(call) }
         case MessageType.hotspotState:
@@ -494,6 +515,26 @@ final class AppState: ObservableObject {
     }
 
     func handleURL(_ url: URL) {
+        // foldsync://phone/open from Fold Mirroring.app (see PhoneApp).
+        if url.host == "phone" {
+            appLog.info("phone URL \(url.path, privacy: .public)")
+            if url.path == "/stop" {
+                screen.stopPhone()
+            } else {
+                whenConnected { [weak self] in self?.screen.openPhone() }
+            }
+            return
+        }
+        // foldsync://display/toggle|on|off: "Use as display" from Shortcuts / a Control Centre shortcut.
+        if let cmd = DisplayURLCommand(url: url) {
+            appLog.info("display URL \(url.path, privacy: .public)")
+            if cmd.resolve(current: screen.isExtending) {
+                if !screen.isExtending { whenConnected { [weak self] in self?.screen.start(.extend) } }
+            } else if screen.isExtending {
+                screen.stop()
+            }
+            return
+        }
         if let a = LiveActionURL(url: url) {
             appLog.info("live action URL \(a.index, privacy: .public)")
             sendLiveAction(key: a.key, index: a.index)
@@ -733,6 +774,7 @@ final class AppState: ObservableObject {
         defaults.set(name, forKey: Keys.peerName)
         pairing = .paired(name: name)
         screen.peerName = name
+        control.peerName = name
         let iconBytes = msg.body["macHandoffIconBytes"]?.intValue ?? 3072
         // Reserve space for the envelope and JSON fields before the 4:3 base64 expansion.
         let linkBudget = (max(0, central.maximumEnvelopeLength - 512) / 4) * 3
@@ -748,8 +790,6 @@ final class AppState: ObservableObject {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(text, forType: .string)
-        let info = ClipInfo(text: text)
-        lastReceived = info
         // Silent by design: no banner per clip (the user wants no prompts besides the OS's own).
     }
 
@@ -761,7 +801,7 @@ final class AppState: ObservableObject {
             appLog.info("Clip over 32 KiB, not sent")
             return
         }
-        if send(msg) { lastSent = ClipInfo(text: text) }
+        _ = send(msg)
     }
 
     private func sendHello() {

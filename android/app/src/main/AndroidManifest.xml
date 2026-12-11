@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Low-latency Wi-Fi lock during extend sessions (no power-save jitter). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Universal Control draws its pointer in an overlay; the shell (Shizuku) grants it with appops, no prompt. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Notification mirroring: labels and icons of the apps that post notifications (sideloaded app). -->

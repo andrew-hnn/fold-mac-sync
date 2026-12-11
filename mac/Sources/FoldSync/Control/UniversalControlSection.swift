@@ -1,0 +1,33 @@
+import FoldSyncCore
+import SwiftUI
+
+/// Displays live Universal Control settings and status in the Screen tab.
+struct UniversalControlSection: View {
+    @ObservedObject var control: UniversalControl
+
+    var body: some View {
+        Section("Universal Control") {
+            Toggle("Enable Universal Control", isOn: $control.enabled)
+                .help("Push the pointer past the screen edge to use this Mac's keyboard and mouse on the Fold.")
+            if control.enabled {
+                Picker("Fold is", selection: $control.side) {
+                    Text("Left").tag(ControlSide.left)
+                    Text("Right").tag(ControlSide.right)
+                    Text("Above").tag(ControlSide.above)
+                    Text("Below").tag(ControlSide.below)
+                }
+                .pickerStyle(.segmented)
+                Text(control.statusText)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                if control.status == .needsPermission {
+                    Button("Open Accessibility Settings…") { control.openAccessibilitySettings() }
+                }
+                if control.status == .connecting || control.status == .connected || control.status == .onFold {
+                    Button("Disconnect") { control.disconnect() }
+                }
+            }
+        }
+    }
+}

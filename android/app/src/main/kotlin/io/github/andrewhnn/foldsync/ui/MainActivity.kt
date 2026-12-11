@@ -38,6 +38,7 @@ import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -48,6 +49,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +68,7 @@ import io.github.andrewhnn.foldsync.data.PairingStore
 import io.github.andrewhnn.foldsync.notif.NotifListener
 import io.github.andrewhnn.foldsync.notif.NotifPrefs
 import io.github.andrewhnn.foldsync.protocol.PairingUri
+import io.github.andrewhnn.foldsync.screen.ControlCursor
 import io.github.andrewhnn.foldsync.service.SyncService
 import io.github.andrewhnn.foldsync.service.SyncState
 import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
@@ -403,6 +408,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Composable
+    private fun CursorStyleCard() {
+        var current by remember { mutableStateOf(ControlCursor.style(this)) }
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                Text(getString(R.string.uc_cursor_title), style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((style, label) in listOf(
+                        ControlCursor.Style.ARROW to R.string.uc_cursor_arrow,
+                        ControlCursor.Style.DOT to R.string.uc_cursor_dot,
+                        ControlCursor.Style.RING to R.string.uc_cursor_ring,
+                    )) {
+                        FilterChip(
+                            selected = current == style,
+                            onClick = {
+                                current = style
+                                ControlCursor.setStyle(this@MainActivity, style)
+                            },
+                            label = { Text(getString(label)) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     @Suppress("UNUSED_PARAMETER") // refreshKey only forces recomposition so the reads below re-run
@@ -513,6 +544,8 @@ class MainActivity : ComponentActivity() {
                 }
 
                 ShizukuCard(status, onChanged)
+
+                if (paired) CursorStyleCard()
 
                 NotificationsCard(refreshKey, onChanged)
 

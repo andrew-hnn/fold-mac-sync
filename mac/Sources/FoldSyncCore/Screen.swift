@@ -12,6 +12,8 @@ public enum ScreenProto {
         case mirror
         /// One Fold app (a notification's) on its own virtual display on the Fold, shown in a Mac window.
         case app
+        /// Universal Control (v8): the Mac's keyboard and mouse drive the Fold; no video.
+        case control
     }
 
     public enum FrameType: UInt8, Sendable {
@@ -33,6 +35,10 @@ public enum ScreenProto {
         case displayShortcut = 0x25
         case touchBarToggle = 0x26
         case touchBarInput = 0x27
+        /// Mac -> Fold, control sessions: `[buttons u8][x f32][y f32]` (ControlPointer).
+        case pointer = 0x28
+        /// Mac -> Fold, control sessions: the pointer went back to the Mac.
+        case pointerLeave = 0x29
         case ping = 0x30
         case bye = 0x3F
     }

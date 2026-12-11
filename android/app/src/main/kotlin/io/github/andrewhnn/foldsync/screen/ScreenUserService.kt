@@ -25,16 +25,18 @@ class ScreenUserService : IScreenService.Stub() {
         HideSoftKeyboard.restoreIfStale()
     }
     private var mirror: MirrorServer? = null
+    /** Universal Control: its own session, alongside a mirror or app session. */
+    private var control: ControlServer? = null
     private var callback: IScreenCallback? = null
 
     private val callbackDeath = IBinder.DeathRecipient {
         Log.i(TAG, "app died, exiting")
-        synchronized(lock) { mirror?.stop("app process died") }
+        synchronized(lock) { mirror?.stop("app process died"); control?.stop("app process died") }
         exitProcess(0)
     }
 
     override fun destroy() {
-        synchronized(lock) { mirror?.stop("service destroyed") }
+        synchronized(lock) { mirror?.stop("service destroyed"); control?.stop("service destroyed") }
         exitProcess(0)
     }
 
@@ -111,6 +113,39 @@ class ScreenUserService : IScreenService.Stub() {
         p.waitFor() to out
     } catch (t: Throwable) {
         -1 to "${t.javaClass.simpleName}: ${t.message}"
+    }
+
+    override fun startControl(
+        sid: String, addrs: Array<String>, port: Int, sendKey: ByteArray, recvKey: ByteArray, cb: IScreenCallback,
+    ): String? {
+        val server: ControlServer
+        synchronized(lock) {
+            control?.stop("replaced by a new session")
+            if (callback == null) {
+                runCatching { cb.asBinder().linkToDeath(callbackDeath, 0) }
+            }
+            callback = cb
+            lateinit var srv: ControlServer
+            srv = ControlServer(sid, sendKey, recvKey, { x, y, visible -> runCatching { cb.onPointer(sid, x, y, visible) } }) { reason ->
+                synchronized(lock) { if (control === srv) control = null }
+                runCatching { cb.onEnded(sid, reason) }
+            }
+            server = srv
+            control = srv
+        }
+        val err = try {
+            server.start(addrs.toList(), port)
+        } catch (t: Throwable) {
+            Log.e(TAG, "control start failed", t)
+            "${t.javaClass.simpleName}: ${t.message}"
+        }
+        if (err != null) synchronized(lock) { if (control === server) control = null }
+        Log.i(TAG, "startControl: ${err ?: "ok"}")
+        return err
+    }
+
+    override fun stopControl() {
+        synchronized(lock) { control }?.stop("stopped on the Fold")
     }
 
     override fun stopMirror() {

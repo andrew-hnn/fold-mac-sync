@@ -16,21 +16,37 @@ APP="build/FoldSync.app"
 # change on every build. Set FOLDSYNC_SIGN_IDENTITY to a stable identity (e.g. "Apple Development: ...").
 SIGN_ID="${FOLDSYNC_SIGN_IDENTITY:--}"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+MIN_MACOS="13.0"
 # ActivityKit.framework is in the macOS SDK (for Catalyst) even where every API is macOS-unavailable
 # (true through the macOS 27.2 SDK), so probe whether a macOS target can actually use it.
 LIVE_PROBE="$(mktemp -t foldsynclive).swift"
 printf 'import ActivityKit\nstruct P: ActivityAttributes { struct ContentState: Codable, Hashable {} }\n' > "$LIVE_PROBE"
 LIVE=0
-SWIFT_FLAGS=()
+LIVE_FLAG=""
 if xcrun swiftc -typecheck -sdk "$SDK" "$LIVE_PROBE" >/dev/null 2>&1; then
     # A future SDK where Mac apps may start Live Activities: compile them in (FOLDSYNC_LIVE_ACTIVITIES).
     LIVE=1
-    SWIFT_FLAGS=(-Xswiftc -DFOLDSYNC_LIVE_ACTIVITIES)
+    LIVE_FLAG="-DFOLDSYNC_LIVE_ACTIVITIES"
 fi
 rm -f "$LIVE_PROBE"
 
-swift build -c release ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"}
-BIN_DIR="$(swift build -c release ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"} --show-bin-path)"
+# Swift package executables can be linked with the deployment target recorded as their SDK.
+# Set the actual SDK version so macOS enables the matching system appearance.
+if [ "${1:-}" = "--xcode" ]; then
+    DERIVED_DATA="$(pwd)/build/xcode"
+    xcodebuild -scheme FoldSync-Package -configuration Release -destination 'platform=macOS' \
+        -derivedDataPath "$DERIVED_DATA" CODE_SIGNING_ALLOWED=NO \
+        OTHER_SWIFT_FLAGS="$LIVE_FLAG" \
+        'OTHER_LDFLAGS=-Xlinker -platform_version -Xlinker macos -Xlinker $(MACOSX_DEPLOYMENT_TARGET) -Xlinker $(SDK_VERSION)' \
+        build
+    BIN_DIR="$DERIVED_DATA/Build/Products/Release"
+else
+    SWIFT_FLAGS=(-Xlinker -platform_version -Xlinker macos -Xlinker "$MIN_MACOS" -Xlinker "$SDK_VERSION")
+    if [ -n "$LIVE_FLAG" ]; then SWIFT_FLAGS+=(-Xswiftc "$LIVE_FLAG"); fi
+    swift build -c release "${SWIFT_FLAGS[@]}"
+    BIN_DIR="$(swift build -c release "${SWIFT_FLAGS[@]}" --show-bin-path)"
+fi
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -64,7 +80,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleVersion</key>
     <string>${BUILD}</string>
     <key>LSMinimumSystemVersion</key>
-    <string>13.0</string>
+    <string>${MIN_MACOS}</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSSupportsLiveActivities</key>
@@ -197,7 +213,80 @@ ENT
     rm -f "$PROFILE_PLIST"
     ENT_ARGS=(--entitlements "$ENT_FILE")
 fi
+# Control Centre button "Use Fold as display" (macOS 26): a WidgetKit ControlWidget app extension
+# (ControlExtension/). SwiftPM can't build extensions and App Intents need Xcode's metadata step, so it is
+# built with xcodebuild from an XcodeGen project. Needs full Xcode 26+, `brew install xcodegen`, and a
+# signing team: set FOLDSYNC_TEAM_ID (and FOLDSYNC_SIGN_IDENTITY to a certificate of that team, since the
+# app and its extension must be signed by the same team). Without them the button is skipped; the
+# shortcut route in README.md ("Use Fold as display" in Control Centre) still works.
+if [ -n "${FOLDSYNC_TEAM_ID:-}" ]; then
+    if ! command -v xcodegen >/dev/null || ! xcodebuild -version >/dev/null 2>&1; then
+        echo "warning: FOLDSYNC_TEAM_ID is set but xcodegen or full Xcode is missing: no Control Centre button" >&2
+    else
+        if [ "$SIGN_ID" = "-" ]; then
+            echo "warning: set FOLDSYNC_SIGN_IDENTITY to a certificate of team $FOLDSYNC_TEAM_ID; an ad-hoc signed app may not load the Control Centre extension" >&2
+        fi
+        CONTROLS_BUILD="$(pwd)/build/controls"
+        (cd ControlExtension && xcodegen generate --spec project.yml --project "$CONTROLS_BUILD" --quiet)
+        xcodebuild -project "$CONTROLS_BUILD/FoldSyncControls.xcodeproj" -target FoldSyncControls \
+            -configuration Release -allowProvisioningUpdates \
+            SYMROOT="$CONTROLS_BUILD/out" OBJROOT="$CONTROLS_BUILD/obj" \
+            DEVELOPMENT_TEAM="$FOLDSYNC_TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD" MARKETING_VERSION="$VERSION" \
+            build
+        mkdir -p "$APP/Contents/PlugIns"
+        rm -rf "$APP/Contents/PlugIns/FoldSyncControls.appex"
+        # ditto keeps the extension's own signature and provisioning profile; the app is signed below without --deep.
+        ditto "$CONTROLS_BUILD/out/Release/FoldSyncControls.appex" "$APP/Contents/PlugIns/FoldSyncControls.appex"
+        echo "Embedded the Control Centre extension (Use Fold as display)"
+    fi
+fi
+
 codesign --force --sign "$SIGN_ID" ${ENT_ARGS[@]+"${ENT_ARGS[@]}"} "$APP"
 
-echo "Built $APP"
-echo "Run: open $APP"
+# Fold Mirroring.app: "Use my phone" as its own Dock app, like iPhone Mirroring (Sources/FoldMirroring).
+# A separate bundle so it has its own icon, can be kept in the Dock and is found in Launchpad and Spotlight.
+# Keep it next to FoldSync.app (both in /Applications).
+PHONE_APP="build/Fold Mirroring.app"
+rm -rf "$PHONE_APP"
+mkdir -p "$PHONE_APP/Contents/MacOS" "$PHONE_APP/Contents/Resources"
+cp "$BIN_DIR/FoldMirroring" "$PHONE_APP/Contents/MacOS/FoldMirroring"
+cp Resources/FoldMirroring.icns "$PHONE_APP/Contents/Resources/FoldMirroring.icns"
+cat > "$PHONE_APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleIconFile</key>
+    <string>FoldMirroring</string>
+    <key>CFBundleExecutable</key>
+    <string>FoldMirroring</string>
+    <key>CFBundleIdentifier</key>
+    <string>${BUNDLE_ID}.mirroring</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Fold Mirroring</string>
+    <key>CFBundleDisplayName</key>
+    <string>Fold Mirroring</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>${VERSION}</string>
+    <key>CFBundleVersion</key>
+    <string>${BUILD}</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>${MIN_MACOS}</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+PLIST
+plutil -lint "$PHONE_APP/Contents/Info.plist" >/dev/null
+codesign --force --sign "$SIGN_ID" "$PHONE_APP"
+
+echo "Built $APP and $PHONE_APP"
+echo "Run: open $APP (keep both apps side by side; drag Fold Mirroring to the Dock to use your phone from there)"

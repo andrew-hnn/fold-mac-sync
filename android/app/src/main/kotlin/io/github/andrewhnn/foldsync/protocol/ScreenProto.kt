@@ -24,6 +24,8 @@ object ScreenProto {
     const val MODE_MIRROR = "mirror"
     /** One app on its own virtual display on the Fold, shown in a Mac window (screen_start "notif_key"/"pkg"). */
     const val MODE_APP = "app"
+    /** Universal Control (v8): the Mac's keyboard and mouse drive display 0; no video. */
+    const val MODE_CONTROL = "control"
 
     const val HELLO: Byte = 0x01
     const val SIZE: Byte = 0x02
@@ -46,6 +48,11 @@ object ScreenProto {
     const val DISPLAY_SHORTCUT: Byte = 0x25
     const val TOUCH_BAR_TOGGLE: Byte = 0x26
     const val TOUCH_BAR_INPUT: Byte = 0x27
+    /** Mac -> Fold, control sessions: `[buttons u8: bit0 primary][x f32][y f32]`, the whole pointer state. */
+    const val POINTER: Byte = 0x28
+    /** Mac -> Fold, control sessions: the pointer went back to the Mac. */
+    const val POINTER_LEAVE: Byte = 0x29
+    const val BUTTON_PRIMARY = 1
     const val TOUCH_BAR_MAX_IMAGE = 512 * 1024
     const val SHORTCUT_UNDO: Byte = 0
     const val SHORTCUT_REDO: Byte = 1
@@ -179,6 +186,18 @@ object ScreenProto {
         if (p.size < 16) return null
         val b = ByteBuffer.wrap(p)
         return Scroll(b.float, b.float, b.float, b.float)
+    }
+
+    fun pointer(buttons: Int, x: Float, y: Float): ByteArray =
+        ByteBuffer.allocate(9).put(buttons.toByte()).putFloat(x).putFloat(y).array()
+
+    data class Pointer(val buttons: Int, val x: Float, val y: Float)
+
+    fun parsePointer(p: ByteArray): Pointer? {
+        if (p.size < 9) return null
+        val b = ByteBuffer.wrap(p)
+        val ptr = Pointer(b.get().toInt() and 0xFF, b.float, b.float)
+        return ptr.takeIf { it.x.isFinite() && it.y.isFinite() }
     }
 
     data class Key(val action: Int, val keycode: Int, val meta: Int)

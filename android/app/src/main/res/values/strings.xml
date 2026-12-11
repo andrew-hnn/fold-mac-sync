@@ -46,4 +46,8 @@
     <string name="touch_bar_hide">Hide Touch Bar</string>
     <string name="touch_bar_starting">Starting Touch Bar…</string>
     <string name="touch_bar_unavailable">The Mac’s Touch Bar simulator couldn’t start.</string>
+    <string name="uc_cursor_title">Universal Control cursor</string>
+    <string name="uc_cursor_arrow">Arrow</string>
+    <string name="uc_cursor_dot">Dot</string>
+    <string name="uc_cursor_ring">Ring</string>
 </resources>
