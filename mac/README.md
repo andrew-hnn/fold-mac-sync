@@ -19,8 +19,15 @@ Needs macOS 13+ and the Xcode Command Line Tools only (`xcode-select --install`)
 
 ```sh
 cd mac
-scripts/bundle.sh          # swift build -c release, writes build/FoldSync.app, ad-hoc signs it
+scripts/bundle.sh          # builds and ad-hoc signs both apps in build/
+scripts/bundle.sh --xcode  # builds the Swift package with xcodebuild and packages the same apps
 ```
+
+On macOS 26 or later, build against the current macOS SDK to get the system's Liquid Glass appearance
+for standard controls. Both build commands use the SDK from the selected Xcode installation.
+
+The native Touch Bar on the Fold uses the simulator from a compatible installed copy of Xcode. If
+you build with Xcode 27.3, keep Xcode 27.1 installed alongside it for the simulator.
 
 Tests:
 

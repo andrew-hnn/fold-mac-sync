@@ -5,6 +5,7 @@
 // The extension has no Bluetooth link, so the button only opens foldsync://display/toggle; FoldSync (launched
 // if needed) starts "Use as display", or stops it if the Fold already is one.
 import AppIntents
+import AppKit
 import SwiftUI
 import WidgetKit
 
@@ -33,7 +34,11 @@ struct ToggleFoldDisplayIntent: AppIntent {
     static let title: LocalizedStringResource = "Use Fold as display"
     static let description = IntentDescription("Starts or stops using your Fold as a second display.")
 
-    func perform() async throws -> some IntentResult & OpensIntent {
-        .result(opensIntent: OpenURLIntent(URL(string: "foldsync://display/toggle")!))
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        guard let url = URL(string: "foldsync://display/toggle"), NSWorkspace.shared.open(url) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return .result()
     }
 }
