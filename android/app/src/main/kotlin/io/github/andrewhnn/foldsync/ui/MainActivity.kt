@@ -16,32 +16,44 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -55,6 +67,10 @@ import io.github.andrewhnn.foldsync.protocol.PairingUri
 import io.github.andrewhnn.foldsync.service.SyncService
 import io.github.andrewhnn.foldsync.service.SyncState
 import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
+import io.github.andrewhnn.foldsync.ui.theme.FoldSyncTheme
+import io.github.andrewhnn.foldsync.ui.theme.StatusIdle
+import io.github.andrewhnn.foldsync.ui.theme.StatusOk
+import io.github.andrewhnn.foldsync.ui.theme.StatusWarn
 import rikka.shizuku.Shizuku
 
 class MainActivity : ComponentActivity() {
@@ -79,9 +95,7 @@ class MainActivity : ComponentActivity() {
         Shizuku.addRequestPermissionResultListener(shizukuPermissionResult)
         enableEdgeToEdge()
         setContent {
-            val ctx = LocalContext.current
-            val scheme = if (isSystemInDarkTheme()) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-            MaterialTheme(colorScheme = scheme) {
+            FoldSyncTheme {
                 SettingsScreen(refresh.intValue, onChanged = { refresh.intValue++ })
             }
         }
@@ -142,12 +156,58 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // --- Small shared UI pieces -------------------------------------------------------------
+
+    /** A filled status dot used to make connection / permission state scannable at a glance. */
+    @Composable
+    private fun StatusDot(color: Color) {
+        Box(
+            Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(color),
+        )
+    }
+
+    /** Section header text used at the top of each card. */
+    @Composable
+    private fun CardTitle(text: String) {
+        Text(text, style = MaterialTheme.typography.titleMedium)
+    }
+
+    /** A labelled row with a leading status dot: "<label> — <value>". */
+    @Composable
+    private fun StatusLine(label: String, value: String, dot: Color) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusDot(dot)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "$label  ",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(value, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+
     @Composable
     private fun ShizukuCard(status: SyncState.Status, onChanged: () -> Unit) {
         val availability = ShizukuClipboard.availability(this)
         val enabled = ShizukuClipboard.isEnabled(this)
         val canToggle = availability == ShizukuClipboard.Availability.READY ||
             availability == ShizukuClipboard.Availability.OFF
+        val active = availability == ShizukuClipboard.Availability.READY &&
+            status.shizuku == ShizukuClipboard.Status.ACTIVE
+        val needsAttention = availability == ShizukuClipboard.Availability.NEEDS_PERMISSION ||
+            availability == ShizukuClipboard.Availability.NOT_INSTALLED ||
+            availability == ShizukuClipboard.Availability.NOT_RUNNING ||
+            availability == ShizukuClipboard.Availability.UNSUPPORTED ||
+            (availability == ShizukuClipboard.Availability.READY && status.shizuku == ShizukuClipboard.Status.ERROR)
+        val dot = when {
+            active -> StatusOk
+            needsAttention -> StatusWarn
+            else -> StatusIdle
+        }
         val state = when (availability) {
             ShizukuClipboard.Availability.NOT_INSTALLED -> "Shizuku not installed"
             ShizukuClipboard.Availability.NOT_RUNNING -> "Shizuku not running"
@@ -162,11 +222,12 @@ class MainActivity : ComponentActivity() {
             }
         }
         Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Automatic clipboard (Shizuku)", style = MaterialTheme.typography.titleMedium)
-                        Text("Status: $state", style = MaterialTheme.typography.bodyMedium)
+                        CardTitle("Automatic clipboard (Shizuku)")
+                        Spacer(Modifier.size(2.dp))
+                        StatusLine("Status", state, dot)
                     }
                     Switch(
                         checked = enabled && canToggle,
@@ -179,7 +240,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 when (availability) {
-                    ShizukuClipboard.Availability.NEEDS_PERMISSION -> Button(
+                    ShizukuClipboard.Availability.NEEDS_PERMISSION -> FilledTonalButton(
                         onClick = { requestShizukuPermission() },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Grant Shizuku permission") }
@@ -187,14 +248,23 @@ class MainActivity : ComponentActivity() {
                         "Install Shizuku and start it (wireless debugging or adb), then come back. " +
                             "Until then use the tile or share sheet.",
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     else -> Text(
                         "Sends every text you copy to the Mac. Passwords marked sensitive are skipped.",
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 if (status.shizuku == ShizukuClipboard.Status.ACTIVE) {
-                    status.shizukuDetail?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+                    status.shizukuDetail?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -221,22 +291,20 @@ class MainActivity : ComponentActivity() {
         val master = prefs.masterEnabled
         val apps = prefs.seenApps()
         Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Notifications", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Listener access: ${if (granted) "granted" else "not granted"}",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                }
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                CardTitle("Notifications")
+                StatusLine(
+                    "Listener access",
+                    if (granted) "granted" else "not granted",
+                    if (granted) StatusOk else StatusWarn,
+                )
                 if (!granted) {
                     // Sideloaded apps hit "restricted settings"; adb works instead:
                     // adb shell cmd notification allow_listener io.github.andrewhnn.foldsync/io.github.andrewhnn.foldsync.notif.NotifListener
-                    Button(onClick = { openListenerSettings() }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Open notification access settings")
-                    }
+                    FilledTonalButton(
+                        onClick = { openListenerSettings() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Open notification access settings") }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Mirror notifications", modifier = Modifier.weight(1f))
@@ -249,15 +317,24 @@ class MainActivity : ComponentActivity() {
                     Text(
                         "Apps appear here after they post a notification.",
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
                     HorizontalDivider()
-                    Text("Mirror to Mac", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        "Mirror to Mac",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     apps.forEach { (pkg, label) ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(label, style = MaterialTheme.typography.bodyMedium)
-                                Text(pkg, style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    pkg,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                             Switch(
                                 checked = prefs.isAppEnabled(pkg),
@@ -276,32 +353,57 @@ class MainActivity : ComponentActivity() {
     @Suppress("UNUSED_PARAMETER") // refreshKey only forces recomposition so the reads below re-run
     private fun CallsCard(refreshKey: Int, status: SyncState.Status) {
         val p = CallMirror.permissions(this)
+        val allGranted = p.phoneState && p.callLog && p.answer && p.contacts
         val state = when {
             !p.phoneState -> "Inactive (READ_PHONE_STATE not granted)"
             !status.serviceRunning -> "Ready (starts with the sync service)"
             CallMirror.active -> "Active"
             else -> "Starting…"
         }
-        fun mark(ok: Boolean) = if (ok) "granted" else "not granted"
+        val dot = when {
+            CallMirror.active -> StatusOk
+            !p.phoneState -> StatusWarn
+            else -> StatusIdle
+        }
         Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Calls", style = MaterialTheme.typography.titleMedium)
-                Text("Status: $state", style = MaterialTheme.typography.bodyMedium)
-                Text("Phone state: ${mark(p.phoneState)}", style = MaterialTheme.typography.bodySmall)
-                Text("Number (call log): ${mark(p.callLog)}", style = MaterialTheme.typography.bodySmall)
-                Text("Answer/hang up: ${mark(p.answer)}", style = MaterialTheme.typography.bodySmall)
-                Text("Contact names: ${mark(p.contacts)}", style = MaterialTheme.typography.bodySmall)
-                if (!(p.phoneState && p.callLog && p.answer && p.contacts)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CardTitle("Calls")
+                StatusLine("Status", state, dot)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PermRow("Phone state", p.phoneState)
+                    PermRow("Number (call log)", p.callLog)
+                    PermRow("Answer / hang up", p.answer)
+                    PermRow("Contact names", p.contacts)
+                }
+                if (!allGranted) {
                     Text(
                         "Grant over adb: adb shell pm grant $packageName android.permission.READ_PHONE_STATE " +
                             "(and READ_CALL_LOG, ANSWER_PHONE_CALLS, READ_CONTACTS), then reopen FoldSync.",
                         style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
         }
     }
 
+    /** A single "<permission> — granted / not granted" row with a leading dot. */
+    @Composable
+    private fun PermRow(label: String, granted: Boolean) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusDot(if (granted) StatusOk else StatusIdle)
+            Spacer(Modifier.width(10.dp))
+            Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            Text(
+                if (granted) "granted" else "not granted",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     @Suppress("UNUSED_PARAMETER") // refreshKey only forces recomposition so the reads below re-run
     private fun SettingsScreen(refreshKey: Int, onChanged: () -> Unit) {
@@ -321,23 +423,68 @@ class MainActivity : ComponentActivity() {
             SyncService.start(this)
         }
 
-        Scaffold(modifier = Modifier.fillMaxSize()) { padding ->
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            topBar = { CenterAlignedTopAppBar(title = { Text(getString(R.string.app_name)) }) },
+        ) { padding ->
             Column(
                 modifier = Modifier
                     .padding(padding)
-                    .padding(16.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(getString(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
-
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(if (paired) "Paired with: ${macName.ifBlank { "Mac" }}" else "Not paired")
-                        Text("Service: ${if (status.serviceRunning) "running" else "stopped"}")
-                        Text("BLE: ${status.ble.name.lowercase().replace('_', ' ')}" +
-                            (status.detail?.let { " ($it)" } ?: ""))
-                        status.lastEvent?.let { Text("Last: $it") }
+                // --- Connection hero ---
+                val connected = status.serviceRunning && paired
+                val heroDot = when {
+                    connected -> StatusOk
+                    paired -> StatusWarn
+                    else -> StatusIdle
+                }
+                val heroHeadline = when {
+                    connected -> "Connected"
+                    paired -> "Paired · service stopped"
+                    else -> "Not paired"
+                }
+                ElevatedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = if (connected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                    ),
+                ) {
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StatusDot(heroDot)
+                            Spacer(Modifier.width(10.dp))
+                            Text(heroHeadline, style = MaterialTheme.typography.titleLarge)
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                if (paired) "Paired with ${macName.ifBlank { "Mac" }}" else "Scan the Mac's QR to pair",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                "Service: ${if (status.serviceRunning) "running" else "stopped"}",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                "BLE: ${status.ble.name.lowercase().replace('_', ' ')}" +
+                                    (status.detail?.let { " ($it)" } ?: ""),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            status.lastEvent?.let {
+                                Text(
+                                    "Last: $it",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -346,12 +493,23 @@ class MainActivity : ComponentActivity() {
                 }
 
                 if (missingPerms.isNotEmpty()) {
-                    Button(
+                    FilledTonalButton(
                         onClick = { permLauncher.launch(missingPerms.toTypedArray()) },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Grant permissions (${missingPerms.size} missing)") }
                 } else {
-                    Text("Permissions: all granted")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    ) {
+                        StatusDot(StatusOk)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Permissions — all granted",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
                 ShizukuCard(status, onChanged)
@@ -382,6 +540,9 @@ class MainActivity : ComponentActivity() {
                     OutlinedButton(
                         onClick = { SyncService.stop(this@MainActivity); onChanged() },
                         modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
                     ) { Text("Stop sync service") }
                 } else {
                     OutlinedButton(
@@ -396,7 +557,10 @@ class MainActivity : ComponentActivity() {
                         "tile, or share text to FoldSync.\n" +
                         "Mac → Fold: clips from the Mac are written to the clipboard automatically.",
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+
+                Spacer(Modifier.size(8.dp))
             }
         }
     }
