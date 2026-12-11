@@ -431,6 +431,19 @@ final class HotspotTests: XCTestCase {
         XCTAssertTrue(HotspotURLCommand.on.resolve(current: true))
         XCTAssertFalse(HotspotURLCommand.off.resolve(current: false))
     }
+
+    func testDisplayURLCommands() throws {
+        func cmd(_ s: String) -> DisplayURLCommand? { DisplayURLCommand(url: URL(string: s)!) }
+        XCTAssertEqual(cmd("foldsync://display/toggle"), .toggle)
+        XCTAssertEqual(cmd("foldsync://display"), .toggle)
+        XCTAssertEqual(cmd("foldsync://display/ON"), .on)
+        XCTAssertEqual(cmd("foldsync://display/off"), .off)
+        XCTAssertNil(cmd("foldsync://display/mirror"))
+        XCTAssertNil(cmd("foldsync://hotspot/toggle"))
+        XCTAssertNil(cmd("foldsync://display/on/extra"))
+        XCTAssertTrue(DisplayURLCommand.toggle.resolve(current: false))
+        XCTAssertFalse(DisplayURLCommand.toggle.resolve(current: true))
+    }
 }
 
 final class AudioFrameTests: XCTestCase {

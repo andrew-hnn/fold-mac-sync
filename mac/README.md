@@ -7,6 +7,7 @@ Protocol: [`../docs/protocol.md`](../docs/protocol.md).
 
 - `Sources/FoldSyncCore`: protocol, crypto (HKDF/AES-GCM via CryptoKit), BLE chunking, dedup. No AppKit.
 - `Sources/FoldSync`: the menu bar app (SwiftUI `MenuBarExtra`, CoreBluetooth central, clipboard watcher).
+- `Sources/FoldMirroring`: Fold Mirroring.app, "Use my phone" as its own Dock app (see below).
 - `Tests/FoldSyncCoreTests`: unit tests for the core.
 - `scripts/bundle.sh`: builds and packages `build/FoldSync.app`.
 
@@ -39,7 +40,12 @@ open build/FoldSync.app
 ```
 
 The icon appears in the menu bar (no Dock icon). To start at login, add `FoldSync.app` in
-System Settings > General > Login Items. Move it to `/Applications` first if you like.
+System Settings > General > Login Items. Move it to `/Applications` first if you like, together with
+`Fold Mirroring.app` (keep the two side by side).
+
+The menu holds status and the everyday actions: **Use my phone**, **Use as display**, call audio
+during a call, **Hotspot**, **Settings…** (Cmd-,) and Quit. Everything set once (pairing, pause,
+notifications, Dock, calls, playback) is in the Settings window.
 
 Logs: `log stream --predicate 'subsystem == "io.github.andrewhnn.foldsync.mac"'`.
 
@@ -65,12 +71,12 @@ notifications and Bluetooth permission is attributed to your terminal app.
 ## Pairing
 
 1. Start the FoldSync app on the Fold and make sure Bluetooth is on for both devices.
-2. On the Mac, open the menu bar icon and choose **Pair new phone…**. A window shows a QR code
+2. On the Mac, open **Settings…** from the menu bar icon and choose **Pair new phone…** under General. A window shows a QR code
    (it contains a new random key; pairing again replaces the old phone).
 3. On the Fold, scan the code from the FoldSync app.
 4. The Fold starts advertising; the Mac connects and both sides send `hello`. When the Mac gets
-   the Fold's `hello`, the menu shows **Paired with <phone name>** and the window says so.
-5. Copy text on either device; it appears on the other one. **Pause sync** stops sending and
+   the Fold's `hello`, the menu shows the phone's name and the window says so.
+5. Copy text on either device; it appears on the other one. **Pause sync** (Settings > General) stops sending and
    applying clips without disconnecting.
 
 Text copied from password managers (pasteboard items marked `org.nspasteboard.ConcealedType` or
@@ -89,7 +95,7 @@ were mirrored today.
 
 Screen sharing can be started and stopped without the menu, e.g. from Shortcuts (Run Shell Script)
 or a script, by posting a distributed notification named `io.github.andrewhnn.foldsync.screen`
-whose object is `extend`, `mirror`, `stop`, `app:<package>` (open that Fold app in a window, as a
+whose object is `extend`, `mirror`, `stop`, `phone-stop` (end Fold Mirroring's session only), `app:<package>` (open that Fold app in a window, as a
 notification click does), or `smooth` / `low-latency` (set the Playback option for the next session):
 
 ```sh
@@ -107,8 +113,59 @@ scrolls go to whatever is under it, and typing goes to the Fold as a hardware ke
 Fold's edge facing the Mac to return, or press Control+Option+Command together. Right-click is Back, the middle
 button is Home. It needs Shizuku on the Fold, both devices on the same network, and **Accessibility** for
 FoldSync on the Mac (asked when you turn it on). After the first push, keep the pointer at the edge while
-the Fold connects. Moving away or clicking cancels that crossing.
+the Fold connects. Moving away or clicking cancels that crossing. The edge cue appears when connecting,
+and the Fold remembers the pointer's position while you switch between screens. Turning off the Fold's
+screen or clicking **Disconnect** in Screen settings ends the connection.
 Pointer speed: `defaults write io.github.andrewhnn.foldsync.mac ucSpeed -float 1.5` (0.25 to 4).
+
+## Fold Mirroring ("Use my phone")
+
+`Fold Mirroring.app` is the Fold's screen as its own app, like iPhone Mirroring: keep it in the Dock,
+open it from Launchpad or Spotlight, or choose **Use my phone** in the menu (which opens it). It shows
+"Connecting to your Fold…", then the Fold's screen in a window; clicking its Dock icon or Cmd-Tabbing to it
+brings that window forward, and quitting it (or closing the window) ends the session.
+
+It is a small separate app with no Bluetooth or keys of its own: it opens `foldsync://phone/open`, FoldSync
+runs the mirror session as before (waiting a few seconds for Bluetooth if it was just launched), and the two
+talk over the distributed notification `io.github.andrewhnn.foldsync.phone` (`shown` / `closed`, no data).
+While Fold Mirroring is open FoldSync itself stays out of the Dock. Without Fold Mirroring.app next to
+FoldSync.app (or anywhere Launch Services knows it), **Use my phone** opens the window in FoldSync as before.
+Its icon is drawn by `scripts/make-mirroring-icon.py`.
+
+## "Use Fold as display" in Control Centre
+
+macOS has no way for an app to add itself to Control Centre's **Screen Mirroring** list: it only shows
+AirPlay receivers and Sidecar iPads. FoldSync instead offers `foldsync://display/toggle` (also `/on`,
+`/off`), which does what **Use as display** does (launching FoldSync if needed and waiting up to 10 s for
+Bluetooth); pressing it again ends the session.
+
+### The built-in button (macOS 26)
+
+`ControlExtension/` is a WidgetKit `ControlWidget` extension with one button, **Use Fold as display**,
+which opens `foldsync://display/toggle`. `scripts/bundle.sh` builds it and embeds it as
+`FoldSync.app/Contents/PlugIns/FoldSyncControls.appex` when you give it a signing team:
+
+```sh
+brew install xcodegen                     # once; full Xcode 26+ is also needed for this part
+security find-identity -v -p codesigning  # pick an "Apple Development: …" identity; its team ID is in
+                                          # Xcode > Settings > Accounts, or the OU of the certificate
+FOLDSYNC_TEAM_ID=ABCDE12345 \
+FOLDSYNC_SIGN_IDENTITY="Apple Development: Your Name (XXXXXXXXXX)" \
+scripts/bundle.sh
+```
+
+Xcode must be signed in to that team's account (Xcode > Settings > Accounts), because the build creates
+a development profile for the extension's bundle ID, `io.github.andrewhnn.foldsync.mac.controls`. Change
+the bundle IDs only together: the extension's (in `ControlExtension/project.yml`) must start with
+FoldSync's (`BUNDLE_ID` in `bundle.sh`). Then open FoldSync once and add the button in Control Centre >
+**Edit Controls** (it is listed under FoldSync). Without `FOLDSYNC_TEAM_ID` the extension is skipped.
+
+### Without Xcode: a shortcut
+
+1. In Shortcuts, make a shortcut named **Use Fold as display** with one action, **Open URLs**:
+   `foldsync://display/toggle`. Give it the `display` symbol.
+2. Control Centre > **Edit Controls** > **Shortcuts**, and drag **Use Fold as display** in. It can also go
+   in the menu bar the same way.
 
 ## Fold apps in the Dock (v6)
 
@@ -146,6 +203,10 @@ In Shortcuts, use **Open URLs** with that URL. On macOS 26 a shortcut can be add
 (Edit Controls > Shortcuts), which gives a Control Centre button without an app extension.
 
 ### Design note: a native Control Centre toggle
+
+`ControlExtension/` (see "Use Fold as display" in Control Centre) now provides the extension, team signing
+and build steps below, so a hotspot control could be added there as a second control. A plain button opening
+`foldsync://hotspot/toggle` needs nothing more; a toggle that shows the state needs steps 2 and 3.
 
 A real Control Centre control is a WidgetKit `ControlWidget` (macOS 26), which lives in an app
 extension. SwiftPM can't build or embed app extensions, so it is not built here. It would take:

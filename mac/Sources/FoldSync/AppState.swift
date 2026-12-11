@@ -288,6 +288,7 @@ final class AppState: ObservableObject {
         appLog.info("screen: automation command \(command ?? "nil", privacy: .public)")
         switch command {
         case "stop": screen.stop()
+        case "phone-stop": screen.stopPhone()
         case "smooth": screen.smooth = true
         case "low-latency": screen.smooth = false
         case let c? where c.hasPrefix("app:"):
@@ -361,6 +362,25 @@ final class AppState: ObservableObject {
         pairURI = PairInfo(macDeviceId: deviceId, name: macName, pairKey: key).uri
         central.restart()
         pairWindow.show(state: self)
+    }
+
+    /// "Use my phone": Fold Mirroring.app when it is installed (its own Dock icon), else the Fold's screen in
+    /// a FoldSync window as before.
+    func openPhone() {
+        if !PhoneApp.open() { screen.start(.mirror) }
+    }
+
+    /// A URL may have just launched FoldSync (Fold Mirroring, a Control Centre shortcut): give the Bluetooth
+    /// link up to 10 s to come up before asking the Fold for its screen.
+    private func whenConnected(tries: Int = 20, _ action: @escaping @MainActor () -> Void) {
+        if ble == .connected || tries == 0 || pairing == .unpaired {
+            action()
+            return
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            self?.whenConnected(tries: tries - 1, action)
+        }
     }
 
     func openSettings() {
@@ -495,6 +515,26 @@ final class AppState: ObservableObject {
     }
 
     func handleURL(_ url: URL) {
+        // foldsync://phone/open from Fold Mirroring.app (see PhoneApp).
+        if url.host == "phone" {
+            appLog.info("phone URL \(url.path, privacy: .public)")
+            if url.path == "/stop" {
+                screen.stopPhone()
+            } else {
+                whenConnected { [weak self] in self?.screen.openPhone() }
+            }
+            return
+        }
+        // foldsync://display/toggle|on|off: "Use as display" from Shortcuts / a Control Centre shortcut.
+        if let cmd = DisplayURLCommand(url: url) {
+            appLog.info("display URL \(url.path, privacy: .public)")
+            if cmd.resolve(current: screen.isExtending) {
+                if !screen.isExtending { whenConnected { [weak self] in self?.screen.start(.extend) } }
+            } else if screen.isExtending {
+                screen.stop()
+            }
+            return
+        }
         if let a = LiveActionURL(url: url) {
             appLog.info("live action URL \(a.index, privacy: .public)")
             sendLiveAction(key: a.key, index: a.index)

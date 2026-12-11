@@ -78,7 +78,7 @@ private struct ScreenSettings: View {
 
     var body: some View {
         Form {
-            ScreenControls(screen: state.screen, connected: state.ble == .connected)
+            ScreenControls(screen: state.screen, connected: state.ble == .connected, openPhone: state.openPhone)
             UniversalControlSection(control: state.control)
         }
         .formStyle(.grouped)
@@ -89,6 +89,7 @@ private struct ScreenSettings: View {
 private struct ScreenControls: View {
     @ObservedObject var screen: ScreenSharing
     let connected: Bool
+    let openPhone: () -> Void
 
     var body: some View {
         Section("Screen sharing") {
@@ -98,7 +99,7 @@ private struct ScreenControls: View {
             } else {
                 HStack {
                     Button("Use as display") { screen.start(.extend) }
-                    Button("Use my phone") { screen.start(.mirror) }
+                    Button("Use my phone", action: openPhone)
                 }
                 .disabled(!connected)
                 if !connected {

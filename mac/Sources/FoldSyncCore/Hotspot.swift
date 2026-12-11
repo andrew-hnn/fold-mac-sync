@@ -88,3 +88,30 @@ public enum HotspotURLCommand: Equatable {
         }
     }
 }
+
+/// `foldsync://display/toggle|on|off`: "Use as display" from Shortcuts, and so from a Control Centre button
+/// made from a shortcut (macOS 26).
+public enum DisplayURLCommand: Equatable {
+    case toggle, on, off
+
+    public init?(url: URL) {
+        guard url.scheme?.lowercased() == "foldsync", url.host?.lowercased() == "display" else { return nil }
+        let parts = url.path.split(separator: "/").map { $0.lowercased() }
+        guard parts.count <= 1 else { return nil }
+        switch parts.first ?? "toggle" {
+        case "toggle": self = .toggle
+        case "on": self = .on
+        case "off": self = .off
+        default: return nil
+        }
+    }
+
+    /// Whether the Fold should be a display, given whether it is one (or is connecting) now.
+    public func resolve(current: Bool) -> Bool {
+        switch self {
+        case .toggle: return !current
+        case .on: return true
+        case .off: return false
+        }
+    }
+}

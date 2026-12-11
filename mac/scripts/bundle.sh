@@ -197,7 +197,80 @@ ENT
     rm -f "$PROFILE_PLIST"
     ENT_ARGS=(--entitlements "$ENT_FILE")
 fi
+# Control Centre button "Use Fold as display" (macOS 26): a WidgetKit ControlWidget app extension
+# (ControlExtension/). SwiftPM can't build extensions and App Intents need Xcode's metadata step, so it is
+# built with xcodebuild from an XcodeGen project. Needs full Xcode 26+, `brew install xcodegen`, and a
+# signing team: set FOLDSYNC_TEAM_ID (and FOLDSYNC_SIGN_IDENTITY to a certificate of that team, since the
+# app and its extension must be signed by the same team). Without them the button is skipped; the
+# shortcut route in README.md ("Use Fold as display" in Control Centre) still works.
+if [ -n "${FOLDSYNC_TEAM_ID:-}" ]; then
+    if ! command -v xcodegen >/dev/null || ! xcodebuild -version >/dev/null 2>&1; then
+        echo "warning: FOLDSYNC_TEAM_ID is set but xcodegen or full Xcode is missing: no Control Centre button" >&2
+    else
+        if [ "$SIGN_ID" = "-" ]; then
+            echo "warning: set FOLDSYNC_SIGN_IDENTITY to a certificate of team $FOLDSYNC_TEAM_ID; an ad-hoc signed app may not load the Control Centre extension" >&2
+        fi
+        CONTROLS_BUILD="$(pwd)/build/controls"
+        (cd ControlExtension && xcodegen generate --spec project.yml --project "$CONTROLS_BUILD" --quiet)
+        xcodebuild -project "$CONTROLS_BUILD/FoldSyncControls.xcodeproj" -target FoldSyncControls \
+            -configuration Release -allowProvisioningUpdates \
+            SYMROOT="$CONTROLS_BUILD/out" OBJROOT="$CONTROLS_BUILD/obj" \
+            DEVELOPMENT_TEAM="$FOLDSYNC_TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD" MARKETING_VERSION="$VERSION" \
+            build
+        mkdir -p "$APP/Contents/PlugIns"
+        rm -rf "$APP/Contents/PlugIns/FoldSyncControls.appex"
+        # ditto keeps the extension's own signature and provisioning profile; the app is signed below without --deep.
+        ditto "$CONTROLS_BUILD/out/Release/FoldSyncControls.appex" "$APP/Contents/PlugIns/FoldSyncControls.appex"
+        echo "Embedded the Control Centre extension (Use Fold as display)"
+    fi
+fi
+
 codesign --force --sign "$SIGN_ID" ${ENT_ARGS[@]+"${ENT_ARGS[@]}"} "$APP"
 
-echo "Built $APP"
-echo "Run: open $APP"
+# Fold Mirroring.app: "Use my phone" as its own Dock app, like iPhone Mirroring (Sources/FoldMirroring).
+# A separate bundle so it has its own icon, can be kept in the Dock and is found in Launchpad and Spotlight.
+# Keep it next to FoldSync.app (both in /Applications).
+PHONE_APP="build/Fold Mirroring.app"
+rm -rf "$PHONE_APP"
+mkdir -p "$PHONE_APP/Contents/MacOS" "$PHONE_APP/Contents/Resources"
+cp "$BIN_DIR/FoldMirroring" "$PHONE_APP/Contents/MacOS/FoldMirroring"
+cp Resources/FoldMirroring.icns "$PHONE_APP/Contents/Resources/FoldMirroring.icns"
+cat > "$PHONE_APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleIconFile</key>
+    <string>FoldMirroring</string>
+    <key>CFBundleExecutable</key>
+    <string>FoldMirroring</string>
+    <key>CFBundleIdentifier</key>
+    <string>${BUNDLE_ID}.mirroring</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Fold Mirroring</string>
+    <key>CFBundleDisplayName</key>
+    <string>Fold Mirroring</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>${VERSION}</string>
+    <key>CFBundleVersion</key>
+    <string>${BUILD}</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+PLIST
+plutil -lint "$PHONE_APP/Contents/Info.plist" >/dev/null
+codesign --force --sign "$SIGN_ID" "$PHONE_APP"
+
+echo "Built $APP and $PHONE_APP"
+echo "Run: open $APP (keep both apps side by side; drag Fold Mirroring to the Dock to use your phone from there)"

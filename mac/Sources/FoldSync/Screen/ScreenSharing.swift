@@ -49,8 +49,12 @@ final class ScreenSharing: ObservableObject {
     private var extend: ExtendPipeline?
     private var mirror: MirrorPipeline?
     private var mirrorWindow: MirrorWindowController?
+    /// The mirror session belongs to Fold Mirroring.app: it holds the Dock icon and quits when this ends.
+    private var phoneApp = false
 
     var isRunning: Bool { phase != .idle }
+    /// The Fold is a display, or is connecting as one.
+    var isExtending: Bool { phase == .waiting(.extend) || phase == .active(.extend) }
 
     var statusText: String {
         switch phase {
@@ -69,6 +73,36 @@ final class ScreenSharing: ObservableObject {
     }
 
     func start(_ mode: ScreenProto.Mode) { start(mode, target: nil) }
+
+    /// Fold Mirroring.app was opened or clicked (foldsync://phone/open): show the Fold's screen in a
+    /// window whose Dock icon is Fold Mirroring's. A running mirror session just comes to the front.
+    func openPhone() {
+        if case .active(.mirror) = phase, bringWindowToFront() {
+            phoneApp = true
+            PhoneApp.post(.shown)
+            return
+        }
+        if case .waiting(.mirror) = phase {
+            phoneApp = true
+            return
+        }
+        start(.mirror, target: nil)
+        phoneApp = true
+        // start() can fail before a session exists (not paired): Fold Mirroring shows why and quits.
+        if phase == .idle { phoneEnded(error: lastError ?? "could not start") }
+    }
+
+    /// Fold Mirroring.app quit: end its session (and only its session).
+    func stopPhone() {
+        guard phoneApp else { return }
+        stop()
+    }
+
+    private func phoneEnded(error: String?) {
+        guard phoneApp else { return }
+        phoneApp = false
+        PhoneApp.post(.closed, reason: error)
+    }
 
     private func start(_ mode: ScreenProto.Mode, target: (key: String?, pkg: String?, name: String?)?) {
         stop(reason: "replaced by a new session", notifyFold: true, isError: false)
@@ -217,7 +251,8 @@ final class ScreenSharing: ObservableObject {
             let appIcon = mode == .app ? appTarget?.pkg.flatMap { appIconProvider?($0) } : nil
             let win = MirrorWindowController(
                 title: mode == .app ? (appTarget?.name ?? "App") + " — \(peerName)" : peerName,
-                dockIcon: appIcon.map { DockHandoff.dockImage(app: $0) })
+                dockIcon: appIcon.map { DockHandoff.dockImage(app: $0) },
+                inDock: !(mode == .mirror && phoneApp))
             if bufferMs > 0 { win.sink.enablePacing() }
             let p = MirrorPipeline(link: link, sink: win.sink, bufferUs: Int64(bufferMs) * 1000)
             p.onVideoSize = { [weak win] w, h in win?.setVideoSize(width: w, height: h) }
@@ -229,6 +264,7 @@ final class ScreenSharing: ObservableObject {
             mirrorWindow = win
             win.setVideoSize(width: w, height: h)
             win.show()
+            if mode == .mirror && phoneApp { PhoneApp.post(.shown) }
         }
         link.startReading()
     }
@@ -256,6 +292,7 @@ final class ScreenSharing: ObservableObject {
         mirrorWindow = nil
         phase = .idle
         lastError = isError ? reason : nil
+        phoneEnded(error: lastError)
     }
 
     /// IPv4 addresses of interfaces that are up: Wi-Fi/Ethernet (en*) first, then others (Tailscale's utun last).
