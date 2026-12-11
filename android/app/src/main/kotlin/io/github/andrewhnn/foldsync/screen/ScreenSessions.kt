@@ -178,6 +178,10 @@ object ScreenSessions {
 
     // ---- main thread ----
 
+    fun onScreenOff() {
+        control?.let { stopLocal(it, "Fold screen turned off", notifyMac = true) }
+    }
+
     private fun start(context: Context, p: Params) {
         app = context
         if (p.mode == ScreenProto.MODE_CONTROL) { startControl(context, p); return }
@@ -308,6 +312,7 @@ object ScreenSessions {
 
     private fun stopLocal(p: Params, reason: String, notifyMac: Boolean) {
         if (p.mode == ScreenProto.MODE_CONTROL) {
+            Log.i(TAG, "stopping control session ${p.sid}: $reason")
             service?.let { s -> io.execute { runCatching { s.stopControl() } } }
             control = null
             ControlCursor.hide()

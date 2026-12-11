@@ -10,7 +10,7 @@ import Security
 /// Fold when the pointer is pushed past the screen edge on the Fold's side. Owns the event tap
 /// (ControlInput) and its own `control` screen session, separate from ScreenSharing's, so it runs
 /// alongside an extend or mirror session. The session starts at the first push and ends when the
-/// feature is turned off or after `idleTimeout` without use.
+/// Fold's screen turns off or the user disconnects.
 @MainActor
 final class UniversalControl: ObservableObject {
     enum Status: Equatable {
@@ -50,16 +50,14 @@ final class UniversalControl: ObservableObject {
     var sendToFold: ((Message) -> Bool)?
     var codecProvider: (() -> MessageCodec?)?
 
-    static let idleTimeout: TimeInterval = 5 * 60
-
     private let input = ControlInput()
+    private let edgeCue = ControlEdgeCue()
     private var permissionTimer: Timer?
     private var sid: String?
     private var keys: (send: SymmetricKey, recv: SymmetricKey)?
     private var listener: NWListener?
     private var link: ScreenLink?
     private var timeout: DispatchWorkItem?
-    private var idleClose: DispatchWorkItem?
 
     init() {
         input.onWantSession = { [weak self] in
@@ -67,6 +65,12 @@ final class UniversalControl: ObservableObject {
         }
         input.onActiveChanged = { [weak self] onFold in
             DispatchQueue.main.async { self?.activeChanged(onFold) }
+        }
+        input.onEdgeCueChanged = { [weak self] cue in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.edgeCue.update(self.enabled && self.link == nil ? cue : nil)
+            }
         }
     }
 
@@ -79,7 +83,7 @@ final class UniversalControl: ObservableObject {
         case .needsPermission: return "Allow FoldSync in Accessibility"
         case .ready: return lastError.map { "Ready (last: \($0))" } ?? "Push the pointer past the \(sideName) edge"
         case .connecting: return "Connecting to \(peerName)…"
-        case .connected: return "Ready for \(peerName)"
+        case .connected: return "Connected to \(peerName)"
         case .onFold: return "Controlling \(peerName)"
         }
     }
@@ -99,10 +103,15 @@ final class UniversalControl: ObservableObject {
         }
     }
 
+    func disconnect() {
+        endSession(reason: "Disconnected on the Mac", notifyFold: true, isError: false)
+    }
+
     /// `screen_stop` from the Fold for our session.
     func handleStop(_ msg: Message) {
         guard let s = msg.string("sid"), s == sid else { return }
-        endSession(reason: msg.string("reason") ?? "stopped on the Fold", notifyFold: false, isError: true)
+        let reason = msg.string("reason") ?? "stopped on the Fold"
+        endSession(reason: reason, notifyFold: false, isError: reason != "Fold screen turned off")
     }
 
     // MARK: Tap
@@ -141,17 +150,6 @@ final class UniversalControl: ObservableObject {
     private func activeChanged(_ onFold: Bool) {
         guard enabled, input.isRunning else { return }
         status = onFold ? .onFold : sessionStatus
-        idleClose?.cancel()
-        idleClose = nil
-        guard !onFold, let sid else { return }
-        let w = DispatchWorkItem { [weak self] in
-            Task { @MainActor in
-                guard let self, self.sid == sid, self.status != .onFold else { return }
-                self.endSession(reason: "idle", notifyFold: true, isError: false)
-            }
-        }
-        idleClose = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.idleTimeout, execute: w)
     }
 
     // MARK: Session (same handshake as ScreenSharing, mode "control")
@@ -244,6 +242,7 @@ final class UniversalControl: ObservableObject {
 
     private func begin(_ link: ScreenLink, hello: [String: Any], sid: String) {
         self.link = link
+        edgeCue.update(nil)
         listener?.cancel()
         listener = nil
         timeout?.cancel()
@@ -256,9 +255,12 @@ final class UniversalControl: ObservableObject {
         }
         let input = self.input
         let send: (ScreenProto.FrameType, Data) -> Void = { [weak link] t, p in link?.send(t, p) }
-        link.onFrame = { type, payload in
+        link.onFrame = { [weak self] type, payload in
             guard type == .size, let s = Self.size(payload) else { return }
-            input.sessionReady(width: s.w, height: s.h, dpi: s.dpi, send: send)
+            DispatchQueue.main.async {
+                guard self?.sid == sid else { return }
+                input.sessionReady(width: s.w, height: s.h, dpi: s.dpi, send: send)
+            }
         }
         guard let s = Self.size(hello) else {
             endSession(reason: "bad HELLO", notifyFold: true, isError: true)
@@ -268,7 +270,6 @@ final class UniversalControl: ObservableObject {
         input.sessionReady(width: s.w, height: s.h, dpi: s.dpi, send: send)
         link.startReading()
         status = .connected
-        activeChanged(false)
     }
 
     private static func size(_ payload: Data) -> (w: Int, h: Int, dpi: Int)? {
@@ -284,14 +285,13 @@ final class UniversalControl: ObservableObject {
     private func endSession(reason: String, notifyFold: Bool, isError: Bool) {
         guard let sid else { return }
         appLog.info("control: session ended: \(reason, privacy: .public)")
+        edgeCue.update(nil)
         input.sessionEnded()
         if notifyFold { _ = sendToFold?(Message.screenStop(from: deviceId, sid: sid, reason: reason)) }
         self.sid = nil
         keys = nil
         timeout?.cancel()
         timeout = nil
-        idleClose?.cancel()
-        idleClose = nil
         listener?.cancel()
         listener = nil
         link?.close(reason)

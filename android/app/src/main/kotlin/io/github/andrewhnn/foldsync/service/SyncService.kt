@@ -5,8 +5,10 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -16,6 +18,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import io.github.andrewhnn.foldsync.BuildConfig
 import io.github.andrewhnn.foldsync.FoldSyncApp
 import io.github.andrewhnn.foldsync.R
@@ -175,6 +178,12 @@ class SyncService : Service(), BleGattServer.Listener {
     private var lastAutoText: String? = null
     private var lastAutoAt = 0L
 
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) ScreenSessions.onScreenOff()
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -192,6 +201,9 @@ class SyncService : Service(), BleGattServer.Listener {
             stopSelf()
             return
         }
+        ContextCompat.registerReceiver(
+            this, screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         inForeground = true
         SyncState.update { it.copy(serviceRunning = true) }
         SyncState.status
@@ -254,6 +266,7 @@ class SyncService : Service(), BleGattServer.Listener {
     }
 
     override fun onDestroy() {
+        if (inForeground) unregisterReceiver(screenOffReceiver)
         scope.cancel()
         MacHandoffInbox.clear(applicationContext)
         if (NotifBridge.sink === notifSink) NotifBridge.sink = null

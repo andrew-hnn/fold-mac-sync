@@ -24,6 +24,9 @@ struct UniversalControlSection: View {
                 if control.status == .needsPermission {
                     Button("Open Accessibility Settings…") { control.openAccessibilitySettings() }
                 }
+                if control.status == .connecting || control.status == .connected || control.status == .onFold {
+                    Button("Disconnect") { control.disconnect() }
+                }
             }
         }
     }

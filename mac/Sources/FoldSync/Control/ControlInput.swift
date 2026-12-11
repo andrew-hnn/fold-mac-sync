@@ -15,6 +15,7 @@ final class ControlInput {
     var onWantSession: (() -> Void)?
     /// Tap thread: the pointer entered (true) or left (false) the Fold.
     var onActiveChanged: ((Bool) -> Void)?
+    var onEdgeCueChanged: ((ControlEdgeCue.State?) -> Void)?
 
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
@@ -29,11 +30,13 @@ final class ControlInput {
     private var fold: (w: Int, h: Int, dpi: Int)?
     private var send: ((ScreenProto.FrameType, Data) -> Void)?
     private var push = EdgePush()
+    private var edgeCue: ControlEdgeCue.State?
     private var pendingEntry: ControlEdgeRequest?
     private var requestingSession = false
     private var lastSessionRequest = -Double.infinity
 
     private var tracker: ControlTracker?
+    private var lastFoldPosition: CGPoint?
     /// The Mac display the pointer left from, and where it waits.
     private var entryDisplay = CGRect.zero
     private var buttons: UInt8 = 0
@@ -95,6 +98,8 @@ final class ControlInput {
         let done = DispatchSemaphore(value: 0)
         perform { [self] in
             if tracker != nil { leave(fraction: nil) }
+            lastFoldPosition = nil
+            updateEdgeCue(nil)
             fold = nil
             send = nil
             pendingEntry = nil
@@ -123,6 +128,7 @@ final class ControlInput {
             self.side = side
             self.speed = speed
             push.reset()
+            updateEdgeCue(nil)
             tracker?.scale = ControlTracker.scale(dpi: fold?.dpi ?? 160, speed: speed)
         }
     }
@@ -130,7 +136,9 @@ final class ControlInput {
     /// A session is ready (HELLO) or the Fold's display changed (SIZE).
     func sessionReady(width: Int, height: Int, dpi: Int, send: @escaping (ScreenProto.FrameType, Data) -> Void) {
         perform { [self] in
+            if fold == nil { push.reset() }
             fold = (width, height, dpi)
+            updateEdgeCue(nil)
             requestingSession = false
             self.send = send
             tracker?.resize(width: width, height: height)
@@ -157,6 +165,8 @@ final class ControlInput {
             pendingEntry = nil
             requestingSession = false
             push.reset()
+            lastFoldPosition = nil
+            updateEdgeCue(nil)
         }
     }
 
@@ -189,9 +199,14 @@ final class ControlInput {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown:
             pendingEntry = nil
             push.reset()
+            updateEdgeCue(nil)
             return
         case .flagsChanged:
-            if Self.mods(event.flags).isSuperset(of: [.control, .option, .command]) { pendingEntry = nil }
+            if Self.mods(event.flags).isSuperset(of: [.control, .option, .command]) {
+                pendingEntry = nil
+                push.reset()
+                updateEdgeCue(nil)
+            }
             return
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
             break
@@ -208,11 +223,27 @@ final class ControlInput {
 
         let dx = event.getDoubleValueField(.mouseEventDeltaX), dy = event.getDoubleValueField(.mouseEventDeltaY)
         let towards = side.towards(dx: dx, dy: dy)
-        guard push.feed(atEdge: hit != nil, towards: towards, buttonHeld: type != .mouseMoved), let hit else { return }
+        if fold == nil {
+            guard let hit, type == .mouseMoved, towards >= 0,
+                  requestingSession || now - lastSessionRequest > 2 else {
+                push.reset()
+                updateEdgeCue(nil)
+                return
+            }
+            // Contact with the edge arms the first push. A fast approach alone cannot connect.
+            if edgeCue?.display != hit.display {
+                push.reset()
+                showEdgeCue(hit, progress: 0)
+                return
+            }
+        }
+        let completed = push.feed(atEdge: hit != nil, towards: towards, buttonHeld: type != .mouseMoved)
+        guard let hit else { return }
+        if fold == nil { showEdgeCue(hit, progress: completed ? 1 : push.pushed / push.threshold) }
+        guard completed else { return }
         if fold != nil {
             enter(hit, flags: event.flags)
         } else {
-            guard requestingSession || now - lastSessionRequest > 2 else { return }
             pendingEntry = ControlEdgeRequest(display: hit.display, side: side, now: now)
             if !requestingSession {
                 requestingSession = true
@@ -222,10 +253,24 @@ final class ControlInput {
         }
     }
 
+    private func showEdgeCue(_ hit: (display: CGRect, fraction: Double), progress: Double) {
+        updateEdgeCue(.init(display: hit.display, side: side, fraction: hit.fraction, progress: progress))
+    }
+
+    private func updateEdgeCue(_ cue: ControlEdgeCue.State?) {
+        guard cue != edgeCue else { return }
+        edgeCue = cue
+        onEdgeCueChanged?(cue)
+    }
+
     private func enter(_ hit: (display: CGRect, fraction: Double), flags: CGEventFlags) {
         guard let fold, let send else { return }
         var t = ControlTracker(side: side, width: fold.w, height: fold.h, scale: ControlTracker.scale(dpi: fold.dpi, speed: speed))
-        t.enter(fraction: hit.fraction)
+        if let lastFoldPosition {
+            t.restore(position: lastFoldPosition)
+        } else {
+            t.enter(fraction: hit.fraction)
+        }
         tracker = t
         entryDisplay = hit.display
         buttons = 0
@@ -242,6 +287,7 @@ final class ControlInput {
     /// Back to the Mac: at `fraction` along the edge it left from (nil: where it was waiting).
     private func leave(fraction: Double?) {
         guard let t = tracker else { return }
+        lastFoldPosition = t.position
         if let send {
             if !keys.isEmpty || !mods.isEmpty { send(.hidReport, Data(count: 8)) }
             if buttons != 0 { send(.pointer, t.pointer(buttons: 0).payload) }

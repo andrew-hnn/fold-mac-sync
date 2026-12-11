@@ -370,9 +370,9 @@ side where the Fold sits (Settings → Screen → Universal Control, Fold on the
 user looks at the Fold itself. It is a screen session with mode `control`, started by the Mac the first time
 the pointer is pushed past the edge (`screen_start` as above, without `buffer_ms`). If the pointer stays
 at that edge, it crosses as soon as the Fold connects. Moving away or clicking cancels the pending crossing.
-It is a session of its own:
-it runs alongside an extend, mirror or app session and is not replaced by one. The Mac ends it when Universal
-Control is turned off or after 5 minutes without use; the next push starts a new one.
+A progress cue appears at the Mac's edge for the initial connection. The session runs alongside extend,
+mirror and app sessions and stays connected while the pointer is back on the Mac. Turning off the Fold's
+screen, disconnecting, or disabling Universal Control ends it. The next push starts a new session.
 
 The Fold's HELLO is `{"sid","mode":"control","w","h","dpi"}` with display 0's logical size (rotation applied)
 and density; it sends SIZE (same JSON) when that changes (folded/unfolded, rotated). Mac -> Fold:
@@ -387,7 +387,8 @@ and density; it sends SIZE (same JSON) when that changes (folded/unfolded, rotat
 
 The Mac keeps the pointer position itself. Mouse deltas (already accelerated by macOS) move it by
 `dpi / 160 * speed` Fold pixels per Mac point, clamped to the display. Pushing past the Fold's edge that faces the Mac sends
-POINTER_LEAVE and puts the Mac pointer back at the matching place on its edge. While the pointer is on the Fold
+POINTER_LEAVE and puts the Mac pointer back at the matching place on its edge. The next handoff restores the
+last position on the Fold, even if the display size changed in the meantime. While the pointer is on the Fold
 the Mac hides its own pointer, freezes it, and swallows mouse, scroll and key events (an event tap, which needs
 Accessibility); pressing Control+Option+Command together brings it back at once. Entering needs a push of 24 points past the edge, with no button held, so a scroll bar
 at the edge stays usable. If the link drops, the Mac gets its pointer back at once.

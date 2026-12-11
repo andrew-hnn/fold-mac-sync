@@ -117,6 +117,19 @@ final class UniversalControlTests: XCTestCase {
         XCTAssertEqual(t.y, 50)
     }
 
+    func testRestoresLastFoldPositionAfterDisplaySizeChanges() {
+        var before = ControlTracker(side: .right, width: 101, height: 201, scale: 1)
+        before.enter(fraction: 0.25)
+        _ = before.move(dx: 20, dy: 10)
+
+        var after = ControlTracker(side: .right, width: 201, height: 101, scale: 1)
+        after.restore(position: before.position)
+
+        XCTAssertEqual(after.x, 40)
+        XCTAssertEqual(after.y, 30)
+        XCTAssertEqual(after.pointer(buttons: 0), before.pointer(buttons: 0))
+    }
+
     func testSideTowards() {
         XCTAssertEqual(ControlSide.right.towards(dx: 3, dy: 9), 3)
         XCTAssertEqual(ControlSide.left.towards(dx: 3, dy: 9), -3)

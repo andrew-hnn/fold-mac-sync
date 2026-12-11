@@ -188,12 +188,21 @@ public struct ControlTracker: Sendable {
 
     /// The Fold's display changed size (folded, unfolded, rotated): keeps the same relative place.
     public mutating func resize(width w: Int, height h: Int) {
-        let fx = x / max(1, width - 1), fy = y / max(1, height - 1)
+        let previousPosition = position
         width = Double(max(w, 1)); height = Double(max(h, 1))
-        x = fx * (width - 1); y = fy * (height - 1)
+        restore(position: previousPosition)
+    }
+
+    public var position: CGPoint {
+        CGPoint(x: x / max(1, width - 1), y: y / max(1, height - 1))
+    }
+
+    public mutating func restore(position: CGPoint) {
+        x = min(1, max(0, position.x)) * (width - 1)
+        y = min(1, max(0, position.y)) * (height - 1)
     }
 
     public func pointer(buttons: UInt8) -> ControlPointer {
-        ControlPointer(buttons: buttons, x: Float(x / max(1, width - 1)), y: Float(y / max(1, height - 1)))
+        ControlPointer(buttons: buttons, x: Float(position.x), y: Float(position.y))
     }
 }
