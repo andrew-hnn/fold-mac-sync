@@ -59,6 +59,24 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 | `handoff_icon` | fold->mac (v6) | `{"pkg":"...","hash":"<16 hex>","icon":"<base64 png>"}` |
 | `handoff_open` | mac->fold (v6) | `{"pkg":"..."}` |
 | `handoff_target` | fold->mac (v6) | `{"pkg":"...","live":bool,"link":"..."?,"url":"..."?,"place":"..."?,"media":{"title":"...","artist":"..."?}?,"web":["domain",...]?}` |
+| `mac_handoff` | mac->fold | `{"offerId":"<uuid>","app":"...","icon":"<base64 PNG, max negotiated in hello>"?}` or `{}` to clear |
+| `mac_handoff_open` | fold->mac | `{"offerId":"<uuid>","requestId":"<uuid>"}` |
+| `mac_handoff_target` | mac->fold | `{"requestId":"<uuid>","url":"..."?,"pkg":"..."?}`; absence of both means unavailable |
+
+### Mac-to-Fold Handoff
+
+A Fold that supports this feature includes `"macHandoff":true` in `hello`. The offer contains
+the app display name, an opaque ID and an optional PNG app icon. Android can advertise
+`"macHandoffIconBytes":20480` to receive icons up to 128 pixels on a side. The previous default is
+3 KiB at 32 pixels. The Mac sizes the PNG to fit the transport and periodically resends it with the same offer.
+The Mac refreshes a live offer every
+25 seconds and clears it on lock, sleep, or a switch to an unsupported app. The Fold forgets offers
+after 70 seconds without a refresh or at disconnect. A user action on the Fold requests the target
+for the current offer. The Mac checks that the same app is still active before it reads a browser
+URL or returns a companion app. The Fold accepts a target only for its outstanding request and
+opens it from the Continue activity. URLs must be HTTP(S) with a host and without URL credentials.
+For companion apps, the Fold tries the Android package first and uses the URL if it is unavailable.
+
 
 ### Notifications (v2)
 - `notif`: Fold -> Mac when a notification is posted or updated. `key` is the StatusBarNotification key and
@@ -283,20 +301,35 @@ Plaintext = `[type u8][payload]`; integers big-endian, floats IEEE 754 binary32:
 | 0x01 | HELLO | fold->mac, first frame | UTF-8 JSON `{"sid":"...","mode":"...","w":px,"h":px,"dpi":n}` (+ `"view"` in extend, see VIEW); w/h = Fold surface (extend) or screen (mirror) size |
 | 0x02 | SIZE | fold->mac (extend) | UTF-8 JSON `{"w":px,"h":px,"dpi":n}` when the Fold's surface changes (folded/unfolded, rotated) |
 | 0x03 | VIEW | fold->mac (extend) | UTF-8 JSON `{"view":"extend"\|"mirror"}`: show the virtual display, or the Mac's main display letterboxed to the Fold's size (the Mac then removes the virtual display, maps touches through the letterbox and sends a new VIDEO_CONFIG). Sent from the Fold's bottom bar; the HELLO carries the last choice |
+| 0x04 | DISPLAY_CONTROLS | mac->fold (extend) | One optional byte: 0 for general controls, 1 when Pixelmator Pro is active. Empty means general controls. |
 | 0x10 | VIDEO_CONFIG | sender of video | `[w u32][h u32]` + H.264 SPS and PPS in Annex B (start codes). Sent before the first frame and on every size change |
 | 0x11 | VIDEO_FRAME | sender of video | `[flags u8: bit0 = key frame][pts u64, microseconds]` + one H.264 access unit in Annex B |
 | 0x12 | KEYFRAME_REQ | receiver of video | empty: send a key frame soon |
-| 0x20 | TOUCH | input sender | `[action u8: 0 down, 1 up, 2 move, 3 cancel][pointer u8][x f32][y f32]`; x, y in 0..1 of the video frame |
+| 0x20 | TOUCH | input sender | `[action u8: 0 down, 1 up, 2 move, 3 cancel][pointer u8][x f32][y f32]`; x, y in 0..1 of the video frame. Extend can append S Pen data (below). |
 | 0x21 | SCROLL | input sender | `[x f32][y f32][dx f32][dy f32]`; position in 0..1, dx/dy in wheel notches (positive = right/up) |
 | 0x22 | KEY | mac->fold (mirror) | `[action u8: 0 down, 1 up][keycode u32 (Android KeyEvent)][meta u32 (Android meta state)]` |
 | 0x23 | TEXT | mac->fold (mirror) | UTF-8 text to type (from the Mac's input method; see Keyboard) |
 | 0x24 | HID_REPORT | mac->fold (mirror, app) | 8-byte HID boot keyboard report `[modifiers][0][key1..key6]`; only when the HELLO had `"kbd":"hid"` |
+| 0x25 | DISPLAY_SHORTCUT | fold->mac (extend) | One byte: 0 Undo, 1 Redo, 2 Escape, 3 Paint, 4 Erase, 5 Smaller Brush, 6 Larger Brush. Drawing shortcuts require active Pixelmator Pro. |
 | 0x30 | PING | both | empty, every 2 s; a side that hears nothing for 6 s ends the session |
 | 0x3F | BYE | both | empty; then close |
 
 Video goes Mac->Fold in `extend` and Fold->Mac in `mirror`; input goes the other way. Mirror mode maps the
 mouse to pointer 0 (left button = touch; right button = KEY BACK; middle = KEY HOME) and the scroll wheel to
 SCROLL. Extend mode sends one-finger touches as TOUCH and two-finger drags as SCROLL.
+
+### S Pen and display controls (extend sessions)
+
+S Pen input uses the standard TOUCH prefix, then appends `[tool u8: 1 pen, 2 eraser][pressure f32][tilt f32][orientation f32]`.
+The pressure is normalized to 0..1. Angles are in radians, with tilt measured from vertical and orientation measured
+clockwise from the top of the Fold. Actions 4 and 5 on pen frames mean hover and proximity exit. An older Mac applies
+the original mouse behavior to contact events and ignores hover and exit. Finger input keeps the original payload.
+The Mac posts tablet-tagged mouse events and advertises pressure and tilt capabilities in proximity events. It releases any active
+stroke on a display change or disconnect.
+
+The floating button opens the Fold's display panel inside Android's gesture insets. It shows Undo, Redo and
+Escape after DISPLAY_CONTROLS, as well as Paint, Erase and brush size controls while Pixelmator Pro is active.
+The panel is usable with the pen and with touch. The Mac sends an update when the active app changes.
 
 ### Keyboard (mirror and app sessions)
 For each mirror or app session the Fold creates a virtual USB-style boot keyboard with the kernel's UHID driver

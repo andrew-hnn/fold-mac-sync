@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -23,6 +24,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.window.OnBackInvokedDispatcher
+import io.github.andrewhnn.foldsync.R
 import io.github.andrewhnn.foldsync.protocol.FramePacer
 import io.github.andrewhnn.foldsync.protocol.ScreenProto
 import org.json.JSONObject
@@ -35,10 +37,8 @@ import kotlin.math.abs
  * stream onto the surface and sends touches back: one finger = mouse, two fingers = scroll.
  * Back ends the session.
  *
- * A bottom bar (shown for a few seconds at the start, then from the small handle at the bottom
- * edge: tap it or swipe up from it) switches between "Extended" (the Mac's virtual display) and
- * "Mirrored" (the Mac's main screen, letterboxed) and disconnects. Touches on the bar and the handle
- * stay on the Fold; every other touch goes to the Mac. The last choice is remembered.
+ * A floating menu opens the display controls inside the system gesture insets. Touches on those
+ * controls stay on the Fold; the rest go to the Mac. The most recent display mode is remembered.
  */
 class ExtendActivity : Activity(), SurfaceHolder.Callback {
 
@@ -49,19 +49,18 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
         private const val PX_PER_NOTCH = 60f
         private const val PREFS = "screen"
         private const val KEY_VIEW = "extend_view"
-        private const val BAR_HIDE_MS = 3_000L
     }
 
     // bottom bar (UI thread)
     private lateinit var bar: LinearLayout
-    private lateinit var handle: FrameLayout
+    private lateinit var menuButton: TextView
     private lateinit var segExtend: TextView
     private lateinit var segMirror: TextView
+    private lateinit var shortcuts: LinearLayout
+    private lateinit var drawingShortcuts: LinearLayout
     private var view = ScreenProto.VIEW_EXTEND
     /** The current gesture started on the bar or the handle: it stays on the Fold. */
     private var uiGesture = false
-    private var handleDownY = 0f
-    private val hideBar = Runnable { setBarVisible(false) }
 
     private var params: ScreenSessions.Params? = null
     private var link: ScreenLink? = null
@@ -95,6 +94,8 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
     private var statSince = 0L
 
     // touch
+    private var penPointerId: Int? = null
+    private var penHovering = false
     private var mode = 0 // 0 idle, 1 mouse, 2 scroll
     private var lastCx = 0f
     private var lastCy = 0f
@@ -132,8 +133,9 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
         root.addView(surfaceView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         buildBar(root)
         setContentView(root)
+        root.requestApplyInsets()
         hideSystemBars()
-        setBarVisible(true)
+        setBarVisible(false)
         ScreenSessions.extendCloser = { reason -> runOnUiThread { endSession(reason, notify = false) } }
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
@@ -253,6 +255,10 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
 
     private fun onFrame(type: Byte, payload: ByteArray) {
         when (type) {
+            ScreenProto.DISPLAY_CONTROLS -> runOnUiThread {
+                shortcuts.visibility = View.VISIBLE
+                drawingShortcuts.visibility = if (payload.firstOrNull() == 1.toByte()) View.VISIBLE else View.GONE
+            }
             ScreenProto.VIDEO_CONFIG -> ScreenProto.parseVideoConfig(payload)?.let { cfg ->
                 val p = pacer
                 if (p == null) configure(cfg) else { p.reset(); paceQueue.put(Paced(cfg, null, 0)) }
@@ -404,7 +410,7 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
         drainThread = null
     }
 
-    // ---- bottom bar ----
+    // ---- display controls ----
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -430,23 +436,79 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
             setTextColor(0xFFFF6B6B.toInt())
             setOnClickListener { endSession("closed on the Fold", notify = true) }
         }
-        bar = LinearLayout(this).apply {
+        val sessionControls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            addView(seg)
+            addView(disconnect, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(8) })
+        }
+        fun shortcut(text: String, key: Byte) = label(text).apply {
+            minWidth = dp(64)
+            minimumHeight = dp(48)
+            setOnClickListener { sendAsync(ScreenProto.DISPLAY_SHORTCUT, byteArrayOf(key)) }
+        }
+        shortcuts = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            addView(shortcut(getString(R.string.display_undo), ScreenProto.SHORTCUT_UNDO))
+            addView(shortcut(getString(R.string.display_redo), ScreenProto.SHORTCUT_REDO))
+            addView(shortcut(getString(R.string.display_escape), ScreenProto.SHORTCUT_ESCAPE))
+        }
+        drawingShortcuts = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            addView(shortcut(getString(R.string.display_paint), ScreenProto.SHORTCUT_PAINT))
+            addView(shortcut(getString(R.string.display_erase), ScreenProto.SHORTCUT_ERASE))
+            addView(shortcut("−", ScreenProto.SHORTCUT_BRUSH_SMALLER).apply {
+                contentDescription = getString(R.string.display_smaller_brush)
+            })
+            addView(shortcut("+", ScreenProto.SHORTCUT_BRUSH_LARGER).apply {
+                contentDescription = getString(R.string.display_larger_brush)
+            })
+        }
+        bar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
             background = pill(0xE6202124.toInt(), 22)
             setPadding(dp(8), dp(6), dp(8), dp(6))
             elevation = dp(6).toFloat()
-            addView(seg)
-            addView(disconnect, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) })
+            addView(sessionControls)
+            addView(shortcuts)
+            addView(drawingShortcuts)
         }
-        root.addView(bar, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(20) })
-        // Handle: a faint pill in a slightly larger touch target at the bottom centre.
-        handle = FrameLayout(this).apply {
-            addView(View(context).apply { background = pill(0x59FFFFFF, 3) },
-                FrameLayout.LayoutParams(dp(56), dp(5), Gravity.CENTER))
+        root.addView(bar, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        ))
+        menuButton = label("⋯").apply {
+            background = pill(0xE6202124.toInt(), 24)
+            contentDescription = getString(R.string.display_controls)
+            textSize = 24f
+            setPadding(0, 0, 0, 0)
+            setOnClickListener { setBarVisible(bar.visibility != View.VISIBLE) }
         }
-        root.addView(handle, FrameLayout.LayoutParams(dp(112), dp(24), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        root.addView(menuButton, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END))
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val safe = insets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.displayCutout() or WindowInsets.Type.statusBars()
+                    or WindowInsets.Type.systemGestures()
+            )
+            menuButton.layoutParams = (menuButton.layoutParams as FrameLayout.LayoutParams).apply {
+                topMargin = safe.top + dp(12)
+                leftMargin = safe.left + dp(12)
+                rightMargin = safe.right + dp(12)
+            }
+            bar.layoutParams = (bar.layoutParams as FrameLayout.LayoutParams).apply {
+                topMargin = safe.top + dp(68)
+                leftMargin = safe.left
+                rightMargin = safe.right
+            }
+            insets
+        }
         updateSegments()
     }
 
@@ -457,18 +519,7 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun setBarVisible(visible: Boolean) {
-        bar.removeCallbacks(hideBar)
-        bar.animate().cancel()
-        if (visible) {
-            bar.visibility = View.VISIBLE
-            bar.animate().alpha(1f).translationY(0f).setDuration(150).start()
-            handle.visibility = View.INVISIBLE
-            bar.postDelayed(hideBar, BAR_HIDE_MS)
-        } else {
-            bar.animate().alpha(0f).translationY(dp(16).toFloat()).setDuration(150)
-                .withEndAction { bar.visibility = View.GONE }.start()
-            handle.visibility = View.VISIBLE
-        }
+        bar.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
     private fun chooseView(v: String) {
@@ -488,24 +539,16 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
         return ev.rawX >= loc[0] && ev.rawX < loc[0] + v.width && ev.rawY >= loc[1] && ev.rawY < loc[1] + v.height
     }
 
-    /** Gestures on the bar go to its buttons; on the handle, a tap or a swipe up opens the bar. */
+    /** Keep each gesture on the same side for its whole lifetime. */
     private fun dispatchUi(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-            uiGesture = hits(bar, ev) || hits(handle, ev)
-            handleDownY = ev.rawY
-            if (uiGesture && bar.visibility == View.VISIBLE) bar.removeCallbacks(hideBar)
+            uiGesture = hits(bar, ev) || hits(menuButton, ev)
         }
         if (!uiGesture) return false
-        if (bar.visibility == View.VISIBLE) {
-            super.dispatchTouchEvent(ev)
-            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-                bar.removeCallbacks(hideBar)
-                bar.postDelayed(hideBar, BAR_HIDE_MS)
-            }
-        } else if (ev.actionMasked == MotionEvent.ACTION_UP || (ev.actionMasked == MotionEvent.ACTION_MOVE && handleDownY - ev.rawY > dp(24))) {
-            setBarVisible(true)
+        super.dispatchTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+            uiGesture = false
         }
-        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) uiGesture = false
         return true
     }
 
@@ -514,6 +557,7 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (dispatchUi(ev)) return true
         if (surfaceW == 0 || surfaceH == 0 || link == null) return true
+        if (dispatchPenTouch(ev)) return true
         val w = surfaceW.toFloat()
         val h = surfaceH.toFloat()
         when (ev.actionMasked) {
@@ -553,5 +597,82 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
             }
         }
         return true
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (!isPen(ev, 0) || surfaceW == 0 || surfaceH == 0 || link == null) {
+            return super.dispatchGenericMotionEvent(ev)
+        }
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
+                val overControls = hits(bar, ev) || hits(menuButton, ev)
+                if (overControls) {
+                    endPenHover(ev)
+                } else {
+                    if (!penHovering) Log.d(TAG, "S Pen hover entered")
+                    penHovering = true
+                    sendPen(ev, 0, ScreenProto.TOUCH_HOVER)
+                }
+            }
+            MotionEvent.ACTION_HOVER_EXIT -> endPenHover(ev)
+            else -> return super.dispatchGenericMotionEvent(ev)
+        }
+        return true
+    }
+
+    private fun endPenHover(ev: MotionEvent) {
+        if (!penHovering) return
+        penHovering = false
+        sendPen(ev, 0, ScreenProto.TOUCH_PROXIMITY_EXIT)
+    }
+
+    private fun isPen(ev: MotionEvent, index: Int): Boolean {
+        val tool = ev.getToolType(index)
+        return tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER ||
+            (tool == MotionEvent.TOOL_TYPE_UNKNOWN && ev.isFromSource(InputDevice.SOURCE_STYLUS))
+    }
+
+    private fun dispatchPenTouch(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            penPointerId = ev.getPointerId(0).takeIf { isPen(ev, 0) }
+        }
+        val id = penPointerId ?: return false
+        val index = ev.findPointerIndex(id)
+        if (index < 0) return true // Ignore finger contacts until the pen gesture ends.
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> sendPen(ev, index, ScreenProto.TOUCH_DOWN)
+            MotionEvent.ACTION_MOVE -> {
+                // As in Fold Review, use the native stylus events before the view handles them.
+                // Preserve recent batched samples so brief changes in pressure and tilt aren't lost.
+                for (sample in (ev.historySize - 8).coerceAtLeast(0) until ev.historySize) {
+                    sendPen(ev, index, ScreenProto.TOUCH_MOVE, sample)
+                }
+                sendPen(ev, index, ScreenProto.TOUCH_MOVE)
+            }
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> if (ev.actionIndex == index) {
+                sendPen(ev, index, if (ev.flags and MotionEvent.FLAG_CANCELED != 0)
+                    ScreenProto.TOUCH_CANCEL else ScreenProto.TOUCH_UP)
+            }
+            MotionEvent.ACTION_CANCEL -> sendPen(ev, index, ScreenProto.TOUCH_CANCEL)
+        }
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+            penPointerId = null
+        }
+        return true
+    }
+
+    private fun sendPen(ev: MotionEvent, index: Int, action: Int, sample: Int = -1) {
+        val tool = if (ev.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER) {
+            ScreenProto.TOOL_ERASER
+        } else ScreenProto.TOOL_PEN
+        val x = if (sample < 0) ev.getX(index) else ev.getHistoricalX(index, sample)
+        val y = if (sample < 0) ev.getY(index) else ev.getHistoricalY(index, sample)
+        val pressure = if (sample < 0) ev.getPressure(index) else ev.getHistoricalPressure(index, sample)
+        val tilt = if (sample < 0) ev.getAxisValue(MotionEvent.AXIS_TILT, index)
+            else ev.getHistoricalAxisValue(MotionEvent.AXIS_TILT, index, sample)
+        val orientation = if (sample < 0) ev.getOrientation(index) else ev.getHistoricalOrientation(index, sample)
+        sendAsync(ScreenProto.TOUCH, ScreenProto.penTouch(
+            action, x / surfaceW, y / surfaceH, tool, pressure, tilt, orientation,
+        ))
     }
 }

@@ -72,6 +72,12 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         startScan()
     }
 
+    var maximumEnvelopeLength: Int {
+        guard let peripheral, isReady else { return 0 }
+        let writeLength = peripheral.maximumWriteValueLength(for: .withResponse)
+        return max(0, writeLength - Chunker.headerSize) * Chunker.maxChunks
+    }
+
     /// Splits the envelope into chunks and queues them; one chunk per didWriteValueFor.
     func send(envelope: Data) -> Bool {
         guard let p = peripheral, p.state == .connected, rx != nil else { return false }

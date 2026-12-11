@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import CoreMedia
 import FoldSyncCore
@@ -5,7 +6,7 @@ import Foundation
 
 /// Extend mode after the Fold has connected: virtual display (child process) -> ScreenCaptureKit ->
 /// VideoToolbox -> link; the Fold's touches -> mouse events. Blocking work runs on its own queue.
-/// The Fold's bottom bar can switch the session to the Mac's main display ("mirror" view): the
+/// The Fold's display controls can switch the session to the Mac's main display ("mirror" view): the
 /// virtual display is then removed (no empty extra screen on the Mac), the main display is captured
 /// letterboxed to the Fold's size, and touches are mapped back through the letterbox.
 final class ExtendPipeline: @unchecked Sendable {
@@ -24,6 +25,8 @@ final class ExtendPipeline: @unchecked Sendable {
     /// Set when a P-frame was dropped under backpressure; frames are skipped until the next key frame.
     private var dropping = false
     private var stopped = false
+    private var appObserver: NSObjectProtocol?
+    private var drawingControls: Bool?
     /// VideoToolbox callback thread only: for the "first frame" log line.
     private var sentFirst = false
     // Stats (VideoToolbox callback thread), logged about once a second.
@@ -35,8 +38,34 @@ final class ExtendPipeline: @unchecked Sendable {
     func start(width: Int, height: Int, dpi: Int, view: ExtendView = .extend) {
         q.async {
             self.view = view
+            self.observeDisplayControls()
             if view == .mirror { self.openMain(width, height, dpi) } else { self.open(width, height, dpi) }
         }
+    }
+
+    /// On `q`: sends controls for the app currently receiving keyboard shortcuts.
+    private func observeDisplayControls() {
+        let workspace = NSWorkspace.shared
+        appObserver = workspace.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let bundleID = app?.bundleIdentifier
+            self?.q.async { [weak self] in self?.sendDisplayControls(bundleID) }
+        }
+        sendDisplayControls(workspace.frontmostApplication?.bundleIdentifier)
+    }
+
+    private func sendDisplayControls(_ bundleID: String?) {
+        guard !stopped else { return }
+        let showDrawing = Self.isPixelmator(bundleID)
+        guard showDrawing != drawingControls else { return }
+        drawingControls = showDrawing
+        link.send(.displayControls, Data([showDrawing ? 1 : 0]))
+    }
+
+    private static func isPixelmator(_ bundleID: String?) -> Bool {
+        bundleID == "com.apple.pixelmator" || bundleID == "com.pixelmatorteam.pixelmator.x"
     }
 
     /// On `q`: shows the Mac's main display instead of a virtual one.
@@ -54,7 +83,7 @@ final class ExtendPipeline: @unchecked Sendable {
     private func switchView(_ v: ExtendView) {
         guard v != view, !stopped, size.w > 0 else { return }
         appLog.info("extend: view \(v.rawValue, privacy: .public)")
-        if displayID != 0 { input.releaseButton(display: displayID) }
+        if displayID != 0 { input.releaseButton() }
         view = v
         if v == .mirror { openMain(size.w, size.h, size.dpi) } else { open(size.w, size.h, size.dpi) }
     }
@@ -82,6 +111,7 @@ final class ExtendPipeline: @unchecked Sendable {
     /// screen is not reconfigured), else creates a new display.
     private func resize(_ w: Int, _ h: Int, _ dpi: Int) {
         guard !stopped else { return }
+        if displayID != 0 { input.releaseButton() }
         Self.remember(w, h)
         streamer?.stop()
         streamer = nil
@@ -182,6 +212,19 @@ final class ExtendPipeline: @unchecked Sendable {
         case .scroll:
             guard let s = ScrollEvent(payload: payload) else { return }
             q.async { if self.displayID != 0 { self.input.scroll(self.unbox(s), display: self.displayID) } }
+        case .displayShortcut:
+            guard payload.count == 1, let byte = payload.first,
+                  let shortcut = ScreenProto.DisplayShortcut(rawValue: byte) else { return }
+            q.async {
+                guard self.displayID != 0 else { return }
+                switch shortcut {
+                case .paint, .erase, .smallerBrush, .largerBrush:
+                    guard Self.isPixelmator(NSWorkspace.shared.frontmostApplication?.bundleIdentifier) else { return }
+                case .undo, .redo, .escape:
+                    break
+                }
+                self.input.shortcut(shortcut)
+            }
         case .view:
             guard let v = ExtendView(payload: payload) else { return }
             q.async { self.switchView(v) }
@@ -206,7 +249,7 @@ final class ExtendPipeline: @unchecked Sendable {
     /// On `q`: the Fold's frame coordinates -> the captured display's.
     private func unbox(_ t: TouchEvent) -> TouchEvent {
         let p = box.toSource(Double(t.x), Double(t.y))
-        return TouchEvent(action: t.action, pointer: t.pointer, x: Float(p.x), y: Float(p.y))
+        return TouchEvent(action: t.action, pointer: t.pointer, x: Float(p.x), y: Float(p.y), pen: t.pen)
     }
 
     private func unbox(_ s: ScrollEvent) -> ScrollEvent {
@@ -217,7 +260,11 @@ final class ExtendPipeline: @unchecked Sendable {
     func stop() {
         q.async {
             self.stopped = true
-            if self.displayID != 0 { self.input.releaseButton(display: self.displayID) }
+            if let observer = self.appObserver {
+                NSWorkspace.shared.notificationCenter.removeObserver(observer)
+                self.appObserver = nil
+            }
+            if self.displayID != 0 { self.input.releaseButton() }
             self.streamer?.stop()
             self.streamer = nil
             self.host.close()

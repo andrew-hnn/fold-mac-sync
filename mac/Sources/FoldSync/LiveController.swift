@@ -78,19 +78,9 @@ final class LiveController: ObservableObject {
     /// App icons by pkg, about 40 px PNG (ActivityKit payloads must stay small).
     private var icons: [String: Data] = [:]
 
-    private static func smallIcon(_ png: Data) -> Data? {
-        guard let src = NSImage(data: png) else { return nil }
-        let side = 40
-        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
-                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
-        else { return nil }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        NSGraphicsContext.current?.imageInterpolation = .high
-        src.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
-        NSGraphicsContext.restoreGraphicsState()
-        return rep.representation(using: .png, properties: [:])
+
+    private static func smallIcon(_ data: Data) -> Data? {
+        NSImage(data: data)?.foldSyncPNG(side: 40)
     }
 
     private var linkDownClear: DispatchWorkItem?

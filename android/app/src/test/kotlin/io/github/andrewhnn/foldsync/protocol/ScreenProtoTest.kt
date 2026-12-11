@@ -61,6 +61,14 @@ class ScreenProtoTest {
         assertEquals(16, ScreenProto.decodeSalt("oKGio6SlpqeoqaqrrK2urw")!!.size)
     }
 
+    @Test fun penPayloadKeepsTheLegacyTouchPrefix() {
+        val payload = ScreenProto.penTouch(
+            ScreenProto.TOUCH_MOVE, 0.25f, 0.75f, ScreenProto.TOOL_PEN, 0.5f, 0.5f, -0.5f
+        )
+        assertEquals("02003e8000003f400000013f0000003f000000bf000000", payload.toHex())
+        assertEquals(ScreenProto.Touch(ScreenProto.TOUCH_MOVE, 0, 0.25f, 0.75f), ScreenProto.parseTouch(payload))
+    }
+
     @Test fun viewCodec() {
         assertEquals("mirror", ScreenProto.parseView(ScreenProto.view(ScreenProto.VIEW_MIRROR)))
         assertEquals("extend", ScreenProto.parseView("{\"view\":\"extend\"}".toByteArray()))

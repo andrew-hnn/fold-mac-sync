@@ -56,6 +56,7 @@ final class AppState: ObservableObject {
         static let useMacMicInCalls = "useMacMicInCalls"
         static let handsFreeAddress = "handsFreeAddress"
         static let handoffInDock = "handoffInDock"
+        static let handoffToFold = "handoffToFold"
     }
 
     @Published private(set) var pairing: PairingState = .unpaired
@@ -65,7 +66,10 @@ final class AppState: ObservableObject {
     /// Only set while a pairing QR is on screen (it contains the key).
     @Published private(set) var pairURI: String?
     @Published var paused = false {
-        didSet { defaults.set(paused, forKey: Keys.paused) }
+        didSet {
+            defaults.set(paused, forKey: Keys.paused)
+            macHandoff.enabled = handoffToFold && !paused
+        }
     }
     /// v2: show the Fold's notifications on the Mac. When off, incoming `notif` is ignored.
     @Published var mirrorNotifications = true {
@@ -79,6 +83,12 @@ final class AppState: ObservableObject {
         didSet {
             defaults.set(handoffInDock, forKey: Keys.handoffInDock)
             dockHandoff.enabled = handoffInDock
+        }
+    }
+    @Published var handoffToFold = true {
+        didSet {
+            defaults.set(handoffToFold, forKey: Keys.handoffToFold)
+            macHandoff.enabled = handoffToFold && !paused
         }
     }
     /// v3: show the Fold's calls (Answer / Decline / Hang up). When off, incoming `call` is ignored.
@@ -171,6 +181,7 @@ final class AppState: ObservableObject {
     let live = LiveController()
     private let handsFree = HandsFree()
     private let dockHandoff = DockHandoff()
+    private let macHandoff = MacHandoffSource()
     private let pairWindow: PairWindowController
     /// Screen sharing (v3): Fold as a display, or the Fold mirrored in a window.
     let screen = ScreenSharing()
@@ -200,16 +211,25 @@ final class AppState: ObservableObject {
         defaults.register(defaults: [Keys.hearCallsOnMac: true])
         hearCallsOnMac = defaults.bool(forKey: Keys.hearCallsOnMac)
         useMacMicInCalls = defaults.bool(forKey: Keys.useMacMicInCalls)
-        defaults.register(defaults: [Keys.handoffInDock: true])
+        defaults.register(defaults: [Keys.handoffInDock: true, Keys.handoffToFold: true])
         handoffInDock = defaults.bool(forKey: Keys.handoffInDock)
         dockHandoff.enabled = handoffInDock
+        handoffToFold = defaults.bool(forKey: Keys.handoffToFold)
+        macHandoff.enabled = handoffToFold && !paused
+        macHandoff.send = { [weak self] type, body in
+            guard let self else { return }
+            self.send(Message(t: type, from: self.deviceId, body: body))
+        }
         if defaults.string(forKey: Keys.notifCountDay) == Self.dayString() {
             notifsToday = defaults.integer(forKey: Keys.notifCount)
         }
 
         central.onStateChange = { [weak self] s in
             self?.ble = s
-            if s != .connected { self?.dockHandoff.linkDown() }
+            if s != .connected {
+                self?.dockHandoff.linkDown()
+                self?.macHandoff.connected = false
+            }
             self?.live.linkChanged(up: s == .connected)
         }
         dockHandoff.sendOpen = { [weak self] pkg in
@@ -390,6 +410,8 @@ final class AppState: ObservableObject {
             if mirrorNotifications, let event { live.apply(event) }
         case MessageType.notifDismiss:
             if let key = msg.notifDismissKey { notifier.remove(key: key) }
+        case MacHandoffProtocol.open:
+            macHandoff.open(msg)
         case MessageType.handoff:
             if let update = HandoffUpdate(message: msg) { dockHandoff.update(update) }
         case MessageType.handoffTarget:
@@ -711,6 +733,11 @@ final class AppState: ObservableObject {
         defaults.set(name, forKey: Keys.peerName)
         pairing = .paired(name: name)
         screen.peerName = name
+        let iconBytes = msg.body["macHandoffIconBytes"]?.intValue ?? 3072
+        // Reserve space for the envelope and JSON fields before the 4:3 base64 expansion.
+        let linkBudget = (max(0, central.maximumEnvelopeLength - 512) / 4) * 3
+        macHandoff.iconBytes = min(max(0, Int(clamping: iconBytes)), 20 * 1024, linkBudget)
+        macHandoff.connected = msg.body["macHandoff"] == .bool(true)
         pairURI = nil
         appLog.info("hello from \(name, privacy: .public)")
     }
