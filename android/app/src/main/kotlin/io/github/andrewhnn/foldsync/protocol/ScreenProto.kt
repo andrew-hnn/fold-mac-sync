@@ -35,6 +35,7 @@ object ScreenProto {
     const val VIDEO_CONFIG: Byte = 0x10
     const val VIDEO_FRAME: Byte = 0x11
     const val KEYFRAME_REQ: Byte = 0x12
+    const val TOUCH_BAR_FRAME: Byte = 0x13
     const val TOUCH: Byte = 0x20
     const val SCROLL: Byte = 0x21
     const val KEY: Byte = 0x22
@@ -43,6 +44,9 @@ object ScreenProto {
     const val HID_REPORT: Byte = 0x24
     const val KBD_HID = "hid"
     const val DISPLAY_SHORTCUT: Byte = 0x25
+    const val TOUCH_BAR_TOGGLE: Byte = 0x26
+    const val TOUCH_BAR_INPUT: Byte = 0x27
+    const val TOUCH_BAR_MAX_IMAGE = 512 * 1024
     const val SHORTCUT_UNDO: Byte = 0
     const val SHORTCUT_REDO: Byte = 1
     const val SHORTCUT_ESCAPE: Byte = 2

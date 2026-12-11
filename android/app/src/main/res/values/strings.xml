@@ -25,6 +25,9 @@
     <string name="toast_shizuku_not_running">Shizuku is not running</string>
     <string name="toast_scan_failed">Scan failed: %1$s</string>
     <string name="display_controls">Display controls</string>
+    <string name="display_extended">Extended</string>
+    <string name="display_mirrored">Mirrored</string>
+    <string name="display_disconnect">Disconnect</string>
     <string name="display_undo">Undo</string>
     <string name="display_redo">Redo</string>
     <string name="display_escape">Esc</string>
@@ -38,4 +41,9 @@
     <string name="mac_handoff_unavailable">Couldn’t continue. For browser pages, check that Fold Sync has Accessibility access on your Mac.</string>
     <string name="mac_handoff_pin">Pin Mac Handoff shortcut</string>
     <string name="mac_handoff_pin_unavailable">Couldn’t pin Mac Handoff on this launcher.</string>
+    <string name="touch_bar">Mac Touch Bar</string>
+    <string name="touch_bar_show">Show Touch Bar</string>
+    <string name="touch_bar_hide">Hide Touch Bar</string>
+    <string name="touch_bar_starting">Starting Touch Bar…</string>
+    <string name="touch_bar_unavailable">The Mac’s Touch Bar simulator couldn’t start.</string>
 </resources>

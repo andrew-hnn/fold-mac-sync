@@ -64,6 +64,10 @@ enum Entry {
         if let i = args.firstIndex(of: VirtualDisplayHost.argument) {
             VirtualDisplayHelper.run(Array(args[(i + 1)...]))
         }
+        if #available(macOS 14.4, *), args.count == 4, args[1] == TouchBarSimulator.argument,
+           let display = UInt32(args[3]) {
+            TouchBarSimulatorHelper.run(xcode: URL(fileURLWithPath: args[2]), display: display)
+        }
         FoldSyncApp.main()
     }
 }

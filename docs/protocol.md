@@ -301,16 +301,19 @@ Plaintext = `[type u8][payload]`; integers big-endian, floats IEEE 754 binary32:
 | 0x01 | HELLO | fold->mac, first frame | UTF-8 JSON `{"sid":"...","mode":"...","w":px,"h":px,"dpi":n}` (+ `"view"` in extend, see VIEW); w/h = Fold surface (extend) or screen (mirror) size |
 | 0x02 | SIZE | fold->mac (extend) | UTF-8 JSON `{"w":px,"h":px,"dpi":n}` when the Fold's surface changes (folded/unfolded, rotated) |
 | 0x03 | VIEW | fold->mac (extend) | UTF-8 JSON `{"view":"extend"\|"mirror"}`: show the virtual display, or the Mac's main display letterboxed to the Fold's size (the Mac then removes the virtual display, maps touches through the letterbox and sends a new VIDEO_CONFIG). Sent from the Fold's bottom bar; the HELLO carries the last choice |
-| 0x04 | DISPLAY_CONTROLS | mac->fold (extend) | One optional byte: 0 for general controls, 1 when Pixelmator Pro is active. Empty means general controls. |
+| 0x04 | DISPLAY_CONTROLS | mac->fold (extend) | First optional byte: 0 for general controls, 1 when Pixelmator Pro is active. Second optional byte: 1 if the Mac can start the Touch Bar simulator. |
 | 0x10 | VIDEO_CONFIG | sender of video | `[w u32][h u32]` + H.264 SPS and PPS in Annex B (start codes). Sent before the first frame and on every size change |
 | 0x11 | VIDEO_FRAME | sender of video | `[flags u8: bit0 = key frame][pts u64, microseconds]` + one H.264 access unit in Annex B |
 | 0x12 | KEYFRAME_REQ | receiver of video | empty: send a key frame soon |
+| 0x13 | TOUCH_BAR_FRAME | mac->fold (extend) | JPEG of the simulator controls (up to 512 KiB). Empty hides the strip. |
 | 0x20 | TOUCH | input sender | `[action u8: 0 down, 1 up, 2 move, 3 cancel][pointer u8][x f32][y f32]`; x, y in 0..1 of the video frame. Extend can append S Pen data (below). |
 | 0x21 | SCROLL | input sender | `[x f32][y f32][dx f32][dy f32]`; position in 0..1, dx/dy in wheel notches (positive = right/up) |
 | 0x22 | KEY | mac->fold (mirror) | `[action u8: 0 down, 1 up][keycode u32 (Android KeyEvent)][meta u32 (Android meta state)]` |
 | 0x23 | TEXT | mac->fold (mirror) | UTF-8 text to type (from the Mac's input method; see Keyboard) |
 | 0x24 | HID_REPORT | mac->fold (mirror, app) | 8-byte HID boot keyboard report `[modifiers][0][key1..key6]`; only when the HELLO had `"kbd":"hid"` |
 | 0x25 | DISPLAY_SHORTCUT | fold->mac (extend) | One byte: 0 Undo, 1 Redo, 2 Escape, 3 Paint, 4 Erase, 5 Smaller Brush, 6 Larger Brush. Drawing shortcuts require active Pixelmator Pro. |
+| 0x26 | TOUCH_BAR_TOGGLE | fold->mac (extend) | One byte: 0 close, 1 open. Only sent when DISPLAY_CONTROLS advertises the simulator. |
+| 0x27 | TOUCH_BAR_INPUT | fold->mac (extend) | The original 10-byte TOUCH payload in strip coordinates, with pointer 0 and action 0–3. |
 | 0x30 | PING | both | empty, every 2 s; a side that hears nothing for 6 s ends the session |
 | 0x3F | BYE | both | empty; then close |
 
@@ -327,9 +330,13 @@ the original mouse behavior to contact events and ignores hover and exit. Finger
 The Mac posts tablet-tagged mouse events and advertises pressure and tilt capabilities in proximity events. It releases any active
 stroke on a display change or disconnect.
 
-The floating button opens the Fold's display panel inside Android's gesture insets. It shows Undo, Redo and
-Escape after DISPLAY_CONTROLS, as well as Paint, Erase and brush size controls while Pixelmator Pro is active.
-The panel is usable with the pen and with touch. The Mac sends an update when the active app changes.
+The Fold reserves a bottom bar inside Android's gesture insets. Its menu contains display mode, disconnect
+and Mac keyboard shortcuts. Paint, Erase and brush size appear in that menu when Pixelmator Pro is active.
+When the Fold includes `"touchBar":true` in its extend HELLO and an installed Xcode bundles
+`IDETouchBarSimulatorService.xpc`, the Fold starts the native Touch Bar automatically. The Mac runs the
+simulator in a child process, keeps its window on a separate virtual display and captures its content without
+the title bar. The native controls reflect the foreground Mac app. The Fold preserves the strip's aspect ratio
+and keeps the Fold Sync menu alongside it. The virtual display is released when the screen session ends.
 
 ### Keyboard (mirror and app sessions)
 For each mirror or app session the Fold creates a virtual USB-style boot keyboard with the kernel's UHID driver

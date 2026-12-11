@@ -1,13 +1,17 @@
 package io.github.andrewhnn.foldsync.screen
 
 import android.app.Activity
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.net.wifi.WifiManager
@@ -37,8 +41,8 @@ import kotlin.math.abs
  * stream onto the surface and sends touches back: one finger = mouse, two fingers = scroll.
  * Back ends the session.
  *
- * A floating menu opens the display controls inside the system gesture insets. Touches on those
- * controls stay on the Fold; the rest go to the Mac. The most recent display mode is remembered.
+ * The bottom toolbar reserves space inside the system gesture insets. Its input stays on the Fold
+ * unless it is sent to the Mac Touch Bar. The most recent display mode is remembered.
  */
 class ExtendActivity : Activity(), SurfaceHolder.Callback {
 
@@ -53,13 +57,14 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
 
     // bottom bar (UI thread)
     private lateinit var bar: LinearLayout
-    private lateinit var menuButton: TextView
-    private lateinit var segExtend: TextView
-    private lateinit var segMirror: TextView
-    private lateinit var shortcuts: LinearLayout
-    private lateinit var drawingShortcuts: LinearLayout
+    private lateinit var touchBarImage: ImageView
+    private lateinit var touchBarStatus: TextView
+    private lateinit var displayMenu: FrameLayout
+    private var touchBarAvailable = false
+    private var touchBarRequested = false
+    private var drawingShortcutsAvailable = false
     private var view = ScreenProto.VIEW_EXTEND
-    /** The current gesture started on the bar or the handle: it stays on the Fold. */
+    /** The current gesture started on the bar: it stays there until release. */
     private var uiGesture = false
 
     private var params: ScreenSessions.Params? = null
@@ -129,24 +134,38 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
         this.view = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_VIEW, ScreenProto.VIEW_EXTEND)!!
         surfaceView = SurfaceView(this)
         surfaceView.holder.addCallback(this)
-        val root = FrameLayout(this)
-        root.addView(surfaceView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(surfaceView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
         buildBar(root)
-        setContentView(root)
-        root.requestApplyInsets()
+        displayMenu = FrameLayout(this).apply {
+            visibility = View.GONE
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setBackgroundColor(0x22000000)
+            setOnClickListener { closeDisplayMenu() }
+        }
+        val content = FrameLayout(this).apply {
+            addView(root, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(displayMenu, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        }
+        setContentView(content)
+        content.requestApplyInsets()
         hideSystemBars()
-        setBarVisible(false)
         ScreenSessions.extendCloser = { reason -> runOnUiThread { endSession(reason, notify = false) } }
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
-                endSession("closed on the Fold", notify = true)
+                backOrDisconnect()
             }
         }
     }
 
     @Deprecated("API < 33")
-    override fun onBackPressed() {
-        endSession("closed on the Fold", notify = true)
+    override fun onBackPressed() = backOrDisconnect()
+
+    private fun backOrDisconnect() {
+        if (::displayMenu.isInitialized && displayMenu.visibility == View.VISIBLE) closeDisplayMenu()
+        else endSession("closed on the Fold", notify = true)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -217,6 +236,7 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
             runOnUiThread {
                 if (endedReason != null) { l.close(); return@runOnUiThread }
                 val hello = sizeJson().put("sid", p.sid).put("mode", ScreenProto.MODE_EXTEND).put("view", view)
+                    .put("touchBar", true)
                 helloSent = true
                 sendJson(ScreenProto.HELLO, hello)
                 startPacing()
@@ -256,8 +276,38 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
     private fun onFrame(type: Byte, payload: ByteArray) {
         when (type) {
             ScreenProto.DISPLAY_CONTROLS -> runOnUiThread {
-                shortcuts.visibility = View.VISIBLE
-                drawingShortcuts.visibility = if (payload.firstOrNull() == 1.toByte()) View.VISIBLE else View.GONE
+                drawingShortcutsAvailable = payload.firstOrNull() == 1.toByte()
+                val available = payload.getOrNull(1) == 1.toByte()
+                if (available && !touchBarAvailable) {
+                    touchBarAvailable = true
+                    requestTouchBar(true)
+                } else if (!available && touchBarAvailable) {
+                    touchBarAvailable = false
+                    showTouchBar(false)
+                }
+            }
+            ScreenProto.TOUCH_BAR_FRAME -> {
+                if (payload.isEmpty()) {
+                    runOnUiThread {
+                        if (touchBarRequested && touchBarImage.visibility != View.VISIBLE) {
+                            Toast.makeText(this, R.string.touch_bar_unavailable, Toast.LENGTH_SHORT).show()
+                        }
+                        showTouchBar(false)
+                    }
+                } else if (payload.size <= ScreenProto.TOUCH_BAR_MAX_IMAGE) {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(payload, 0, payload.size, bounds)
+                    if (bounds.outWidth in 1..2400 && bounds.outHeight in 1..200 && bounds.outMimeType == "image/jpeg") {
+                        val bitmap = BitmapFactory.decodeByteArray(payload, 0, payload.size) ?: return
+                        runOnUiThread {
+                            if (touchBarRequested) {
+                                touchBarImage.setImageBitmap(bitmap)
+                                touchBarImage.visibility = View.VISIBLE
+                                touchBarStatus.visibility = View.GONE
+                            }
+                        }
+                    }
+                }
             }
             ScreenProto.VIDEO_CONFIG -> ScreenProto.parseVideoConfig(payload)?.let { cfg ->
                 val p = pacer
@@ -414,120 +464,180 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    private fun buildBar(root: FrameLayout) {
-        fun pill(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
-        fun label(text: String) = TextView(this).apply {
-            this.text = text
-            textSize = 15f
+    private fun buildBar(root: LinearLayout) {
+        val lane = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.BLACK)
+                cornerRadius = dp(9).toFloat()
+            }
+            clipToOutline = true
+        }
+        touchBarImage = ImageView(this).apply {
+            contentDescription = getString(R.string.touch_bar)
+            visibility = View.INVISIBLE
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setOnTouchListener { _, event -> routeTouchBarInput(event) }
+        }
+        lane.addView(touchBarImage, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        touchBarStatus = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextColor(0xFFC1C4CA.toInt())
+            textSize = 13f
+            visibility = View.GONE
+            setOnClickListener { if (touchBarAvailable && !touchBarRequested) requestTouchBar(true) }
+        }
+        lane.addView(touchBarStatus, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        val menuButton = TextView(this).apply {
+            text = "⋯"
+            textSize = 23f
+            contentDescription = getString(R.string.display_controls)
+            gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setPadding(dp(18), dp(10), dp(18), dp(10))
-        }
-        segExtend = label("Extended").apply { setOnClickListener { chooseView(ScreenProto.VIEW_EXTEND) } }
-        segMirror = label("Mirrored").apply { setOnClickListener { chooseView(ScreenProto.VIEW_MIRROR) } }
-        val seg = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = pill(0x33FFFFFF, 18)
-            setPadding(dp(3), dp(3), dp(3), dp(3))
-            addView(segExtend)
-            addView(segMirror)
-        }
-        val disconnect = label("Disconnect").apply {
-            setTextColor(0xFFFF6B6B.toInt())
-            setOnClickListener { endSession("closed on the Fold", notify = true) }
-        }
-        val sessionControls = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(seg)
-            addView(disconnect, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { leftMargin = dp(8) })
-        }
-        fun shortcut(text: String, key: Byte) = label(text).apply {
-            minWidth = dp(64)
-            minimumHeight = dp(48)
-            setOnClickListener { sendAsync(ScreenProto.DISPLAY_SHORTCUT, byteArrayOf(key)) }
-        }
-        shortcuts = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-            addView(shortcut(getString(R.string.display_undo), ScreenProto.SHORTCUT_UNDO))
-            addView(shortcut(getString(R.string.display_redo), ScreenProto.SHORTCUT_REDO))
-            addView(shortcut(getString(R.string.display_escape), ScreenProto.SHORTCUT_ESCAPE))
-        }
-        drawingShortcuts = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-            addView(shortcut(getString(R.string.display_paint), ScreenProto.SHORTCUT_PAINT))
-            addView(shortcut(getString(R.string.display_erase), ScreenProto.SHORTCUT_ERASE))
-            addView(shortcut("−", ScreenProto.SHORTCUT_BRUSH_SMALLER).apply {
-                contentDescription = getString(R.string.display_smaller_brush)
-            })
-            addView(shortcut("+", ScreenProto.SHORTCUT_BRUSH_LARGER).apply {
-                contentDescription = getString(R.string.display_larger_brush)
-            })
+            background = GradientDrawable().apply {
+                setColor(0xFF292C32.toInt())
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), 0xFF3B3E46.toInt())
+            }
+            setOnClickListener { showDisplayMenu() }
         }
         bar = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            background = pill(0xE6202124.toInt(), 22)
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            elevation = dp(6).toFloat()
-            addView(sessionControls)
-            addView(shortcuts)
-            addView(drawingShortcuts)
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xFF17191D.toInt())
+            addView(lane, LinearLayout.LayoutParams(0, dp(44), 1f))
+            addView(menuButton, LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+                marginStart = dp(6)
+            })
         }
-        root.addView(bar, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        root.addView(bar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ))
-        menuButton = label("⋯").apply {
-            background = pill(0xE6202124.toInt(), 24)
-            contentDescription = getString(R.string.display_controls)
-            textSize = 24f
-            setPadding(0, 0, 0, 0)
-            setOnClickListener { setBarVisible(bar.visibility != View.VISIBLE) }
-        }
-        root.addView(menuButton, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END))
         root.setOnApplyWindowInsetsListener { _, insets ->
             val safe = insets.getInsetsIgnoringVisibility(
-                WindowInsets.Type.displayCutout() or WindowInsets.Type.statusBars()
-                    or WindowInsets.Type.systemGestures()
+                WindowInsets.Type.displayCutout() or WindowInsets.Type.systemGestures()
+                    or WindowInsets.Type.navigationBars()
             )
-            menuButton.layoutParams = (menuButton.layoutParams as FrameLayout.LayoutParams).apply {
-                topMargin = safe.top + dp(12)
-                leftMargin = safe.left + dp(12)
-                rightMargin = safe.right + dp(12)
-            }
-            bar.layoutParams = (bar.layoutParams as FrameLayout.LayoutParams).apply {
-                topMargin = safe.top + dp(68)
-                leftMargin = safe.left
-                rightMargin = safe.right
-            }
+            bar.setPadding(safe.left + dp(4), dp(4), safe.right + dp(4), safe.bottom + dp(2))
             insets
         }
-        updateSegments()
     }
 
-    private fun updateSegments() {
-        val on = GradientDrawable().apply { setColor(0xFF3A6FF7.toInt()); cornerRadius = dp(15).toFloat() }
-        segExtend.background = if (view == ScreenProto.VIEW_EXTEND) on else null
-        segMirror.background = if (view == ScreenProto.VIEW_MIRROR) on else null
+    private fun showDisplayMenu() {
+        val items = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        fun option(label: Int, selected: Boolean = false, action: () -> Unit) {
+            items.addView(TextView(this).apply {
+                setText(label)
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                gravity = Gravity.CENTER_VERTICAL
+                isSelected = selected
+                setPadding(dp(12), 0, dp(12), 0)
+                if (selected) {
+                    background = GradientDrawable().apply {
+                        setColor(0xFF414750.toInt())
+                        cornerRadius = dp(6).toFloat()
+                    }
+                }
+                setOnClickListener {
+                    closeDisplayMenu()
+                    action()
+                }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)))
+        }
+        option(R.string.display_extended, view == ScreenProto.VIEW_EXTEND) { chooseView(ScreenProto.VIEW_EXTEND) }
+        option(R.string.display_mirrored, view == ScreenProto.VIEW_MIRROR) { chooseView(ScreenProto.VIEW_MIRROR) }
+        if (touchBarAvailable) {
+            option(if (touchBarRequested) R.string.touch_bar_hide else R.string.touch_bar_show) {
+                requestTouchBar(!touchBarRequested)
+            }
+        }
+        fun shortcut(label: Int, key: Byte) = option(label) {
+            sendAsync(ScreenProto.DISPLAY_SHORTCUT, byteArrayOf(key))
+        }
+        shortcut(R.string.display_undo, ScreenProto.SHORTCUT_UNDO)
+        shortcut(R.string.display_redo, ScreenProto.SHORTCUT_REDO)
+        shortcut(R.string.display_escape, ScreenProto.SHORTCUT_ESCAPE)
+        if (drawingShortcutsAvailable) {
+            shortcut(R.string.display_paint, ScreenProto.SHORTCUT_PAINT)
+            shortcut(R.string.display_erase, ScreenProto.SHORTCUT_ERASE)
+            shortcut(R.string.display_smaller_brush, ScreenProto.SHORTCUT_BRUSH_SMALLER)
+            shortcut(R.string.display_larger_brush, ScreenProto.SHORTCUT_BRUSH_LARGER)
+        }
+        option(R.string.display_disconnect) { endSession("closed on the Fold", notify = true) }
+        val menu = ScrollView(this).apply {
+            accessibilityPaneTitle = getString(R.string.display_controls)
+            background = GradientDrawable().apply {
+                setColor(0xFF292C32.toInt())
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), 0xFF3B3E46.toInt())
+            }
+            clipToOutline = true
+            elevation = dp(8).toFloat()
+            isFillViewport = true
+            addView(items)
+        }
+        val availableHeight = (window.decorView.height - bar.height - dp(16)).coerceAtLeast(dp(44))
+        displayMenu.addView(menu, FrameLayout.LayoutParams(dp(200),
+            minOf(items.childCount * dp(44) + dp(12), availableHeight), Gravity.BOTTOM or Gravity.END
+        ).apply {
+            marginEnd = bar.paddingEnd
+            bottomMargin = bar.height + dp(4)
+        })
+        bar.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        displayMenu.visibility = View.VISIBLE
     }
 
-    private fun setBarVisible(visible: Boolean) {
-        bar.visibility = if (visible) View.VISIBLE else View.GONE
+    private fun closeDisplayMenu() {
+        displayMenu.visibility = View.GONE
+        bar.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        displayMenu.removeAllViews()
+    }
+
+    private fun requestTouchBar(show: Boolean) {
+        showTouchBar(show)
+        sendAsync(ScreenProto.TOUCH_BAR_TOGGLE, byteArrayOf(if (show) 1 else 0))
+    }
+
+    private fun showTouchBar(show: Boolean) {
+        touchBarRequested = show
+        touchBarStatus.setText(if (show) R.string.touch_bar_starting else R.string.touch_bar_show)
+        touchBarStatus.isEnabled = !show
+        touchBarStatus.visibility = if (touchBarAvailable) View.VISIBLE else View.GONE
+        touchBarImage.visibility = View.INVISIBLE
+        touchBarImage.setImageDrawable(null)
+    }
+
+    private fun routeTouchBarInput(event: MotionEvent): Boolean {
+        val image = touchBarImage.drawable ?: return false
+        val action = when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> ScreenProto.TOUCH_DOWN
+            MotionEvent.ACTION_MOVE -> ScreenProto.TOUCH_MOVE
+            MotionEvent.ACTION_UP -> ScreenProto.TOUCH_UP
+            MotionEvent.ACTION_CANCEL -> ScreenProto.TOUCH_CANCEL
+            else -> return true
+        }
+        // Map through the same aspect-fit bounds ImageView uses, including its letterboxing.
+        val w = touchBarImage.width.toFloat()
+        val h = touchBarImage.height.toFloat()
+        val scale = minOf(w / image.intrinsicWidth, h / image.intrinsicHeight)
+        val imageWidth = image.intrinsicWidth * scale
+        val imageHeight = image.intrinsicHeight * scale
+        val x = ((event.x - (w - imageWidth) / 2) / imageWidth).coerceIn(0f, 0.9999f)
+        val y = ((event.y - (h - imageHeight) / 2) / imageHeight).coerceIn(0.0001f, 1f)
+        sendAsync(ScreenProto.TOUCH_BAR_INPUT, ScreenProto.touch(action, 0, x, y))
+        return true
     }
 
     private fun chooseView(v: String) {
-        setBarVisible(true)
         if (v == view) return
         view = v
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_VIEW, v).apply()
-        updateSegments()
         Log.i(TAG, "view $v")
         if (helloSent) sendAsync(ScreenProto.VIEW, ScreenProto.view(v))
     }
@@ -542,7 +652,7 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
     /** Keep each gesture on the same side for its whole lifetime. */
     private fun dispatchUi(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-            uiGesture = hits(bar, ev) || hits(menuButton, ev)
+            uiGesture = displayMenu.visibility == View.VISIBLE || hits(bar, ev)
         }
         if (!uiGesture) return false
         super.dispatchTouchEvent(ev)
@@ -605,7 +715,7 @@ class ExtendActivity : Activity(), SurfaceHolder.Callback {
         }
         when (ev.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
-                val overControls = hits(bar, ev) || hits(menuButton, ev)
+                val overControls = displayMenu.visibility == View.VISIBLE || hits(bar, ev)
                 if (overControls) {
                     endPenHover(ev)
                 } else {

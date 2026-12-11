@@ -206,7 +206,8 @@ final class ScreenSharing: ObservableObject {
             }
             link.onFrame = { [p] t, payload in p.handle(t, payload) }
             extend = p
-            p.start(width: w, height: h, dpi: dpi, view: ExtendView(json: hello) ?? .extend)
+            p.start(width: w, height: h, dpi: dpi, view: ExtendView(json: hello) ?? .extend,
+                    supportsTouchBar: hello["touchBar"] as? Bool == true)
         case .mirror, .app:
             let appIcon = mode == .app ? appTarget?.pkg.flatMap { appIconProvider?($0) } : nil
             let win = MirrorWindowController(

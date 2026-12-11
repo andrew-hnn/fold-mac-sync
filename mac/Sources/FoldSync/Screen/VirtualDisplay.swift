@@ -23,12 +23,14 @@ final class VirtualDisplayHost {
     private(set) var displayID: CGDirectDisplayID = 0
 
     /// Starts the child and waits (up to 8 s) for the display to exist. Call off the main thread.
-    func open(width: Int, height: Int, dpi: Int, others: [(w: Int, h: Int)] = []) throws -> CGDirectDisplayID {
+    func open(width: Int, height: Int, dpi: Int, others: [(w: Int, h: Int)] = [],
+              forTouchBar: Bool = false) throws -> CGDirectDisplayID {
         close()
         guard let exe = Bundle.main.executableURL else { throw ScreenError("no executable path") }
         let p = Process()
         p.executableURL = exe
         p.arguments = [Self.argument, "\(width)", "\(height)", "\(dpi)"] + others.map { "\($0.w)x\($0.h)" }
+        if forTouchBar { p.arguments?.append("--touch-bar-display") }
         let out = Pipe(), inp = Pipe()
         p.standardOutput = out
         p.standardInput = inp
@@ -120,9 +122,10 @@ enum VirtualDisplayHelper {
         }
         let plan = VirtualDisplayPlan(current: (w, h), others: others)
 
+        let forTouchBar = args.contains("--touch-bar-display")
         let descriptor = CGVirtualDisplayDescriptor()
         descriptor.queue = DispatchQueue(label: "foldsync.virtual-display")
-        descriptor.name = "Galaxy Z Fold (FoldSync)"
+        descriptor.name = forTouchBar ? "Fold Sync Touch Bar" : "Galaxy Z Fold (FoldSync)"
         descriptor.maxPixelsWide = UInt32(plan.maxPixels.w)
         descriptor.maxPixelsHigh = UInt32(plan.maxPixels.h)
         let d = Double(max(dpi, 100))
@@ -132,7 +135,7 @@ enum VirtualDisplayHelper {
         // display comes up beside the Mac's screen instead of in a mirror set with it.
         descriptor.vendorID = 0xF01D
         descriptor.productID = 0x5C2E
-        descriptor.serialNum = plan.serial
+        descriptor.serialNum = forTouchBar ? 0xF01D_0003 : plan.serial
         descriptor.terminationHandler = { _, _ in exit(0) }
 
         guard let display = CGVirtualDisplay(descriptor: descriptor) else {

@@ -23,6 +23,7 @@ public enum ScreenProto {
         case videoConfig = 0x10
         case videoFrame = 0x11
         case keyframeRequest = 0x12
+        case touchBarFrame = 0x13
         case touch = 0x20
         case scroll = 0x21
         case key = 0x22
@@ -30,6 +31,8 @@ public enum ScreenProto {
         /// Mac -> Fold, when the Fold's HELLO has `"kbd":"hid"`: an 8-byte boot keyboard report (HidKeyboard).
         case hidReport = 0x24
         case displayShortcut = 0x25
+        case touchBarToggle = 0x26
+        case touchBarInput = 0x27
         case ping = 0x30
         case bye = 0x3F
     }
