@@ -36,6 +36,7 @@ struct MenuView: View {
             Divider()
 
             ScreenSection(screen: state.screen, connected: state.ble == .connected)
+            UniversalControlSection(control: state.control)
 
             Divider()
 

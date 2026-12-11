@@ -59,6 +59,7 @@ final class ScreenSharing: ObservableObject {
         case .active(.extend): return "\(peerName) is a display"
         case .active(.mirror): return "Mirroring \(peerName)"
         case .active(.app): return "Showing \(appTarget?.name ?? "an app") from \(peerName)"
+        case .active(.control): return "Controlling \(peerName)" // UniversalControl runs its own sessions
         }
     }
 
@@ -208,6 +209,10 @@ final class ScreenSharing: ObservableObject {
             extend = p
             p.start(width: w, height: h, dpi: dpi, view: ExtendView(json: hello) ?? .extend,
                     supportsTouchBar: hello["touchBar"] as? Bool == true)
+        case .control:
+            // Universal Control sessions are UniversalControl's, never started here.
+            fail("unexpected control session")
+            return
         case .mirror, .app:
             let appIcon = mode == .app ? appTarget?.pkg.flatMap { appIconProvider?($0) } : nil
             let win = MirrorWindowController(

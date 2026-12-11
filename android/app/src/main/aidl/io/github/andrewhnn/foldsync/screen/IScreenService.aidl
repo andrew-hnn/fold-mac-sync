@@ -31,4 +31,14 @@ interface IScreenService {
      */
     String startApp(String sid, in String[] addrs, int port, in byte[] sendKey, in byte[] recvKey, IScreenCallback cb,
                     int w, int h, int dpi, in Bundle launch) = 4;
+
+    /**
+     * Universal Control: connects to the Mac like startMirror, sends no video, and injects the Mac's
+     * mouse and keyboard into display 0 (docs/protocol.md "Universal Control"). Runs alongside a mirror
+     * or app session. Returns null on success, else the reason it could not start.
+     */
+    String startControl(String sid, in String[] addrs, int port, in byte[] sendKey, in byte[] recvKey, IScreenCallback cb) = 5;
+
+    /** Ends the control session, if any. */
+    void stopControl() = 6;
 }

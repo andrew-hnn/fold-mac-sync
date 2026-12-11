@@ -99,6 +99,16 @@ osascript -l JavaScript -e 'ObjC.import("Foundation"); $.NSDistributedNotificati
 It does the same as the menu items (`extend` may show the one-time Screen Recording and
 Accessibility prompts). Any process of the logged-in user can post it; it carries no data.
 
+## Universal Control (v8)
+
+Turn on **Universal Control** in the menu and pick which side of your screens the Fold is on. Push the pointer
+past that edge and the Mac's mouse, trackpad and keyboard drive the Fold: the Fold shows a pointer, clicks and
+scrolls go to whatever is under it, and typing goes to the Fold as a hardware keyboard. Move back past the
+Fold's edge facing the Mac to return, or press Control+Option+Command together. Right-click is Back, the middle
+button is Home. It needs Shizuku on the Fold, both devices on the same network, and **Accessibility** for
+FoldSync on the Mac (asked when you turn it on). The first push after a while takes a second or so to connect.
+Pointer speed: `defaults write io.github.andrewhnn.foldsync.mac ucSpeed -float 1.5` (0.25 to 4).
+
 ## Fold apps in the Dock (v6)
 
 With **Show Fold apps in the Dock** on (the default), FoldSync gets a Dock icon while an app is open on the Fold:

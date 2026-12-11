@@ -1,4 +1,4 @@
-# Fold-Mac Sync protocol, v1 (+ v2-v7 additions)
+# Fold-Mac Sync protocol, v1 (+ v2-v8 additions)
 
 One message format over every transport (BLE, LAN TCP, later USB). Both apps
 must implement this file exactly; change it here first.
@@ -363,6 +363,40 @@ The Mac window sends:
   puts it on the clipboard as shell (marked sensitive, with SystemUI's suppress-overlay extra and
   `io.github.andrewhnn.foldsync.TYPING`), sends Ctrl+V (or KEYCODE_PASTE without the HID keyboard), and puts the
   user's clip back 1.5 s after the last paste. Clipboard sync skips clips with the TYPING extra.
+
+### Universal Control (v8, `control` sessions)
+The Mac's own keyboard and mouse drive the Fold when the pointer is pushed past the Mac's screen edge on the
+side where the Fold sits (menu: Universal Control, Fold on the left/right/above/below). No video is sent: the
+user looks at the Fold itself. It is a screen session with mode `control`, started by the Mac the first time
+the pointer is pushed past the edge (`screen_start` as above, without `buffer_ms`). It is a session of its own:
+it runs alongside an extend, mirror or app session and is not replaced by one. The Mac ends it when Universal
+Control is turned off or after 5 minutes without use; the next push starts a new one.
+
+The Fold's HELLO is `{"sid","mode":"control","w","h","dpi"}` with display 0's logical size (rotation applied)
+and density; it sends SIZE (same JSON) when that changes (folded/unfolded, rotated). Mac -> Fold:
+
+| type | name | payload |
+|---|---|---|
+| 0x28 | POINTER | `[buttons u8: bit0 primary][x f32][y f32]`, x, y in 0..1 of display 0. The whole pointer state: the first one after start or POINTER_LEAVE means the pointer has entered the Fold |
+| 0x29 | POINTER_LEAVE | empty: the pointer went back to the Mac |
+| 0x21 | SCROLL | as above, at the pointer |
+| 0x22 | KEY | right button = BACK, middle = HOME, side buttons = BACK |
+| 0x24 | HID_REPORT | the Mac keyboard's whole state, as in Keyboard below, sent only while the pointer is on the Fold |
+
+The Mac keeps the pointer position itself. Mouse deltas (already accelerated by macOS) move it by
+`dpi / 160 * speed` Fold pixels per Mac point, clamped to the display. Pushing past the Fold's edge that faces the Mac sends
+POINTER_LEAVE and puts the Mac pointer back at the matching place on its edge. While the pointer is on the Fold
+the Mac hides its own pointer, freezes it, and swallows mouse, scroll and key events (an event tap, which needs
+Accessibility); pressing Control+Option+Command together brings it back at once. Entering needs a push of 24 points past the edge, with no button held, so a scroll bar
+at the edge stays usable. If the link drops, the Mac gets its pointer back at once.
+
+The Fold (shell UserService) injects mouse events (SOURCE_MOUSE: hover moves, primary button press/release,
+scroll) into display 0 and draws a pointer of its own in an overlay window (the app holds SYSTEM_ALERT_WINDOW,
+granted by shell with appops, no prompt), because Android shows no pointer for injected events. The overlay is
+offset one pixel from the hot spot and never takes touches. On entry it wakes the screen and creates the UHID
+keyboard from Keyboard below; on POINTER_LEAVE it releases any held button, removes the keyboard (the on-screen
+keyboard comes back) and hides the pointer. Keys are raw HID only: the Mac's input method is not used here, so
+text is typed with the Fold's physical keyboard layout.
 
 ### Live activities (v7)
 - `live`: Fold -> Mac for ongoing "live" cards: Android 16 promoted notifications (`FLAG_PROMOTED_ONGOING`,

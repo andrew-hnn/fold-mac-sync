@@ -77,4 +77,13 @@ class ScreenProtoTest {
         // Same bytes the Mac sends/parses (ExtendView.payload).
         assertEquals("{\"view\":\"mirror\"}", String(ScreenProto.view("mirror")))
     }
+
+    @Test fun pointerPayload() {
+        // Same bytes as the Mac's UniversalControlTests.testPointerPayloadRoundTripMatchesAndroid.
+        val b = ScreenProto.pointer(1, 0.25f, 1f)
+        assertEquals("013e8000003f800000", b.joinToString("") { "%02x".format(it) })
+        assertEquals(ScreenProto.Pointer(1, 0.25f, 1f), ScreenProto.parsePointer(b))
+        assertNull(ScreenProto.parsePointer(byteArrayOf(1, 2, 3)))
+        assertNull(ScreenProto.parsePointer(ScreenProto.pointer(0, Float.NaN, 0f)))
+    }
 }

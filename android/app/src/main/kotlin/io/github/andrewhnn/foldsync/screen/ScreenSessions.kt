@@ -27,6 +27,9 @@ import java.util.concurrent.Executors
  * - mirror: binds [ScreenUserService] through Shizuku and asks it to stream display 0.
  * - extend: keeps the session parameters here and starts [ExtendActivity] (as shell, since the app
  *   is in the background), which connects and shows the Mac's virtual display.
+ * - control (Universal Control): binds [ScreenUserService] and asks it to inject the Mac's mouse and
+ *   keyboard into display 0; [ControlCursor] draws the pointer. A slot of its own ([control]), so it
+ *   runs alongside the other modes and neither replaces the other.
  *
  * The shell UserService process lives only while a session needs it; it is unbound afterwards.
  */
@@ -53,7 +56,7 @@ object ScreenSessions {
         val pkg: String? = null,
     ) {
         /** Modes that run in the shell UserService (stream a display of the Fold to the Mac). */
-        val usesShell get() = mode == ScreenProto.MODE_MIRROR || mode == ScreenProto.MODE_APP
+        val usesShell get() = mode == ScreenProto.MODE_MIRROR || mode == ScreenProto.MODE_APP || mode == ScreenProto.MODE_CONTROL
     }
 
     /** Sends a message to the Mac over BLE (set by SyncService while it runs). */
@@ -69,6 +72,10 @@ object ScreenSessions {
 
     /** The current session, if any (main thread). */
     @Volatile var current: Params? = null
+        private set
+
+    /** The Universal Control session, if any (main thread). */
+    @Volatile var control: Params? = null
         private set
 
     /** What app mode opens on its display: the notification's intent, else the package's launcher activity. */
@@ -111,12 +118,19 @@ object ScreenSessions {
             service = null
             bound = false
             current?.takeIf { it.usesShell }?.let { ended(it.sid, "screen service died", notifyMac = true) }
+            control?.let { ended(it.sid, "screen service died", notifyMac = true) }
         }
     }
 
     private val callback = object : IScreenCallback.Stub() {
         override fun onEnded(sid: String?, reason: String?) {
             main.post { if (sid != null) ended(sid, reason ?: "ended", notifyMac = true) }
+        }
+
+        override fun onPointer(sid: String?, x: Float, y: Float, visible: Boolean) {
+            val ctx = app ?: return
+            if (sid == null || sid != control?.sid) return
+            ControlCursor.update(ctx, x, y, visible)
         }
     }
 
@@ -130,7 +144,8 @@ object ScreenSessions {
         val arr = body.optJSONArray("addrs")
         val addrs = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optString(it)?.takeIf { s -> s.isNotBlank() } }
         if (sid.isEmpty() || salt == null || port !in 1..65535 || addrs.isEmpty() ||
-            (mode != ScreenProto.MODE_EXTEND && mode != ScreenProto.MODE_MIRROR && mode != ScreenProto.MODE_APP)
+            (mode != ScreenProto.MODE_EXTEND && mode != ScreenProto.MODE_MIRROR && mode != ScreenProto.MODE_APP &&
+                mode != ScreenProto.MODE_CONTROL)
         ) {
             Log.w(TAG, "screen_start: bad body")
             if (sid.isNotEmpty()) sendStop(sid, "bad screen_start")
@@ -152,6 +167,9 @@ object ScreenSessions {
     fun onStopFromMac(body: JSONObject) {
         val sid = body.optString("sid")
         main.post {
+            control?.let { c ->
+                if (sid == c.sid) { stopLocal(c, "Mac ended the session", notifyMac = false); return@post }
+            }
             val cur = current ?: return@post
             if (sid.isNotEmpty() && sid != cur.sid) return@post
             stopLocal(cur, "Mac ended the session", notifyMac = false)
@@ -162,6 +180,7 @@ object ScreenSessions {
 
     private fun start(context: Context, p: Params) {
         app = context
+        if (p.mode == ScreenProto.MODE_CONTROL) { startControl(context, p); return }
         current?.let { stopLocal(it, "replaced by a new session", notifyMac = true) }
         current = p
         SyncState.update { it.copy(lastEvent = "Screen: ${p.mode} starting") }
@@ -210,6 +229,27 @@ object ScreenSessions {
         }
     }
 
+    private fun startControl(context: Context, p: Params) {
+        control?.let { stopLocal(it, "replaced by a new session", notifyMac = true) }
+        control = p
+        Log.i(TAG, "start control sid=${p.sid} addrs=${p.addrs} port=${p.port}")
+        withService(context) { svc, err ->
+            if (control !== p) return@withService
+            if (svc == null) { ended(p.sid, err ?: "Shizuku unavailable", notifyMac = true); return@withService }
+            io.execute {
+                val result = try {
+                    svc.startControl(p.sid, p.addrs.toTypedArray(), p.port, p.sendKey, p.recvKey, callback)
+                } catch (t: Throwable) {
+                    "${t.javaClass.simpleName}: ${t.message}"
+                }
+                main.post {
+                    if (result != null) ended(p.sid, result, notifyMac = true)
+                    else if (control === p) SyncState.update { it.copy(lastEvent = "Universal Control: ready") }
+                }
+            }
+        }
+    }
+
     private fun launchExtend(context: Context, p: Params) {
         val component = "${BuildConfig.APPLICATION_ID}/${ExtendActivity::class.java.name}"
         if (ShizukuClipboard.hasPermission()) {
@@ -247,6 +287,14 @@ object ScreenSessions {
     /** The activity or mirror service reports the end of a session. */
     fun ended(sid: String, reason: String, notifyMac: Boolean) {
         main.post {
+            control?.takeIf { it.sid == sid }?.let {
+                control = null
+                ControlCursor.hide()
+                Log.i(TAG, "control session $sid ended: $reason")
+                if (notifyMac) sendStop(sid, reason)
+                maybeUnbind()
+                return@post
+            }
             val cur = current
             if (cur == null || cur.sid != sid) return@post
             current = null
@@ -259,6 +307,14 @@ object ScreenSessions {
     }
 
     private fun stopLocal(p: Params, reason: String, notifyMac: Boolean) {
+        if (p.mode == ScreenProto.MODE_CONTROL) {
+            service?.let { s -> io.execute { runCatching { s.stopControl() } } }
+            control = null
+            ControlCursor.hide()
+            if (notifyMac) sendStop(p.sid, reason)
+            maybeUnbind()
+            return
+        }
         when (p.mode) {
             ScreenProto.MODE_MIRROR, ScreenProto.MODE_APP -> service?.let { s -> io.execute { runCatching { s.stopMirror() } } }
             ScreenProto.MODE_EXTEND -> extendCloser?.invoke(reason)
@@ -306,7 +362,7 @@ object ScreenSessions {
     }
 
     private val unbindRunnable = Runnable {
-        if (current?.usesShell == true || !bound) return@Runnable
+        if (current?.usesShell == true || control != null || !bound) return@Runnable
         bound = false
         service = null
         runCatching { Shizuku.unbindUserService(userServiceArgs, connection, true) }

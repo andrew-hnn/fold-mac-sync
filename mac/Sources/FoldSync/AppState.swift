@@ -185,6 +185,8 @@ final class AppState: ObservableObject {
     private let pairWindow: PairWindowController
     /// Screen sharing (v3): Fold as a display, or the Fold mirrored in a window.
     let screen = ScreenSharing()
+    /// Universal Control (v8): this Mac's keyboard and mouse on the Fold, past the screen edge.
+    let control = UniversalControl()
     /// Keys counted today (in memory; a restart may count an update of an older key again).
     private var countedKeys = Set<String>()
     /// Automation hook (Shortcuts, scripts): see "Automation" in README.md.
@@ -267,6 +269,12 @@ final class AppState: ObservableObject {
 
         // `object` is the command: "extend", "mirror", "stop", or the playback setting "smooth" / "low-latency". Posted with
         // DistributedNotificationCenter by any local process (no payload, nothing secret).
+        control.deviceId = deviceId
+        control.sendToFold = { [weak self] msg in self?.send(msg) ?? false }
+        control.codecProvider = { [weak self] in self?.codec }
+        if let name = defaults.string(forKey: Keys.peerName) { control.peerName = name }
+        control.resume()
+
         screenObserver = DistributedNotificationCenter.default().addObserver(
             forName: Self.screenNotification, object: nil, queue: .main
         ) { [weak self] note in
@@ -395,6 +403,7 @@ final class AppState: ObservableObject {
             if let payload = NotifPayload(message: msg) { showNotif(payload) }
         case ScreenProto.screenStop:
             screen.handleStop(msg)
+            control.handleStop(msg)
         case MessageType.call:
             if let call = CallInfo(message: msg) { handleCall(call) }
         case MessageType.hotspotState:
@@ -733,6 +742,7 @@ final class AppState: ObservableObject {
         defaults.set(name, forKey: Keys.peerName)
         pairing = .paired(name: name)
         screen.peerName = name
+        control.peerName = name
         let iconBytes = msg.body["macHandoffIconBytes"]?.intValue ?? 3072
         // Reserve space for the envelope and JSON fields before the 4:3 base64 expansion.
         let linkBudget = (max(0, central.maximumEnvelopeLength - 512) / 4) * 3
