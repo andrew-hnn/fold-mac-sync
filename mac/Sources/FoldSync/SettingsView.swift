@@ -2,7 +2,7 @@ import AppKit
 import FoldSyncCore
 import SwiftUI
 
-private enum SettingsSection: Int, CaseIterable {
+private enum SettingsSection: CaseIterable {
     case general, screen, calls, handoff
 
     var title: String {
@@ -13,20 +13,56 @@ private enum SettingsSection: Int, CaseIterable {
         case .handoff: "Handoff & Notifications"
         }
     }
+
+    var icon: String {
+        switch self {
+        case .general: "gearshape"
+        case .screen: "display"
+        case .calls: "phone"
+        case .handoff: "bell"
+        }
+    }
+}
+
+private final class SettingsNavigation: ObservableObject {
+    @Published var section: SettingsSection = .general
+}
+
+private struct SettingsSidebar: View {
+    @ObservedObject var navigation: SettingsNavigation
+
+    var body: some View {
+        List(selection: Binding<SettingsSection?>(
+            get: { navigation.section },
+            set: { if let section = $0 { navigation.section = section } }
+        )) {
+            ForEach(SettingsSection.allCases, id: \.self) { section in
+                Label(section.title, systemImage: section.icon)
+                    .tag(section)
+            }
+        }
+        .listStyle(.sidebar)
+        .accessibilityLabel("Settings sections")
+    }
 }
 
 private struct SettingsView: View {
-    let section: SettingsSection
-    let state: AppState
+    @ObservedObject var navigation: SettingsNavigation
 
     var body: some View {
-        content
-            .environmentObject(state)
-            .frame(width: 500, height: 440)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(navigation.section.title)
+                .font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 24)
+                .padding(.top, 16)
+                .padding(.bottom, 4)
+            content
+        }
     }
 
     @ViewBuilder private var content: some View {
-        switch section {
+        switch navigation.section {
         case .general: GeneralSettings()
         case .screen: ScreenSettings()
         case .calls: CallsSettings()
@@ -243,54 +279,42 @@ private struct HandoffSettings: View {
 /// a menu bar app: macOS 14+ ignores the showSettingsWindow: action outside a SettingsLink, and an
 /// accessory app's settings window can open behind other apps.
 @MainActor
-final class SettingsWindowController: NSObject, NSToolbarDelegate {
-    private static let sections = NSToolbarItem.Identifier("SettingsSections")
+final class SettingsWindowController {
     private var window: NSWindow?
 
     func show(state: AppState) {
         if window == nil {
-            let hosting = NSHostingController(rootView: SettingsView(section: .general, state: state))
-            let w = NSWindow(contentViewController: hosting)
+            let navigation = SettingsNavigation()
+            let split = NSSplitViewController()
+            split.splitView.isVertical = true
+            let sidebar = NSSplitViewItem(sidebarWithViewController: NSHostingController(
+                rootView: SettingsSidebar(navigation: navigation)
+            ))
+            sidebar.minimumThickness = 220
+            sidebar.maximumThickness = 280
+            sidebar.canCollapse = false
+            split.addSplitViewItem(sidebar)
+            let detail = NSSplitViewItem(viewController: NSHostingController(
+                rootView: SettingsView(navigation: navigation).environmentObject(state)
+            ))
+            detail.minimumThickness = 420
+            split.addSplitViewItem(detail)
+
+            let size = NSSize(width: 740, height: 560)
+            let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                             backing: .buffered, defer: false)
             w.title = "FoldSync Settings"
-            w.styleMask = [.titled, .closable, .miniaturizable]
             w.isReleasedWhenClosed = false
             w.titleVisibility = .hidden
-            w.toolbarStyle = .unified
-            let toolbar = NSToolbar(identifier: "FoldSyncSettings")
-            toolbar.delegate = self
-            toolbar.centeredItemIdentifiers = [Self.sections]
-            w.toolbar = toolbar
+            w.titlebarAppearsTransparent = true
+            w.contentViewController = split
+            w.contentMinSize = NSSize(width: 650, height: 400)
+            w.setContentSize(size)
             w.center()
             window = w
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
-    }
-
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.sections]
-    }
-
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.sections]
-    }
-
-    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
-                 willBeInsertedIntoToolbar: Bool) -> NSToolbarItem? {
-        guard identifier == Self.sections else { return nil }
-        let titles = SettingsSection.allCases.map(\.title)
-        let group = NSToolbarItemGroup(itemIdentifier: identifier, titles: titles, selectionMode: .selectOne,
-                                       labels: titles, target: self, action: #selector(selectSection(_:)))
-        group.label = "Settings section"
-        group.isBordered = true
-        group.controlRepresentation = .expanded
-        group.selectedIndex = SettingsSection.general.rawValue
-        return group
-    }
-
-    @objc private func selectSection(_ group: NSToolbarItemGroup) {
-        guard let section = SettingsSection(rawValue: group.selectedIndex),
-              let hosting = window?.contentViewController as? NSHostingController<SettingsView> else { return }
-        hosting.rootView = SettingsView(section: section, state: hosting.rootView.state)
     }
 }
