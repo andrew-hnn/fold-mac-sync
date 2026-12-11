@@ -280,6 +280,7 @@ final class AppState: ObservableObject {
         appLog.info("screen: automation command \(command ?? "nil", privacy: .public)")
         switch command {
         case "stop": screen.stop()
+        case "phone-stop": screen.stopPhone()
         case "smooth": screen.smooth = true
         case "low-latency": screen.smooth = false
         case let c? where c.hasPrefix("app:"):
@@ -353,6 +354,24 @@ final class AppState: ObservableObject {
         pairURI = PairInfo(macDeviceId: deviceId, name: macName, pairKey: key).uri
         central.restart()
         pairWindow.show(state: self)
+    }
+
+    /// "Use my phone": Fold Mirroring.app when it is installed (its own Dock icon), else the Fold's screen in
+    /// a FoldSync window as before.
+    func openPhone() {
+        if !PhoneApp.open() { screen.start(.mirror) }
+    }
+
+    /// Fold Mirroring may have just launched FoldSync: give the Bluetooth link a few seconds to come up
+    /// before asking the Fold for its screen.
+    private func openPhoneWhenConnected(tries: Int = 20) {
+        if ble == .connected || tries == 0 || pairing == .unpaired {
+            screen.openPhone()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.openPhoneWhenConnected(tries: tries - 1)
+        }
     }
 
     func openSettings() {
@@ -486,6 +505,12 @@ final class AppState: ObservableObject {
     }
 
     func handleURL(_ url: URL) {
+        // foldsync://phone/open from Fold Mirroring.app (see PhoneApp).
+        if url.host == "phone" {
+            appLog.info("phone URL \(url.path, privacy: .public)")
+            if url.path == "/stop" { screen.stopPhone() } else { openPhoneWhenConnected() }
+            return
+        }
         if let a = LiveActionURL(url: url) {
             appLog.info("live action URL \(a.index, privacy: .public)")
             sendLiveAction(key: a.key, index: a.index)

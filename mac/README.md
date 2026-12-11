@@ -7,6 +7,7 @@ Protocol: [`../docs/protocol.md`](../docs/protocol.md).
 
 - `Sources/FoldSyncCore`: protocol, crypto (HKDF/AES-GCM via CryptoKit), BLE chunking, dedup. No AppKit.
 - `Sources/FoldSync`: the menu bar app (SwiftUI `MenuBarExtra`, CoreBluetooth central, clipboard watcher).
+- `Sources/FoldMirroring`: Fold Mirroring.app, "Use my phone" as its own Dock app (see below).
 - `Tests/FoldSyncCoreTests`: unit tests for the core.
 - `scripts/bundle.sh`: builds and packages `build/FoldSync.app`.
 
@@ -39,7 +40,12 @@ open build/FoldSync.app
 ```
 
 The icon appears in the menu bar (no Dock icon). To start at login, add `FoldSync.app` in
-System Settings > General > Login Items. Move it to `/Applications` first if you like.
+System Settings > General > Login Items. Move it to `/Applications` first if you like, together with
+`Fold Mirroring.app` (keep the two side by side).
+
+The menu holds status and the everyday actions: **Use my phone**, **Use as display**, call audio
+during a call, **Hotspot**, **Settings…** (Cmd-,) and Quit. Everything set once (pairing, pause,
+notifications, Dock, calls, playback) is in the Settings window.
 
 Logs: `log stream --predicate 'subsystem == "io.github.andrewhnn.foldsync.mac"'`.
 
@@ -65,12 +71,12 @@ notifications and Bluetooth permission is attributed to your terminal app.
 ## Pairing
 
 1. Start the FoldSync app on the Fold and make sure Bluetooth is on for both devices.
-2. On the Mac, open the menu bar icon and choose **Pair new phone…**. A window shows a QR code
+2. On the Mac, open **Settings…** from the menu bar icon and choose **Pair new phone…** under General. A window shows a QR code
    (it contains a new random key; pairing again replaces the old phone).
 3. On the Fold, scan the code from the FoldSync app.
 4. The Fold starts advertising; the Mac connects and both sides send `hello`. When the Mac gets
-   the Fold's `hello`, the menu shows **Paired with <phone name>** and the window says so.
-5. Copy text on either device; it appears on the other one. **Pause sync** stops sending and
+   the Fold's `hello`, the menu shows the phone's name and the window says so.
+5. Copy text on either device; it appears on the other one. **Pause sync** (Settings > General) stops sending and
    applying clips without disconnecting.
 
 Text copied from password managers (pasteboard items marked `org.nspasteboard.ConcealedType` or
@@ -89,7 +95,7 @@ were mirrored today.
 
 Screen sharing can be started and stopped without the menu, e.g. from Shortcuts (Run Shell Script)
 or a script, by posting a distributed notification named `io.github.andrewhnn.foldsync.screen`
-whose object is `extend`, `mirror`, `stop`, `app:<package>` (open that Fold app in a window, as a
+whose object is `extend`, `mirror`, `stop`, `phone-stop` (end Fold Mirroring's session only), `app:<package>` (open that Fold app in a window, as a
 notification click does), or `smooth` / `low-latency` (set the Playback option for the next session):
 
 ```sh
@@ -98,6 +104,20 @@ osascript -l JavaScript -e 'ObjC.import("Foundation"); $.NSDistributedNotificati
 
 It does the same as the menu items (`extend` may show the one-time Screen Recording and
 Accessibility prompts). Any process of the logged-in user can post it; it carries no data.
+
+## Fold Mirroring ("Use my phone")
+
+`Fold Mirroring.app` is the Fold's screen as its own app, like iPhone Mirroring: keep it in the Dock,
+open it from Launchpad or Spotlight, or choose **Use my phone** in the menu (which opens it). It shows
+"Connecting to your Fold…", then the Fold's screen in a window; clicking its Dock icon or Cmd-Tabbing to it
+brings that window forward, and quitting it (or closing the window) ends the session.
+
+It is a small separate app with no Bluetooth or keys of its own: it opens `foldsync://phone/open`, FoldSync
+runs the mirror session as before (waiting a few seconds for Bluetooth if it was just launched), and the two
+talk over the distributed notification `io.github.andrewhnn.foldsync.phone` (`shown` / `closed`, no data).
+While Fold Mirroring is open FoldSync itself stays out of the Dock. Without Fold Mirroring.app next to
+FoldSync.app (or anywhere Launch Services knows it), **Use my phone** opens the window in FoldSync as before.
+Its icon is drawn by `scripts/make-mirroring-icon.py`.
 
 ## Fold apps in the Dock (v6)
 
