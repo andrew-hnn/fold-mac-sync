@@ -13,13 +13,6 @@ struct FoldSyncApp: App {
             MenuBarLabel(icon: state.menuIcon, live: state.live)
         }
         .menuBarExtraStyle(.window)
-
-        // The in-app Settings window (⌘, and the menu's "Settings…"). Shares the same AppState
-        // instance as the menu, so controls in either place drive identical state.
-        Settings {
-            SettingsView()
-                .environmentObject(state)
-        }
     }
 }
 

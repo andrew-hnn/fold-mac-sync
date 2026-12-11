@@ -97,7 +97,7 @@ private struct ScreenControls: View {
             } else {
                 HStack {
                     Button("Use as display") { screen.start(.extend) }
-                    Button("Mirror phone") { screen.start(.mirror) }
+                    Button("Use my phone") { AppState.current?.openPhone() }
                 }
                 .disabled(!connected)
                 if !connected {
@@ -226,7 +226,24 @@ private struct HandoffSettings: View {
 /// Opens the SwiftUI `Settings` scene from the (accessory) menu-bar app, bringing it to the front.
 /// Uses the AppKit responder action so it works the same on macOS 13 and 14+.
 @MainActor
-func openAppSettings() {
-    NSApp.activate(ignoringOtherApps: true)
-    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+/// Plain AppKit window hosting SettingsView. The SwiftUI Settings scene can't be opened reliably from
+/// a menu bar app: macOS 14+ ignores the showSettingsWindow: action outside a SettingsLink, and an
+/// accessory app's settings window can open behind other apps.
+@MainActor
+final class SettingsWindowController {
+    private var window: NSWindow?
+
+    func show(state: AppState) {
+        if window == nil {
+            let hosting = NSHostingController(rootView: SettingsView().environmentObject(state))
+            let w = NSWindow(contentViewController: hosting)
+            w.title = "FoldSync Settings"
+            w.styleMask = [.titled, .closable, .miniaturizable]
+            w.isReleasedWhenClosed = false
+            w.center()
+            window = w
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
 }
