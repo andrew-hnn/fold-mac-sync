@@ -224,9 +224,6 @@ private struct HandoffSettings: View {
 
 // MARK: - Opening the window
 
-/// Opens the SwiftUI `Settings` scene from the (accessory) menu-bar app, bringing it to the front.
-/// Uses the AppKit responder action so it works the same on macOS 13 and 14+.
-@MainActor
 /// Plain AppKit window hosting SettingsView. The SwiftUI Settings scene can't be opened reliably from
 /// a menu bar app: macOS 14+ ignores the showSettingsWindow: action outside a SettingsLink, and an
 /// accessory app's settings window can open behind other apps.
