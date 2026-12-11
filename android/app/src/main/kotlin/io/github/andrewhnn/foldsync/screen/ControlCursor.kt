@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Universal Control's pointer on the Fold (docs/protocol.md "Universal Control"). Android draws no
- * pointer for injected mouse events, so the app draws an arrow in a small overlay window that never
+ * pointer for injected mouse events, so the app draws a cursor in a small overlay window that never
  * takes touches or focus. The window sits one pixel right of and below the hot spot, so it is never
  * over the point that gets clicked (an overlay there would block the click as an untrusted occlusion).
  *
@@ -25,15 +25,31 @@ import java.util.concurrent.atomic.AtomicReference
  */
 object ControlCursor {
     private const val TAG = "FoldSyncControl"
+    private const val PREFS = "universal_control"
+    private const val KEY_STYLE = "cursor_style"
+
+    enum class Style(val key: String) {
+        ARROW("arrow"), DOT("dot"), RING("ring"),
+    }
 
     private class Pos(val x: Float, val y: Float, val visible: Boolean)
 
     private val main = Handler(Looper.getMainLooper())
     private val pending = AtomicReference<Pos?>(null)
     private var app: Context? = null
-    private var view: ArrowView? = null
+    private var view: CursorView? = null
     private var params: WindowManager.LayoutParams? = null
     private var failed = false
+
+    fun style(context: Context): Style {
+        val key = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_STYLE, null)
+        return Style.entries.firstOrNull { it.key == key } ?: Style.ARROW
+    }
+
+    fun setStyle(context: Context, style: Style) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_STYLE, style.key).apply()
+        main.post { view?.style = style }
+    }
 
     /** Any thread. */
     fun update(context: Context, x: Float, y: Float, visible: Boolean) {
@@ -56,7 +72,7 @@ object ControlCursor {
         val lp = params
         if (v == null || lp == null) {
             if (failed) return
-            val nv = ArrowView(ctx)
+            val nv = CursorView(ctx, style(ctx))
             val nlp = WindowManager.LayoutParams(
                 nv.w, nv.h,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -98,8 +114,14 @@ object ControlCursor {
         runCatching { app?.getSystemService(WindowManager::class.java)?.removeViewImmediate(v) }
     }
 
-    /** The classic arrow, tip at (0, 0): white with a dark outline. */
-    private class ArrowView(context: Context) : View(context) {
+    /** Draws each style inside the same click-safe overlay bounds. */
+    private class CursorView(context: Context, initialStyle: Style) : View(context) {
+        var style = initialStyle
+            set(value) {
+                field = value
+                invalidate()
+            }
+
         private val unit = context.resources.displayMetrics.density * 1.25f
         private val stroke = unit * 1.1f
         val w = (12 * unit + stroke * 2).toInt()
@@ -117,9 +139,32 @@ object ControlCursor {
             color = 0xFF1A1A1A.toInt(); style = Paint.Style.STROKE; strokeWidth = stroke; strokeJoin = Paint.Join.ROUND
         }
 
+        private val darkFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1A1A1A.toInt() }
+        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = unit
+        }
+
         override fun onDraw(canvas: Canvas) {
-            canvas.drawPath(path, fill)
-            canvas.drawPath(path, outline)
+            when (style) {
+                Style.ARROW -> {
+                    canvas.drawPath(path, fill)
+                    canvas.drawPath(path, outline)
+                }
+                Style.DOT -> {
+                    val center = 4 * unit
+                    canvas.drawCircle(center, center, 3.5f * unit, darkFill)
+                    canvas.drawCircle(center, center, 2.5f * unit, fill)
+                }
+                Style.RING -> {
+                    val center = 6 * unit
+                    val radius = 4 * unit
+                    canvas.drawCircle(center, center, radius, outline)
+                    canvas.drawCircle(center, center, radius + unit, outline)
+                    canvas.drawCircle(center, center, radius + unit / 2, ring)
+                }
+            }
         }
     }
 }
