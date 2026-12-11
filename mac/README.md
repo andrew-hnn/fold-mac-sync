@@ -126,15 +126,33 @@ AirPlay receivers and Sidecar iPads. FoldSync instead offers `foldsync://display
 `/off`), which does what **Use as display** does (launching FoldSync if needed and waiting up to 10 s for
 Bluetooth); pressing it again ends the session.
 
-To get a Control Centre button (macOS 26):
+### The built-in button (macOS 26)
+
+`ControlExtension/` is a WidgetKit `ControlWidget` extension with one button, **Use Fold as display**,
+which opens `foldsync://display/toggle`. `scripts/bundle.sh` builds it and embeds it as
+`FoldSync.app/Contents/PlugIns/FoldSyncControls.appex` when you give it a signing team:
+
+```sh
+brew install xcodegen                     # once; full Xcode 26+ is also needed for this part
+security find-identity -v -p codesigning  # pick an "Apple Development: …" identity; its team ID is in
+                                          # Xcode > Settings > Accounts, or the OU of the certificate
+FOLDSYNC_TEAM_ID=ABCDE12345 \
+FOLDSYNC_SIGN_IDENTITY="Apple Development: Your Name (XXXXXXXXXX)" \
+scripts/bundle.sh
+```
+
+Xcode must be signed in to that team's account (Xcode > Settings > Accounts), because the build creates
+a development profile for the extension's bundle ID, `io.github.andrewhnn.foldsync.mac.controls`. Change
+the bundle IDs only together: the extension's (in `ControlExtension/project.yml`) must start with
+FoldSync's (`BUNDLE_ID` in `bundle.sh`). Then open FoldSync once and add the button in Control Centre >
+**Edit Controls** (it is listed under FoldSync). Without `FOLDSYNC_TEAM_ID` the extension is skipped.
+
+### Without Xcode: a shortcut
 
 1. In Shortcuts, make a shortcut named **Use Fold as display** with one action, **Open URLs**:
    `foldsync://display/toggle`. Give it the `display` symbol.
 2. Control Centre > **Edit Controls** > **Shortcuts**, and drag **Use Fold as display** in. It can also go
    in the menu bar the same way.
-
-A native control (WidgetKit `ControlWidget` with an App Intent) would need an Xcode project and a signing
-team, for the same reasons as the hotspot toggle (see "Design note" below), so it is not built here.
 
 ## Fold apps in the Dock (v6)
 
@@ -172,6 +190,10 @@ In Shortcuts, use **Open URLs** with that URL. On macOS 26 a shortcut can be add
 (Edit Controls > Shortcuts), which gives a Control Centre button without an app extension.
 
 ### Design note: a native Control Centre toggle
+
+`ControlExtension/` (see "Use Fold as display" in Control Centre) now provides the extension, team signing
+and build steps below, so a hotspot control could be added there as a second control. A plain button opening
+`foldsync://hotspot/toggle` needs nothing more; a toggle that shows the state needs steps 2 and 3.
 
 A real Control Centre control is a WidgetKit `ControlWidget` (macOS 26), which lives in an app
 extension. SwiftPM can't build or embed app extensions, so it is not built here. It would take:

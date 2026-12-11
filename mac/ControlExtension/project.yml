@@ -1,0 +1,33 @@
+# XcodeGen spec for the Control Centre extension only (FoldSync itself stays a SwiftPM build).
+# scripts/bundle.sh runs `xcodegen` on this and builds it with xcodebuild when FOLDSYNC_TEAM_ID is set.
+# The signing team is passed on the xcodebuild command line (DEVELOPMENT_TEAM), never stored here.
+name: FoldSyncControls
+options:
+  deploymentTarget:
+    macOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  FoldSyncControls:
+    type: app-extension
+    platform: macOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: FoldSyncControls.swift
+    settings:
+      base:
+        PRODUCT_NAME: FoldSyncControls
+        # Must start with FoldSync's bundle id (io.github.andrewhnn.foldsync.mac), the app that embeds it.
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.andrewhnn.foldsync.mac.controls
+        INFOPLIST_FILE: Info.plist
+        CODE_SIGN_ENTITLEMENTS: FoldSyncControls.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: AppIntents.framework
