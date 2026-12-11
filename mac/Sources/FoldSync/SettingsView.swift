@@ -2,22 +2,36 @@ import AppKit
 import FoldSyncCore
 import SwiftUI
 
-/// The in-app Settings window (⌘, and the menu's "Settings…"). A TabView of the sections that used to
-/// crowd the menu bar menu. Every control binds to the same shared `AppState` the menu uses, so state
-/// and wiring are identical — this is only where the controls live.
-struct SettingsView: View {
-    var body: some View {
-        TabView {
-            GeneralSettings()
-                .tabItem { Label("General", systemImage: "gearshape") }
-            ScreenSettings()
-                .tabItem { Label("Screen", systemImage: "display") }
-            CallsSettings()
-                .tabItem { Label("Calls", systemImage: "phone") }
-            HandoffSettings()
-                .tabItem { Label("Handoff & Notifications", systemImage: "bell") }
+private enum SettingsSection: Int, CaseIterable {
+    case general, screen, calls, handoff
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .screen: "Screen"
+        case .calls: "Calls"
+        case .handoff: "Handoff & Notifications"
         }
-        .frame(width: 500, height: 440)
+    }
+}
+
+private struct SettingsView: View {
+    let section: SettingsSection
+    let state: AppState
+
+    var body: some View {
+        content
+            .environmentObject(state)
+            .frame(width: 500, height: 440)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch section {
+        case .general: GeneralSettings()
+        case .screen: ScreenSettings()
+        case .calls: CallsSettings()
+        case .handoff: HandoffSettings()
+        }
     }
 }
 
@@ -229,20 +243,54 @@ private struct HandoffSettings: View {
 /// a menu bar app: macOS 14+ ignores the showSettingsWindow: action outside a SettingsLink, and an
 /// accessory app's settings window can open behind other apps.
 @MainActor
-final class SettingsWindowController {
+final class SettingsWindowController: NSObject, NSToolbarDelegate {
+    private static let sections = NSToolbarItem.Identifier("SettingsSections")
     private var window: NSWindow?
 
     func show(state: AppState) {
         if window == nil {
-            let hosting = NSHostingController(rootView: SettingsView().environmentObject(state))
+            let hosting = NSHostingController(rootView: SettingsView(section: .general, state: state))
             let w = NSWindow(contentViewController: hosting)
             w.title = "FoldSync Settings"
             w.styleMask = [.titled, .closable, .miniaturizable]
             w.isReleasedWhenClosed = false
+            w.titleVisibility = .hidden
+            w.toolbarStyle = .unified
+            let toolbar = NSToolbar(identifier: "FoldSyncSettings")
+            toolbar.delegate = self
+            toolbar.centeredItemIdentifiers = [Self.sections]
+            w.toolbar = toolbar
             w.center()
             window = w
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [Self.sections]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [Self.sections]
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar: Bool) -> NSToolbarItem? {
+        guard identifier == Self.sections else { return nil }
+        let titles = SettingsSection.allCases.map(\.title)
+        let group = NSToolbarItemGroup(itemIdentifier: identifier, titles: titles, selectionMode: .selectOne,
+                                       labels: titles, target: self, action: #selector(selectSection(_:)))
+        group.label = "Settings section"
+        group.isBordered = true
+        group.controlRepresentation = .expanded
+        group.selectedIndex = SettingsSection.general.rawValue
+        return group
+    }
+
+    @objc private func selectSection(_ group: NSToolbarItemGroup) {
+        guard let section = SettingsSection(rawValue: group.selectedIndex),
+              let hosting = window?.contentViewController as? NSHostingController<SettingsView> else { return }
+        hosting.rootView = SettingsView(section: section, state: hosting.rootView.state)
     }
 }
