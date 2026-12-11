@@ -26,17 +26,6 @@ enum HotspotPhase: Equatable {
     case error(String)
 }
 
-struct ClipInfo: Equatable {
-    var preview: String
-    var date: Date
-
-    init(text: String, date: Date = Date()) {
-        let oneLine = text.replacingOccurrences(of: "\n", with: " ")
-        preview = oneLine.count > 60 ? String(oneLine.prefix(60)) + "…" : oneLine
-        self.date = date
-    }
-}
-
 /// Wires the clipboard watcher, BLE central, crypto and UI together. Everything runs on main.
 @MainActor
 final class AppState: ObservableObject {
@@ -61,8 +50,6 @@ final class AppState: ObservableObject {
 
     @Published private(set) var pairing: PairingState = .unpaired
     @Published private(set) var ble: BleState = .off
-    @Published private(set) var lastSent: ClipInfo?
-    @Published private(set) var lastReceived: ClipInfo?
     /// Only set while a pairing QR is on screen (it contains the key).
     @Published private(set) var pairURI: String?
     @Published var paused = false {
@@ -183,6 +170,7 @@ final class AppState: ObservableObject {
     private let dockHandoff = DockHandoff()
     private let macHandoff = MacHandoffSource()
     private let pairWindow: PairWindowController
+    private let settingsWindow = SettingsWindowController()
     /// Screen sharing (v3): Fold as a display, or the Fold mirrored in a window.
     let screen = ScreenSharing()
     /// Universal Control (v8): this Mac's keyboard and mouse on the Fold, past the screen edge.
@@ -373,6 +361,10 @@ final class AppState: ObservableObject {
         pairURI = PairInfo(macDeviceId: deviceId, name: macName, pairKey: key).uri
         central.restart()
         pairWindow.show(state: self)
+    }
+
+    func openSettings() {
+        settingsWindow.show(state: self)
     }
 
     private static func randomKey() -> Data? {
@@ -758,8 +750,6 @@ final class AppState: ObservableObject {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(text, forType: .string)
-        let info = ClipInfo(text: text)
-        lastReceived = info
         // Silent by design: no banner per clip (the user wants no prompts besides the OS's own).
     }
 
@@ -771,7 +761,7 @@ final class AppState: ObservableObject {
             appLog.info("Clip over 32 KiB, not sent")
             return
         }
-        if send(msg) { lastSent = ClipInfo(text: text) }
+        _ = send(msg)
     }
 
     private func sendHello() {

@@ -1,13 +1,13 @@
 import FoldSyncCore
 import SwiftUI
 
-/// Menu controls for Universal Control. Observes UniversalControl directly so its state updates the menu.
+/// Displays live Universal Control settings and status in the Screen tab.
 struct UniversalControlSection: View {
     @ObservedObject var control: UniversalControl
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Toggle("Universal Control", isOn: $control.enabled)
+        Section("Universal Control") {
+            Toggle("Enable Universal Control", isOn: $control.enabled)
                 .help("Push the pointer past the screen edge to use this Mac's keyboard and mouse on the Fold.")
             if control.enabled {
                 Picker("Fold is", selection: $control.side) {
