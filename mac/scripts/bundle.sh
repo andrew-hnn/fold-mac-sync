@@ -36,7 +36,7 @@ rm -f "$LIVE_PROBE"
 if [ "${1:-}" = "--xcode" ]; then
     DERIVED_DATA="$(pwd)/build/xcode"
     xcodebuild -scheme FoldSync-Package -configuration Release -destination 'platform=macOS' \
-        -derivedDataPath "$DERIVED_DATA" CODE_SIGNING_ALLOWED=NO \
+        -derivedDataPath "$DERIVED_DATA" CODE_SIGNING_ALLOWED=NO CLANG_COVERAGE_MAPPING=NO \
         OTHER_SWIFT_FLAGS="$LIVE_FLAG" \
         'OTHER_LDFLAGS=-Xlinker -platform_version -Xlinker macos -Xlinker $(MACOSX_DEPLOYMENT_TARGET) -Xlinker $(SDK_VERSION)' \
         build
