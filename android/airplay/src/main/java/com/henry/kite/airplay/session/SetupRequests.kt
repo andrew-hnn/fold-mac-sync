@@ -454,13 +454,15 @@ object ModernSetupRequests {
      * SET_PARAMETER volume=0 (doubletake audioVolumeBody(false)): real senders
      * set the receiver's audio volume after the audio SETUP — twice in captured
      * pcaps — and 0 dB is the sender's fixed choice. Positive dB values are
-     * invalid here and current receivers may read them as zero gain.
+     * invalid here and current receivers may read them as zero gain. Senders
+     * use -30..0 dB for the slider and -144 for mute.
      */
-    fun modernVolume(controlUri: String): RtspRequest = RtspRequest(
+    fun modernVolume(controlUri: String, db: Double = 0.0): RtspRequest = RtspRequest(
         method = "SET_PARAMETER",
         uri = controlUri,
         headers = mapOf("Content-Type" to "text/parameters"),
-        body = "volume: 0.000000\r\n".toByteArray(Charsets.US_ASCII),
+        body = "volume: %.6f\r\n".format(java.util.Locale.US, db.coerceIn(-144.0, 0.0))
+            .toByteArray(Charsets.US_ASCII),
     )
 }
 

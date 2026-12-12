@@ -5,10 +5,16 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.VolumeProvider
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.net.wifi.WifiManager
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
@@ -36,7 +42,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.Closeable
@@ -50,7 +59,11 @@ class AudioCastService : Service() {
     private var source: Closeable? = null
     private var audioEncoder: Closeable? = null
     private var audioJob: Job? = null
-    private var wifiLock: WifiManager.WifiLock? = null
+    private var mediaSession: MediaSession? = null
+    private var volumeJob: Job? = null
+    private var wifiLocks: List<WifiManager.WifiLock> = emptyList()
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var mutedFold = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -82,7 +95,7 @@ class AudioCastService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
                 if (audio) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0,
         )
-        holdLowLatencyWifi()
+        acquireLocks()
         job = scope.launch {
             val target = receiver.receiver()
             val cm = getSystemService(android.net.ConnectivityManager::class.java)
@@ -109,12 +122,13 @@ class AudioCastService : Service() {
                 CastStatus.message.value = e.message ?: "AirPlay connection failed"
             } finally {
                 audioJob?.cancel()
+                releaseRemoteVolume()
                 runCatching { audioEncoder?.close() }
                 runCatching { source?.close() }
                 runCatching { session?.close() }
                 runCatching { projection?.stop() }
+                releaseLocks()
                 cm.bindProcessToNetwork(null)
-                releaseWifi()
                 source = null
                 audioEncoder = null
                 audioJob = null
@@ -140,6 +154,11 @@ class AudioCastService : Service() {
     private suspend fun playMirrorAudio(target: AirPlayReceiver, capture: MediaProjection) {
         val mirror = MirrorSession(target, credentials, android.os.Build.MODEL)
         session = mirror
+        mirror.onConnectionLost = { error ->
+            Log.w(TAG, "Receiver dropped the audio session: ${target.name}", error)
+            CastStatus.message.value = error.message ?: "Receiver disconnected"
+            job?.cancel()
+        }
         mirror.connect(
             1920, 1080, 30,
             pinProvider = { CastStatus.requestPin(target.name) },
@@ -147,6 +166,7 @@ class AudioCastService : Service() {
             videoEnabled = false,
         )
         setCastingReceiver(target.name)
+        startRemoteVolume(target.name, mirror)
         pumpMirrorAudio(mirror, capture)
     }
 
@@ -200,6 +220,7 @@ class AudioCastService : Service() {
 
         if (withAudio) {
             check(mirror.modernAudio != null || mirror.audioStream != null) { "Receiver declined audio" }
+            startRemoteVolume(target.name, mirror)
             audioJob = scope.launch {
                 try {
                     pumpMirrorAudio(mirror, capture)
@@ -251,6 +272,106 @@ class AudioCastService : Service() {
         }
     }
 
+    /**
+     * Publishes a remote-playback media session so the volume keys and the
+     * system volume slider drive the receiver's AirPlay volume, the way
+     * Spotify Connect drives a speaker. Steps map to -30..0 dB; 0 mutes.
+     * Also mutes the Fold's own speaker for the cast (playback capture is
+     * taken before the device volume, so the Mac still gets full sound).
+     */
+    private fun startRemoteVolume(name: String, mirror: MirrorSession) {
+        muteFold()
+        val level = MutableStateFlow(VOLUME_STEPS)
+        val provider = object : VolumeProvider(VOLUME_CONTROL_ABSOLUTE, VOLUME_STEPS, VOLUME_STEPS) {
+            override fun onSetVolumeTo(volume: Int) {
+                val clamped = volume.coerceIn(0, VOLUME_STEPS)
+                currentVolume = clamped
+                level.value = clamped
+            }
+
+            override fun onAdjustVolume(direction: Int) = onSetVolumeTo(currentVolume + direction)
+        }
+        val media = MediaSession(this, "FoldSyncAirPlay").apply {
+            setPlaybackToRemote(provider)
+            setMetadata(
+                MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, "AirPlay · $name")
+                    .build(),
+            )
+            setPlaybackState(
+                PlaybackState.Builder()
+                    .setState(PlaybackState.STATE_PLAYING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+                    .build(),
+            )
+            isActive = true
+        }
+        mediaSession = media
+        volumeJob = scope.launch {
+            level.drop(1).collectLatest { step ->
+                val db = if (step == 0) MUTE_DB else MIN_DB * (1.0 - step.toDouble() / VOLUME_STEPS)
+                if (!mirror.setVolume(db)) Log.w(TAG, "Receiver ignored volume $step/$VOLUME_STEPS")
+            }
+        }
+    }
+
+    private fun releaseRemoteVolume() {
+        volumeJob?.cancel()
+        volumeJob = null
+        mediaSession?.run {
+            isActive = false
+            release()
+        }
+        mediaSession = null
+        unmuteFold()
+    }
+
+    /** Mutes the Fold's media stream unless it was already muted, so stop restores it. */
+    private fun muteFold() {
+        val audio = getSystemService(AudioManager::class.java)
+        if (mutedFold || audio.isStreamMute(AudioManager.STREAM_MUSIC)) return
+        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+        mutedFold = true
+    }
+
+    private fun unmuteFold() {
+        if (!mutedFold) return
+        getSystemService(AudioManager::class.java)
+            .adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+        mutedFold = false
+    }
+
+    /**
+     * Keeps Wi-Fi out of power save and the CPU awake while casting; with the
+     * screen off Samsung otherwise batches packets (crackle, lag) and can stall
+     * the stream until the receiver gives up.
+     */
+    @Suppress("DEPRECATION")
+    private fun acquireLocks() {
+        releaseLocks()
+        val wifi = applicationContext.getSystemService(WifiManager::class.java)
+        wifiLocks = listOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF).mapNotNull { mode ->
+            runCatching {
+                wifi.createWifiLock(mode, "FoldSync:airplay:$mode").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }.onFailure { Log.w(TAG, "Wi-Fi lock $mode unavailable", it) }.getOrNull()
+        }
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FoldSync:airplay")
+            .apply {
+                setReferenceCounted(false)
+                acquire(WAKE_LOCK_MAX_MS)
+            }
+    }
+
+    private fun releaseLocks() {
+        wifiLocks.forEach { runCatching { if (it.isHeld) it.release() } }
+        wifiLocks = emptyList()
+        wakeLock?.let { runCatching { if (it.isHeld) it.release() } }
+        wakeLock = null
+    }
+
     private fun notification(name: String, mode: String): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, AirPlayActivity::class.java),
@@ -275,25 +396,6 @@ class AudioCastService : Service() {
             .build()
     }
 
-    /**
-     * Asks Wi-Fi to skip power-save and background scans while casting, the
-     * main cause of AirPlay dropouts. Android only honours it while FoldSync
-     * is in the foreground with the screen on, so it mostly helps mirroring.
-     */
-    private fun holdLowLatencyWifi() {
-        if (wifiLock?.isHeld == true) return
-        runCatching {
-            wifiLock = getSystemService(WifiManager::class.java)
-                .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "FoldSync:airplay")
-                .apply { setReferenceCounted(false); acquire() }
-        }.onFailure { Log.w(TAG, "No low-latency Wi-Fi lock", it) }
-    }
-
-    private fun releaseWifi() {
-        runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
-        wifiLock = null
-    }
-
     private fun setCastingReceiver(name: String?) {
         CastStatus.receiver.value = name
         CastStatus.connecting.value = null
@@ -305,11 +407,12 @@ class AudioCastService : Service() {
         setCastingReceiver(null)
         job?.cancel()
         audioJob?.cancel()
+        releaseRemoteVolume()
         runCatching { audioEncoder?.close() }
         runCatching { source?.close() }
         runCatching { session?.close() }
         runCatching { projection?.stop() }
-        releaseWifi()
+        releaseLocks()
         scope.cancel()
         super.onDestroy()
     }
@@ -325,6 +428,11 @@ class AudioCastService : Service() {
         const val MODE_VIDEO = "video"
         const val MODE_AV = "video_audio"
         private val credentials = InMemoryCredentialStore()
+        private const val VOLUME_STEPS = 16
+        private const val MIN_DB = -30.0
+        private const val MUTE_DB = -144.0
+        /** Safety net in case cleanup never runs. */
+        private const val WAKE_LOCK_MAX_MS = 6 * 60 * 60 * 1000L
 
         fun stop(context: android.content.Context) {
             context.stopService(Intent(context, AudioCastService::class.java))

@@ -854,6 +854,19 @@ class MirrorSession(
 
     private fun formatKbps(kbps: Long): String = if (kbps >= 10_000) "%.1f Mbps".format(kbps / 1000.0) else "$kbps kbps"
 
+    /**
+     * Sets the receiver's playback volume in AirPlay dB (-30..0, -144 mutes).
+     * Only modern sessions carry an audio URI to address; legacy ones return false.
+     */
+    suspend fun setVolume(db: Double): Boolean {
+        val client = rtsp ?: return false
+        val uri = modernSetup?.audioUri?.takeIf { it.isNotEmpty() } ?: return false
+        if (!client.isConnected) return false
+        return runCatching { client.send(ModernSetupRequests.modernVolume(uri, db)) }
+            .onFailure { Log.w(TAG, "Volume change failed", it) }
+            .isSuccess
+    }
+
     override fun close() {
         // Stop the heartbeat before TEARDOWN so it cannot race the closing socket.
         feedbackJob?.cancel()
