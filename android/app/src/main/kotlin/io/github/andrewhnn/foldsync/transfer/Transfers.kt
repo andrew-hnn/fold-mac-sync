@@ -66,12 +66,21 @@ internal class Transfers(
     private var epoch = 0
     @Volatile var supported = false
         private set
+    @Volatile var fileClipboardSupported = false
+        private set
 
     private fun report(event: String) = SyncState.update { it.copy(lastEvent = event) }
 
     fun setSupported(value: Boolean) {
         supported = value
-        if (!value) cancelAll()
+        if (!value) {
+            fileClipboardSupported = false
+            cancelAll()
+        }
+    }
+
+    fun setFileClipboardSupported(value: Boolean) {
+        fileClipboardSupported = value
     }
 
     val currentRevision: Long get() = revision.get()
@@ -87,7 +96,8 @@ internal class Transfers(
     }
 
     fun enqueue(files: List<SharedFile>, purpose: Purpose, clipRevision: Long? = null): Boolean {
-        if (!supported || files.isEmpty() || stagingJobs.size >= 4) {
+        if (!supported || (purpose == Purpose.FILE_CLIPBOARD && !fileClipboardSupported) ||
+            files.isEmpty() || stagingJobs.size >= 4) {
             files.forEach { runCatching { it.fd.close() } }
             return false
         }
@@ -193,6 +203,10 @@ internal class Transfers(
     fun onOffer(body: JSONObject, keys: Crypto.Keys, clipRevision: Long) {
         if (!supported) return
         val offer = TransferWire.Offer.parse(body) ?: return
+        if (offer.purpose == Purpose.FILE_CLIPBOARD && !fileClipboardSupported) {
+            send(TransferWire.CANCEL, JSONObject().put("id", offer.id))
+            return
+        }
         val requested = pending
         val source = requested?.source?.takeIf { offer.requestId == requested.id }
         if (active != null ||
@@ -218,7 +232,15 @@ internal class Transfers(
                 exchange.session.exchange(source, staging) { file, info ->
                     if (exchange.cancelled) false
                     else if (info.purpose == Purpose.FILE) publishDownload(file, info, exchange)
-                    else {
+                    else if (info.purpose == Purpose.FILE_CLIPBOARD) {
+                        val copied = prepareClipboardFile(file, info) ?: return@exchange false
+                        val published = runBlocking(Dispatchers.Main) {
+                            !exchange.cancelled && revision.get() == clipRevision &&
+                                ClipboardBridge.applyFile(context, copied)
+                        }
+                        if (!published) copied.delete()
+                        published
+                    } else {
                         val image = prepareImage(file, info) ?: return@exchange false
                         val published = runBlocking(Dispatchers.Main) {
                             !exchange.cancelled && revision.get() == clipRevision &&
@@ -330,6 +352,17 @@ internal class Transfers(
         val image = File(directory, UUID.randomUUID().toString() + suffix)
         if (!file.renameTo(image)) return null
         return image
+    }
+
+    private fun prepareClipboardFile(file: File, info: Metadata): File? {
+        val directory = File(context.filesDir, "clipboard-files/${UUID.randomUUID()}")
+        if (!directory.mkdirs()) return null
+        val target = File(directory, info.name)
+        if (!file.renameTo(target)) {
+            directory.delete()
+            return null
+        }
+        return target
     }
 }
 

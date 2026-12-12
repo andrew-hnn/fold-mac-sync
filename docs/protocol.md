@@ -502,3 +502,10 @@ before publication. Clipboard accepts PNG and JPEG up to 32 MiB. Regular files c
 to 512 MiB. One transfer runs at a time on a separate socket from mirroring and Universal
 Control. Offers expire after 15 seconds. An established exchange has a 20-second read
 or progress timeout and a 10-minute overall limit.
+
+Peers also advertise `fileClipboardV1` to enable the `fileClipboard` purpose. It uses the
+file size limit and the same encrypted stream, but the receiver publishes the validated
+file as a clipboard file URL on macOS or a `content://` item on Android. The receiver
+checks that the clipboard has not changed since the offer before publishing it. A peer
+without this capability continues to use text and image clipboard and explicit file drops.
+The first implementation accepts one file clipboard item per copy.

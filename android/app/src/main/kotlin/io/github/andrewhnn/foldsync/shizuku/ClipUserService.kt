@@ -252,7 +252,7 @@ class ClipUserService : IClipService.Stub() {
             lastTimestamp = timestamp
             runCatching { cb.onClipboardChanged() }
             if (clip == null) return
-            if (forwardImage(clip, cb)) return
+            if (forwardUri(clip, cb)) return
             text = textOf(clip) ?: return
             val now = SystemClock.elapsedRealtime()
             if (text == lastText && now - lastAt < DUPLICATE_WINDOW_MS) {
@@ -270,7 +270,7 @@ class ClipUserService : IClipService.Stub() {
         }
     }
 
-    private fun forwardImage(clip: ClipData, cb: IClipCallback): Boolean {
+    private fun forwardUri(clip: ClipData, cb: IClipCallback): Boolean {
         val description = clip.description
         val item = if (clip.itemCount > 0) clip.getItemAt(0) else return false
         val uri = item.uri
@@ -278,11 +278,24 @@ class ClipUserService : IClipService.Stub() {
         if (uri.authority?.substringAfter('@') == FOLDSYNC_IMAGE_AUTHORITY) return true
         val extras = description.extras
         if (extras?.getBoolean(EXTRA_IS_SENSITIVE) == true || extras?.getBoolean(EXTRA_TYPING) == true) return true
-        if (!description.hasMimeType("image/*") && item.text != null) return false
+        if (!description.hasMimeType("image/*") && item.text != null &&
+            description.hasMimeType("text/plain")) return false
         try {
             // getPrimaryClip grants its caller access to the URI. Open it under that same identity.
             ShellClipboardImage.read(uri, userId)?.use { fd ->
-                cb.onImage(fd)
+                if (description.hasMimeType("image/*")) {
+                    cb.onImage(fd)
+                } else {
+                    val name = ShellClipboardImage.displayName(uri, userId)
+                        ?: description.label?.toString()
+                        ?: uri.lastPathSegment
+                        ?: "Copied file"
+                    val mime = (0 until description.mimeTypeCount)
+                        .map(description::getMimeType)
+                        .firstOrNull { it.contains('/') && it != "text/uri-list" }
+                        ?: "application/octet-stream"
+                    cb.onFile(fd, name.substringAfterLast('/').substringAfterLast('\\'), mime)
+                }
                 Log.i(TAG, "clipboard content descriptor opened as shell")
             }
         } catch (t: Exception) {

@@ -31,5 +31,9 @@ final class TransferTests: XCTestCase {
         }
         XCTAssertTrue(TransferProtocol.Metadata(purpose: .file, name: "empty.txt",
                                                 mime: "text/plain", length: 0).isValid)
+        XCTAssertTrue(TransferProtocol.Metadata(purpose: .fileClipboard, name: "note.txt",
+                                                mime: "text/plain", length: 12).isValid)
+        XCTAssertFalse(TransferProtocol.Metadata(purpose: .fileClipboard, name: "../note.txt",
+                                                 mime: "text/plain", length: 12).isValid)
     }
 }

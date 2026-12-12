@@ -238,11 +238,16 @@ class SyncService : Service(), BleGattServer.Listener {
         if (shizukuClipboard == null) {
             // Automatic Fold -> Mac clipboard. Silently inactive unless Shizuku runs, permission is
             // granted and the toggle is on; tile and share target keep working regardless.
-            shizukuClipboard = ShizukuClipboard(this, ::onShizukuClip, transferManager::clipboardChanged) { fd, revision ->
-                pendingClip = null
-                transferManager.enqueue(listOf(Transfers.SharedFile(fd, "Clipboard", "image/*")),
-                    TransferWire.Purpose.CLIPBOARD, revision)
-            }.also { it.start() }
+            shizukuClipboard = ShizukuClipboard(this, ::onShizukuClip, transferManager::clipboardChanged,
+                { fd, revision ->
+                    pendingClip = null
+                    transferManager.enqueue(listOf(Transfers.SharedFile(fd, "Clipboard", "image/*")),
+                        TransferWire.Purpose.CLIPBOARD, revision)
+                }, { fd, name, mime, revision ->
+                    pendingClip = null
+                    transferManager.enqueue(listOf(Transfers.SharedFile(fd, name, mime)),
+                        TransferWire.Purpose.FILE_CLIPBOARD, revision)
+                }).also { it.start() }
         }
         if (hotspot == null) {
             val h = HotspotManager(shizukuClipboard!!, notifSink)
@@ -355,6 +360,7 @@ class SyncService : Service(), BleGattServer.Listener {
         return Message.hello(store.deviceId, name, BuildConfig.VERSION_NAME).apply {
             body.put("macHandoff", true).put("macHandoffIconBytes", MacHandoffMessages.ICON_MAX_BYTES)
                 .put(TransferWire.CAPABILITY, true)
+                .put(TransferWire.FILE_CLIPBOARD_CAPABILITY, true)
         }
     }
 
@@ -385,7 +391,11 @@ class SyncService : Service(), BleGattServer.Listener {
         when (msg.t) {
             Message.T_HELLO -> {
                 val supportsTransfers = msg.body.optBoolean(TransferWire.CAPABILITY, false)
-                main.post { if (ble?.isSubscribed == true) transferManager.setSupported(supportsTransfers) }
+                val supportsFileClipboard = msg.body.optBoolean(TransferWire.FILE_CLIPBOARD_CAPABILITY, false)
+                main.post { if (ble?.isSubscribed == true) {
+                    transferManager.setSupported(supportsTransfers)
+                    transferManager.setFileClipboardSupported(supportsTransfers && supportsFileClipboard)
+                } }
                 store.updateMacName(msg.body.optString("name"))
                 SyncState.update { it.copy(lastEvent = "Hello from ${msg.body.optString("name")}") }
             }

@@ -28,20 +28,33 @@ final class Transfers: ObservableObject {
     private var source: Source?
     private var queue: [Source] = []
     private(set) var supported = false
+    private(set) var fileClipboardSupported = false
+
+    private func isClipboard(_ purpose: Purpose) -> Bool {
+        purpose == .clipboard || purpose == .fileClipboard
+    }
 
     func setSupported(_ supported: Bool) {
         self.supported = supported
-        if !supported { cancelAll() }
+        if !supported {
+            fileClipboardSupported = false
+            cancelAll()
+        }
     }
 
-    func addFile(_ url: URL, temporaryDirectory: URL? = nil) {
+    func setFileClipboardSupported(_ supported: Bool) {
+        fileClipboardSupported = supported
+    }
+
+    func addFile(_ url: URL, temporaryDirectory: URL? = nil, purpose: Purpose = .file) {
+        guard purpose != .fileClipboard || fileClipboardSupported else { return }
         let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey, .contentTypeKey])
         guard values?.isRegularFile == true, values?.isSymbolicLink != true, let size = values?.fileSize else {
             if let temporaryDirectory { try? FileManager.default.removeItem(at: temporaryDirectory) }
             status = "Choose a regular file"
             return
         }
-        enqueue(Source(url: url, metadata: Metadata(purpose: .file, name: url.lastPathComponent,
+        enqueue(Source(url: url, metadata: Metadata(purpose: purpose, name: url.lastPathComponent,
                                                      mime: values?.contentType?.preferredMIMEType ?? "application/octet-stream",
                                                      length: Int64(size)), temporaryDirectory: temporaryDirectory))
     }
@@ -77,9 +90,9 @@ final class Transfers: ObservableObject {
             status = "Transfer unavailable or file exceeds the limit"
             return
         }
-        if source.metadata.purpose == .clipboard {
-            queue.filter { $0.metadata.purpose == .clipboard }.forEach(remove)
-            queue.removeAll { $0.metadata.purpose == .clipboard }
+        if isClipboard(source.metadata.purpose) {
+            queue.filter { isClipboard($0.metadata.purpose) }.forEach(remove)
+            queue.removeAll { isClipboard($0.metadata.purpose) }
         }
         queue.append(source)
         next()
@@ -87,13 +100,13 @@ final class Transfers: ObservableObject {
 
     func clipboardChanged() {
         clipboardGeneration += 1
-        queue.filter { $0.metadata.purpose == .clipboard }.forEach(remove)
-        queue.removeAll { $0.metadata.purpose == .clipboard }
-        if purpose == .clipboard, source != nil, let id { finish(id, success: false, notify: true) }
+        queue.filter { isClipboard($0.metadata.purpose) }.forEach(remove)
+        queue.removeAll { isClipboard($0.metadata.purpose) }
+        if let purpose, isClipboard(purpose), source != nil, let id { finish(id, success: false, notify: true) }
     }
 
     func pauseClipboard() {
-        let receiving = purpose == .clipboard && source == nil
+        let receiving = purpose.map(isClipboard) == true && source == nil
         clipboardChanged()
         if receiving, let id { finish(id, success: false, notify: true) }
     }
@@ -115,11 +128,15 @@ final class Transfers: ObservableObject {
         }
         guard msg.t == TransferProtocol.request,
               let purpose = msg.string("purpose").flatMap(Purpose.init(rawValue:)) else { return }
+        guard purpose != .fileClipboard || fileClipboardSupported else {
+            message(TransferProtocol.cancel, ["id": .string(token)])
+            return
+        }
         guard id == nil else {
             message(TransferProtocol.cancel, ["id": .string(token), "busy": .bool(true)])
             return
         }
-        guard purpose != .clipboard || canPublishClip?() == true else {
+        guard !isClipboard(purpose) || canPublishClip?() == true else {
             message(TransferProtocol.cancel, ["id": .string(token)])
             return
         }
@@ -212,6 +229,23 @@ final class Transfers: ObservableObject {
                             if let downloaded { self?.received.insert(downloaded, at: 0) }
                             done(downloaded != nil)
                         }
+                    } else if metadata.purpose == .fileClipboard {
+                        let copied = try? Self.saveClipboardFile(url, name: metadata.name)
+                        Task { @MainActor in
+                            guard let self, self.id == id, self.canPublishClip?() == true,
+                                  NSPasteboard.general.changeCount == self.clipboardChangeCount,
+                                  let copied else {
+                                if let copied { try? FileManager.default.removeItem(at: copied.deletingLastPathComponent()) }
+                                done(false)
+                                return
+                            }
+                            let pasteboard = NSPasteboard.general
+                            pasteboard.clearContents()
+                            let ok = pasteboard.writeObjects([copied as NSURL])
+                            if ok { self.onPublishedClip?() }
+                            else { try? FileManager.default.removeItem(at: copied.deletingLastPathComponent()) }
+                            done(ok)
+                        }
                     } else {
                         let data = Self.imageData(url, mime: metadata.mime)
                         Task { @MainActor in
@@ -224,7 +258,7 @@ final class Transfers: ObservableObject {
                             pasteboard.clearContents()
                             let ok = pasteboard.writeObjects([item])
                             if ok {
-                                self.onPublishedImage?()
+                                self.onPublishedClip?()
                             }
                             done(ok)
                         }
@@ -237,7 +271,7 @@ final class Transfers: ObservableObject {
         }
     }
 
-    var onPublishedImage: (() -> Void)?
+    var onPublishedClip: (() -> Void)?
 
     nonisolated private static func imageData(_ url: URL, mime: String) -> Data? {
         guard let image = CGImageSourceCreateWithURL(url as CFURL, nil),
@@ -267,6 +301,21 @@ final class Transfers: ObservableObject {
             if errno != EEXIST { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         }
         throw POSIXError(.EEXIST)
+    }
+
+    nonisolated private static func saveClipboardFile(_ source: URL, name: String) throws -> URL {
+        let fm = FileManager.default
+        let caches = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let directory = caches.appendingPathComponent("FoldSync/Clipboard/" + UUID().uuidString)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = directory.appendingPathComponent(name)
+        do {
+            try fm.copyItem(at: source, to: destination)
+            return destination
+        } catch {
+            try? fm.removeItem(at: directory)
+            throw error
+        }
     }
 
     @discardableResult

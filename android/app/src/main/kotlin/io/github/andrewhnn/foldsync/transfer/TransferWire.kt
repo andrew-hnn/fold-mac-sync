@@ -14,6 +14,7 @@ import java.util.UUID
 
 internal object TransferWire {
     const val CAPABILITY = "transferV1"
+    const val FILE_CLIPBOARD_CAPABILITY = "fileClipboardV1"
     const val REQUEST = "transfer_request"
     const val OFFER = "transfer_offer"
     const val CANCEL = "transfer_cancel"
@@ -28,7 +29,8 @@ internal object TransferWire {
 
     enum class Purpose(val wire: String, val limit: Long) {
         CLIPBOARD("clipboard", 32L * 1024 * 1024),
-        FILE("file", 512L * 1024 * 1024);
+        FILE("file", 512L * 1024 * 1024),
+        FILE_CLIPBOARD("fileClipboard", 512L * 1024 * 1024);
 
         companion object {
             fun parse(value: String) = entries.firstOrNull { it.wire == value }
@@ -40,7 +42,7 @@ internal object TransferWire {
             name.isNotBlank() && name != "." && name != ".." && name.toByteArray().size <= 200 &&
             name.none { it == '/' || it == '\\' || it.isISOControl() } &&
             mime.length <= 127 && '/' in mime && mime.all { it.code in 33..126 } &&
-            (purpose == Purpose.FILE || (length > 0 && mime in setOf("image/png", "image/jpeg")))
+            (purpose != Purpose.CLIPBOARD || (length > 0 && mime in setOf("image/png", "image/jpeg")))
 
         fun encode(): ByteArray = JSONObject().put("purpose", purpose.wire).put("name", name)
             .put("mime", mime).put("length", length).toString().toByteArray()

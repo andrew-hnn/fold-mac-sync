@@ -36,6 +36,14 @@ object ClipboardBridge {
         lastReceivedText = null
     }.isSuccess
 
+    /** Publishes a received file as a URI for apps that accept file clipboard items. */
+    fun applyFile(context: Context, file: File): Boolean = runCatching {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.clipboard", file)
+        context.getSystemService(ClipboardManager::class.java)
+            .setPrimaryClip(ClipData.newUri(context.contentResolver, file.name, uri))
+        lastReceivedText = null
+    }.isSuccess
+
     /** True if [text] is what we just applied from the Mac (so a watcher must not echo it). */
     fun isEcho(text: String): Boolean = text == lastReceivedText
 }

@@ -242,12 +242,16 @@ final class AppState: ObservableObject {
         transfers.send = { [weak self] msg in self?.send(msg) ?? false }
         transfers.codec = { [weak self] in self?.codec }
         transfers.canPublishClip = { [weak self] in self?.paused == false }
-        transfers.onPublishedImage = { [weak self] in self?.watcher.ignoreCurrent() }
+        transfers.onPublishedClip = { [weak self] in self?.watcher.ignoreCurrent() }
         watcher.onChange = { [weak self] in self?.transfers.clipboardChanged() }
         watcher.imagesEnabled = { [weak self] in self?.transfers.supported == true && self?.paused == false }
+        watcher.filesEnabled = { [weak self] in self?.transfers.fileClipboardSupported == true && self?.paused == false }
         watcher.onImage = { [weak self] data, mime in
             guard self?.paused == false else { return }
             self?.transfers.addImage(data, mime: mime)
+        }
+        watcher.onFile = { [weak self] url in
+            self?.transfers.addFile(url, purpose: .fileClipboard)
         }
         screen.transfers = transfers
         watcher.onText = { [weak self] text in self?.handleLocalCopy(text) }
@@ -787,6 +791,7 @@ final class AppState: ObservableObject {
 
     private func handleHello(_ msg: Message) {
         transfers.setSupported(msg.body[TransferProtocol.capability] == .bool(true))
+        transfers.setFileClipboardSupported(msg.body[TransferProtocol.fileClipboardCapability] == .bool(true))
         let name = msg.string("name") ?? "Phone"
         defaults.set(msg.from, forKey: Keys.peerDeviceId)
         defaults.set(name, forKey: Keys.peerName)
@@ -827,6 +832,7 @@ final class AppState: ObservableObject {
     private func sendHello() {
         var hello = Message.hello(from: deviceId, name: macName)
         hello.body[TransferProtocol.capability] = .bool(true)
+        hello.body[TransferProtocol.fileClipboardCapability] = .bool(true)
         _ = send(hello)
     }
 

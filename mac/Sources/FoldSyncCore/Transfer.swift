@@ -3,6 +3,7 @@ import Foundation
 
 public enum TransferProtocol {
     public static let capability = "transferV1"
+    public static let fileClipboardCapability = "fileClipboardV1"
     public static let request = "transfer_request"
     public static let offer = "transfer_offer"
     public static let cancel = "transfer_cancel"
@@ -11,12 +12,12 @@ public enum TransferProtocol {
     public static let totalTimeout: TimeInterval = 600
 
     public enum Purpose: String, Codable, Sendable {
-        case clipboard, file
+        case clipboard, file, fileClipboard
 
         public var maxLength: Int64 {
             switch self {
             case .clipboard: return 32 * 1024 * 1024
-            case .file: return 512 * 1024 * 1024
+            case .file, .fileClipboard: return 512 * 1024 * 1024
             }
         }
     }
@@ -42,7 +43,7 @@ public enum TransferProtocol {
                   name.rangeOfCharacter(from: .controlCharacters) == nil,
                   mime.utf8.count <= 127, mime.contains("/"),
                   mime.utf8.allSatisfy({ (33...126).contains($0) }) else { return false }
-            return purpose == .file || (length > 0 && ["image/png", "image/jpeg"].contains(mime))
+            return purpose != .clipboard || (length > 0 && ["image/png", "image/jpeg"].contains(mime))
         }
     }
 

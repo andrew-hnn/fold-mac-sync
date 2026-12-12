@@ -75,6 +75,12 @@ class TransferWireTest {
         assertEquals(0L, file.length())
     }
 
+    @Test fun fileClipboardMetadataUsesFileBounds() {
+        assertTrue(Metadata(Purpose.FILE_CLIPBOARD, "note.txt", "text/plain", 12).valid())
+        assertFalse(Metadata(Purpose.FILE_CLIPBOARD, "../note.txt", "text/plain", 12).valid())
+        assertFalse(Metadata(Purpose.FILE_CLIPBOARD, "note.txt", "text/plain", Purpose.FILE.limit + 1).valid())
+    }
+
     @Test fun rejectsDisconnectBeforeDigest() = loopback({ reader, writer ->
         writer.write(0x40, info.copy(length = 2).encode())
         assertEquals(0x41.toByte(), reader.read().first)

@@ -28,6 +28,7 @@ class ShizukuClipboard(
     private val onText: (String) -> Unit,
     private val onChanged: () -> Long,
     private val onImage: (android.os.ParcelFileDescriptor, Long) -> Unit,
+    private val onFile: (android.os.ParcelFileDescriptor, String, String, Long) -> Unit,
 ) {
 
     enum class Availability { NOT_INSTALLED, NOT_RUNNING, UNSUPPORTED, NEEDS_PERMISSION, OFF, READY }
@@ -134,6 +135,15 @@ class ShizukuClipboard(
             val observed = revision
             main.post {
                 if (started && listening) onImage(fd, observed)
+                else runCatching { fd.close() }
+            }
+        }
+
+        override fun onFile(fd: android.os.ParcelFileDescriptor?, name: String?, mime: String?) {
+            if (fd == null) return
+            val observed = revision
+            main.post {
+                if (started && listening) onFile(fd, name ?: "Copied file", mime ?: "application/octet-stream", observed)
                 else runCatching { fd.close() }
             }
         }

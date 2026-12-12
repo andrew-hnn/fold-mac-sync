@@ -3,7 +3,7 @@ import FoldSyncCore
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Polls NSPasteboard.general.changeCount every 0.5 s and reports new text and image clips.
+/// Polls NSPasteboard.general.changeCount every 0.5 s and reports new text, image, and file clips.
 final class ClipboardWatcher: NSObject {
     /// Password managers mark items with these (see nspasteboard.org).
     static let ignoredTypes: Set<NSPasteboard.PasteboardType> = [
@@ -13,7 +13,9 @@ final class ClipboardWatcher: NSObject {
 
     var onChange: (() -> Void)?
     var imagesEnabled: (() -> Bool)?
+    var filesEnabled: (() -> Bool)?
     var onImage: ((Data, String) -> Void)?
+    var onFile: ((URL) -> Void)?
     var onText: ((String) -> Void)?
 
     private var timer: Timer?
@@ -47,6 +49,14 @@ final class ClipboardWatcher: NSObject {
         onChange?()
         let types = Set(pb.types ?? [])
         guard types.isDisjoint(with: Self.ignoredTypes) else { return }
+        if types.contains(.fileURL) {
+            if filesEnabled?() == true {
+                let urls = pb.readObjects(forClasses: [NSURL.self],
+                                          options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+                if urls.count == 1 { onFile?(urls[0]) }
+            }
+            return
+        }
         if imagesEnabled?() == true, !types.contains(.fileURL) {
             let limit = TransferProtocol.Purpose.clipboard.maxLength
             for (type, mime) in [(NSPasteboard.PasteboardType.png, "image/png"), (NSPasteboard.PasteboardType(UTType.jpeg.identifier), "image/jpeg")] {

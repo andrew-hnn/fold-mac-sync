@@ -8,4 +8,5 @@ interface IClipCallback {
     oneway void onClip(String text) = 1;
     oneway void onClipboardChanged() = 2;
     oneway void onImage(in ParcelFileDescriptor fd) = 3;
+    oneway void onFile(in ParcelFileDescriptor fd, String name, String mime) = 4;
 }
