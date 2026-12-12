@@ -14,6 +14,7 @@ import com.henry.kite.airplay.pairing.Tlv8
 import com.henry.kite.airplay.pairing.TlvError
 import com.henry.kite.airplay.pairing.TlvType
 import com.henry.kite.airplay.plist.BinaryPlistReader
+import com.henry.kite.airplay.plist.BinaryPlistWriter
 import com.henry.kite.airplay.plist.PlistValue
 import com.henry.kite.airplay.plist.asArray
 import com.henry.kite.airplay.plist.asBool
@@ -81,6 +82,7 @@ class AirPlay2Session(
     private var sessionHeader: String? = null
     private var eventSocket: Socket? = null
     private var eventDrain: Thread? = null
+    private var eventChannel: EventChannel? = null
     private var control: AudioControlServer? = null
 
     /** Carries the 2-second feedback beat for as long as the session is up. */
@@ -118,8 +120,9 @@ class AirPlay2Session(
         sessionUri = "rtsp://$localAddress/$streamConnectionId"
 
         val base = setupBase(localAddress)
-        connectEventChannel(base.eventPort, keys.sharedSecret)
+        connectEventChannel(base.eventPort, keys.sharedSecret, base.clock)
 
+        if (usesPtp) sendSetPeers(localAddress)
         val stream = setupAudioStream(keys.sharedSecret, base.clock)
         audioStream = stream
 
@@ -271,9 +274,21 @@ class AirPlay2Session(
      * Some receivers open the listener only after replying, so the connect is
      * retried; events themselves are drained and ignored.
      */
-    private fun connectEventChannel(port: Int, sharedSecret: ByteArray) {
+    private fun connectEventChannel(port: Int, sharedSecret: ByteArray, clock: MirrorClock?) {
         if (port <= 0) {
             Log.i(TAG, "Receiver offered no event channel; continuing without it")
+            return
+        }
+        // PTP receivers (HomePod) send RTSP commands here and drop the session
+        // after ~30 s when none is answered; EventChannel acknowledges each one.
+        if (clock != null) {
+            val channel = runCatching { EventChannel.connect(receiver.address, port, sharedSecret, clock) }
+                .onFailure { Log.w(TAG, "Event channel unreachable; continuing without it", it) }
+                .getOrNull()
+            if (channel != null) {
+                eventChannel = channel
+                Log.i(TAG, "Event channel up on TCP $port (answering receiver commands)")
+            }
             return
         }
         val keys = SessionKeys(
@@ -357,6 +372,30 @@ class AirPlay2Session(
         )
     }
 
+    /**
+     * Names the PTP timing group (receiver and sender), as Apple senders do
+     * after the base SETUP. Without it HomePods drop the session after 30 s.
+     * A refusal is logged, not fatal.
+     */
+    private suspend fun sendSetPeers(localAddress: String) {
+        val peers = listOf(receiver.address.hostAddress, localAddress)
+            .filterNotNull()
+            .distinct()
+            .map { PlistValue.Str(it) }
+        val request = RtspRequest(
+            method = "SETPEERS",
+            uri = sessionUri,
+            headers = buildMap {
+                put("Content-Type", SetupRequests.CONTENT_TYPE_PLIST)
+                sessionHeader?.let { put("Session", it) }
+            },
+            body = BinaryPlistWriter.write(PlistValue.Array(peers)),
+        )
+        runCatching { client.send(request) }
+            .onSuccess { Log.i(TAG, "SETPEERS ${peers.map { it.value }} -> ${it.statusCode}") }
+            .onFailure { Log.w(TAG, "SETPEERS failed; continuing", it) }
+    }
+
     /** Caps the setup the way pyatv's send_audio does: RECORD, then FLUSH. */
     private suspend fun sendRecordAndFlush(stream: AirPlay2AudioStream, skipRecord: Boolean) {
         if (!skipRecord) client.send(RtspRequest("RECORD", sessionUri)).requireSuccess("RECORD")
@@ -428,6 +467,8 @@ class AirPlay2Session(
         control = null
         eventDrain?.interrupt()
         eventDrain = null
+        runCatching { eventChannel?.close() }
+        eventChannel = null
         runCatching { eventSocket?.close() }
         eventSocket = null
         timingServer.close()
