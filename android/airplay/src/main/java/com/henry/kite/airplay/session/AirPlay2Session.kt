@@ -712,10 +712,11 @@ class AirPlay2AudioStream(
         const val RESEND_CACHE_SIZE = 2_000
 
         /**
-         * Wire timestamps start at the receiver-buffer latency, like pyatv's. 0.5 s (pyatv uses 1.5 s): with the
-         * Fold's slider setting the loudness, every volume change and pause waits this long to be heard.
+         * Wire timestamps start at the receiver-buffer latency, like pyatv's. 1 s (pyatv uses 1.5 s): with the
+         * Fold's slider setting the loudness, every volume change and pause waits this long to be heard. 0.5 s
+         * went silent for good on a HomePod after a few minutes.
          */
-        const val FIRST_TIMESTAMP = 22_050L
+        const val FIRST_TIMESTAMP = SAMPLE_RATE.toLong()
 
         private const val LATENCY_FRAMES = FIRST_TIMESTAMP
         private const val NTP_UNIX_OFFSET_SECONDS = 2_208_988_800L
