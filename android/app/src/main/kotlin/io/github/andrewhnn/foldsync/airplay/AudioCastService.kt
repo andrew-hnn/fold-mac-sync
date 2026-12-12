@@ -111,6 +111,7 @@ class AudioCastService : Service() {
                 val capture = checkNotNull(projection) { "Projection grant expired" }
                 val shell = if (audio) ShellOutputAudio.start(SAMPLE_RATE) else null
                 shellAudio = shell != null
+                if (shellAudio) matchFoldVolumeTo(target)
                 val pcm = shell ?: projectionPcmInput(capture, SAMPLE_RATE)
                 if (video) {
                     check(target.supportsMirroring) { "Receiver does not support screen mirroring" }
@@ -351,6 +352,19 @@ class AudioCastService : Service() {
         }
         mediaSession = null
         unmuteFold()
+    }
+
+    /**
+     * Shell capture: the receiver is set to full volume and the Fold's media volume sets the loudness, so start
+     * the Fold's slider where the receiver's own volume was, instead of jumping to whatever the Fold had.
+     */
+    private fun matchFoldVolumeTo(target: AirPlayReceiver) {
+        val fraction = ReceiverVolume.fraction(target) ?: return
+        val audio = getSystemService(AudioManager::class.java)
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val index = Math.round(fraction * max).toInt()
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0)
+        Log.i(TAG, "Fold media volume set to $index/$max to match ${target.name} (${Math.round(fraction * 100)} %)")
     }
 
     /** Mutes the Fold's media stream unless it was already muted, so stop restores it. */
