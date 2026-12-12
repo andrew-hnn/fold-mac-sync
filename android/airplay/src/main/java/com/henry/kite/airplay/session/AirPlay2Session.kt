@@ -90,6 +90,9 @@ class AirPlay2Session(
     var audioStream: AirPlay2AudioStream? = null
         private set
 
+    /** Called once when two feedback beats in a row fail: the receiver is gone. */
+    var onConnectionLost: ((Throwable) -> Unit)? = null
+
     /** Kept from authenticate so the sender identity derives per pairing. */
     private var activeCredentials: com.henry.kite.airplay.pairing.PairingCredentials? = null
 
@@ -373,11 +376,20 @@ class AirPlay2Session(
     private fun startFeedbackLoop() {
         feedbackJob?.cancel()
         feedbackJob = scope.launch {
+            var failures = 0
             while (isActive && client.isConnected) {
                 delay(FEEDBACK_INTERVAL_MS)
                 if (!isActive || !client.isConnected) break
                 runCatching { client.send(SetupRequests.feedback()) }
-                    .onFailure { Log.w(TAG, "AirPlay 2 feedback failed", it) }
+                    .onSuccess { failures = 0 }
+                    .onFailure { error ->
+                        failures++
+                        Log.w(TAG, "AirPlay 2 feedback failed ($failures)", error)
+                        if (failures >= 2) {
+                            onConnectionLost?.invoke(error)
+                            return@launch
+                        }
+                    }
             }
         }
     }
@@ -385,6 +397,16 @@ class AirPlay2Session(
     private fun RtspResponse.requireSuccess(what: String): RtspResponse {
         if (!isSuccess) throw RtspException("$what failed: $statusCode $reason", statusCode)
         return this
+    }
+
+    /** Sets the receiver's volume in AirPlay dB (-30..0, -144 mutes). */
+    suspend fun setVolume(db: Double): Boolean {
+        if (!client.isConnected || sessionUri.isEmpty()) return false
+        val base = ModernSetupRequests.modernVolume(sessionUri, db)
+        val request = sessionHeader?.let { base.copy(headers = base.headers + ("Session" to it)) } ?: base
+        return runCatching { client.send(request).requireSuccess("SET_PARAMETER (volume)") }
+            .onFailure { Log.w(TAG, "Volume change failed", it) }
+            .isSuccess
     }
 
     override fun close() {

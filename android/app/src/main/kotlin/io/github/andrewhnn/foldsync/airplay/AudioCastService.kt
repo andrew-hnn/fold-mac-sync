@@ -144,10 +144,16 @@ class AudioCastService : Service() {
     private suspend fun playAirPlay2(target: AirPlayReceiver, capture: MediaProjection) {
         val airplay = AirPlay2Session(target, credentials, android.os.Build.MODEL)
         session = airplay
+        airplay.onConnectionLost = { error ->
+            Log.w(TAG, "Receiver dropped the AirPlay 2 session: ${target.name}", error)
+            CastStatus.message.value = error.message ?: "Receiver disconnected"
+            job?.cancel()
+        }
         val stream = airplay.connect { CastStatus.requestPin(target.name) }
         val pcm = AudioPcmSource(capture, chunkBytes = AirPlay2AudioStream.FRAME_BYTES)
         source = pcm
         setCastingReceiver(target.name)
+        startRemoteVolume(target.name, airplay::setVolume)
         pcm.frames().collect { stream.send(it) }
     }
 
@@ -166,7 +172,7 @@ class AudioCastService : Service() {
             videoEnabled = false,
         )
         setCastingReceiver(target.name)
-        startRemoteVolume(target.name, mirror)
+        startRemoteVolume(target.name, mirror::setVolume)
         pumpMirrorAudio(mirror, capture)
     }
 
@@ -220,7 +226,7 @@ class AudioCastService : Service() {
 
         if (withAudio) {
             check(mirror.modernAudio != null || mirror.audioStream != null) { "Receiver declined audio" }
-            startRemoteVolume(target.name, mirror)
+            startRemoteVolume(target.name, mirror::setVolume)
             audioJob = scope.launch {
                 try {
                     pumpMirrorAudio(mirror, capture)
@@ -279,7 +285,7 @@ class AudioCastService : Service() {
      * Also mutes the Fold's own speaker for the cast (playback capture is
      * taken before the device volume, so the Mac still gets full sound).
      */
-    private fun startRemoteVolume(name: String, mirror: MirrorSession) {
+    private fun startRemoteVolume(name: String, setVolume: suspend (Double) -> Boolean) {
         muteFold()
         val level = MutableStateFlow(VOLUME_STEPS)
         val provider = object : VolumeProvider(VOLUME_CONTROL_ABSOLUTE, VOLUME_STEPS, VOLUME_STEPS) {
@@ -309,7 +315,7 @@ class AudioCastService : Service() {
         volumeJob = scope.launch {
             level.drop(1).collectLatest { step ->
                 val db = if (step == 0) MUTE_DB else MIN_DB * (1.0 - step.toDouble() / VOLUME_STEPS)
-                if (!mirror.setVolume(db)) Log.w(TAG, "Receiver ignored volume $step/$VOLUME_STEPS")
+                if (!setVolume(db)) Log.w(TAG, "Receiver ignored volume $step/$VOLUME_STEPS")
             }
         }
     }
