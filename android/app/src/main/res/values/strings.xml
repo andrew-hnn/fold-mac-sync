@@ -4,6 +4,7 @@
     <string name="share_label">Send to Mac</string>
     <string name="notif_listener_label">Mirror notifications to Mac</string>
     <string name="tile_label">Send clipboard</string>
+    <string name="airplay_tile_label">FoldSync AirPlay</string>
     <string name="channel_sync">Sync status</string>
     <string name="mac_default_name">Mac</string>
     <string name="notif_connected">Connected to %1$s</string>
@@ -50,4 +51,8 @@
     <string name="uc_cursor_arrow">Arrow</string>
     <string name="uc_cursor_dot">Dot</string>
     <string name="uc_cursor_ring">Ring</string>
+    <string name="share_image_label">Copy image to Mac</string>
+    <string name="toast_transfer_unavailable">Connect to a Mac running an updated FoldSync.</string>
+    <string name="toast_share_limit">Share up to 16 files or copy one image at a time.</string>
+    <string name="toast_share_file_error">Could not open the shared files as PNG, JPEG, or regular files.</string>
 </resources>

@@ -471,3 +471,34 @@ Fold (the call-audio connection lives only for one call, outgoing from the Fold;
 outgoing TCP connection, and a low-latency WifiLock in extend mode, for as long as the user keeps it running), no
 mDNS, and no hotspot except the instant hotspot above (only on the Mac's explicit request, with auto-off). See
 `kde-connect-diagnosis.md` once it is written.
+
+## Image and file transfers (transferV1)
+
+Both apps must advertise boolean `transferV1` in their authenticated BLE `hello`. The
+existing text `clip` message is unchanged. A Fold-originated transfer starts with
+`transfer_request` carrying a lowercase UUID `id` and `purpose` (`clipboard` or
+`file`). The Mac replies with `transfer_offer` or can initiate with an unsolicited
+offer. The offer carries a fresh lowercase UUID `id`, `purpose`, TCP `port`,
+and up to six IPv4 addresses in `addrs`. A reply also carries the Fold's request UUID
+in `request`. Either side can stop negotiation or transfer with `transfer_cancel`
+and the associated UUID. A busy Mac may respond with `busy: true` to let the Fold retry.
+
+The Fold opens the TCP socket to the Mac. Transfer frames reuse the screen TCP length
+prefix and counter-nonce AES-GCM. Per-direction keys use HKDF-SHA256 with the corresponding
+directional pairing key, UTF-8 salt `foldsync-transfer-v1:<offer UUID>`, UTF-8 info
+`transfer`, and 32-byte output. The Fold sends frame `0x01` with the offer UUID as
+UTF-8. The Mac accepts a connection only after authenticating that frame.
+
+| Frame | Payload |
+| --- | --- |
+| `0x40` Metadata | JSON with `purpose`, `name` (basename), `mime` and `length` (bytes) |
+| `0x41` Pull | Empty. Receiver asks for the next chunk or digest. |
+| `0x42` Chunk | 1 to 256 KiB of file data |
+| `0x43` Digest | Raw SHA-256 of all file data, in order |
+| `0x44` Acknowledgement | Empty. Receiver validated and published the payload. |
+
+The receiver stages bytes in temporary storage and validates length, purpose, and digests
+before publication. Clipboard accepts PNG and JPEG up to 32 MiB. Regular files can be up
+to 512 MiB. One transfer runs at a time on a separate socket from mirroring and Universal
+Control. Offers expire after 15 seconds. An established exchange has a 20-second read
+or progress timeout and a 10-minute overall limit.

@@ -47,6 +47,8 @@ import io.github.andrewhnn.foldsync.protocol.ScreenProto
 import io.github.andrewhnn.foldsync.screen.ScreenSessions
 import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
 import io.github.andrewhnn.foldsync.ui.MainActivity
+import io.github.andrewhnn.foldsync.transfer.TransferWire
+import io.github.andrewhnn.foldsync.transfer.Transfers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -63,6 +65,9 @@ import kotlinx.coroutines.flow.onEach
 class SyncService : Service(), BleGattServer.Listener {
 
     companion object {
+        internal var transfers: Transfers? = null
+            private set
+
         private const val TAG = "FoldSyncService"
         private const val NOTIFICATION_ID = 1
         private const val ACTION_SEND_CLIP = "io.github.andrewhnn.foldsync.SEND_CLIP"
@@ -137,6 +142,11 @@ class SyncService : Service(), BleGattServer.Listener {
     private val dedup = Dedup()
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val transferManager by lazy {
+        Transfers(applicationContext, scope) { type, body ->
+            ble?.isSubscribed == true && sendMessage(Message.new(type, store.deviceId, body))
+        }
+    }
 
     /** Latest clip queued while the Mac was not subscribed; flushed on subscribe. */
     @Volatile private var pendingClip: Message? = null
@@ -205,6 +215,10 @@ class SyncService : Service(), BleGattServer.Listener {
             this, screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         inForeground = true
+        transfers = transferManager
+        SyncState.status.map { it.ble }.distinctUntilChanged().onEach {
+            if (it != SyncState.Ble.SUBSCRIBED && ble?.isSubscribed != true) transferManager.setSupported(false)
+        }.launchIn(scope)
         SyncState.update { it.copy(serviceRunning = true) }
         SyncState.status
             .onEach { getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(it)) }
@@ -224,7 +238,11 @@ class SyncService : Service(), BleGattServer.Listener {
         if (shizukuClipboard == null) {
             // Automatic Fold -> Mac clipboard. Silently inactive unless Shizuku runs, permission is
             // granted and the toggle is on; tile and share target keep working regardless.
-            shizukuClipboard = ShizukuClipboard(this) { text -> onShizukuClip(text) }.also { it.start() }
+            shizukuClipboard = ShizukuClipboard(this, ::onShizukuClip, transferManager::clipboardChanged) { fd, revision ->
+                pendingClip = null
+                transferManager.enqueue(listOf(Transfers.SharedFile(fd, "Clipboard", "image/*")),
+                    TransferWire.Purpose.CLIPBOARD, revision)
+            }.also { it.start() }
         }
         if (hotspot == null) {
             val h = HotspotManager(shizukuClipboard!!, notifSink)
@@ -267,6 +285,8 @@ class SyncService : Service(), BleGattServer.Listener {
 
     override fun onDestroy() {
         if (inForeground) unregisterReceiver(screenOffReceiver)
+        if (transfers === transferManager) transfers = null
+        transferManager.setSupported(false)
         scope.cancel()
         MacHandoffInbox.clear(applicationContext)
         if (NotifBridge.sink === notifSink) NotifBridge.sink = null
@@ -334,6 +354,7 @@ class SyncService : Service(), BleGattServer.Listener {
         val name = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
         return Message.hello(store.deviceId, name, BuildConfig.VERSION_NAME).apply {
             body.put("macHandoff", true).put("macHandoffIconBytes", MacHandoffMessages.ICON_MAX_BYTES)
+                .put(TransferWire.CAPABILITY, true)
         }
     }
 
@@ -363,12 +384,24 @@ class SyncService : Service(), BleGattServer.Listener {
         if (!dedup.accept(msg.id, msg.ts, System.currentTimeMillis())) return
         when (msg.t) {
             Message.T_HELLO -> {
+                val supportsTransfers = msg.body.optBoolean(TransferWire.CAPABILITY, false)
+                main.post { if (ble?.isSubscribed == true) transferManager.setSupported(supportsTransfers) }
                 store.updateMacName(msg.body.optString("name"))
                 SyncState.update { it.copy(lastEvent = "Hello from ${msg.body.optString("name")}") }
+            }
+            TransferWire.OFFER -> {
+                if (msg.from != pairing.macDeviceId ||
+                    kotlin.math.abs(System.currentTimeMillis().toDouble() - msg.ts) > TransferWire.IDLE_MS) return
+                val revision = transferManager.currentRevision
+                main.post { transferManager.onOffer(msg.body, pairing.keys, revision) }
+            }
+            TransferWire.CANCEL -> main.post {
+                transferManager.cancel(msg.body.optString("id"), msg.body.optBoolean("busy"))
             }
             Message.T_CLIP -> {
                 val text = msg.body.optString("text")
                 if (text.isNotEmpty()) {
+                    transferManager.clipboardChanged()
                     ClipboardBridge.applyReceived(this, text)
                     sendMessage(Message.ack(store.deviceId, msg.id))
                     SyncState.update { it.copy(lastEvent = "Clipboard from Mac (${text.length} chars)") }

@@ -1,6 +1,9 @@
 import AppKit
+import FoldSyncCore
+import ImageIO
+import UniformTypeIdentifiers
 
-/// Polls NSPasteboard.general.changeCount every 0.5 s and reports new plain-text clips.
+/// Polls NSPasteboard.general.changeCount every 0.5 s and reports new text and image clips.
 final class ClipboardWatcher: NSObject {
     /// Password managers mark items with these (see nspasteboard.org).
     static let ignoredTypes: Set<NSPasteboard.PasteboardType> = [
@@ -8,6 +11,9 @@ final class ClipboardWatcher: NSObject {
         NSPasteboard.PasteboardType("org.nspasteboard.TransientType"),
     ]
 
+    var onChange: (() -> Void)?
+    var imagesEnabled: (() -> Bool)?
+    var onImage: ((Data, String) -> Void)?
     var onText: ((String) -> Void)?
 
     private var timer: Timer?
@@ -28,14 +34,50 @@ final class ClipboardWatcher: NSObject {
         timer = nil
     }
 
+    func ignoreCurrent() {
+        lastChangeCount = NSPasteboard.general.changeCount
+    }
+
     @objc private func tick() {
         let pb = NSPasteboard.general
         let count = pb.changeCount
         guard count != lastChangeCount else { return }
         lastChangeCount = count
 
+        onChange?()
         let types = Set(pb.types ?? [])
         guard types.isDisjoint(with: Self.ignoredTypes) else { return }
+        if imagesEnabled?() == true, !types.contains(.fileURL) {
+            let limit = TransferProtocol.Purpose.clipboard.maxLength
+            for (type, mime) in [(NSPasteboard.PasteboardType.png, "image/png"), (NSPasteboard.PasteboardType(UTType.jpeg.identifier), "image/jpeg")] {
+                if types.contains(type), let data = pb.data(forType: type), data.count <= limit {
+                    onImage?(data, mime)
+                    return
+                }
+            }
+            if types.contains(.tiff), let tiff = pb.data(forType: .tiff), tiff.count <= limit {
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    guard let source = CGImageSourceCreateWithData(tiff as CFData, nil),
+                          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                          let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                          let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                          width > 0, height > 0, width <= 16384, height <= 16384,
+                          width * height <= 64 * 1024 * 1024,
+                          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return }
+                    let data = NSMutableData()
+                    guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
+                    else { return }
+                    CGImageDestinationAddImage(destination, image, nil)
+                    guard CGImageDestinationFinalize(destination), data.length <= limit else { return }
+                    let png = data as Data
+                    DispatchQueue.main.async {
+                        guard NSPasteboard.general.changeCount == count else { return }
+                        self?.onImage?(png, "image/png")
+                    }
+                }
+                return
+            }
+        }
         guard let text = pb.string(forType: .string), !text.isEmpty else { return }
         onText?(text)
     }

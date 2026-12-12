@@ -23,7 +23,12 @@ import java.util.concurrent.Executors
  * [setHold] keeps it bound while the hotspot is in use, whether or not the clipboard toggle is on.
  * The clipboard listener itself only runs while the toggle is on.
  */
-class ShizukuClipboard(context: Context, private val onText: (String) -> Unit) {
+class ShizukuClipboard(
+    context: Context,
+    private val onText: (String) -> Unit,
+    private val onChanged: () -> Long,
+    private val onImage: (android.os.ParcelFileDescriptor, Long) -> Unit,
+) {
 
     enum class Availability { NOT_INSTALLED, NOT_RUNNING, UNSUPPORTED, NEEDS_PERMISSION, OFF, READY }
 
@@ -118,6 +123,21 @@ class ShizukuClipboard(context: Context, private val onText: (String) -> Unit) {
     private val retry = Runnable { refresh() }
 
     private val callback = object : IClipCallback.Stub() {
+        @Volatile private var revision = 0L
+
+        override fun onClipboardChanged() {
+            revision = onChanged()
+        }
+
+        override fun onImage(fd: android.os.ParcelFileDescriptor?) {
+            if (fd == null) return
+            val observed = revision
+            main.post {
+                if (started && listening) onImage(fd, observed)
+                else runCatching { fd.close() }
+            }
+        }
+
         override fun onClip(text: String?) {
             Log.d(TAG, "callback: ${text?.length ?: -1} chars, started=$started")
             if (!text.isNullOrEmpty()) main.post { if (started) onText(text) }

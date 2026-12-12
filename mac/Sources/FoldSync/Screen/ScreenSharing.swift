@@ -36,6 +36,7 @@ final class ScreenSharing: ObservableObject {
     var sendToFold: ((Message) -> Bool)?
     var codecProvider: (() -> MessageCodec?)?
     /// The Fold app's icon by pkg (from notifications or Handoff), for app mode's Dock icon.
+    weak var transfers: Transfers?
     var appIconProvider: ((String) -> NSImage?)?
 
     private var sid: String?
@@ -253,6 +254,7 @@ final class ScreenSharing: ObservableObject {
                 title: mode == .app ? (appTarget?.name ?? "App") + " — \(peerName)" : peerName,
                 dockIcon: appIcon.map { DockHandoff.dockImage(app: $0) },
                 inDock: !(mode == .mirror && phoneApp))
+            win.transfers = transfers
             if bufferMs > 0 { win.sink.enablePacing() }
             let p = MirrorPipeline(link: link, sink: win.sink, bufferUs: Int64(bufferMs) * 1000)
             p.onVideoSize = { [weak win] w, h in win?.setVideoSize(width: w, height: h) }

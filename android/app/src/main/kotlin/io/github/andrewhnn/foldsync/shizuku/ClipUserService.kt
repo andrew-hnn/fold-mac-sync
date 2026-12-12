@@ -39,6 +39,7 @@ class ClipUserService : IClipService.Stub() {
         /** ClipDescription.EXTRA_IS_SENSITIVE (API 33), set by password managers. */
         private const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
         /** TextPaster.EXTRA_TYPING (screen package; not imported to keep this service's classes apart). */
+        private const val FOLDSYNC_IMAGE_AUTHORITY = "io.github.andrewhnn.foldsync.clipboard"
         private const val EXTRA_TYPING = "io.github.andrewhnn.foldsync.TYPING"
         private const val CLIP_MAX_BYTES = 32 * 1024
         /** Context.DEVICE_ID_DEFAULT */
@@ -55,6 +56,7 @@ class ClipUserService : IClipService.Stub() {
     private var listenerProxy: Any? = null
     private var callback: IClipCallback? = null
     private var userId = 0
+    private var lastTimestamp: Long? = null
     private var lastText: String? = null
     private var lastAt = 0L
 
@@ -226,6 +228,7 @@ class ClipUserService : IClipService.Stub() {
         callback?.let { runCatching { it.asBinder().unlinkToDeath(callbackDeath, 0) } }
         callback = null
         clipboard = null
+        lastTimestamp = null
         lastText = null
     }
 
@@ -243,7 +246,13 @@ class ClipUserService : IClipService.Stub() {
             } catch (t: Throwable) {
                 Log.w(TAG, "getPrimaryClip failed", (t as? InvocationTargetException)?.targetException ?: t)
                 return
-            } ?: run { Log.i(TAG, "changed: getPrimaryClip returned null"); return }
+            }
+            val timestamp = clip?.description?.timestamp?.takeIf { it > 0 }
+            if (timestamp != null && timestamp == lastTimestamp) return
+            lastTimestamp = timestamp
+            runCatching { cb.onClipboardChanged() }
+            if (clip == null) return
+            if (forwardImage(clip, cb)) return
             text = textOf(clip) ?: return
             val now = SystemClock.elapsedRealtime()
             if (text == lastText && now - lastAt < DUPLICATE_WINDOW_MS) {
@@ -259,6 +268,28 @@ class ClipUserService : IClipService.Stub() {
         } catch (t: Throwable) {
             Log.w(TAG, "callback failed", t)
         }
+    }
+
+    private fun forwardImage(clip: ClipData, cb: IClipCallback): Boolean {
+        val description = clip.description
+        val item = if (clip.itemCount > 0) clip.getItemAt(0) else return false
+        val uri = item.uri
+        if (uri?.scheme != "content") return false
+        if (uri.authority?.substringAfter('@') == FOLDSYNC_IMAGE_AUTHORITY) return true
+        val extras = description.extras
+        if (extras?.getBoolean(EXTRA_IS_SENSITIVE) == true || extras?.getBoolean(EXTRA_TYPING) == true) return true
+        if (!description.hasMimeType("image/*") && item.text != null) return false
+        try {
+            // getPrimaryClip grants its caller access to the URI. Open it under that same identity.
+            ShellClipboardImage.read(uri, userId)?.use { fd ->
+                cb.onImage(fd)
+                Log.i(TAG, "clipboard content descriptor opened as shell")
+            }
+        } catch (t: Exception) {
+            val cause = (t as? InvocationTargetException)?.targetException ?: t
+            Log.i(TAG, "clipboard content unavailable as shell: ${cause.javaClass.simpleName}")
+        }
+        return true
     }
 
     /** Plain text of the first item, or null for sensitive, non-text, empty or oversized clips. */

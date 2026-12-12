@@ -2,11 +2,15 @@ package io.github.andrewhnn.foldsync.ui
 
 import android.annotation.SuppressLint
 import android.app.NotificationManager
+import android.app.StatusBarManager
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
@@ -63,6 +67,8 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.github.andrewhnn.foldsync.R
+import io.github.andrewhnn.foldsync.airplay.AirPlayActivity
+import io.github.andrewhnn.foldsync.airplay.AirPlayTileService
 import io.github.andrewhnn.foldsync.call.CallMirror
 import io.github.andrewhnn.foldsync.data.PairingStore
 import io.github.andrewhnn.foldsync.notif.NotifListener
@@ -521,6 +527,33 @@ class MainActivity : ComponentActivity() {
 
                 Button(onClick = { startPairing(onChanged) }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (paired) "Re-pair (scan QR)" else "Pair (scan QR)")
+                }
+
+                FilledTonalButton(
+                    onClick = { startActivity(Intent(this@MainActivity, AirPlayActivity::class.java)) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("AirPlay") }
+
+                if (Build.VERSION.SDK_INT >= 33) {
+                    OutlinedButton(
+                        onClick = {
+                            getSystemService(StatusBarManager::class.java).requestAddTileService(
+                                ComponentName(this@MainActivity, AirPlayTileService::class.java),
+                                getString(R.string.airplay_tile_label),
+                                Icon.createWithResource(this@MainActivity, R.drawable.ic_sync),
+                                mainExecutor,
+                            ) { result ->
+                                if (result < 0) {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Add the AirPlay tile from Quick Settings edit",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Add AirPlay quick tile") }
                 }
 
                 if (missingPerms.isNotEmpty()) {

@@ -12,6 +12,14 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Screen sharing: one outgoing TCP connection to the Mac, only while a session runs. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Low-latency Wi-Fi lock during extend sessions (no power-save jitter). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Universal Control draws its pointer in an overlay; the shell (Shizuku) grants it with appops, no prompt. -->
@@ -58,6 +66,23 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.FoldSync">
+
+        <activity android:name=".airplay.AirPlayActivity" android:exported="false" />
+        <service android:name=".airplay.AudioCastService" android:exported="false"
+            android:foregroundServiceType="mediaProjection|microphone" />
+        <service
+            android:name=".airplay.AirPlayTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_sync"
+            android:label="@string/airplay_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="true" />
+            <meta-data android:name="android.service.quicksettings.TILE_CATEGORY"
+                android:value="android.service.quicksettings.CATEGORY_DISPLAY" />
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- Ask Play services to fetch the code scanner UI module ahead of first use. -->
         <meta-data
@@ -108,9 +133,39 @@
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".clip.CopyImageToMacActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/share_image_label"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.FoldSync.Transparent">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+
+        <provider
+            android:name=".transfer.ClipboardImageProvider"
+            android:authorities="${applicationId}.clipboard"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/clipboard_image_paths" />
+        </provider>
 
         <!-- Screen sharing, extend mode: the Fold as a second display for the Mac. Exported only
              because shell ("am start" from the Shizuku UserService) cannot start non-exported

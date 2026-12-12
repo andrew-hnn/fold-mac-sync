@@ -41,6 +41,11 @@ public enum ScreenProto {
         case pointerLeave = 0x29
         case ping = 0x30
         case bye = 0x3F
+        case transferMetadata = 0x40
+        case transferPull = 0x41
+        case transferChunk = 0x42
+        case transferDigest = 0x43
+        case transferAck = 0x44
     }
 
     public enum TouchAction: UInt8, Sendable {

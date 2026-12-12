@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.FileProvider
+import java.io.File
 
 /**
  * Writes clips received from the Mac and implements the loop guard from docs/protocol.md:
@@ -25,6 +27,14 @@ object ClipboardBridge {
                 .setPrimaryClip(ClipData.newPlainText("From Mac", text))
         }
     }
+
+    /** Main thread, after the transfer verified the image and checked for a newer copy. */
+    fun applyImage(context: Context, file: File): Boolean = runCatching {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.clipboard", file)
+        context.getSystemService(ClipboardManager::class.java)
+            .setPrimaryClip(ClipData.newUri(context.contentResolver, "From Mac", uri))
+        lastReceivedText = null
+    }.isSuccess
 
     /** True if [text] is what we just applied from the Mac (so a watcher must not echo it). */
     fun isEcho(text: String): Boolean = text == lastReceivedText

@@ -55,6 +55,7 @@ final class AppState: ObservableObject {
     @Published var paused = false {
         didSet {
             defaults.set(paused, forKey: Keys.paused)
+            if paused { transfers.pauseClipboard() }
             macHandoff.enabled = handoffToFold && !paused
         }
     }
@@ -162,6 +163,7 @@ final class AppState: ObservableObject {
     private var recentIds = RecentIds()
     private var loopGuard = LoopGuard()
     private let central = BleCentral()
+    let transfers = Transfers()
     private let watcher = ClipboardWatcher()
     private let notifier = Notifier()
     /// v7: the Fold's live cards (timers, navigation, ...) as Live Activities / menu items.
@@ -217,6 +219,7 @@ final class AppState: ObservableObject {
         central.onStateChange = { [weak self] s in
             self?.ble = s
             if s != .connected {
+                self?.transfers.setSupported(false)
                 self?.dockHandoff.linkDown()
                 self?.macHandoff.connected = false
             }
@@ -235,6 +238,18 @@ final class AppState: ObservableObject {
         }
         central.onReady = { [weak self] in self?.sendHello() }
         central.onEnvelope = { [weak self] data in self?.handleEnvelope(data) }
+        transfers.deviceId = deviceId
+        transfers.send = { [weak self] msg in self?.send(msg) ?? false }
+        transfers.codec = { [weak self] in self?.codec }
+        transfers.canPublishClip = { [weak self] in self?.paused == false }
+        transfers.onPublishedImage = { [weak self] in self?.watcher.ignoreCurrent() }
+        watcher.onChange = { [weak self] in self?.transfers.clipboardChanged() }
+        watcher.imagesEnabled = { [weak self] in self?.transfers.supported == true && self?.paused == false }
+        watcher.onImage = { [weak self] data, mime in
+            guard self?.paused == false else { return }
+            self?.transfers.addImage(data, mime: mime)
+        }
+        screen.transfers = transfers
         watcher.onText = { [weak self] text in self?.handleLocalCopy(text) }
         notifier.onUserDismiss = { [weak self] key in self?.handleUserDismiss(key) }
         notifier.onUserReply = { [weak self] key, text in self?.handleUserReply(key: key, text: text) }
@@ -409,6 +424,8 @@ final class AppState: ObservableObject {
         switch msg.t {
         case MessageType.hello:
             handleHello(msg)
+        case TransferProtocol.request, TransferProtocol.cancel:
+            transfers.handle(msg)
         case MessageType.clip:
             if let text = msg.string("text") { applyClip(text) }
         case MessageType.notif:
@@ -769,6 +786,7 @@ final class AppState: ObservableObject {
     }
 
     private func handleHello(_ msg: Message) {
+        transfers.setSupported(msg.body[TransferProtocol.capability] == .bool(true))
         let name = msg.string("name") ?? "Phone"
         defaults.set(msg.from, forKey: Keys.peerDeviceId)
         defaults.set(name, forKey: Keys.peerName)
@@ -786,10 +804,12 @@ final class AppState: ObservableObject {
 
     private func applyClip(_ text: String) {
         guard !paused else { return }
+        transfers.clipboardChanged()
         loopGuard.didApply(text)
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(text, forType: .string)
+        watcher.ignoreCurrent()
         // Silent by design: no banner per clip (the user wants no prompts besides the OS's own).
     }
 
@@ -805,7 +825,9 @@ final class AppState: ObservableObject {
     }
 
     private func sendHello() {
-        _ = send(Message.hello(from: deviceId, name: macName))
+        var hello = Message.hello(from: deviceId, name: macName)
+        hello.body[TransferProtocol.capability] = .bool(true)
+        _ = send(hello)
     }
 
     @discardableResult

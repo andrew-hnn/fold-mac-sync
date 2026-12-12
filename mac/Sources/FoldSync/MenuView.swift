@@ -23,6 +23,8 @@ struct MenuView: View {
 
             ScreenSection(screen: state.screen, connected: state.ble == .connected)
 
+            TransferSection(transfers: state.transfers)
+
             if state.activeCallId != nil {
                 Divider()
                 if state.callAudioOnMac {
@@ -96,6 +98,39 @@ private struct ScreenSection: View {
                         .lineLimit(2)
                 }
             }
+        }
+    }
+}
+
+
+private struct TransferSection: View {
+    @ObservedObject var transfers: Transfers
+    @State private var showFiles = false
+
+    var body: some View {
+        if let status = transfers.status {
+            Text(status).font(.caption).foregroundStyle(.secondary)
+        }
+        if transfers.active {
+            Button("Cancel transfers") { transfers.cancelAll() }
+        }
+        if !transfers.received.isEmpty {
+            Button("Received files") { showFiles.toggle() }
+                .popover(isPresented: $showFiles) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(transfers.received, id: \.self) { url in
+                                Text(url.lastPathComponent)
+                                    .onDrag { NSItemProvider(object: url as NSURL) }
+                                    .contextMenu {
+                                        Button("Show in Finder") {
+                                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                                        }
+                                    }
+                            }
+                        }.padding()
+                    }.frame(minWidth: 230, idealHeight: 160, maxHeight: 260)
+                }
         }
     }
 }

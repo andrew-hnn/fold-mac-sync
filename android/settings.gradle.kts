@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "FoldSync"
 include(":app")
+include(":airplay", ":capture")

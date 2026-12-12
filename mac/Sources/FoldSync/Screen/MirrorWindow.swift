@@ -12,6 +12,7 @@ final class MirrorWindowController: NSObject, NSWindowDelegate {
     var onInput: ((ScreenProto.FrameType, Data) -> Void)?
     /// The user closed the window.
     var onClose: (() -> Void)?
+    weak var transfers: Transfers? { didSet { view.transfers = transfers } }
 
     private let window: NSWindow
     private let view: MirrorView
@@ -133,6 +134,9 @@ final class VideoSink: @unchecked Sendable {
 }
 
 final class MirrorView: NSView {
+    weak var transfers: Transfers?
+    private let promiseQueue = OperationQueue()
+
     var onInput: ((ScreenProto.FrameType, Data) -> Void)?
     var videoSize = CGSize(width: 1, height: 1)
     private let displayLayer: AVSampleBufferDisplayLayer
@@ -140,6 +144,9 @@ final class MirrorView: NSView {
     init(frame: NSRect, displayLayer: AVSampleBufferDisplayLayer) {
         self.displayLayer = displayLayer
         super.init(frame: frame)
+        registerForDraggedTypes([.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map {
+            NSPasteboard.PasteboardType($0)
+        })
         wantsLayer = true
         layer = CALayer()
         layer?.backgroundColor = NSColor.black.cgColor
@@ -155,6 +162,40 @@ final class MirrorView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        transfers?.supported == true ? .copy : []
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let transfers, transfers.supported else { return false }
+        let pasteboard = sender.draggingPasteboard
+        let items = (pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self, NSURL.self],
+                                            options: [.urlReadingFileURLsOnly: true]) ?? []).prefix(16)
+        let promises = items.compactMap { $0 as? NSFilePromiseReceiver }
+        let urls = items.compactMap { $0 as? URL }.filter(\.isFileURL)
+        for url in urls { transfers.addFile(url) }
+        if !promises.isEmpty {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            guard (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                             attributes: [.posixPermissions: 0o700])) != nil else { return false }
+            let pending = PromiseBatch(directory: directory, count: promises.reduce(0) { $0 + max(1, $1.fileNames.count) })
+            for promise in promises {
+                promise.receivePromisedFiles(atDestination: directory, options: [:], operationQueue: promiseQueue) { [weak transfers] url, error in
+                    // Move the coordinated promise into an independently owned staging directory.
+                    let staged = error == nil ? pending.stage(url) : nil
+                    pending.finished()
+                    guard let staged else { return }
+                    Task { @MainActor in
+                        if let transfers { transfers.addFile(staged.url, temporaryDirectory: staged.directory) }
+                        else { try? FileManager.default.removeItem(at: staged.directory) }
+                    }
+                }
+            }
+            return true
+        }
+        return !urls.isEmpty
+    }
 
     override func layout() {
         super.layout()
@@ -216,4 +257,42 @@ final class MirrorView: NSView {
         l.translatesAutoresizingMaskIntoConstraints = false
         return l
     }()
+}
+
+
+private final class PromiseBatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private let directory: URL
+    private var remaining: Int
+
+    init(directory: URL, count: Int) {
+        self.directory = directory
+        remaining = count
+    }
+
+    deinit { try? FileManager.default.removeItem(at: directory) }
+
+    func stage(_ url: URL) -> (url: URL, directory: URL)? {
+        let fm = FileManager.default
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true,
+              let size = values.fileSize, size <= TransferProtocol.Purpose.file.maxLength else { return nil }
+        let stage = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        do {
+            try fm.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            let target = stage.appendingPathComponent(url.lastPathComponent)
+            try fm.copyItem(at: url, to: target)
+            return (target, stage)
+        } catch {
+            try? fm.removeItem(at: stage)
+            return nil
+        }
+    }
+
+    func finished() {
+        lock.lock()
+        remaining -= 1
+        if remaining == 0 { try? FileManager.default.removeItem(at: directory) }
+        lock.unlock()
+    }
 }

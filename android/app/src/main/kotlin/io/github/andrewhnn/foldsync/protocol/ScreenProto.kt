@@ -132,7 +132,8 @@ object ScreenProto {
     }
 
     /** Reads frames; returns `type` and payload. Throws on EOF, oversize or a frame that fails to decrypt. */
-    class FrameReader(input: java.io.InputStream, private val cipher: CounterCipher) {
+    class FrameReader(input: java.io.InputStream, private val cipher: CounterCipher,
+                      private val frameLimit: Int = MAX_FRAME) {
         private val data = DataInputStream(input)
 
         fun read(): Pair<Byte, ByteArray> {
@@ -141,7 +142,7 @@ object ScreenProto {
             } catch (e: EOFException) {
                 throw EOFException("peer closed")
             }
-            if (len < 17 || len > MAX_FRAME) throw IOException("bad frame length $len")
+            if (len < 17 || len > frameLimit) throw IOException("bad frame length $len")
             val sealed = ByteArray(len)
             data.readFully(sealed)
             val plain = cipher.open(sealed) ?: throw IOException("frame failed to decrypt")

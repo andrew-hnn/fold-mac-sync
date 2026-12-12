@@ -9,7 +9,9 @@ final class ScreenLink {
     var onFrame: ((ScreenProto.FrameType, Data) -> Void)?
     var onClose: ((String) -> Void)?
 
-    let queue = DispatchQueue(label: "foldsync.screen-link", qos: .userInteractive)
+    let queue: DispatchQueue
+    private let frameLimit: Int
+    private let keepalive: Bool
     private let connection: NWConnection
     private let sendCipher: CounterCipher
     private let recvCipher: CounterCipher
@@ -22,7 +24,11 @@ final class ScreenLink {
     private static let maxInFlight = 3 * 1024 * 1024
     private let onQueueKey = DispatchSpecificKey<Bool>()
 
-    init(connection: NWConnection, sendKey: SymmetricKey, recvKey: SymmetricKey) {
+    init(connection: NWConnection, sendKey: SymmetricKey, recvKey: SymmetricKey,
+         frameLimit: Int = ScreenProto.maxFrame, qos: DispatchQoS = .userInteractive, keepalive: Bool = true) {
+        self.frameLimit = frameLimit
+        self.keepalive = keepalive
+        queue = DispatchQueue(label: "foldsync.tcp-link", qos: qos)
         self.connection = connection
         sendCipher = CounterCipher(key: sendKey)
         recvCipher = CounterCipher(key: recvKey)
@@ -52,7 +58,7 @@ final class ScreenLink {
                 return
             }
             readLoop()
-            startPinger()
+            if keepalive { startPinger() }
         }
     }
 
@@ -75,7 +81,7 @@ final class ScreenLink {
             guard let self, let header else { done(nil); return }
             let b = [UInt8](header)
             let len = Int(UInt32(b[0]) << 24 | UInt32(b[1]) << 16 | UInt32(b[2]) << 8 | UInt32(b[3]))
-            guard len >= 17, len <= ScreenProto.maxFrame else { done(nil); return }
+            guard len >= 17, len <= self.frameLimit else { done(nil); return }
             self.receive(len) { sealed in
                 guard let sealed, let plain = try? self.recvCipher.open(sealed),
                       let first = plain.first, let type = ScreenProto.FrameType(rawValue: first) else {
@@ -140,6 +146,10 @@ final class ScreenLink {
             // Let BYE go out, then cancel.
             queue.asyncAfter(deadline: .now() + 0.2) { self.finish(reason) }
         }
+    }
+
+    func abort(_ reason: String) {
+        queue.async { [self] in finish(reason) }
     }
 
     /// On `queue`.
