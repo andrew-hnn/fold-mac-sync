@@ -13,6 +13,7 @@ import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.henry.kite.airplay.discovery.AirPlayReceiver
+import io.github.andrewhnn.foldsync.R
 import com.henry.kite.airplay.discovery.PairingPath
 import com.henry.kite.airplay.discovery.WifiNetworkResolver
 import com.henry.kite.airplay.session.AirPlay2AudioStream
@@ -71,6 +72,9 @@ class AudioCastService : Service() {
         val video = mode != MODE_AUDIO
         val audio = mode != MODE_VIDEO
         CastStatus.message.value = null
+        CastStatus.mode.value = mode
+        CastStatus.connecting.value = receiver.name
+        AirPlayTileService.refresh(this)
         ServiceCompat.startForeground(
             this, 2201, notification(receiver.name, mode),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
@@ -253,7 +257,7 @@ class AudioCastService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(this, "airplay")
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setSmallIcon(R.drawable.ic_airplay)
             .setContentTitle("AirPlay · $name")
             .setContentText(when (mode) {
                 MODE_AV -> "Mirroring screen and audio"
@@ -269,6 +273,8 @@ class AudioCastService : Service() {
 
     private fun setCastingReceiver(name: String?) {
         CastStatus.receiver.value = name
+        CastStatus.connecting.value = null
+        if (name == null) CastStatus.mode.value = null
         AirPlayTileService.refresh(this)
     }
 
@@ -299,6 +305,8 @@ class AudioCastService : Service() {
         fun stop(context: android.content.Context) {
             context.stopService(Intent(context, AudioCastService::class.java))
             CastStatus.receiver.value = null
+            CastStatus.connecting.value = null
+            CastStatus.mode.value = null
             AirPlayTileService.refresh(context)
         }
     }

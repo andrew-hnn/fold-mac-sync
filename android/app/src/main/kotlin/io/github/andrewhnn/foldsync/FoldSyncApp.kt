@@ -16,7 +16,7 @@ class FoldSyncApp : Application() {
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel("airplay", "AirPlay audio", NotificationManager.IMPORTANCE_LOW).apply {
+            NotificationChannel("airplay", "AirPlay", NotificationManager.IMPORTANCE_LOW).apply {
                 setSound(null, null)
             },
         )

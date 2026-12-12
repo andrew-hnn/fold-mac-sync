@@ -13,7 +13,7 @@ class AirPlayTileService : TileService() {
     override fun onStartListening() = update()
 
     override fun onClick() {
-        if (CastStatus.receiver.value != null) {
+        if (CastStatus.receiver.value != null || CastStatus.connecting.value != null) {
             AudioCastService.stop(this)
             update()
         } else if (isLocked) {
@@ -25,9 +25,12 @@ class AirPlayTileService : TileService() {
 
     private fun update() {
         val receiver = CastStatus.receiver.value
+        val connecting = CastStatus.connecting.value
         qsTile?.apply {
-            state = if (receiver == null) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
-            if (Build.VERSION.SDK_INT >= 29) subtitle = receiver ?: "Choose receiver"
+            state = if (receiver == null && connecting == null) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
+            if (Build.VERSION.SDK_INT >= 29) {
+                subtitle = receiver ?: connecting?.let { "Connecting…" } ?: "Choose a device"
+            }
             updateTile()
         }
     }
