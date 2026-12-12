@@ -1,6 +1,7 @@
 package io.github.andrewhnn.foldsync.shizuku;
 
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import io.github.andrewhnn.foldsync.shizuku.IClipCallback;
 
 /**
@@ -83,4 +84,14 @@ interface IClipService {
      * accessibility services, leaving other services as they are. Returns "removed", "absent" or "error ...".
      */
     String removeHoverService() = 13;
+
+    /**
+     * AirPlay audio: records the whole audio output (REMOTE_SUBMIX) as 16-bit stereo PCM at [sampleRate] and
+     * returns the read end of a pipe carrying it, or null if capture could not start. Playback leaves the Fold's
+     * speaker while it runs. Ends when stopOutputAudio is called or the app closes the pipe.
+     */
+    ParcelFileDescriptor startOutputAudio(int sampleRate) = 14;
+
+    /** Ends the output-audio capture, if any. */
+    void stopOutputAudio() = 15;
 }

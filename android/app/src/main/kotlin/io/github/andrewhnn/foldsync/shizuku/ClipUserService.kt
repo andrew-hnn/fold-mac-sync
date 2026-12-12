@@ -82,6 +82,7 @@ class ClipUserService : IClipService.Stub() {
     }
 
     override fun destroy() {
+        runCatching { OutputAudioShell.stop() }
         runCatching { CallAudioStream.stop("service destroyed") }
         runCatching { SoundMuteGuard.unmute(null, "service destroyed") }
         runCatching { CallVolumeGuard.restore(null, "service destroyed") }
@@ -92,6 +93,12 @@ class ClipUserService : IClipService.Stub() {
     override fun stop() {
         synchronized(lock) { stopLocked() }
     }
+
+    // ---- AirPlay output audio (OutputAudioShell) ----
+
+    override fun startOutputAudio(sampleRate: Int): android.os.ParcelFileDescriptor? = OutputAudioShell.start(sampleRate)
+
+    override fun stopOutputAudio() = OutputAudioShell.stop()
 
     // ---- instant hotspot (HotspotShell); independent of the clipboard listener and its lock ----
 

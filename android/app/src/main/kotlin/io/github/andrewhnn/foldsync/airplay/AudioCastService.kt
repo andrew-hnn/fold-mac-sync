@@ -33,6 +33,8 @@ import com.henry.kite.airplay.session.RaopAudioStream
 import com.henry.kite.airplay.session.RaopSession
 import com.henry.kite.capture.AlacAudioEncoder
 import com.henry.kite.capture.AudioPcmSource
+import com.henry.kite.capture.PcmInputOpener
+import com.henry.kite.capture.projectionPcmInput
 import com.henry.kite.capture.ScreenEncoder
 import com.henry.kite.capture.VideoFormat
 import kotlinx.coroutines.CoroutineScope
@@ -64,6 +66,8 @@ class AudioCastService : Service() {
     private var wifiLocks: List<WifiManager.WifiLock> = emptyList()
     private var wakeLock: PowerManager.WakeLock? = null
     private var mutedFold = false
+    /** True while audio comes from the shell capture, which silences the Fold and keeps its volume keys. */
+    private var shellAudio = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -105,15 +109,18 @@ class AudioCastService : Service() {
                 projection = getSystemService(MediaProjectionManager::class.java)
                     .getMediaProjection(intent.getIntExtra(RESULT_CODE, 0), grant)
                 val capture = checkNotNull(projection) { "Projection grant expired" }
+                val shell = if (audio) ShellOutputAudio.start(SAMPLE_RATE) else null
+                shellAudio = shell != null
+                val pcm = shell ?: projectionPcmInput(capture, SAMPLE_RATE)
                 if (video) {
                     check(target.supportsMirroring) { "Receiver does not support screen mirroring" }
-                    playMirrorVideo(target, capture, audio)
+                    playMirrorVideo(target, capture, audio, pcm)
                 } else if (target.supportsMirroring && target.pairingPath == PairingPath.HAP) {
-                    playMirrorAudio(target, capture)
+                    playMirrorAudio(target, pcm)
                 } else if (target.features.supportsBufferedAudio || target.features.supportsPtp) {
-                    playAirPlay2(target, capture)
+                    playAirPlay2(target, pcm)
                 } else {
-                    playRaop(target, capture)
+                    playRaop(target, pcm)
                 }
             } catch (_: CancellationException) {
                 // Stop or receiver disconnect; cleanup runs below.
@@ -128,6 +135,8 @@ class AudioCastService : Service() {
                 runCatching { session?.close() }
                 runCatching { projection?.stop() }
                 releaseLocks()
+                if (shellAudio) ShellOutputAudio.release()
+                shellAudio = false
                 cm.bindProcessToNetwork(null)
                 source = null
                 audioEncoder = null
@@ -141,7 +150,7 @@ class AudioCastService : Service() {
         return START_NOT_STICKY
     }
 
-    private suspend fun playAirPlay2(target: AirPlayReceiver, capture: MediaProjection) {
+    private suspend fun playAirPlay2(target: AirPlayReceiver, input: PcmInputOpener) {
         val airplay = AirPlay2Session(target, credentials, android.os.Build.MODEL)
         session = airplay
         airplay.onConnectionLost = { error ->
@@ -150,14 +159,14 @@ class AudioCastService : Service() {
             job?.cancel()
         }
         val stream = airplay.connect { CastStatus.requestPin(target.name) }
-        val pcm = AudioPcmSource(capture, chunkBytes = AirPlay2AudioStream.FRAME_BYTES)
+        val pcm = AudioPcmSource(input, chunkBytes = AirPlay2AudioStream.FRAME_BYTES)
         source = pcm
         setCastingReceiver(target.name)
         startRemoteVolume(target.name, airplay::setVolume)
         pcm.frames().collect { stream.send(it) }
     }
 
-    private suspend fun playMirrorAudio(target: AirPlayReceiver, capture: MediaProjection) {
+    private suspend fun playMirrorAudio(target: AirPlayReceiver, input: PcmInputOpener) {
         val mirror = MirrorSession(target, credentials, android.os.Build.MODEL)
         session = mirror
         mirror.onConnectionLost = { error ->
@@ -173,14 +182,14 @@ class AudioCastService : Service() {
         )
         setCastingReceiver(target.name)
         startRemoteVolume(target.name, mirror::setVolume)
-        pumpMirrorAudio(mirror, capture)
+        pumpMirrorAudio(mirror, input)
     }
 
-    private suspend fun pumpMirrorAudio(mirror: MirrorSession, capture: MediaProjection) {
+    private suspend fun pumpMirrorAudio(mirror: MirrorSession, input: PcmInputOpener) {
         val modern = mirror.modernAudio
         val legacy = mirror.audioStream
         check(modern != null || legacy != null) { "Receiver declined audio" }
-        val encoder = AlacAudioEncoder(capture)
+        val encoder = AlacAudioEncoder(input)
         audioEncoder = encoder
         val sync = if (modern != null) scope.launch {
             while (isActive) {
@@ -201,7 +210,12 @@ class AudioCastService : Service() {
         }
     }
 
-    private suspend fun playMirrorVideo(target: AirPlayReceiver, capture: MediaProjection, withAudio: Boolean) {
+    private suspend fun playMirrorVideo(
+        target: AirPlayReceiver,
+        capture: MediaProjection,
+        withAudio: Boolean,
+        input: PcmInputOpener,
+    ) {
         val bounds = getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
         val format = VideoFormat.forDisplay(
             displayWidth = bounds.width(),
@@ -229,7 +243,7 @@ class AudioCastService : Service() {
             startRemoteVolume(target.name, mirror::setVolume)
             audioJob = scope.launch {
                 try {
-                    pumpMirrorAudio(mirror, capture)
+                    pumpMirrorAudio(mirror, input)
                 } catch (e: Exception) {
                     if (e !is CancellationException) {
                         Log.e(TAG, "Mirror audio stopped", e)
@@ -262,30 +276,38 @@ class AudioCastService : Service() {
         }
     }
 
-    private suspend fun playRaop(target: AirPlayReceiver, capture: MediaProjection) {
+    private suspend fun playRaop(target: AirPlayReceiver, input: PcmInputOpener) {
         val raop = RaopSession(target, credentials)
         session = raop
         val stream = raop.connect { CastStatus.requestPassword(target.name) }
         setCastingReceiver(target.name)
         if (raop.audioCodec == RaopAudioCodec.ALAC) {
-            val encoder = AlacAudioEncoder(capture)
+            val encoder = AlacAudioEncoder(input)
             source = encoder
             encoder.frames().collect { if (!it.isCodecConfig) stream.sendAlac(it.data) }
         } else {
-            val pcm = AudioPcmSource(capture, chunkBytes = RaopAudioStream.FRAME_BYTES)
+            val pcm = AudioPcmSource(input, chunkBytes = RaopAudioStream.FRAME_BYTES)
             source = pcm
             pcm.frames().collect { stream.send(it) }
         }
     }
 
     /**
-     * Publishes a remote-playback media session so the volume keys and the
-     * system volume slider drive the receiver's AirPlay volume, the way
-     * Spotify Connect drives a speaker. Steps map to -30..0 dB; 0 mutes.
-     * Also mutes the Fold's own speaker for the cast (playback capture is
-     * taken before the device volume, so the Mac still gets full sound).
+     * MediaProjection capture only: the Fold keeps playing through its
+     * speaker, so it is muted (that capture records at fixed full volume),
+     * and a remote-playback media session offers the receiver's AirPlay
+     * volume (-30..0 dB, 0 mutes). Android only routes the volume keys to it
+     * when no app is playing locally.
      */
     private fun startRemoteVolume(name: String, setVolume: suspend (Double) -> Boolean) {
+        // Shell capture already takes playback off the speaker, and the Fold's own volume keys scale it, so
+        // the receiver goes to full volume (it otherwise keeps whatever level it last had).
+        if (shellAudio) {
+            volumeJob = scope.launch {
+                if (!setVolume(0.0)) Log.w(TAG, "Receiver ignored full volume")
+            }
+            return
+        }
         muteFold()
         val level = MutableStateFlow(VOLUME_STEPS)
         val provider = object : VolumeProvider(VOLUME_CONTROL_ABSOLUTE, VOLUME_STEPS, VOLUME_STEPS) {
@@ -434,6 +456,7 @@ class AudioCastService : Service() {
         const val MODE_VIDEO = "video"
         const val MODE_AV = "video_audio"
         private val credentials = InMemoryCredentialStore()
+        private const val SAMPLE_RATE = 44_100
         private const val VOLUME_STEPS = 16
         private const val MIN_DB = -30.0
         private const val MUTE_DB = -144.0

@@ -68,6 +68,10 @@ class SyncService : Service(), BleGattServer.Listener {
         internal var transfers: Transfers? = null
             private set
 
+        /** The Shizuku UserService binding while the sync service runs; AirPlay uses it for output audio. */
+        internal var shizuku: ShizukuClipboard? = null
+            private set
+
         private const val TAG = "FoldSyncService"
         private const val CLEANUP_PREFS = "cleanup"
         private const val KEY_HOVER_SERVICE_REMOVED = "hover_service_removed"
@@ -278,6 +282,7 @@ class SyncService : Service(), BleGattServer.Listener {
                     transferManager.enqueue(listOf(Transfers.SharedFile(fd, name, mime)),
                         TransferWire.Purpose.FILE_CLIPBOARD, revision)
                 }).also { it.start() }
+            shizuku = shizukuClipboard
         }
         removeOldHoverService()
         if (hotspot == null) {
@@ -336,6 +341,7 @@ class SyncService : Service(), BleGattServer.Listener {
         callAudio = null
         shizukuClipboard?.stop()
         shizukuClipboard = null
+        shizuku = null
         callMirror?.stop()
         callMirror = null
         ble?.release()
