@@ -240,7 +240,9 @@ object ScreenSessions {
         withService(context) { svc, err ->
             if (control !== p) return@withService
             if (svc == null) { ended(p.sid, err ?: "Shizuku unavailable", notifyMac = true); return@withService }
+            val hover = ControlCursor.hoverHighlight(context)
             io.execute {
+                setHoverHighlight(svc, hover)
                 val result = try {
                     svc.startControl(p.sid, p.addrs.toTypedArray(), p.port, p.sendKey, p.recvKey, callback)
                 } catch (t: Throwable) {
@@ -252,6 +254,23 @@ object ScreenSessions {
                 }
             }
         }
+    }
+
+    /**
+     * Main thread: applies the hover highlight switch now when a Universal Control session already holds the
+     * shell service; otherwise the next session applies it.
+     */
+    fun applyHoverHighlight(context: Context) {
+        val svc = service ?: return
+        if (control == null) return
+        val on = ControlCursor.hoverHighlight(context)
+        io.execute { setHoverHighlight(svc, on) }
+    }
+
+    /** [io] thread. Older shell services lack the call; the highlight is then just not turned on. */
+    private fun setHoverHighlight(svc: IScreenService, on: Boolean) {
+        val result = try { svc.setHoverHighlight(on) } catch (t: Throwable) { "error ${t.javaClass.simpleName}" }
+        Log.i(TAG, "hover highlight $on: $result")
     }
 
     private fun launchExtend(context: Context, p: Params) {

@@ -41,4 +41,11 @@ interface IScreenService {
 
     /** Ends the control session, if any. */
     void stopControl() = 6;
+
+    /**
+     * Universal Control's hover highlight: adds the app's HoverHighlightService to (or removes it from) the
+     * enabled accessibility services in secure settings, leaving other services as they are. Returns
+     * "on", "off", "unchanged" or "error <reason>".
+     */
+    String setHoverHighlight(boolean on) = 7;
 }

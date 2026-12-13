@@ -144,6 +144,23 @@ class ScreenUserService : IScreenService.Stub() {
         return err
     }
 
+    override fun setHoverHighlight(on: Boolean): String {
+        val component = "${BuildConfig.APPLICATION_ID}/${HoverHighlightService::class.java.name}"
+        val (getCode, current) = run("settings", "get", "secure", "enabled_accessibility_services")
+        if (getCode != 0) return "error settings get exit $getCode"
+        val next = HoverLogic.withComponent(current.trim(), component, on)
+        val result = when {
+            next == null -> "unchanged"
+            next.isEmpty() -> run("settings", "delete", "secure", "enabled_accessibility_services")
+                .let { (code, out) -> if (code == 0) "off" else "error ${out.trim().ifEmpty { "exit $code" }}" }
+            else -> run("settings", "put", "secure", "enabled_accessibility_services", next)
+                .let { (code, out) -> if (code == 0) (if (on) "on" else "off") else "error ${out.trim().ifEmpty { "exit $code" }}" }
+        }
+        if (on && result == "on") run("settings", "put", "secure", "accessibility_enabled", "1")
+        Log.i(TAG, "setHoverHighlight($on): $result")
+        return result
+    }
+
     override fun stopControl() {
         synchronized(lock) { control }?.stop("stopped on the Fold")
     }
