@@ -165,6 +165,8 @@ class ClipUserService : IClipService.Stub() {
     override fun handoffRead(pkg: String?, screen: Boolean): Bundle =
         if (pkg.isNullOrBlank()) Bundle() else handoff.read(pkg, screen)
 
+    override fun removeHoverService(): String = HoverServiceCleanup.run()
+
     override fun start(cb: IClipCallback?, userId: Int): String = synchronized(lock) {
         if (cb == null) return "error no callback"
         stopLocked()

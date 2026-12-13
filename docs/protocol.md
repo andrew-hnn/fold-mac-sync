@@ -402,18 +402,6 @@ keyboard from Keyboard below; on POINTER_LEAVE it releases any held button, remo
 keyboard comes back) and hides the pointer. Keys are raw HID only: the Mac's input method is not used here, so
 text is typed with the Fold's physical keyboard layout.
 
-Hover highlight (Fold only, no protocol change): the injected hover moves already give native hover states to apps
-that draw them (FoldSync's own Compose screens, some Material views), but most apps draw nothing. With
-Universal Control → Hover highlight on (the default), the app's `HoverHighlightService` (an accessibility service)
-finds the element under the pointer, the deepest visible clickable, long-clickable, checkable or editable node
-in the topmost window there, at most half the screen, and tints it with the system accent in an accessibility
-overlay that never takes input (accessibility overlays are trusted, so they never block the click). It re-checks
-at most every 40 ms while the pointer moves and every 150 ms when the screen changes under a still pointer, asks
-for window events only while the pointer is on the Fold, reads bounds and flags only (never text), and skips
-FoldSync's own windows. Because Android 13+ blocks the Settings toggle for sideloaded apps, the shell
-UserService adds the service to `enabled_accessibility_services` (keeping others) when a control session starts
-with the switch on; turning the switch off calls `disableSelf()` and the shell removes the entry.
-
 ### Live activities (v7)
 - `live`: Fold -> Mac for ongoing "live" cards: Android 16 promoted notifications (`FLAG_PROMOTED_ONGOING`,
   `ProgressStyle`) and Samsung Now Bar cards (`android.ongoingActivityNoti.*` extras, e.g. Clock timer and

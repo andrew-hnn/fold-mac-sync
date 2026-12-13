@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- HoverHighlightService. Event types are set at run time, only while the Mac's pointer is on the Fold. -->
-<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityFeedbackType="feedbackVisual"
-    android:accessibilityFlags="flagRetrieveInteractiveWindows"
-    android:canRetrieveWindowContent="true"
-    android:description="@string/hover_service_description"
-    android:isAccessibilityTool="false"
-    android:notificationTimeout="100" />
