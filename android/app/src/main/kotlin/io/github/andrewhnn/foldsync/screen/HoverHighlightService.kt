@@ -50,14 +50,14 @@ class HoverHighlightService : AccessibilityService() {
 
         @Volatile private var instance: HoverHighlightService? = null
 
-        /** Any thread: the pointer is at ([x], [y]) on display 0, or left it ([visible] false). */
-        fun pointer(x: Float, y: Float, visible: Boolean) {
-            instance?.onPointer(x.toInt(), y.toInt(), visible)
+        /** Any thread: [source] is at ([x], [y]) on display 0, or left it / stopped hovering ([visible] false). */
+        fun pointer(source: Source, x: Float, y: Float, visible: Boolean) {
+            instance?.onPointer(source, x.toInt(), y.toInt(), visible)
         }
 
-        /** Any thread: the control session ended. */
-        fun clear() {
-            instance?.onPointer(0, 0, false)
+        /** Any thread: [source] is gone (control session ended, pen monitor stopped). */
+        fun clear(source: Source) {
+            instance?.onPointer(source, 0, 0, false)
         }
 
         /** Main thread: the user switched the highlight off; drop out of the enabled services. */
@@ -66,14 +66,17 @@ class HoverHighlightService : AccessibilityService() {
         }
     }
 
-    private class Point(val x: Int, val y: Int, val visible: Boolean)
+    /** What is hovering: the Mac's pointer (Universal Control) or the S Pen. The latest to move wins. */
+    enum class Source { MAC, PEN }
+
+    private class Point(val source: Source, val x: Int, val y: Int, val visible: Boolean)
 
     private val main = Handler(Looper.getMainLooper())
     private val thread = HandlerThread("hover-highlight").apply { start() }
     private val bg = Handler(thread.looper)
 
     // Pointer and hit-test state, [bg] thread only (except [latest]).
-    @Volatile private var latest = Point(0, 0, false)
+    @Volatile private var latest = Point(Source.MAC, 0, 0, false)
     private var scheduled = false
     private var lastTest = 0L
     private var shown: HoverLogic.Box? = null
@@ -118,9 +121,11 @@ class HoverHighlightService : AccessibilityService() {
 
     // ---- hit testing ([bg]) ----
 
-    private fun onPointer(x: Int, y: Int, visible: Boolean) {
-        latest = Point(x, y, visible)
+    private fun onPointer(source: Source, x: Int, y: Int, visible: Boolean) {
         bg.post {
+            // A source leaving only hides the highlight if it is the one being shown.
+            if (!visible && latest.source != source) return@post
+            latest = Point(source, x, y, visible)
             if (!visible) {
                 bg.removeCallbacks(test)
                 scheduled = false

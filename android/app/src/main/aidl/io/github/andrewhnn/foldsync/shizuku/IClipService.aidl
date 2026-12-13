@@ -2,6 +2,7 @@ package io.github.andrewhnn.foldsync.shizuku;
 
 import android.os.Bundle;
 import io.github.andrewhnn.foldsync.shizuku.IClipCallback;
+import io.github.andrewhnn.foldsync.shizuku.IPenCallback;
 
 /**
  * Clipboard listener and instant hotspot, running as shell (uid 2000) in a Shizuku UserService process.
@@ -77,4 +78,20 @@ interface IClipService {
      * verified app links), and with [screen] "url" (browser address bar) / "place" (Maps). Blocks up to ~10 s.
      */
     Bundle handoffRead(String pkg, boolean screen) = 12;
+
+    /**
+     * Hover highlight: reports S Pen hover positions on display 0 to [cb] (PenHoverShell, reading the pen
+     * digitizer's evdev node) until penHoverStop or the app dies. Returns "ok <device>", "already running"
+     * or "error <reason>". Independent of the clipboard listener.
+     */
+    String penHoverStart(IPenCallback cb) = 13;
+
+    /** Stops S Pen hover reports. */
+    void penHoverStop() = 14;
+
+    /**
+     * Adds the app's HoverHighlightService to (or removes it from) the enabled accessibility services,
+     * keeping others. Returns "on", "off", "unchanged" or "error <reason>".
+     */
+    String setHoverHighlight(boolean on) = 15;
 }

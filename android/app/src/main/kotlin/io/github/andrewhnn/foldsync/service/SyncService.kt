@@ -44,6 +44,7 @@ import io.github.andrewhnn.foldsync.protocol.Crypto
 import io.github.andrewhnn.foldsync.protocol.Dedup
 import io.github.andrewhnn.foldsync.protocol.Message
 import io.github.andrewhnn.foldsync.protocol.ScreenProto
+import io.github.andrewhnn.foldsync.screen.PenHover
 import io.github.andrewhnn.foldsync.screen.ScreenSessions
 import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
 import io.github.andrewhnn.foldsync.ui.MainActivity
@@ -73,6 +74,7 @@ class SyncService : Service(), BleGattServer.Listener {
         private const val ACTION_SEND_CLIP = "io.github.andrewhnn.foldsync.SEND_CLIP"
         private const val ACTION_SEND_HELLO = "io.github.andrewhnn.foldsync.SEND_HELLO"
         private const val ACTION_SHIZUKU_REFRESH = "io.github.andrewhnn.foldsync.SHIZUKU_REFRESH"
+        private const val ACTION_HOVER_REFRESH = "io.github.andrewhnn.foldsync.HOVER_REFRESH"
         private const val EXTRA_TEXT = "text"
         private const val EXTRA_SOURCE = "source"
         private const val PENDING_MAX_AGE_MS = 10 * 60 * 1000L
@@ -115,6 +117,13 @@ class SyncService : Service(), BleGattServer.Listener {
             }
         }
 
+        /** The Hover highlight switch changed: start or stop the S Pen monitor ([PenHover]). */
+        fun refreshHover(context: Context) {
+            if (canRun(context)) {
+                context.startForegroundService(Intent(context, SyncService::class.java).setAction(ACTION_HOVER_REFRESH))
+            }
+        }
+
         /** Sends a clip to the Mac. Returns false (and shows why) if it cannot be queued. */
         fun sendClip(context: Context, text: String, source: String): Boolean {
             val reason = when {
@@ -152,6 +161,7 @@ class SyncService : Service(), BleGattServer.Listener {
     @Volatile private var pendingClip: Message? = null
     private var inForeground = false
     private var shizukuClipboard: ShizukuClipboard? = null
+    private var penHover: PenHover? = null
     /** Call mirroring (protocol v3); inactive unless READ_PHONE_STATE was granted via adb. */
     @Volatile private var callMirror: CallMirror? = null
     /** Instant hotspot (Mac asks, Fold turns on via Shizuku); never turns on by itself. */
@@ -249,6 +259,11 @@ class SyncService : Service(), BleGattServer.Listener {
                         TransferWire.Purpose.FILE_CLIPBOARD, revision)
                 }).also { it.start() }
         }
+        if (penHover == null) {
+            val clip = shizukuClipboard!!
+            penHover = PenHover(this, clip).also { p -> clip.onServiceConnected = p::onServiceConnected }
+        }
+        penHover?.sync()
         if (hotspot == null) {
             val h = HotspotManager(shizukuClipboard!!, notifSink)
             hotspot = h
@@ -284,6 +299,7 @@ class SyncService : Service(), BleGattServer.Listener {
             }
             ACTION_SEND_HELLO -> if (ble?.isSubscribed == true) sendMessage(helloMessage())
             ACTION_SHIZUKU_REFRESH -> shizukuClipboard?.refresh()
+            ACTION_HOVER_REFRESH -> Unit // penHover.sync() above
         }
         return START_STICKY
     }
@@ -303,6 +319,8 @@ class SyncService : Service(), BleGattServer.Listener {
         handoff = null
         callAudio?.stop("service stopping")
         callAudio = null
+        penHover?.shutdown()
+        penHover = null
         shizukuClipboard?.stop()
         shizukuClipboard = null
         callMirror?.stop()

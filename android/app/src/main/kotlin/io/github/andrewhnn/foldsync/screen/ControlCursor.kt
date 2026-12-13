@@ -11,6 +11,7 @@ import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import io.github.andrewhnn.foldsync.service.SyncService
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -56,25 +57,29 @@ object ControlCursor {
     fun hoverHighlight(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_HOVER, true)
 
-    /** Main thread. Off drops the service at once; on takes effect through [ScreenSessions.applyHoverHighlight]. */
+    /**
+     * Main thread. Covers the Mac pointer and the S Pen. Off drops the service at once; on is applied by the
+     * S Pen monitor ([PenHover], through SyncService) and by a running control session.
+     */
     fun setHoverHighlight(context: Context, on: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_HOVER, on).apply()
         if (!on) HoverHighlightService.turnOff()
         ScreenSessions.applyHoverHighlight(context)
+        SyncService.refreshHover(context)
     }
 
     /** Any thread. */
     fun update(context: Context, x: Float, y: Float, visible: Boolean) {
         app = context.applicationContext
         if (pending.getAndSet(Pos(x, y, visible)) == null) main.post(::apply)
-        HoverHighlightService.pointer(x, y, visible)
+        HoverHighlightService.pointer(HoverHighlightService.Source.MAC, x, y, visible)
     }
 
     /** Any thread: hides it (session ended). */
     fun hide() {
         pending.set(null)
         main.post { remove() }
-        HoverHighlightService.clear()
+        HoverHighlightService.clear(HoverHighlightService.Source.MAC)
     }
 
     private fun apply() {

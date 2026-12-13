@@ -82,6 +82,7 @@ class ClipUserService : IClipService.Stub() {
     }
 
     override fun destroy() {
+        runCatching { pen.stop() }
         runCatching { CallAudioStream.stop("service destroyed") }
         runCatching { SoundMuteGuard.unmute(null, "service destroyed") }
         runCatching { CallVolumeGuard.restore(null, "service destroyed") }
@@ -92,6 +93,17 @@ class ClipUserService : IClipService.Stub() {
     override fun stop() {
         synchronized(lock) { stopLocked() }
     }
+
+    // ---- hover highlight: S Pen hover positions (PenHoverShell) and the accessibility service switch ----
+
+    private val pen = PenHoverShell()
+
+    override fun penHoverStart(cb: IPenCallback?): String =
+        if (cb == null) "error no callback" else pen.start(cb)
+
+    override fun penHoverStop() = pen.stop()
+
+    override fun setHoverHighlight(on: Boolean): String = HoverServiceShell.set(on)
 
     // ---- instant hotspot (HotspotShell); independent of the clipboard listener and its lock ----
 

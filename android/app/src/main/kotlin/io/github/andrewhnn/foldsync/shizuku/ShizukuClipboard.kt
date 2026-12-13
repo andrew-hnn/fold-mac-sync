@@ -86,6 +86,9 @@ class ShizukuClipboard(
 
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
+
+    /** Called on a background thread each time the UserService (re)connects. */
+    @Volatile var onServiceConnected: ((IClipService) -> Unit)? = null
     /** Binder calls to the UserService stay off the main thread. */
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "shizuku-clip") }
 
@@ -164,6 +167,7 @@ class ShizukuClipboard(
             service = svc
             listening = false
             syncListener(svc)
+            onServiceConnected?.let { hook -> runIo { hook(svc) } }
             main.removeCallbacks(pendingTimeout)
             val ops = ArrayList(pending)
             pending.clear()

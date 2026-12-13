@@ -414,6 +414,17 @@ FoldSync's own windows. Because Android 13+ blocks the Settings toggle for sidel
 UserService adds the service to `enabled_accessibility_services` (keeping others) when a control session starts
 with the switch on; turning the switch off calls `disableSelf()` and the shell removes the entry.
 
+The same switch covers S Pen hover. An app cannot see stylus hover over other apps: Android sends it only to
+the window under the pen, and an accessibility service can only take stylus events away from apps, not watch
+them (watching needs the system-only ACCESSIBILITY_MOTION_EVENT_OBSERVING permission). So while the switch is on
+and Shizuku is usable, SyncService keeps the clip UserService bound and `PenHoverShell` (shell is in the `input`
+group) reads the pen digitizer's evdev node directly: the device with BTN_TOOL_PEN and position axes in
+`getevent -p`. In range and not touching is a hover; positions are mapped from the raw axes to display 0 using
+the display's rotation, assuming the digitizer follows the panel's natural orientation (axes swapped if their
+ranges fit the panel better that way), and sent to the app at most every 16 ms over `IPenCallback`. The clip
+UserService also turns the accessibility service on, so the pen works without a Universal Control session. The
+Mac pointer and the pen share one highlight; the latest to move wins.
+
 ### Live activities (v7)
 - `live`: Fold -> Mac for ongoing "live" cards: Android 16 promoted notifications (`FLAG_PROMOTED_ONGOING`,
   `ProgressStyle`) and Samsung Now Bar cards (`android.ongoingActivityNoti.*` extras, e.g. Clock timer and
