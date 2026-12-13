@@ -67,13 +67,14 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.FoldSync">
 
-        <activity android:name=".airplay.AirPlayActivity" android:exported="false" />
+        <activity android:name=".airplay.AirPlayActivity" android:exported="false"
+            android:label="@string/airplay_title" />
         <service android:name=".airplay.AudioCastService" android:exported="false"
             android:foregroundServiceType="mediaProjection|microphone" />
         <service
             android:name=".airplay.AirPlayTileService"
             android:exported="true"
-            android:icon="@drawable/ic_sync"
+            android:icon="@drawable/ic_airplay"
             android:label="@string/airplay_tile_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="true" />

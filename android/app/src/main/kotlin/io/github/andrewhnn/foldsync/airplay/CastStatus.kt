@@ -5,7 +5,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal object CastStatus {
+    /** Name of the receiver FoldSync is casting to, once the session is up. */
     val receiver = MutableStateFlow<String?>(null)
+    /** Name of the receiver FoldSync is connecting to, until the session is up or fails. */
+    val connecting = MutableStateFlow<String?>(null)
+    /** [AudioCastService] mode of the current or pending cast. */
+    val mode = MutableStateFlow<String?>(null)
     val message = MutableStateFlow<String?>(null)
     data class Challenge(val receiverName: String, val password: Boolean, val answer: CompletableDeferred<String?>)
     val challenge = MutableStateFlow<Challenge?>(null)
