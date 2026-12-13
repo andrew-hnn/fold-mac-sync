@@ -5,10 +5,12 @@ open the receiver picker; tap while casting to stop. The tile was added to the
 Fold's Samsung Quick Settings list. It is separate from Samsung's **Media
 output** device list, which uses privileged system audio routing.
 
-FoldSync's **AirPlay** screen (the **AirPlay** card on the main screen, or the
-tile) shows what is casting at the top, with **Stop casting**, then the devices
-found on this Wi-Fi. Tapping a Mac or Apple TV opens a sheet with **Mirror screen
-and audio**, **Mirror screen only** and **Audio only**; tapping a speaker starts
+FoldSync's AirPlay picker opens as a sheet from the bottom of the screen, over
+whatever app is showing, whether it comes from the tile, the cast notification or
+the **AirPlay** card on the main screen. Swipe it down or tap **Done** to close it.
+The top shows what is casting with **Stop** (or **Cancel** while connecting), then
+the devices found on this Wi-Fi. Tapping a Mac or Apple TV unfolds **Screen and
+audio**, **Screen only** and **Audio only** under its row; tapping a speaker starts
 audio straight away. While a cast is up, other devices are disabled until it is
 stopped.
 
