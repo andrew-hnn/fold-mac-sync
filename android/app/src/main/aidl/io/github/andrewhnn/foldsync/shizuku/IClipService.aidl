@@ -3,7 +3,6 @@ package io.github.andrewhnn.foldsync.shizuku;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import io.github.andrewhnn.foldsync.shizuku.IClipCallback;
-import io.github.andrewhnn.foldsync.shizuku.IVolumeCallback;
 
 /**
  * Clipboard listener and instant hotspot, running as shell (uid 2000) in a Shizuku UserService process.
@@ -110,12 +109,11 @@ interface IClipService {
     int projectedAppUid() = 17;
 
     /**
-     * Puts the built-in speaker in absolute-volume mode starting at [percent]: the media volume bar then reports to
-     * [callback] (0..100) instead of attenuating the speaker. Restored by stopSpeakerVolume, or when the app or
-     * this process dies. Returns "ok ..." or "error <reason>".
+     * Samsung's per-app volume for [uid] (0..100, 100 = unchanged), or -1 if unavailable. It is applied before an
+     * app mix captures the audio, so it sets that app's loudness on the receiver.
      */
-    String startSpeakerVolume(int percent, IVolumeCallback callback) = 18;
+    int getAppVolume(int uid) = 18;
 
-    /** Restores the speaker's normal volume behaviour and media volume. Returns "restored ..." or "idle". */
-    String stopSpeakerVolume() = 19;
+    /** Sets Samsung's per-app volume for [uid] (0..100). Returns "ok <now>" or "error <reason>". */
+    String setAppVolume(int uid, int volume) = 19;
 }

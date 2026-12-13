@@ -7,15 +7,14 @@ import com.henry.kite.capture.PcmInputOpener
 import com.henry.kite.capture.StreamPcmInput
 import io.github.andrewhnn.foldsync.service.SyncService
 import io.github.andrewhnn.foldsync.shizuku.IClipService
-import io.github.andrewhnn.foldsync.shizuku.IVolumeCallback
 import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
 /**
  * AirPlay audio captured as shell through FoldSync's Shizuku UserService. If "A single app" was picked in the
- * capture prompt, only that app is captured (a loopback mix, before volume) and the speaker's volume bar can drive
- * the receiver ([startSpeakerVolume]); otherwise the whole output (REMOTE_SUBMIX), which the Fold's media volume
+ * capture prompt, only that app is captured (a loopback mix, before the media volume but after Samsung's per-app
+ * volume, so that app's slider sets its loudness on the receiver); otherwise the whole output (REMOTE_SUBMIX), which the Fold's media volume
  * scales. Either way playback leaves the Fold's speaker, so no muting or remote volume session is needed.
  * [start] returns null when Shizuku is not usable or capture does not start; the caller then falls back to
  * MediaProjection capture.
@@ -53,23 +52,16 @@ internal object ShellOutputAudio {
         return Started(Opener(svc, sampleRate, appUid, first), appUid, svc)
     }
 
-    /**
-     * Speaker in absolute-volume mode from [percent]: the Fold's media bar then calls [onVolume] (0..100, muted)
-     * instead of attenuating the speaker. True if it took effect; undo with [stopSpeakerVolume].
-     */
-    fun startSpeakerVolume(started: Started, percent: Int, onVolume: (Int, Boolean) -> Unit): Boolean {
-        val callback = object : IVolumeCallback.Stub() {
-            override fun onVolume(percent: Int, muted: Boolean) = onVolume(percent, muted)
-        }
-        val result = runCatching { started.service.startSpeakerVolume(percent, callback) }
-            .getOrElse { "error ${it.message}" }
-        Log.i(TAG, "Speaker volume: $result")
-        return result.startsWith("ok")
-    }
+    /** Samsung's per-app volume (0..100) for the captured app, or -1. */
+    fun appVolume(started: Started): Int =
+        runCatching { started.service.getAppVolume(started.appUid) }.getOrDefault(-1)
 
-    fun stopSpeakerVolume(started: Started) {
-        val result = runCatching { started.service.stopSpeakerVolume() }.getOrElse { "error ${it.message}" }
-        Log.i(TAG, "Speaker volume: $result")
+    /** Sets Samsung's per-app volume for the captured app; true if it took. */
+    fun setAppVolume(started: Started, volume: Int): Boolean {
+        val result = runCatching { started.service.setAppVolume(started.appUid, volume) }
+            .getOrElse { "error ${it.message}" }
+        Log.i(TAG, "App volume for ${started.appUid}: $result")
+        return result.startsWith("ok")
     }
 
     fun release() {

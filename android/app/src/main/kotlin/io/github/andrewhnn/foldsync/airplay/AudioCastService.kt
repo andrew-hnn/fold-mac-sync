@@ -83,8 +83,8 @@ class AudioCastService : Service() {
     private var shellCapture: ShellOutputAudio.Started? = null
     /** The receiver's own volume (0..1) when the cast started, if it said. */
     private var receiverStartVolume: Double? = null
-    /** True while the speaker's volume bar drives the receiver (one-app capture). */
-    private var speakerVolume = false
+    /** The captured app's Samsung per-app volume before the cast, restored when it ends (one-app capture). */
+    private var savedAppVolume: Int? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -325,7 +325,7 @@ class AudioCastService : Service() {
     private fun startRemoteVolume(name: String, setVolume: suspend (Double) -> Boolean) {
         val shell = shellCapture
         if (shellAudio && shell != null && shell.appUid > 0) {
-            startSpeakerVolume(shell, setVolume)
+            startAppVolume(shell, setVolume)
             return
         }
         // Shell capture already takes playback off the speaker, and the Fold's own volume keys scale it, so
@@ -371,35 +371,30 @@ class AudioCastService : Service() {
     }
 
     /**
-     * One-app capture is taken before volume, so the Fold's media bar would do nothing; instead the speaker goes
-     * into absolute-volume mode for the cast and the bar's 0..100 sets the receiver's volume, starting at the
-     * receiver's own level. If that fails the receiver keeps its own volume.
+     * One-app capture is taken before the media volume, so the Fold's media bar keeps controlling the Fold's own
+     * speaker. Samsung's per-app volume is applied before the capture, so that app's slider in Samsung's volume
+     * panel sets its loudness on the receiver: the receiver goes to full and the slider starts at the receiver's
+     * own level (via the measured curve). The app's own setting is restored when the cast ends.
      */
-    private fun startSpeakerVolume(shell: ShellOutputAudio.Started, setVolume: suspend (Double) -> Boolean) {
-        val start = receiverStartVolume?.let { Math.round(it * 100).toInt() } ?: SPEAKER_START_PERCENT
-        val level = MutableStateFlow(start to false)
-        speakerVolume = ShellOutputAudio.startSpeakerVolume(shell, start) { percent, muted ->
-            level.value = percent to muted
-        }
-        if (!speakerVolume) {
-            Log.w(TAG, "Fold volume bar can't drive the receiver; it keeps its own volume")
-            return
-        }
-        volumeJob = scope.launch {
-            level.collectLatest { (percent, muted) ->
-                val db = if (muted || percent <= 0) MUTE_DB else MIN_DB * (1.0 - percent / 100.0)
-                if (!setVolume(db)) Log.w(TAG, "Receiver ignored volume $percent %")
+    private fun startAppVolume(shell: ShellOutputAudio.Started, setVolume: suspend (Double) -> Boolean) {
+        val before = ShellOutputAudio.appVolume(shell)
+        val start = receiverStartVolume?.let { AppVolumeCurve.volumeFor(AppVolumeCurve.receiverDb(it)) }
+        if (before >= 0 && start != null && ShellOutputAudio.setAppVolume(shell, start)) {
+            savedAppVolume = before
+            volumeJob = scope.launch {
+                if (!setVolume(0.0)) Log.w(TAG, "Receiver ignored full volume")
             }
+        } else {
+            // No per-app volume (or the receiver didn't report its own): leave the receiver where it is.
+            Log.w(TAG, "Per-app volume unavailable (was $before); the receiver keeps its own volume")
         }
     }
 
     private fun releaseRemoteVolume() {
         volumeJob?.cancel()
         volumeJob = null
-        if (speakerVolume) {
-            shellCapture?.let { ShellOutputAudio.stopSpeakerVolume(it) }
-            speakerVolume = false
-        }
+        savedAppVolume?.let { saved -> shellCapture?.let { ShellOutputAudio.setAppVolume(it, saved) } }
+        savedAppVolume = null
         mediaSession?.run {
             isActive = false
             release()
@@ -535,8 +530,6 @@ class AudioCastService : Service() {
         private const val VOLUME_STEPS = 16
         private const val MIN_DB = -30.0
         private const val MUTE_DB = -144.0
-        /** Speaker-bar start when the receiver doesn't report its volume. */
-        private const val SPEAKER_START_PERCENT = 50
         /** Safety net in case cleanup never runs. */
         private const val WAKE_LOCK_MAX_MS = 6 * 60 * 60 * 1000L
 

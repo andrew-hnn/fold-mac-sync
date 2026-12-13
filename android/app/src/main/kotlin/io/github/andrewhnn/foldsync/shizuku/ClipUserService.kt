@@ -63,7 +63,6 @@ class ClipUserService : IClipService.Stub() {
     private val callbackDeath = IBinder.DeathRecipient {
         // The app process died: nothing left to report to.
         Log.i(TAG, "app callback died, exiting")
-        runCatching { SpeakerVolumeShell.stop("app died") }
         runCatching { CallAudioStream.stop("app died") }
         runCatching { SoundMuteGuard.unmute(null, "app died") }
         runCatching { CallVolumeGuard.restore(null, "app died") }
@@ -84,7 +83,6 @@ class ClipUserService : IClipService.Stub() {
 
     override fun destroy() {
         runCatching { OutputAudioShell.stop() }
-        runCatching { SpeakerVolumeShell.stop("service destroyed") }
         runCatching { CallAudioStream.stop("service destroyed") }
         runCatching { SoundMuteGuard.unmute(null, "service destroyed") }
         runCatching { CallVolumeGuard.restore(null, "service destroyed") }
@@ -110,10 +108,9 @@ class ClipUserService : IClipService.Stub() {
 
     override fun projectedAppUid(): Int = asShell { ProjectedApp.uid() }
 
-    override fun startSpeakerVolume(percent: Int, callback: IVolumeCallback?): String =
-        if (callback == null) "error no callback" else asShell { SpeakerVolumeShell.start(percent, callback) }
+    override fun getAppVolume(uid: Int): Int = asShell { AppVolumeShell.get(uid) }
 
-    override fun stopSpeakerVolume(): String = asShell { SpeakerVolumeShell.stop() }
+    override fun setAppVolume(uid: Int, volume: Int): String = asShell { AppVolumeShell.set(uid, volume) }
 
     private inline fun <T> asShell(block: () -> T): T {
         val token = Binder.clearCallingIdentity()
