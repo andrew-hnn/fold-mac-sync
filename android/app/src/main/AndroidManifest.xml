@@ -208,6 +208,21 @@
             </intent-filter>
         </service>
 
+        <!-- Universal Control's hover highlight. Turned on by the shell UserService (secure settings) when a
+             control session starts with Universal Control → Hover highlight on; reads node bounds only. -->
+        <service
+            android:name=".screen.HoverHighlightService"
+            android:exported="true"
+            android:label="@string/hover_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/hover_highlight_service" />
+        </service>
+
         <service
             android:name=".clip.ClipTileService"
             android:exported="true"

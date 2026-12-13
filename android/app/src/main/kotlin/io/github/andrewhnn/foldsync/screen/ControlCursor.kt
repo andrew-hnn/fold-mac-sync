@@ -27,6 +27,7 @@ object ControlCursor {
     private const val TAG = "FoldSyncControl"
     private const val PREFS = "universal_control"
     private const val KEY_STYLE = "cursor_style"
+    private const val KEY_HOVER = "hover_highlight"
 
     enum class Style(val key: String) {
         ARROW("arrow"), DOT("dot"), RING("ring"),
@@ -51,16 +52,29 @@ object ControlCursor {
         main.post { view?.style = style }
     }
 
+    /** Hover highlight ([HoverHighlightService]) switch; on unless the user turned it off. */
+    fun hoverHighlight(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_HOVER, true)
+
+    /** Main thread. Off drops the service at once; on takes effect through [ScreenSessions.applyHoverHighlight]. */
+    fun setHoverHighlight(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_HOVER, on).apply()
+        if (!on) HoverHighlightService.turnOff()
+        ScreenSessions.applyHoverHighlight(context)
+    }
+
     /** Any thread. */
     fun update(context: Context, x: Float, y: Float, visible: Boolean) {
         app = context.applicationContext
         if (pending.getAndSet(Pos(x, y, visible)) == null) main.post(::apply)
+        HoverHighlightService.pointer(x, y, visible)
     }
 
     /** Any thread: hides it (session ended). */
     fun hide() {
         pending.set(null)
         main.post { remove() }
+        HoverHighlightService.clear()
     }
 
     private fun apply() {
