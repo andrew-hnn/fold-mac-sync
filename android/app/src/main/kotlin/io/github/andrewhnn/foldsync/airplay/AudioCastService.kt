@@ -327,7 +327,7 @@ class AudioCastService : Service() {
     private fun startRemoteVolume(name: String, setVolume: suspend (Double) -> Boolean) {
         val shell = shellCapture
         if (shellAudio && shell != null && shell.appUid > 0) {
-            startAppVolume(shell, setVolume)
+            startAppVolume(shell, name, setVolume)
             return
         }
         // Shell capture already takes playback off the speaker, and the Fold's own volume keys scale it, so
@@ -376,13 +376,13 @@ class AudioCastService : Service() {
      * One-app capture is taken before the media volume, so the Fold's media bar keeps controlling the Fold's own
      * speaker. The receiver's volume follows FoldSync's own slider in Sound Assistant's individual app volume
      * (Samsung's per-app volume for our uid). Sound Assistant only shows sliders for apps that are playing, so
-     * FoldSync plays silence for the cast ([SilentChannel]). 0..100 maps to AirPlay's -30..0 dB, 0 mutes; the
+     * FoldSync holds a playing media session and plays silence for the cast ([SilentChannel]). 0..100 maps to AirPlay's -30..0 dB, 0 mutes; the
      * slider starts at the receiver's own level and is polled (One UI has no change callback).
      *
      * Samsung's per-app volume is applied before the capture, so the cast app's own slider is held at 100 for the
      * cast (it would otherwise scale what is sent on top of FoldSync's) and restored afterwards.
      */
-    private fun startAppVolume(shell: ShellOutputAudio.Started, setVolume: suspend (Double) -> Boolean) {
+    private fun startAppVolume(shell: ShellOutputAudio.Started, name: String, setVolume: suspend (Double) -> Boolean) {
         val castApp = shell.appUid
         val before = ShellOutputAudio.appVolume(shell, castApp)
         if (before in 0..99 && ShellOutputAudio.setAppVolume(shell, castApp, 100)) savedAppVolume = before
@@ -390,7 +390,7 @@ class AudioCastService : Service() {
         val own = android.os.Process.myUid()
         val start = receiverStartVolume?.let { Math.round(it * 100).toInt() }
         if (start != null) ShellOutputAudio.setAppVolume(shell, own, start)
-        silentChannel = SilentChannel.start()
+        silentChannel = SilentChannel.start(this, "AirPlay · $name")
         volumeJob = scope.launch {
             var last = start ?: -1
             while (isActive) {
