@@ -1,7 +1,9 @@
 package io.github.andrewhnn.foldsync.shizuku
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.MediaRecorder
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.os.HandlerThread
@@ -58,7 +60,7 @@ internal object AppAudioMix {
         check(result == 0) { "registerAudioPolicy=$result" }
         val release = { runCatching { unregister.invoke(audio, policy) }; Unit }
         val record = try {
-            (policyClass.getMethod("createAudioRecordSink", mixClass).invoke(policy, mix) as AudioRecord).also {
+            sinkRecord(ctx, mixClass, mix, sampleRate).also {
                 it.startRecording()
                 check(it.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "recordingState=${it.recordingState}" }
             }
@@ -71,5 +73,36 @@ internal object AppAudioMix {
             release()
             Log.i(TAG, "app mix: uid $uid released")
         }
+    }
+
+    /**
+     * The mix's record side, built like AudioPolicy.createAudioRecordSink but with the shell context. That method
+     * builds without a context, so the record's attribution takes this process's package (FoldSync's, since
+     * Shizuku runs us from its APK) with uid 2000, and AudioFlinger refuses the mismatch (EX_SECURITY).
+     */
+    private fun sinkRecord(ctx: Context, mixClass: Class<*>, mix: Any, sampleRate: Int): AudioRecord {
+        val registration = mixClass.getMethod("getRegistration").invoke(mix) as String
+        val fixedVolume = AudioRecord::class.java.getField("SUBMIX_FIXED_VOLUME").get(null) as String
+        val attrsBuilder = AudioAttributes.Builder()
+        val builderClass = AudioAttributes.Builder::class.java
+        builderClass.getMethod("setInternalCapturePreset", Int::class.javaPrimitiveType)
+            .invoke(attrsBuilder, MediaRecorder.AudioSource.REMOTE_SUBMIX)
+        builderClass.getMethod("addTag", String::class.java).invoke(attrsBuilder, "addr=$registration")
+        builderClass.getMethod("addTag", String::class.java).invoke(attrsBuilder, fixedVolume)
+        val format = AudioFormat.Builder()
+            .setSampleRate(sampleRate)
+            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .build()
+        val min = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT)
+        val recordBuilder = AudioRecord.Builder()
+        // setAudioAttributes is a system API (not in the public SDK).
+        AudioRecord.Builder::class.java.getMethod("setAudioAttributes", AudioAttributes::class.java)
+            .invoke(recordBuilder, attrsBuilder.build())
+        return recordBuilder
+            .setAudioFormat(format)
+            .setBufferSizeInBytes(maxOf(min, sampleRate * 4 / 5))
+            .setContext(ctx)
+            .build()
     }
 }

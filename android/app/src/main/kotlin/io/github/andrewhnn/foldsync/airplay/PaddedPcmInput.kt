@@ -17,8 +17,8 @@ internal class PaddedPcmInput(
     private val source: PcmInput,
     private val bytesPerSecond: Int,
     private val frameBytes: Int = 4,
-    delayMs: Long = 400,
-    maxExtraMs: Long = 300,
+    delayMs: Long = 1_000,
+    maxExtraMs: Long = 500,
     private val onEvent: (String) -> Unit = {},
 ) : PcmInput {
     private val lock = Object()
@@ -50,6 +50,8 @@ internal class PaddedPcmInput(
     private fun ms(bytes: Long) = bytes * 1000 / bytesPerSecond
 
     private fun pump() {
+        // Stub on the JVM (unit tests); urgent-audio priority on the device.
+        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
         val chunk = ByteArray(READ_CHUNK)
         try {
             while (!closed) {

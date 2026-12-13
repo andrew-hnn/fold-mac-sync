@@ -1,6 +1,7 @@
 package com.henry.kite.capture
 
 import android.media.projection.MediaProjection
+import android.os.Process
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -38,6 +39,9 @@ class AudioPcmSource(
     fun frames(): Flow<ByteArray> = callbackFlow {
         val pcm = input.open()
         opened = pcm
+        // Real-time audio: keep this pooled IO thread ahead of the app's other work while it reads.
+        val previousPriority = runCatching { Process.getThreadPriority(Process.myTid()) }.getOrNull()
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
         try {
             isCapturing = true
             Log.i(
@@ -59,6 +63,8 @@ class AudioPcmSource(
         } catch (e: Exception) {
             Log.e(TAG, "PCM capture failed", e)
             close(e)
+        } finally {
+            previousPriority?.let { runCatching { Process.setThreadPriority(it) } }
         }
 
         awaitClose {

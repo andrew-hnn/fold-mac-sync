@@ -54,7 +54,7 @@ internal object MediaAudioSetupRequests {
             "controlPort" to controlPort
             "ct" to 1 // 44.1 kHz stereo L16 PCM
             "isMedia" to true
-            // The receiver's latency window around the buffer we actually send (FIRST_TIMESTAMP, 1 s), rather than
+            // The receiver's latency window around the buffer we actually send (FIRST_TIMESTAMP, 2 s), rather than
             // pyatv's 0.25-2 s: a window wider than the buffer lets the receiver pick a larger one of its own.
             "latencyMax" to AirPlay2AudioStream.FIRST_TIMESTAMP
             "latencyMin" to 0

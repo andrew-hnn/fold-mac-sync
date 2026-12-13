@@ -82,6 +82,7 @@ internal object OutputAudioShell {
     /** Copies PCM into the pipe until stopped or the app closes its end. */
     private fun pump(source: Source, sink: ParcelFileDescriptor) {
         val record = source.record
+        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
         val buffer = ByteArray(CHUNK_BYTES)
         try {
             ParcelFileDescriptor.AutoCloseOutputStream(sink).use { out ->

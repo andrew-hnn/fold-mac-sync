@@ -41,15 +41,18 @@ prompt:
   loudness, starting where the receiver was.
 
 The chosen app is found from the projection's launch cookie, which Android also
-puts on the chosen app's task. Shell audio goes through a 0.4 s jitter buffer that
+puts on the chosen app's task. Shell audio goes through a 1 s jitter buffer that
 releases it at a steady real-time pace: the AirPlay 2 sync beat follows how much has
-been sent, so uneven capture was heard as hiccups. Stalls under 0.4 s are absorbed;
+been sent, so uneven capture was heard as hiccups. Stalls under 1 s are absorbed;
 longer gaps become silence so the receiver keeps its clock, and a backlog more than
-0.3 s past the delay is cut back to it. Without Shizuku, MediaProjection playback
+0.5 s past the delay is cut back to it. The capture, jitter and sender threads run at
+urgent-audio priority, the sender on its own thread: the app process sits in a
+background cgroup, and the sender was starved for about a second at a time. Without Shizuku, MediaProjection playback
 capture is used and the Fold is muted instead.
 
-AirPlay 2 speakers get a 1 s buffer (0.5 s went silent for good on a HomePod after
-a few minutes), and SETUP asks for a latency window of 0 to 1 s to match.
+AirPlay 2 speakers get a 2 s buffer: a receiver that runs dry stays silent (0.5 s
+went silent for good on a HomePod after a few minutes), and SETUP asks for a latency
+window of 0 to 2 s to match. Audio is about 3 s behind the Fold in all.
 
 Mirroring-capable receivers offer **Mirror screen and audio** and **Mirror
 screen only**. FoldSync

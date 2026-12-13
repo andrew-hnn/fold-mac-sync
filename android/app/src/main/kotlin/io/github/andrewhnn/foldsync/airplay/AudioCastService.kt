@@ -42,6 +42,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +56,16 @@ import java.io.Closeable
 /** Captures app playback or the screen and sends it over a Kite AirPlay session. */
 class AudioCastService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /**
+     * The cast job's own thread at urgent-audio priority: on the shared IO pool the sender was starved for about
+     * a second at a time (the app process sits in a background cgroup), and a receiver that runs dry stays silent.
+     */
+    private val castDispatcher = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread({
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
+            runnable.run()
+        }, "foldsync-cast")
+    }.asCoroutineDispatcher()
     private var job: Job? = null
     private var projection: MediaProjection? = null
     private var session: Closeable? = null
@@ -106,7 +117,8 @@ class AudioCastService : Service() {
                 if (audio) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0,
         )
         acquireLocks()
-        job = scope.launch {
+        logSchedulingGroup()
+        job = scope.launch(castDispatcher) {
             val target = receiver.receiver()
             val cm = getSystemService(android.net.ConnectivityManager::class.java)
             val wifi = WifiNetworkResolver.find(this@AudioCastService).network
@@ -480,6 +492,12 @@ class AudioCastService : Service() {
             .build()
     }
 
+    /** Which cgroups this process is in when a cast starts (the app was seen in cpu:/background). */
+    private fun logSchedulingGroup() {
+        val groups = runCatching { java.io.File("/proc/self/cgroup").readLines().joinToString(" ") }.getOrNull()
+        Log.i(TAG, "Cast starting; process cgroups: $groups")
+    }
+
     private fun setCastingReceiver(name: String?) {
         CastStatus.receiver.value = name
         CastStatus.connecting.value = null
@@ -498,6 +516,7 @@ class AudioCastService : Service() {
         runCatching { projection?.stop() }
         releaseLocks()
         scope.cancel()
+        castDispatcher.close()
         super.onDestroy()
     }
 
