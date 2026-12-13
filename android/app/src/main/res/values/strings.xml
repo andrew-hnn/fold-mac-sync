@@ -5,6 +5,7 @@
     <string name="notif_listener_label">Mirror notifications to Mac</string>
     <string name="tile_label">Send clipboard</string>
     <string name="airplay_tile_label">FoldSync AirPlay</string>
+    <string name="airplay_title">AirPlay</string>
     <string name="channel_sync">Sync status</string>
     <string name="mac_default_name">Mac</string>
     <string name="notif_connected">Connected to %1$s</string>

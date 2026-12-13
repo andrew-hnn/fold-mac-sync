@@ -70,6 +70,8 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.github.andrewhnn.foldsync.R
 import io.github.andrewhnn.foldsync.airplay.AirPlayActivity
 import io.github.andrewhnn.foldsync.airplay.AirPlayTileService
+import io.github.andrewhnn.foldsync.airplay.AudioCastService
+import io.github.andrewhnn.foldsync.airplay.CastStatus
 import io.github.andrewhnn.foldsync.call.CallMirror
 import io.github.andrewhnn.foldsync.data.PairingStore
 import io.github.andrewhnn.foldsync.notif.NotifListener
@@ -199,6 +201,63 @@ class MainActivity : ComponentActivity() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(value, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+
+    /** AirPlay entry: what is casting now, plus the picker and the Quick Settings tile. */
+    @Composable
+    private fun AirPlayCard() {
+        val casting by CastStatus.receiver.collectAsState()
+        val connecting by CastStatus.connecting.collectAsState()
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                CardTitle("AirPlay")
+                when {
+                    casting != null -> StatusLine("Casting", casting!!, StatusOk)
+                    connecting != null -> StatusLine("Connecting", connecting!!, StatusWarn)
+                    else -> Text(
+                        "Mirror the Fold's screen or send its audio to a Mac, Apple TV or HomePod.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        onClick = { startActivity(Intent(this@MainActivity, AirPlayActivity::class.java)) },
+                        modifier = Modifier.weight(1f),
+                    ) { Text(if (casting != null || connecting != null) "Manage" else "Choose device") }
+                    if (casting != null || connecting != null) {
+                        OutlinedButton(
+                            onClick = { AudioCastService.stop(this@MainActivity) },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Stop") }
+                    } else if (Build.VERSION.SDK_INT >= 33) {
+                        OutlinedButton(
+                            onClick = { addAirPlayTile() },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Add quick tile") }
+                    }
+                }
+            }
+        }
+    }
+
+    @androidx.annotation.RequiresApi(33)
+    private fun addAirPlayTile() {
+        getSystemService(StatusBarManager::class.java).requestAddTileService(
+            ComponentName(this, AirPlayTileService::class.java),
+            getString(R.string.airplay_tile_label),
+            Icon.createWithResource(this, R.drawable.ic_airplay),
+            mainExecutor,
+        ) { result ->
+            // Negative results are errors; "already added" is a positive result and needs no toast.
+            if (result < 0) {
+                Toast.makeText(
+                    this,
+                    "Add FoldSync AirPlay from the Quick Settings edit screen",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
         }
     }
 
@@ -550,32 +609,7 @@ class MainActivity : ComponentActivity() {
                     Text(if (paired) "Re-pair (scan QR)" else "Pair (scan QR)")
                 }
 
-                FilledTonalButton(
-                    onClick = { startActivity(Intent(this@MainActivity, AirPlayActivity::class.java)) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("AirPlay") }
-
-                if (Build.VERSION.SDK_INT >= 33) {
-                    OutlinedButton(
-                        onClick = {
-                            getSystemService(StatusBarManager::class.java).requestAddTileService(
-                                ComponentName(this@MainActivity, AirPlayTileService::class.java),
-                                getString(R.string.airplay_tile_label),
-                                Icon.createWithResource(this@MainActivity, R.drawable.ic_sync),
-                                mainExecutor,
-                            ) { result ->
-                                if (result < 0) {
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        "Add the AirPlay tile from Quick Settings edit",
-                                        Toast.LENGTH_LONG,
-                                    ).show()
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Add AirPlay quick tile") }
-                }
+                AirPlayCard()
 
                 if (missingPerms.isNotEmpty()) {
                     FilledTonalButton(
