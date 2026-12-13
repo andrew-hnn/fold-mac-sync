@@ -13,15 +13,21 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,25 +38,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -77,9 +77,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * FoldSync's AirPlay picker: what is casting now, then the AirPlay devices on this Wi-Fi.
- * Tapping a screen (Mac, Apple TV) opens a sheet with the ways to cast; tapping a speaker
- * starts audio right away. The system asks for capture consent after a choice.
+ * FoldSync's AirPlay picker, shown as a sheet over whatever is on screen (the Quick Settings
+ * tile, the notification and the main screen all open it). It shows what is casting now and
+ * the AirPlay devices on this Wi-Fi. Tapping a screen (Mac, Apple TV) unfolds the ways to cast
+ * under it; tapping a speaker starts audio right away. The system asks for capture consent
+ * after a choice.
  */
 class AirPlayActivity : ComponentActivity() {
     private var receivers by mutableStateOf<List<AirPlayReceiver>>(emptyList())
@@ -122,7 +124,7 @@ class AirPlayActivity : ComponentActivity() {
         enableEdgeToEdge()
         discovery = ReceiverDiscovery(applicationContext)
         lifecycleScope.launch { discovery.receivers().collect { receivers = it } }
-        setContent { FoldSyncTheme { Screen() } }
+        setContent { FoldSyncTheme { Sheet() } }
         val missing = missingNearby()
         if (missing.isNotEmpty()) nearbyPermission.launch(missing.toTypedArray())
     }
@@ -144,105 +146,79 @@ class AirPlayActivity : ComponentActivity() {
         projection.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
     }
 
-    // --- Screen -----------------------------------------------------------------------------
+    // --- Sheet ------------------------------------------------------------------------------
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
-    private fun Screen() {
+    private fun Sheet() {
         val casting by CastStatus.receiver.collectAsState()
         val connecting by CastStatus.connecting.collectAsState()
         val mode by CastStatus.mode.collectAsState()
         val error by CastStatus.message.collectAsState()
         val challenge by CastStatus.challenge.collectAsState()
-        var sheetFor by remember { mutableStateOf<AirPlayReceiver?>(null) }
+        var expanded by remember { mutableStateOf<String?>(null) }
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val scope = rememberCoroutineScope()
         val busy = casting != null || connecting != null
         val visible = receivers.filter { it.playsAudioOnly || it.supportsMirroring }
+        val close: () -> Unit = {
+            scope.launch { sheetState.hide() }.invokeOnCompletion { finish() }
+        }
 
         challenge?.let { CodeDialog(it) }
 
-        sheetFor?.let { receiver ->
-            ModesSheet(
-                receiver = receiver,
-                onDismiss = { sheetFor = null },
-                onPick = { picked ->
-                    sheetFor = null
-                    choose(receiver, picked)
-                },
-            )
-        }
-
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            topBar = {
-                TopAppBar(
-                    title = { Text(getString(R.string.airplay_title)) },
-                    navigationIcon = {
-                        IconButton(onClick = { finish() }) {
-                            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back")
-                        }
-                    },
-                )
-            },
-        ) { padding ->
+        ModalBottomSheet(
+            onDismissRequest = { finish() },
+            sheetState = sheetState,
+        ) {
             LazyColumn(
-                modifier = Modifier.padding(padding).fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+                contentPadding = PaddingValues(bottom = 16.dp),
             ) {
+                item(key = "title") { Header(casting, connecting, mode, onDone = close) }
                 if (busy) {
                     item(key = "now") {
-                        NowCastingCard(
+                        NowCasting(
                             name = casting ?: connecting.orEmpty(),
                             connected = casting != null,
                             mode = mode,
                         )
                     }
                 }
-                error?.let { message ->
-                    item(key = "error") { ErrorCard(message) }
-                }
-                if (nearbyDenied) {
-                    item(key = "nearby") { NearbyCard() }
-                }
-                item(key = "header") {
-                    Column(Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp)) {
-                        Text(
-                            "Devices on this Wi-Fi",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        if (busy) {
-                            Text(
-                                "Stop the current cast to switch devices.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                error?.let { message -> item(key = "error") { ErrorNote(message) } }
+                if (nearbyDenied) item(key = "nearby") { NearbyNote() }
+                item(key = "section") {
+                    SectionLabel(if (busy) "Stop the current cast to switch devices" else "Devices on this Wi-Fi")
                 }
                 if (visible.isEmpty()) {
-                    item(key = "searching") { SearchingCard() }
+                    item(key = "searching") { Searching() }
                 } else {
                     items(visible, key = { "${it.address.hostAddress}:${it.port}" }) { receiver ->
-                        ReceiverRow(
+                        val id = "${receiver.address.hostAddress}:${receiver.port}"
+                        DeviceRow(
                             receiver = receiver,
                             active = receiver.name == casting || receiver.name == connecting,
                             enabled = !busy,
+                            open = expanded == id,
                             onClick = {
                                 if (receiver.supportsMirroring) {
-                                    sheetFor = receiver
+                                    expanded = if (expanded == id) null else id
                                 } else {
                                     choose(receiver, AudioCastService.MODE_AUDIO)
                                 }
                             },
+                            onPick = { picked ->
+                                expanded = null
+                                choose(receiver, picked)
+                            },
                         )
                     }
                 }
-                item(key = "footer") {
+                item(key = "hint") {
                     Text(
-                        "To show a YouTube video on a Mac or Apple TV, choose Mirror screen and audio here, " +
-                            "then play it on the Fold. YouTube's own cast button only finds Google Cast devices.",
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                        "For YouTube on a Mac or Apple TV, pick Screen and audio. YouTube's own cast " +
+                            "button only finds Google Cast devices.",
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -252,51 +228,85 @@ class AirPlayActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun NowCastingCard(name: String, connected: Boolean, mode: String?) {
-        ElevatedCard(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.elevatedCardColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            ),
+    private fun Header(casting: String?, connecting: String?, mode: String?, onDone: () -> Unit) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                painterResource(R.drawable.ic_airplay),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp),
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(getString(R.string.airplay_title), style = MaterialTheme.typography.titleLarge)
+                Text(
+                    when {
+                        casting != null -> "${modeLabel(mode)} to $casting"
+                        connecting != null -> "Connecting to $connecting…"
+                        else -> "Choose where to play"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TextButton(onClick = onDone) { Text("Done") }
+        }
+    }
+
+    @Composable
+    private fun NowCasting(name: String, connected: Boolean, mode: String?) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ) {
+            Row(
+                Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                     if (connected) {
                         Icon(painterResource(R.drawable.ic_airplay), contentDescription = null)
                     } else {
-                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            if (connected) "Casting to $name" else "Connecting to $name…",
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(modeLabel(mode), style = MaterialTheme.typography.bodyMedium)
+                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
                     }
                 }
-                Button(
-                    onClick = { AudioCastService.stop(this@AirPlayActivity) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(if (connected) "Stop casting" else "Cancel") }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        if (connected) modeLabel(mode) else "Connecting…",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                FilledTonalButton(onClick = { AudioCastService.stop(this@AirPlayActivity) }) {
+                    Text(if (connected) "Stop" else "Cancel")
+                }
             }
         }
     }
 
     @Composable
-    private fun ErrorCard(message: String) {
-        ElevatedCard(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.elevatedCardColors(
-                containerColor = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            ),
+    private fun ErrorNote(message: String) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
         ) {
             Row(
-                Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(message, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
@@ -306,136 +316,142 @@ class AirPlayActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun NearbyCard() {
-        ElevatedCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Nearby devices permission is off", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "FoldSync needs it to find AirPlay devices on your Wi-Fi.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    private fun NearbyNote() {
+        ListItem(
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            headlineContent = { Text("Nearby devices permission is off") },
+            supportingContent = { Text("FoldSync needs it to find AirPlay devices on your Wi-Fi.") },
+            trailingContent = {
                 FilledTonalButton(onClick = { nearbyPermission.launch(missingNearby().toTypedArray()) }) {
                     Text("Allow")
                 }
-            }
-        }
+            },
+            modifier = Modifier.padding(horizontal = 8.dp),
+        )
     }
 
     @Composable
-    private fun SearchingCard() {
+    private fun SectionLabel(text: String) {
+        Text(
+            text,
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 4.dp),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+
+    @Composable
+    private fun Searching() {
         var slow by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
             delay(8_000)
             slow = true
         }
-        ElevatedCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Looking for AirPlay devices…", style = MaterialTheme.typography.bodyLarge)
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (slow) {
-                    Text(
-                        "Check that the Fold and the device are on the same Wi-Fi. On a Mac, turn on " +
-                            "AirPlay Receiver in System Settings › General › AirDrop & Handoff.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Looking for AirPlay devices…", style = MaterialTheme.typography.bodyLarge)
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (slow) {
+                Text(
+                    "Check that the Fold and the device are on the same Wi-Fi. On a Mac, turn on " +
+                        "AirPlay Receiver in System Settings › General › AirDrop & Handoff.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    private fun DeviceRow(
+        receiver: AirPlayReceiver,
+        active: Boolean,
+        enabled: Boolean,
+        open: Boolean,
+        onClick: () -> Unit,
+        onPick: (String) -> Unit,
+    ) {
+        val kind = kindOf(receiver)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 2.dp)
+                .clip(MaterialTheme.shapes.large)
+                .background(
+                    if (open || active) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent,
+                ),
+        ) {
+            ListItem(
+                modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                leadingContent = { IconBubble(kind.icon, highlighted = active) },
+                headlineContent = { Text(receiver.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                supportingContent = {
+                    Text(if (active) "${kind.label} · playing" else kind.label, maxLines = 1)
+                },
+                trailingContent = when {
+                    active -> {
+                        { Icon(painterResource(R.drawable.ic_check), contentDescription = "In use") }
+                    }
+                    receiver.supportsMirroring -> {
+                        {
+                            Icon(
+                                painterResource(R.drawable.ic_expand_more),
+                                contentDescription = if (open) "Hide options" else "Show options",
+                                modifier = Modifier.rotate(if (open) 180f else 0f),
+                            )
+                        }
+                    }
+                    else -> null
+                },
+            )
+            AnimatedVisibility(visible = open && enabled) {
+                FlowRow(
+                    modifier = Modifier.padding(start = 72.dp, end = 16.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ModeChip(R.drawable.ic_airplay, "Screen and audio", primary = true) {
+                        onPick(AudioCastService.MODE_AV)
+                    }
+                    ModeChip(R.drawable.ic_volume_off, "Screen only") { onPick(AudioCastService.MODE_VIDEO) }
+                    if (receiver.features.supportsAudio || receiver.hasAudioOnlyService) {
+                        ModeChip(R.drawable.ic_music_note, "Audio only") { onPick(AudioCastService.MODE_AUDIO) }
+                    }
                 }
             }
         }
     }
 
     @Composable
-    private fun ReceiverRow(receiver: AirPlayReceiver, active: Boolean, enabled: Boolean, onClick: () -> Unit) {
-        val kind = kindOf(receiver)
-        ElevatedCard(
-            modifier = Modifier.fillMaxWidth(),
-            colors = if (active) {
-                CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-            } else {
-                CardDefaults.elevatedCardColors()
-            },
-        ) {
-            ListItem(
-                modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                leadingContent = { IconBubble(kind.icon) },
-                headlineContent = {
-                    Text(receiver.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                },
-                supportingContent = {
-                    Text(
-                        if (active) "${kind.label} · in use" else "${kind.label} · ${kind.offer}",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-            )
+    private fun ModeChip(@DrawableRes icon: Int, label: String, primary: Boolean = false, onClick: () -> Unit) {
+        val content: @Composable () -> Unit = {
+            Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(label)
+        }
+        if (primary) {
+            Button(onClick = onClick) { content() }
+        } else {
+            OutlinedButton(onClick = onClick) { content() }
         }
     }
 
     @Composable
-    private fun IconBubble(@DrawableRes icon: Int) {
+    private fun IconBubble(@DrawableRes icon: Int, highlighted: Boolean = false) {
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
             modifier = Modifier.size(40.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(22.dp))
             }
         }
-    }
-
-    @OptIn(ExperimentalMaterial3Api::class)
-    @Composable
-    private fun ModesSheet(receiver: AirPlayReceiver, onDismiss: () -> Unit, onPick: (String) -> Unit) {
-        ModalBottomSheet(
-            onDismissRequest = onDismiss,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
-            Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
-                Text(
-                    receiver.name,
-                    modifier = Modifier.padding(horizontal = 24.dp),
-                    style = MaterialTheme.typography.titleLarge,
-                )
-                Text(
-                    kindOf(receiver).label,
-                    modifier = Modifier.padding(horizontal = 24.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(12.dp))
-                ModeOption(
-                    R.drawable.ic_airplay, "Mirror screen and audio",
-                    "Everything on the Fold, with sound. Use this for videos.",
-                ) { onPick(AudioCastService.MODE_AV) }
-                ModeOption(
-                    R.drawable.ic_volume_off, "Mirror screen only",
-                    "The Fold's screen, while sound stays on the Fold.",
-                ) { onPick(AudioCastService.MODE_VIDEO) }
-                if (receiver.features.supportsAudio || receiver.hasAudioOnlyService) {
-                    HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
-                    ModeOption(
-                        R.drawable.ic_music_note, "Audio only",
-                        "Sound from apps on the Fold, with no picture.",
-                    ) { onPick(AudioCastService.MODE_AUDIO) }
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun ModeOption(@DrawableRes icon: Int, title: String, detail: String, onClick: () -> Unit) {
-        ListItem(
-            modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 8.dp),
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            leadingContent = { IconBubble(icon) },
-            headlineContent = { Text(title) },
-            supportingContent = { Text(detail) },
-        )
     }
 
     @Composable

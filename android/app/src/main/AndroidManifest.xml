@@ -67,8 +67,16 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.FoldSync">
 
-        <activity android:name=".airplay.AirPlayActivity" android:exported="false"
-            android:label="@string/airplay_title" />
+        <!-- A sheet over whatever is on screen, so the Quick Settings tile doesn't open a full app. -->
+        <activity
+            android:name=".airplay.AirPlayActivity"
+            android:exported="false"
+            android:label="@string/airplay_title"
+            android:theme="@style/Theme.FoldSync.Transparent"
+            android:excludeFromRecents="true"
+            android:taskAffinity="io.github.andrewhnn.foldsync.airplay"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize" />
         <service android:name=".airplay.AudioCastService" android:exported="false"
             android:foregroundServiceType="mediaProjection|microphone" />
         <service
