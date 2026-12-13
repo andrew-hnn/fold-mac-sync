@@ -69,6 +69,8 @@ class SyncService : Service(), BleGattServer.Listener {
             private set
 
         private const val TAG = "FoldSyncService"
+        private const val CLEANUP_PREFS = "cleanup"
+        private const val KEY_HOVER_SERVICE_REMOVED = "hover_service_removed"
         private const val NOTIFICATION_ID = 1
         private const val ACTION_SEND_CLIP = "io.github.andrewhnn.foldsync.SEND_CLIP"
         private const val ACTION_SEND_HELLO = "io.github.andrewhnn.foldsync.SEND_HELLO"
@@ -154,6 +156,7 @@ class SyncService : Service(), BleGattServer.Listener {
     private var shizukuClipboard: ShizukuClipboard? = null
     /** Call mirroring (protocol v3); inactive unless READ_PHONE_STATE was granted via adb. */
     @Volatile private var callMirror: CallMirror? = null
+    private var hoverCleanupTried = false
     /** Instant hotspot (Mac asks, Fold turns on via Shizuku); never turns on by itself. */
     @Volatile private var hotspot: HotspotManager? = null
     /** Call audio to the Mac over Wi-Fi (protocol v5), streamed by the Shizuku UserService on `audio_offer`. */
@@ -225,6 +228,33 @@ class SyncService : Service(), BleGattServer.Listener {
             .launchIn(scope)
     }
 
+    /**
+     * Once per install: takes the hover highlight's accessibility service (older builds) out of secure
+     * settings through Shizuku, then lets the UserService unbind again if nothing else needs it.
+     */
+    private fun removeOldHoverService() {
+        if (hoverCleanupTried) return
+        hoverCleanupTried = true
+        val prefs = getSharedPreferences(CLEANUP_PREFS, MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_HOVER_SERVICE_REMOVED, false)) return
+        val clip = shizukuClipboard ?: return
+        if (!ShizukuClipboard.usable()) {
+            hoverCleanupTried = false
+            return
+        }
+        clip.withService { svc ->
+            val result = if (svc == null) "no service" else
+                runCatching { svc.removeHoverService() }.getOrElse { "error ${it.javaClass.simpleName}" }
+            Log.i(TAG, "old hover accessibility service: $result")
+            if (result == "removed" || result == "absent") {
+                prefs.edit().putBoolean(KEY_HOVER_SERVICE_REMOVED, true).apply()
+            } else {
+                main.post { hoverCleanupTried = false }
+            }
+            main.post { shizukuClipboard?.refresh() }
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!inForeground || !canRun(this)) {
             stopSelf()
@@ -249,6 +279,7 @@ class SyncService : Service(), BleGattServer.Listener {
                         TransferWire.Purpose.FILE_CLIPBOARD, revision)
                 }).also { it.start() }
         }
+        removeOldHoverService()
         if (hotspot == null) {
             val h = HotspotManager(shizukuClipboard!!, notifSink)
             hotspot = h

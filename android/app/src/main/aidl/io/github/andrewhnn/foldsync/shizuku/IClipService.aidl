@@ -77,4 +77,10 @@ interface IClipService {
      * verified app links), and with [screen] "url" (browser address bar) / "place" (Maps). Blocks up to ~10 s.
      */
     Bundle handoffRead(String pkg, boolean screen) = 12;
+
+    /**
+     * Removes FoldSync's own entries (the hover highlight service of older builds) from the enabled
+     * accessibility services, leaving other services as they are. Returns "removed", "absent" or "error ...".
+     */
+    String removeHoverService() = 13;
 }
