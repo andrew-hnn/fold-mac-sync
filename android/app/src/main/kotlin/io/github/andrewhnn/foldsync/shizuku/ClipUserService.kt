@@ -102,15 +102,27 @@ class ClipUserService : IClipService.Stub() {
 
     override fun stopOutputAudio() = OutputAudioShell.stop()
 
-    override fun startAppAudio(sampleRate: Int, uid: Int): android.os.ParcelFileDescriptor? =
-        if (uid > 0) OutputAudioShell.start(sampleRate, uid) else null
+    // These run as shell, not as the calling app: AudioPolicy and the volume APIs check permissions against
+    // Binder.getCallingUid() through the context (createAudioRecordSink returned null for the app's uid).
 
-    override fun projectedAppUid(): Int = ProjectedApp.uid()
+    override fun startAppAudio(sampleRate: Int, uid: Int): android.os.ParcelFileDescriptor? =
+        if (uid > 0) asShell { OutputAudioShell.start(sampleRate, uid) } else null
+
+    override fun projectedAppUid(): Int = asShell { ProjectedApp.uid() }
 
     override fun startSpeakerVolume(percent: Int, callback: IVolumeCallback?): String =
-        if (callback == null) "error no callback" else SpeakerVolumeShell.start(percent, callback)
+        if (callback == null) "error no callback" else asShell { SpeakerVolumeShell.start(percent, callback) }
 
-    override fun stopSpeakerVolume(): String = SpeakerVolumeShell.stop()
+    override fun stopSpeakerVolume(): String = asShell { SpeakerVolumeShell.stop() }
+
+    private inline fun <T> asShell(block: () -> T): T {
+        val token = Binder.clearCallingIdentity()
+        try {
+            return block()
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+    }
 
     // ---- instant hotspot (HotspotShell); independent of the clipboard listener and its lock ----
 

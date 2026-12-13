@@ -90,8 +90,8 @@ internal object ShellOutputAudio {
             val pipe = StreamPcmInput(ParcelFileDescriptor.AutoCloseInputStream(pfd)) {
                 runCatching { svc.stopOutputAudio() }
             }
-            // Silence instead of a gap when the shell side stalls, so receivers keep their clock.
-            return PaddedPcmInput(pipe, bytesPerSecond = sampleRate * 4)
+            // Delay and pace the shell audio so capture jitter isn't heard (see PaddedPcmInput).
+            return PaddedPcmInput(pipe, bytesPerSecond = sampleRate * 4) { Log.i(TAG, "Shell audio $it") }
         }
     }
 }
