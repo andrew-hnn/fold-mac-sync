@@ -63,6 +63,7 @@ class ClipUserService : IClipService.Stub() {
     private val callbackDeath = IBinder.DeathRecipient {
         // The app process died: nothing left to report to.
         Log.i(TAG, "app callback died, exiting")
+        runCatching { SpeakerVolumeShell.stop("app died") }
         runCatching { CallAudioStream.stop("app died") }
         runCatching { SoundMuteGuard.unmute(null, "app died") }
         runCatching { CallVolumeGuard.restore(null, "app died") }
@@ -83,6 +84,7 @@ class ClipUserService : IClipService.Stub() {
 
     override fun destroy() {
         runCatching { OutputAudioShell.stop() }
+        runCatching { SpeakerVolumeShell.stop("service destroyed") }
         runCatching { CallAudioStream.stop("service destroyed") }
         runCatching { SoundMuteGuard.unmute(null, "service destroyed") }
         runCatching { CallVolumeGuard.restore(null, "service destroyed") }
@@ -99,6 +101,16 @@ class ClipUserService : IClipService.Stub() {
     override fun startOutputAudio(sampleRate: Int): android.os.ParcelFileDescriptor? = OutputAudioShell.start(sampleRate)
 
     override fun stopOutputAudio() = OutputAudioShell.stop()
+
+    override fun startAppAudio(sampleRate: Int, uid: Int): android.os.ParcelFileDescriptor? =
+        if (uid > 0) OutputAudioShell.start(sampleRate, uid) else null
+
+    override fun projectedAppUid(): Int = ProjectedApp.uid()
+
+    override fun startSpeakerVolume(percent: Int, callback: IVolumeCallback?): String =
+        if (callback == null) "error no callback" else SpeakerVolumeShell.start(percent, callback)
+
+    override fun stopSpeakerVolume(): String = SpeakerVolumeShell.stop()
 
     // ---- instant hotspot (HotspotShell); independent of the clipboard listener and its lock ----
 

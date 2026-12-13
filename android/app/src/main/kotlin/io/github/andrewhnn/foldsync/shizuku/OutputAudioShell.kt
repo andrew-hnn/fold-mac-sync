@@ -8,10 +8,12 @@ import android.util.Log
 import java.io.IOException
 
 /**
- * Shell side of AirPlay audio: records the whole audio output from REMOTE_SUBMIX (CAPTURE_AUDIO_OUTPUT, held by
- * shell) and writes 16-bit stereo PCM into a pipe the app reads. Like scrcpy's default audio source, playback
- * leaves the Fold's speaker while this runs, and the Fold's media volume still scales what is captured, so the
- * phone's own volume keys set the loudness on the receiver. One stream at a time; a new start replaces the old.
+ * Shell side of AirPlay audio, written as 16-bit stereo PCM into a pipe the app reads. Two sources:
+ *  - whole output: REMOTE_SUBMIX (CAPTURE_AUDIO_OUTPUT, held by shell). Like scrcpy's default audio source,
+ *    playback leaves the Fold's speaker, and the Fold's media volume still scales what is captured.
+ *  - one app: an AudioPolicy loopback mix matching its uid (MODIFY_AUDIO_ROUTING, held by shell). Only that
+ *    app's playback leaves the speaker, captured before volume (fixed level), so the receiver sets loudness.
+ * One stream at a time; a new start replaces the old.
  */
 internal object OutputAudioShell {
     private const val TAG = "FoldSyncAirPlay"
@@ -22,21 +24,27 @@ internal object OutputAudioShell {
     private var worker: Thread? = null
     @Volatile private var running = false
 
-    /** Starts capture at [sampleRate] Hz; returns the pipe's read end, or null with the reason logged. */
-    fun start(sampleRate: Int): ParcelFileDescriptor? = synchronized(lock) {
+    /**
+     * Starts capture at [sampleRate] Hz of the whole output, or of [uid]'s playback alone when [uid] > 0.
+     * Returns the pipe's read end, or null with the reason logged.
+     */
+    fun start(sampleRate: Int, uid: Int = -1): ParcelFileDescriptor? = synchronized(lock) {
         stopLocked()
-        val record = try {
-            open(sampleRate)
+        val source = try {
+            if (uid > 0) AppAudioMix.open(sampleRate, uid) else Source(open(sampleRate)) {}
         } catch (t: Throwable) {
-            Log.w(TAG, "output audio: ${CallAudioProbe.describe(t)}")
+            Log.w(TAG, "output audio (uid=$uid): ${CallAudioProbe.describe(t)}")
             return null
         }
         val pipe = ParcelFileDescriptor.createPipe()
         running = true
-        worker = Thread({ pump(record, pipe[1]) }, "foldsync-output-audio").apply { start() }
-        Log.i(TAG, "output audio: capturing ${sampleRate}Hz stereo from REMOTE_SUBMIX")
+        worker = Thread({ pump(source, pipe[1]) }, "foldsync-output-audio").apply { start() }
+        Log.i(TAG, "output audio: capturing ${sampleRate}Hz stereo from ${if (uid > 0) "uid $uid" else "REMOTE_SUBMIX"}")
         pipe[0]
     }
+
+    /** A started recorder and what to undo when it ends (the app mix's policy). */
+    class Source(val record: AudioRecord, val release: () -> Unit)
 
     fun stop() = synchronized(lock) { stopLocked() }
 
@@ -72,7 +80,8 @@ internal object OutputAudioShell {
     }
 
     /** Copies PCM into the pipe until stopped or the app closes its end. */
-    private fun pump(record: AudioRecord, sink: ParcelFileDescriptor) {
+    private fun pump(source: Source, sink: ParcelFileDescriptor) {
+        val record = source.record
         val buffer = ByteArray(CHUNK_BYTES)
         try {
             ParcelFileDescriptor.AutoCloseOutputStream(sink).use { out ->
@@ -90,6 +99,7 @@ internal object OutputAudioShell {
         } finally {
             runCatching { record.stop() }
             runCatching { record.release() }
+            runCatching { source.release() }
             running = false
             Log.i(TAG, "output audio: stopped")
         }

@@ -21,6 +21,34 @@ The service reuses Kite's AirPlay 2, RAOP and audio capture code. AirPlay 2
 speakers such as HomePod use the tested transient pairing, PTP and PCM path;
 mirroring-capable HAP receivers use a sound-only mirror session.
 
+### Audio capture and volume
+
+With Shizuku running, audio is captured as the shell user and leaves the Fold's
+speaker while casting. What is captured follows the choice in Android's capture
+prompt:
+
+- **A single app:** only that app, through an AudioPolicy loopback mix of its
+  uid (`MODIFY_AUDIO_ROUTING`), taken before volume. Other apps keep playing on
+  the Fold. For the cast, the built-in speaker is put in absolute-volume mode
+  (`MODIFY_AUDIO_SETTINGS_PRIVILEGED`), so Samsung's media volume bar reports
+  0–100 to FoldSync, which sets the receiver's volume, starting at the level the
+  receiver already had. Side effect: other media playing on the Fold's speaker
+  during the cast plays at full volume. Stopping restores the speaker to normal
+  and its previous media volume; if FoldSync's shell process dies, Android resets
+  the speaker itself (checked on the Fold).
+- **Entire screen:** the whole output (REMOTE_SUBMIX). The Fold's media volume
+  scales the capture, so the receiver is set to full and the Fold's bar sets the
+  loudness, starting where the receiver was.
+
+The chosen app is found from the projection's launch cookie, which Android also
+puts on the chosen app's task. When the shell capture stalls, silence is sent in
+its place so the receiver keeps its clock, and a backlog over 0.3 s is cut back to
+0.1 s. Without Shizuku, MediaProjection playback capture is used and the Fold is
+muted instead.
+
+AirPlay 2 speakers get a 1 s buffer (0.5 s went silent for good on a HomePod after
+a few minutes), and SETUP asks for a latency window of 0 to 1 s to match.
+
 Mirroring-capable receivers offer **Mirror screen and audio** and **Mirror
 screen only**. FoldSync
 encodes the Fold display as H.264 and sends the codec configuration and video

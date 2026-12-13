@@ -3,6 +3,7 @@ package io.github.andrewhnn.foldsync.shizuku;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import io.github.andrewhnn.foldsync.shizuku.IClipCallback;
+import io.github.andrewhnn.foldsync.shizuku.IVolumeCallback;
 
 /**
  * Clipboard listener and instant hotspot, running as shell (uid 2000) in a Shizuku UserService process.
@@ -94,4 +95,27 @@ interface IClipService {
 
     /** Ends the output-audio capture, if any. */
     void stopOutputAudio() = 15;
+
+    /**
+     * AirPlay audio from one app: an AudioPolicy loopback mix of [uid]'s playback, as startOutputAudio returns it.
+     * That app's audio leaves the Fold's speaker and is captured before volume; other apps play as usual.
+     * Null if the policy could not be registered.
+     */
+    ParcelFileDescriptor startAppAudio(int sampleRate, int uid) = 16;
+
+    /**
+     * The uid of the app chosen as "A single app" in the active MediaProjection's consent prompt (matched by the
+     * projection's launch cookie to a task), or -1 for the entire screen, no projection, or unknown.
+     */
+    int projectedAppUid() = 17;
+
+    /**
+     * Puts the built-in speaker in absolute-volume mode starting at [percent]: the media volume bar then reports to
+     * [callback] (0..100) instead of attenuating the speaker. Restored by stopSpeakerVolume, or when the app or
+     * this process dies. Returns "ok ..." or "error <reason>".
+     */
+    String startSpeakerVolume(int percent, IVolumeCallback callback) = 18;
+
+    /** Restores the speaker's normal volume behaviour and media volume. Returns "restored ..." or "idle". */
+    String stopSpeakerVolume() = 19;
 }
