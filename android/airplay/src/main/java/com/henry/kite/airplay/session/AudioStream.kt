@@ -68,7 +68,7 @@ class AudioStream(
         check(socket == null) { "Already connected" }
         // Unconnected: the receiver may answer from a different source port, and
         // a connected socket would make those replies unreadable.
-        socket = DatagramSocket()
+        socket = QosSockets.audio() // FoldSync: voice-priority DSCP
         Log.i(TAG, "Audio channel ready, sending to ${address.hostAddress}:$port")
         if (remoteControlPort > 0) startSyncLoop()
     }

@@ -121,8 +121,9 @@ internal class ModernSessionSetup(
      */
     private suspend fun announceAudio(client: RtspClient): ModernAudioStream {
         val audioShk = ByteArray(32).also(java.security.SecureRandom()::nextBytes)
-        val audioControl = java.net.DatagramSocket().apply { reuseAddress = true }
-        val audioData = java.net.DatagramSocket()
+        // FoldSync: both audio sockets carry voice-priority DSCP.
+        val audioControl = java.net.DatagramSocket().apply { reuseAddress = true; QosSockets.markAudio(this) }
+        val audioData = QosSockets.audio()
         // doubletake gives the audio stream its own connection id and shares it
         // between the SETUP URI path and the descriptor's streamConnectionID.
         // RECORD and SET_PARAMETER also share this URI (doubletake sends them

@@ -98,7 +98,7 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
         }
 
         if (timingServer.port == 0) timingServer.start()
-        val control = controlSocket ?: DatagramSocket().also { controlSocket = it }
+        val control = controlSocket ?: QosSockets.audio().also { controlSocket = it } // FoldSync: voice-priority DSCP
         val transport = "RTP/AVP/UDP;unicast;interleaved=0-1;mode=record;" +
             "control_port=${control.localPort};timing_port=${timingServer.port}"
         val setup = sendAuthorized("SETUP", sessionUri) {
@@ -348,7 +348,7 @@ class RaopAudioStream(
     private val cipher: AudioCipher,
 ) : Closeable {
 
-    private val socket = DatagramSocket()
+    private val socket = QosSockets.audio() // FoldSync: voice-priority DSCP
     private val seq = AtomicInteger(0)
     private val ssrc = SecureRandom().nextInt()
 
