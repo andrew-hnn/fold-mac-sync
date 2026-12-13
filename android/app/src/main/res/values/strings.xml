@@ -52,10 +52,6 @@
     <string name="uc_cursor_arrow">Arrow</string>
     <string name="uc_cursor_dot">Dot</string>
     <string name="uc_cursor_ring">Ring</string>
-    <string name="uc_hover_title">Hover highlight</string>
-    <string name="uc_hover_summary">Tints the button or field under the Mac’s pointer, like a mouse hover. Uses FoldSync’s accessibility service, which Universal Control turns on for you.</string>
-    <string name="hover_service_label">FoldSync hover highlight</string>
-    <string name="hover_service_description">Shows which button or field the Mac’s pointer is over during Universal Control. It reads only where on-screen elements are and whether they can be tapped, never their text, and only while the pointer is on this device.</string>
     <string name="share_image_label">Copy image to Mac</string>
     <string name="toast_transfer_unavailable">Connect to a Mac running an updated FoldSync.</string>
     <string name="toast_share_limit">Share up to 16 files or copy one image at a time.</string>
