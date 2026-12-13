@@ -16,6 +16,19 @@
         <item name="android:windowNoDisplay">false</item>
     </style>
 
+    <!-- The AirPlay sheet's activity. Unlike the legacy Translucent theme it draws the system bar
+         backgrounds, so the bars are transparent and the sheet's scrim covers the status bar too
+         (otherwise the system paints a black strip there). -->
+    <style name="Theme.FoldSync.Sheet" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
     <!-- Extend mode: black, no title, no animation. -->
     <style name="Theme.FoldSync.Fullscreen" parent="android:Theme.Material.NoActionBar.Fullscreen">
         <item name="android:windowBackground">@android:color/black</item>

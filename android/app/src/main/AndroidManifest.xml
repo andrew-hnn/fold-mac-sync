@@ -72,7 +72,7 @@
             android:name=".airplay.AirPlayActivity"
             android:exported="false"
             android:label="@string/airplay_title"
-            android:theme="@style/Theme.FoldSync.Transparent"
+            android:theme="@style/Theme.FoldSync.Sheet"
             android:excludeFromRecents="true"
             android:taskAffinity="io.github.andrewhnn.foldsync.airplay"
             android:launchMode="singleTask"
