@@ -14,7 +14,7 @@ import kotlin.coroutines.resume
 /**
  * AirPlay audio captured as shell through FoldSync's Shizuku UserService. If "A single app" was picked in the
  * capture prompt, only that app is captured (a loopback mix, before the media volume but after Samsung's per-app
- * volume, so that app's slider sets its loudness on the receiver); otherwise the whole output (REMOTE_SUBMIX), which the Fold's media volume
+ * volume); otherwise the whole output (REMOTE_SUBMIX), which the Fold's media volume
  * scales. Either way playback leaves the Fold's speaker, so no muting or remote volume session is needed.
  * [start] returns null when Shizuku is not usable or capture does not start; the caller then falls back to
  * MediaProjection capture.
@@ -52,15 +52,15 @@ internal object ShellOutputAudio {
         return Started(Opener(svc, sampleRate, appUid, first), appUid, svc)
     }
 
-    /** Samsung's per-app volume (0..100) for the captured app, or -1. */
-    fun appVolume(started: Started): Int =
-        runCatching { started.service.getAppVolume(started.appUid) }.getOrDefault(-1)
+    /** Samsung's per-app volume (0..100) for [uid], or -1. */
+    fun appVolume(started: Started, uid: Int): Int =
+        runCatching { started.service.getAppVolume(uid) }.getOrDefault(-1)
 
-    /** Sets Samsung's per-app volume for the captured app; true if it took. */
-    fun setAppVolume(started: Started, volume: Int): Boolean {
-        val result = runCatching { started.service.setAppVolume(started.appUid, volume) }
+    /** Sets Samsung's per-app volume for [uid]; true if it took. */
+    fun setAppVolume(started: Started, uid: Int, volume: Int): Boolean {
+        val result = runCatching { started.service.setAppVolume(uid, volume) }
             .getOrElse { "error ${it.message}" }
-        Log.i(TAG, "App volume for ${started.appUid}: $result")
+        Log.i(TAG, "App volume for $uid: $result")
         return result.startsWith("ok")
     }
 

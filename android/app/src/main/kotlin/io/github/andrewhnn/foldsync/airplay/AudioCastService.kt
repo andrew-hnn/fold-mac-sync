@@ -83,8 +83,10 @@ class AudioCastService : Service() {
     private var shellCapture: ShellOutputAudio.Started? = null
     /** The receiver's own volume (0..1) when the cast started, if it said. */
     private var receiverStartVolume: Double? = null
-    /** The captured app's Samsung per-app volume before the cast, restored when it ends (one-app capture). */
+    /** The cast app's Samsung per-app volume before the cast, restored when it ends (one-app capture). */
     private var savedAppVolume: Int? = null
+    /** Silence played so Sound Assistant shows FoldSync's slider (one-app capture). */
+    private var silentChannel: java.io.Closeable? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -372,28 +374,45 @@ class AudioCastService : Service() {
 
     /**
      * One-app capture is taken before the media volume, so the Fold's media bar keeps controlling the Fold's own
-     * speaker. Samsung's per-app volume is applied before the capture, so that app's slider in Samsung's volume
-     * panel sets its loudness on the receiver: the receiver goes to full and the slider starts at the receiver's
-     * own level (via the measured curve). The app's own setting is restored when the cast ends.
+     * speaker. The receiver's volume follows FoldSync's own slider in Sound Assistant's individual app volume
+     * (Samsung's per-app volume for our uid). Sound Assistant only shows sliders for apps that are playing, so
+     * FoldSync plays silence for the cast ([SilentChannel]). 0..100 maps to AirPlay's -30..0 dB, 0 mutes; the
+     * slider starts at the receiver's own level and is polled (One UI has no change callback).
+     *
+     * Samsung's per-app volume is applied before the capture, so the cast app's own slider is held at 100 for the
+     * cast (it would otherwise scale what is sent on top of FoldSync's) and restored afterwards.
      */
     private fun startAppVolume(shell: ShellOutputAudio.Started, setVolume: suspend (Double) -> Boolean) {
-        val before = ShellOutputAudio.appVolume(shell)
-        val start = receiverStartVolume?.let { AppVolumeCurve.volumeFor(AppVolumeCurve.receiverDb(it)) }
-        if (before >= 0 && start != null && ShellOutputAudio.setAppVolume(shell, start)) {
-            savedAppVolume = before
-            volumeJob = scope.launch {
-                if (!setVolume(0.0)) Log.w(TAG, "Receiver ignored full volume")
+        val castApp = shell.appUid
+        val before = ShellOutputAudio.appVolume(shell, castApp)
+        if (before in 0..99 && ShellOutputAudio.setAppVolume(shell, castApp, 100)) savedAppVolume = before
+
+        val own = android.os.Process.myUid()
+        val start = receiverStartVolume?.let { Math.round(it * 100).toInt() }
+        if (start != null) ShellOutputAudio.setAppVolume(shell, own, start)
+        silentChannel = SilentChannel.start()
+        volumeJob = scope.launch {
+            var last = start ?: -1
+            while (isActive) {
+                val volume = ShellOutputAudio.appVolume(shell, own)
+                if (volume >= 0 && volume != last) {
+                    last = volume
+                    val db = if (volume == 0) MUTE_DB else MIN_DB * (1.0 - volume / 100.0)
+                    if (!setVolume(db)) Log.w(TAG, "Receiver ignored volume $volume %")
+                }
+                delay(APP_VOLUME_POLL_MS)
             }
-        } else {
-            // No per-app volume (or the receiver didn't report its own): leave the receiver where it is.
-            Log.w(TAG, "Per-app volume unavailable (was $before); the receiver keeps its own volume")
         }
     }
 
     private fun releaseRemoteVolume() {
         volumeJob?.cancel()
         volumeJob = null
-        savedAppVolume?.let { saved -> shellCapture?.let { ShellOutputAudio.setAppVolume(it, saved) } }
+        silentChannel?.close()
+        silentChannel = null
+        savedAppVolume?.let { saved ->
+            shellCapture?.let { ShellOutputAudio.setAppVolume(it, it.appUid, saved) }
+        }
         savedAppVolume = null
         mediaSession?.run {
             isActive = false
@@ -530,6 +549,8 @@ class AudioCastService : Service() {
         private const val VOLUME_STEPS = 16
         private const val MIN_DB = -30.0
         private const val MUTE_DB = -144.0
+        /** How often FoldSync's per-app volume is read during a one-app cast. */
+        private const val APP_VOLUME_POLL_MS = 200L
         /** Safety net in case cleanup never runs. */
         private const val WAKE_LOCK_MAX_MS = 6 * 60 * 60 * 1000L
 

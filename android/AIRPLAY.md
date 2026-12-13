@@ -29,14 +29,19 @@ prompt:
 
 - **A single app:** only that app, through an AudioPolicy loopback mix of its
   uid (`MODIFY_AUDIO_ROUTING`), taken before the media volume. Other apps keep
-  playing on the Fold, and the media volume bar keeps controlling them. Samsung's
-  per-app volume (One UI `AudioManager.setAppVolume`) is applied before the
-  capture, so that app's slider in Samsung's volume panel sets its loudness on the
-  receiver: the receiver goes to full and the slider starts at the receiver's own
-  level. Measured on the Fold: 100 → 0 dB, 90 → −4.3, 75 → −10.7, 50 → −21.9,
-  25 → −34.8, 10 → −46. The app's own setting is restored when the cast stops.
-  (An earlier build put the speaker in absolute-volume mode so the media bar drove
-  the receiver; that took volume control of the phone away while casting.)
+  playing on the Fold, and the media volume bar keeps controlling them. The
+  receiver's volume follows **FoldSync's own slider** in Sound Assistant's
+  individual app volume (Good Lock → Sound Assistant; add FoldSync). Sound
+  Assistant only shows sliders for apps that are playing, so FoldSync plays a
+  looping silent media track (no audio focus) for the cast. Its per-app volume
+  (One UI `AudioManager.getAppVolume`, polled every 0.2 s) maps 0–100 to
+  −30..0 dB, 0 mutes, and starts at the receiver's level. Samsung's per-app volume
+  is applied before the loopback capture (measured: 100 → 0 dB, 75 → −10.7,
+  50 → −21.9, 25 → −34.8), so the cast app's own slider is held at 100 for the cast
+  and restored after. The media volume does not change what is captured (checked
+  with the bar moved mid-playback). An earlier build put the speaker in
+  absolute-volume mode so the media bar drove the receiver; that took volume
+  control of the phone away.
 - **Entire screen:** the whole output (REMOTE_SUBMIX). The Fold's media volume
   scales the capture, so the receiver is set to full and the Fold's bar sets the
   loudness, starting where the receiver was.
