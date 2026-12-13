@@ -35,7 +35,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.Closeable
 import java.net.DatagramPacket
-import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -464,7 +463,7 @@ class AirPlay2AudioStream(
     private val clock: MirrorClock?,
 ) : Closeable {
 
-    private val socket = DatagramSocket()
+    private val socket = QosSockets.audio() // FoldSync: voice-priority DSCP
     private val cipherKey = cipherKey.copyOf()
     private val seq = AtomicInteger(Random.nextInt(SEQ_SPACE))
 

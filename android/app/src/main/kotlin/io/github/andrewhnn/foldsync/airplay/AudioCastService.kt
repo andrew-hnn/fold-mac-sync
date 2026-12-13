@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.util.Log
 import android.view.WindowManager
@@ -49,6 +50,7 @@ class AudioCastService : Service() {
     private var source: Closeable? = null
     private var audioEncoder: Closeable? = null
     private var audioJob: Job? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -80,6 +82,7 @@ class AudioCastService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
                 if (audio) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0,
         )
+        holdLowLatencyWifi()
         job = scope.launch {
             val target = receiver.receiver()
             val cm = getSystemService(android.net.ConnectivityManager::class.java)
@@ -111,6 +114,7 @@ class AudioCastService : Service() {
                 runCatching { session?.close() }
                 runCatching { projection?.stop() }
                 cm.bindProcessToNetwork(null)
+                releaseWifi()
                 source = null
                 audioEncoder = null
                 audioJob = null
@@ -271,6 +275,25 @@ class AudioCastService : Service() {
             .build()
     }
 
+    /**
+     * Asks Wi-Fi to skip power-save and background scans while casting, the
+     * main cause of AirPlay dropouts. Android only honours it while FoldSync
+     * is in the foreground with the screen on, so it mostly helps mirroring.
+     */
+    private fun holdLowLatencyWifi() {
+        if (wifiLock?.isHeld == true) return
+        runCatching {
+            wifiLock = getSystemService(WifiManager::class.java)
+                .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "FoldSync:airplay")
+                .apply { setReferenceCounted(false); acquire() }
+        }.onFailure { Log.w(TAG, "No low-latency Wi-Fi lock", it) }
+    }
+
+    private fun releaseWifi() {
+        runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
+        wifiLock = null
+    }
+
     private fun setCastingReceiver(name: String?) {
         CastStatus.receiver.value = name
         CastStatus.connecting.value = null
@@ -286,6 +309,7 @@ class AudioCastService : Service() {
         runCatching { source?.close() }
         runCatching { session?.close() }
         runCatching { projection?.stop() }
+        releaseWifi()
         scope.cancel()
         super.onDestroy()
     }

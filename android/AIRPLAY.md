@@ -59,3 +59,31 @@ and combined screen and audio modes work.
 - **YouTube:** its cast button only finds Google Cast receivers (and TVs linked
   by code) and then speaks the Cast protocol, so no AirPlay sender can appear
   there. Mirror screen and audio is the way to show YouTube on a Mac.
+
+### What HomePod Bridge does differently
+
+[HomePod Bridge](https://github.com/OneUI-Mods/HomePodBridge) (Apache-2.0) does
+put HomePods in One UI's Media output panel, but only as a Vector/LSPosed module
+scoped to System UI: it hooks System UI's `MediaRouter2Manager`
+(`getAvailableRoutes` / `getTransferableRoutes`) to add its routes and catches
+the transfer when one is picked. That needs root and an Xposed framework, so it
+doesn't apply to a stock Fold. Checked on Dec 13 against its v0.2.30.
+
+Ideas from it that a normal app can use:
+
+- **Done here:** a low-latency Wi-Fi lock while casting, and DSCP EF (voice
+  priority) on the AirPlay audio sockets. Both are FoldSync's own code.
+- **Cast choosers in other apps:** its `MediaRoute2ProviderService` copies the
+  `com.google.android.gms.cast.CATEGORY_*` features an app asks for onto each
+  route, plus the AndroidX MediaRouter extras, so receivers show up in that
+  app's cast list. Its own notes say the app's Cast router still can't accept an
+  AirPlay route, which matches our YouTube result above, so this isn't worth
+  adding for YouTube.
+- **Now playing:** it reads the active media session's title, artist and artwork
+  and sends them to the receiver. FoldSync already has notification access, so
+  this is possible without root, but Kite has no metadata sender yet.
+- **Start muted:** every connection starts at 0% volume and is raised by hand.
+
+Root-only parts it has that we can't use on the Fold: the System UI panel and
+volume-key hooks, forced Wi-Fi low-latency with the screen off, and its
+low-latency audio HAL capture path.
