@@ -21,6 +21,45 @@ The service reuses Kite's AirPlay 2, RAOP and audio capture code. AirPlay 2
 speakers such as HomePod use the tested transient pairing, PTP and PCM path;
 mirroring-capable HAP receivers use a sound-only mirror session.
 
+### Audio capture and volume
+
+With Shizuku running, audio is captured as the shell user and leaves the Fold's
+speaker while casting. What is captured follows the choice in Android's capture
+prompt:
+
+- **A single app:** only that app, through an AudioPolicy loopback mix of its
+  uid (`MODIFY_AUDIO_ROUTING`), taken before the media volume. Other apps keep
+  playing on the Fold, and the media volume bar keeps controlling them. The
+  receiver's volume follows **FoldSync's own slider** in Sound Assistant's
+  individual app volume (Good Lock → Sound Assistant; add FoldSync). Sound
+  Assistant only shows sliders for apps that are playing, so FoldSync plays a
+  looping silent media track (no audio focus) for the cast. Its per-app volume
+  (One UI `AudioManager.getAppVolume`, polled every 0.2 s) maps 0–100 to
+  −30..0 dB, 0 mutes, and starts at the receiver's level. Samsung's per-app volume
+  is applied before the loopback capture (measured: 100 → 0 dB, 75 → −10.7,
+  50 → −21.9, 25 → −34.8), so the cast app's own slider is held at 100 for the cast
+  and restored after. The media volume does not change what is captured (checked
+  with the bar moved mid-playback). An earlier build put the speaker in
+  absolute-volume mode so the media bar drove the receiver; that took volume
+  control of the phone away.
+- **Entire screen:** the whole output (REMOTE_SUBMIX). The Fold's media volume
+  scales the capture, so the receiver is set to full and the Fold's bar sets the
+  loudness, starting where the receiver was.
+
+The chosen app is found from the projection's launch cookie, which Android also
+puts on the chosen app's task. Shell audio goes through a 1 s jitter buffer that
+releases it at a steady real-time pace: the AirPlay 2 sync beat follows how much has
+been sent, so uneven capture was heard as hiccups. Stalls under 1 s are absorbed;
+longer gaps become silence so the receiver keeps its clock, and a backlog more than
+0.5 s past the delay is cut back to it. The capture, jitter and sender threads run at
+urgent-audio priority, the sender on its own thread: the app process sits in a
+background cgroup, and the sender was starved for about a second at a time. Without Shizuku, MediaProjection playback
+capture is used and the Fold is muted instead.
+
+AirPlay 2 speakers get a 2 s buffer: a receiver that runs dry stays silent (0.5 s
+went silent for good on a HomePod after a few minutes), and SETUP asks for a latency
+window of 0 to 2 s to match. Audio is about 3 s behind the Fold in all.
+
 Mirroring-capable receivers offer **Mirror screen and audio** and **Mirror
 screen only**. FoldSync
 encodes the Fold display as H.264 and sends the codec configuration and video

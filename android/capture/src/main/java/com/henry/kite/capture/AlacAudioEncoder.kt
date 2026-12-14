@@ -1,16 +1,11 @@
 package com.henry.kite.capture
 
-import android.annotation.SuppressLint
-import android.media.AudioAttributes
-import android.media.AudioPlaybackCaptureConfiguration
-import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.util.Log
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlin.concurrent.thread
-import android.media.AudioFormat as AndroidAudioFormat
 
 /**
  * Captures playback audio and emits ALAC frames (ct=2, 352 samples per frame).
@@ -22,61 +17,43 @@ import android.media.AudioFormat as AndroidAudioFormat
  * accepts, and the encoder here is pure software (see [AlacEncoder]), so no
  * device codec capability is involved.
  *
- * Audio comes from [AudioPlaybackCaptureConfiguration] — the same projection
- * grant as the screen capture. Reading is synchronous: ALAC encodes in tens of
+ * PCM comes from [input]: the projection's playback capture, or a pipe from a
+ * shell-side output capture. Reading is synchronous: ALAC encodes in tens of
  * microseconds per frame, well within the 8 ms a 352-sample frame allows.
  */
-class AlacAudioEncoder(private val projection: MediaProjection) : AudioFrameSource {
+class AlacAudioEncoder(private val input: PcmInputOpener) : AudioFrameSource {
+
+    constructor(projection: MediaProjection) : this(projectionPcmInput(projection, SAMPLE_RATE, CHANNELS))
 
     private val encoder = AlacEncoder()
-    private var record: AudioRecord? = null
+    private var opened: PcmInput? = null
 
     @Volatile
     private var isCapturing = false
 
-    @SuppressLint("MissingPermission") // Playback capture is authorised by the projection.
-    @Suppress("LoopWithTooManyJumpStatements") // read-failure, short-read, and channel-closed exits
     override fun frames(): Flow<EncodedAudioFrame> = callbackFlow {
         isCapturing = true
-
-        val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
-            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-            .addMatchingUsage(AudioAttributes.USAGE_GAME)
-            .build()
-
-        val audioFormat = AndroidAudioFormat.Builder()
-            .setEncoding(AndroidAudioFormat.ENCODING_PCM_16BIT)
-            .setSampleRate(SAMPLE_RATE)
-            .setChannelMask(AndroidAudioFormat.CHANNEL_IN_STEREO)
-            .build()
-
-        val minBuffer = AudioRecord.getMinBufferSize(
-            SAMPLE_RATE,
-            AndroidAudioFormat.CHANNEL_IN_STEREO,
-            AndroidAudioFormat.ENCODING_PCM_16BIT,
-        ).coerceAtLeast(MIN_BUFFER_FLOOR_BYTES)
-
-        val audioRecord = AudioRecord.Builder()
-            .setAudioPlaybackCaptureConfig(captureConfig)
-            .setAudioFormat(audioFormat)
-            .setBufferSizeInBytes(minBuffer * BUFFER_SLACK)
-            .build()
-        record = audioRecord
-        audioRecord.startRecording()
+        val pcmInput = input.open()
+        opened = pcmInput
 
         val reader = thread(name = "kite-alac-reader") {
             val frameBytes = FRAME_SAMPLES * CHANNELS * 2
             val pcm = ByteArray(frameBytes)
             val frame = ByteArray(AlacEncoder.MAX_FRAME_BYTES)
             var samplesSubmitted = 0L
+            var filled = 0
             while (isCapturing) {
                 val read = try {
-                    audioRecord.read(pcm, 0, frameBytes)
+                    pcmInput.read(pcm, filled, frameBytes - filled)
                 } catch (e: Exception) {
-                    Log.w(TAG, "AudioRecord read failed", e)
+                    Log.w(TAG, "PCM read failed", e)
                     break
                 }
-                if (read < frameBytes) continue
+                if (read < 0) break
+                // Pipes return short reads; only whole 352-sample frames are encoded.
+                filled += read
+                if (filled < frameBytes) continue
+                filled = 0
 
                 val encoded = encoder.encode(frame, pcm)
                 val data = frame.copyOf(encoded)
@@ -84,22 +61,21 @@ class AlacAudioEncoder(private val projection: MediaProjection) : AudioFrameSour
                 samplesSubmitted += FRAME_SAMPLES
                 if (trySend(EncodedAudioFrame(data, timestampUs, false)).isClosed) break
             }
+            close()
         }
 
         awaitClose {
             isCapturing = false
-            runCatching { audioRecord.stop() }
-            runCatching { audioRecord.release() }
-            record = null
+            runCatching { pcmInput.close() }
+            opened = null
             runCatching { reader.join(500) }
         }
     }
 
     override fun close() {
         isCapturing = false
-        runCatching { record?.stop() }
-        runCatching { record?.release() }
-        record = null
+        runCatching { opened?.close() }
+        opened = null
     }
 
     private companion object {
@@ -107,7 +83,5 @@ class AlacAudioEncoder(private val projection: MediaProjection) : AudioFrameSour
         const val SAMPLE_RATE = 44_100
         const val CHANNELS = 2
         const val FRAME_SAMPLES = AlacEncoder.FRAME_SAMPLES
-        const val MIN_BUFFER_FLOOR_BYTES = 4 * 1024
-        const val BUFFER_SLACK = 4
     }
 }

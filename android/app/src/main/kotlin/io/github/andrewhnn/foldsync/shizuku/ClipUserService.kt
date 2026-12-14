@@ -82,6 +82,7 @@ class ClipUserService : IClipService.Stub() {
     }
 
     override fun destroy() {
+        runCatching { OutputAudioShell.stop() }
         runCatching { CallAudioStream.stop("service destroyed") }
         runCatching { SoundMuteGuard.unmute(null, "service destroyed") }
         runCatching { CallVolumeGuard.restore(null, "service destroyed") }
@@ -91,6 +92,33 @@ class ClipUserService : IClipService.Stub() {
 
     override fun stop() {
         synchronized(lock) { stopLocked() }
+    }
+
+    // ---- AirPlay output audio (OutputAudioShell) ----
+
+    override fun startOutputAudio(sampleRate: Int): android.os.ParcelFileDescriptor? = OutputAudioShell.start(sampleRate)
+
+    override fun stopOutputAudio() = OutputAudioShell.stop()
+
+    // These run as shell, not as the calling app: AudioPolicy and the volume APIs check permissions against
+    // Binder.getCallingUid() through the context (createAudioRecordSink returned null for the app's uid).
+
+    override fun startAppAudio(sampleRate: Int, uid: Int): android.os.ParcelFileDescriptor? =
+        if (uid > 0) asShell { OutputAudioShell.start(sampleRate, uid) } else null
+
+    override fun projectedAppUid(): Int = asShell { ProjectedApp.uid() }
+
+    override fun getAppVolume(uid: Int): Int = asShell { AppVolumeShell.get(uid) }
+
+    override fun setAppVolume(uid: Int, volume: Int): String = asShell { AppVolumeShell.set(uid, volume) }
+
+    private inline fun <T> asShell(block: () -> T): T {
+        val token = Binder.clearCallingIdentity()
+        try {
+            return block()
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
     }
 
     // ---- instant hotspot (HotspotShell); independent of the clipboard listener and its lock ----

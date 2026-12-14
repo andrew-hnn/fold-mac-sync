@@ -5,10 +5,16 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.VolumeProvider
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.net.wifi.WifiManager
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
@@ -27,6 +33,8 @@ import com.henry.kite.airplay.session.RaopAudioStream
 import com.henry.kite.airplay.session.RaopSession
 import com.henry.kite.capture.AlacAudioEncoder
 import com.henry.kite.capture.AudioPcmSource
+import com.henry.kite.capture.PcmInputOpener
+import com.henry.kite.capture.projectionPcmInput
 import com.henry.kite.capture.ScreenEncoder
 import com.henry.kite.capture.VideoFormat
 import kotlinx.coroutines.CoroutineScope
@@ -34,9 +42,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.Closeable
@@ -44,13 +56,37 @@ import java.io.Closeable
 /** Captures app playback or the screen and sends it over a Kite AirPlay session. */
 class AudioCastService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /**
+     * The cast job's own thread at urgent-audio priority: on the shared IO pool the sender was starved for about
+     * a second at a time (the app process sits in a background cgroup), and a receiver that runs dry stays silent.
+     */
+    private val castDispatcher = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread({
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
+            runnable.run()
+        }, "foldsync-cast")
+    }.asCoroutineDispatcher()
     private var job: Job? = null
     private var projection: MediaProjection? = null
     private var session: Closeable? = null
     private var source: Closeable? = null
     private var audioEncoder: Closeable? = null
     private var audioJob: Job? = null
-    private var wifiLock: WifiManager.WifiLock? = null
+    private var mediaSession: MediaSession? = null
+    private var volumeJob: Job? = null
+    private var wifiLocks: List<WifiManager.WifiLock> = emptyList()
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var mutedFold = false
+    /** True while audio comes from the shell capture, which silences the Fold and keeps its volume keys. */
+    private var shellAudio = false
+    /** The shell capture, when [shellAudio]; its appUid > 0 means one app is captured before volume. */
+    private var shellCapture: ShellOutputAudio.Started? = null
+    /** The receiver's own volume (0..1) when the cast started, if it said. */
+    private var receiverStartVolume: Double? = null
+    /** The cast app's Samsung per-app volume before the cast, restored when it ends (one-app capture). */
+    private var savedAppVolume: Int? = null
+    /** Silence played so Sound Assistant shows FoldSync's slider (one-app capture). */
+    private var silentChannel: java.io.Closeable? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -82,8 +118,9 @@ class AudioCastService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
                 if (audio) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0,
         )
-        holdLowLatencyWifi()
-        job = scope.launch {
+        acquireLocks()
+        logSchedulingGroup()
+        job = scope.launch(castDispatcher) {
             val target = receiver.receiver()
             val cm = getSystemService(android.net.ConnectivityManager::class.java)
             val wifi = WifiNetworkResolver.find(this@AudioCastService).network
@@ -92,15 +129,22 @@ class AudioCastService : Service() {
                 projection = getSystemService(MediaProjectionManager::class.java)
                     .getMediaProjection(intent.getIntExtra(RESULT_CODE, 0), grant)
                 val capture = checkNotNull(projection) { "Projection grant expired" }
+                val shell = if (audio) ShellOutputAudio.start(SAMPLE_RATE) else null
+                shellAudio = shell != null
+                shellCapture = shell
+                receiverStartVolume = if (shell != null) ReceiverVolume.fraction(target) else null
+                // Whole-output capture follows the Fold's media volume, so start that where the receiver was.
+                if (shell != null && shell.appUid <= 0) matchFoldVolumeTo(receiverStartVolume)
+                val pcm = shell?.input ?: projectionPcmInput(capture, SAMPLE_RATE)
                 if (video) {
                     check(target.supportsMirroring) { "Receiver does not support screen mirroring" }
-                    playMirrorVideo(target, capture, audio)
+                    playMirrorVideo(target, capture, audio, pcm)
                 } else if (target.supportsMirroring && target.pairingPath == PairingPath.HAP) {
-                    playMirrorAudio(target, capture)
+                    playMirrorAudio(target, pcm)
                 } else if (target.features.supportsBufferedAudio || target.features.supportsPtp) {
-                    playAirPlay2(target, capture)
+                    playAirPlay2(target, pcm)
                 } else {
-                    playRaop(target, capture)
+                    playRaop(target, pcm)
                 }
             } catch (_: CancellationException) {
                 // Stop or receiver disconnect; cleanup runs below.
@@ -109,12 +153,16 @@ class AudioCastService : Service() {
                 CastStatus.message.value = e.message ?: "AirPlay connection failed"
             } finally {
                 audioJob?.cancel()
+                releaseRemoteVolume()
                 runCatching { audioEncoder?.close() }
                 runCatching { source?.close() }
                 runCatching { session?.close() }
                 runCatching { projection?.stop() }
+                releaseLocks()
+                if (shellAudio) ShellOutputAudio.release()
+                shellAudio = false
+                shellCapture = null
                 cm.bindProcessToNetwork(null)
-                releaseWifi()
                 source = null
                 audioEncoder = null
                 audioJob = null
@@ -127,19 +175,30 @@ class AudioCastService : Service() {
         return START_NOT_STICKY
     }
 
-    private suspend fun playAirPlay2(target: AirPlayReceiver, capture: MediaProjection) {
+    private suspend fun playAirPlay2(target: AirPlayReceiver, input: PcmInputOpener) {
         val airplay = AirPlay2Session(target, credentials, android.os.Build.MODEL)
         session = airplay
+        airplay.onConnectionLost = { error ->
+            Log.w(TAG, "Receiver dropped the AirPlay 2 session: ${target.name}", error)
+            CastStatus.message.value = error.message ?: "Receiver disconnected"
+            job?.cancel()
+        }
         val stream = airplay.connect { CastStatus.requestPin(target.name) }
-        val pcm = AudioPcmSource(capture, chunkBytes = AirPlay2AudioStream.FRAME_BYTES)
+        val pcm = AudioPcmSource(input, chunkBytes = AirPlay2AudioStream.FRAME_BYTES)
         source = pcm
         setCastingReceiver(target.name)
+        startRemoteVolume(target.name, airplay::setVolume)
         pcm.frames().collect { stream.send(it) }
     }
 
-    private suspend fun playMirrorAudio(target: AirPlayReceiver, capture: MediaProjection) {
+    private suspend fun playMirrorAudio(target: AirPlayReceiver, input: PcmInputOpener) {
         val mirror = MirrorSession(target, credentials, android.os.Build.MODEL)
         session = mirror
+        mirror.onConnectionLost = { error ->
+            Log.w(TAG, "Receiver dropped the audio session: ${target.name}", error)
+            CastStatus.message.value = error.message ?: "Receiver disconnected"
+            job?.cancel()
+        }
         mirror.connect(
             1920, 1080, 30,
             pinProvider = { CastStatus.requestPin(target.name) },
@@ -147,14 +206,15 @@ class AudioCastService : Service() {
             videoEnabled = false,
         )
         setCastingReceiver(target.name)
-        pumpMirrorAudio(mirror, capture)
+        startRemoteVolume(target.name, mirror::setVolume)
+        pumpMirrorAudio(mirror, input)
     }
 
-    private suspend fun pumpMirrorAudio(mirror: MirrorSession, capture: MediaProjection) {
+    private suspend fun pumpMirrorAudio(mirror: MirrorSession, input: PcmInputOpener) {
         val modern = mirror.modernAudio
         val legacy = mirror.audioStream
         check(modern != null || legacy != null) { "Receiver declined audio" }
-        val encoder = AlacAudioEncoder(capture)
+        val encoder = AlacAudioEncoder(input)
         audioEncoder = encoder
         val sync = if (modern != null) scope.launch {
             while (isActive) {
@@ -175,7 +235,12 @@ class AudioCastService : Service() {
         }
     }
 
-    private suspend fun playMirrorVideo(target: AirPlayReceiver, capture: MediaProjection, withAudio: Boolean) {
+    private suspend fun playMirrorVideo(
+        target: AirPlayReceiver,
+        capture: MediaProjection,
+        withAudio: Boolean,
+        input: PcmInputOpener,
+    ) {
         val bounds = getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
         val format = VideoFormat.forDisplay(
             displayWidth = bounds.width(),
@@ -200,9 +265,10 @@ class AudioCastService : Service() {
 
         if (withAudio) {
             check(mirror.modernAudio != null || mirror.audioStream != null) { "Receiver declined audio" }
+            startRemoteVolume(target.name, mirror::setVolume)
             audioJob = scope.launch {
                 try {
-                    pumpMirrorAudio(mirror, capture)
+                    pumpMirrorAudio(mirror, input)
                 } catch (e: Exception) {
                     if (e !is CancellationException) {
                         Log.e(TAG, "Mirror audio stopped", e)
@@ -235,20 +301,185 @@ class AudioCastService : Service() {
         }
     }
 
-    private suspend fun playRaop(target: AirPlayReceiver, capture: MediaProjection) {
+    private suspend fun playRaop(target: AirPlayReceiver, input: PcmInputOpener) {
         val raop = RaopSession(target, credentials)
         session = raop
         val stream = raop.connect { CastStatus.requestPassword(target.name) }
         setCastingReceiver(target.name)
         if (raop.audioCodec == RaopAudioCodec.ALAC) {
-            val encoder = AlacAudioEncoder(capture)
+            val encoder = AlacAudioEncoder(input)
             source = encoder
             encoder.frames().collect { if (!it.isCodecConfig) stream.sendAlac(it.data) }
         } else {
-            val pcm = AudioPcmSource(capture, chunkBytes = RaopAudioStream.FRAME_BYTES)
+            val pcm = AudioPcmSource(input, chunkBytes = RaopAudioStream.FRAME_BYTES)
             source = pcm
             pcm.frames().collect { stream.send(it) }
         }
+    }
+
+    /**
+     * MediaProjection capture only: the Fold keeps playing through its
+     * speaker, so it is muted (that capture records at fixed full volume),
+     * and a remote-playback media session offers the receiver's AirPlay
+     * volume (-30..0 dB, 0 mutes). Android only routes the volume keys to it
+     * when no app is playing locally.
+     */
+    private fun startRemoteVolume(name: String, setVolume: suspend (Double) -> Boolean) {
+        val shell = shellCapture
+        if (shellAudio && shell != null && shell.appUid > 0) {
+            startAppVolume(shell, name, setVolume)
+            return
+        }
+        // Shell capture already takes playback off the speaker, and the Fold's own volume keys scale it, so
+        // the receiver goes to full volume (it otherwise keeps whatever level it last had).
+        if (shellAudio) {
+            volumeJob = scope.launch {
+                if (!setVolume(0.0)) Log.w(TAG, "Receiver ignored full volume")
+            }
+            return
+        }
+        muteFold()
+        val level = MutableStateFlow(VOLUME_STEPS)
+        val provider = object : VolumeProvider(VOLUME_CONTROL_ABSOLUTE, VOLUME_STEPS, VOLUME_STEPS) {
+            override fun onSetVolumeTo(volume: Int) {
+                val clamped = volume.coerceIn(0, VOLUME_STEPS)
+                currentVolume = clamped
+                level.value = clamped
+            }
+
+            override fun onAdjustVolume(direction: Int) = onSetVolumeTo(currentVolume + direction)
+        }
+        val media = MediaSession(this, "FoldSyncAirPlay").apply {
+            setPlaybackToRemote(provider)
+            setMetadata(
+                MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, "AirPlay · $name")
+                    .build(),
+            )
+            setPlaybackState(
+                PlaybackState.Builder()
+                    .setState(PlaybackState.STATE_PLAYING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+                    .build(),
+            )
+            isActive = true
+        }
+        mediaSession = media
+        volumeJob = scope.launch {
+            level.drop(1).collectLatest { step ->
+                val db = if (step == 0) MUTE_DB else MIN_DB * (1.0 - step.toDouble() / VOLUME_STEPS)
+                if (!setVolume(db)) Log.w(TAG, "Receiver ignored volume $step/$VOLUME_STEPS")
+            }
+        }
+    }
+
+    /**
+     * One-app capture is taken before the media volume, so the Fold's media bar keeps controlling the Fold's own
+     * speaker. The receiver's volume follows FoldSync's own slider in Sound Assistant's individual app volume
+     * (Samsung's per-app volume for our uid). Sound Assistant only shows sliders for apps that are playing, so
+     * FoldSync holds a playing media session and plays silence for the cast ([SilentChannel]). 0..100 maps to AirPlay's -30..0 dB, 0 mutes; the
+     * slider starts at the receiver's own level and is polled (One UI has no change callback).
+     *
+     * Samsung's per-app volume is applied before the capture, so the cast app's own slider is held at 100 for the
+     * cast (it would otherwise scale what is sent on top of FoldSync's) and restored afterwards.
+     */
+    private fun startAppVolume(shell: ShellOutputAudio.Started, name: String, setVolume: suspend (Double) -> Boolean) {
+        val castApp = shell.appUid
+        val before = ShellOutputAudio.appVolume(shell, castApp)
+        if (before in 0..99 && ShellOutputAudio.setAppVolume(shell, castApp, 100)) savedAppVolume = before
+
+        val own = android.os.Process.myUid()
+        val start = receiverStartVolume?.let { Math.round(it * 100).toInt() }
+        if (start != null) ShellOutputAudio.setAppVolume(shell, own, start)
+        silentChannel = SilentChannel.start(this, "AirPlay · $name")
+        volumeJob = scope.launch {
+            var last = start ?: -1
+            while (isActive) {
+                val volume = ShellOutputAudio.appVolume(shell, own)
+                if (volume >= 0 && volume != last) {
+                    last = volume
+                    val db = if (volume == 0) MUTE_DB else MIN_DB * (1.0 - volume / 100.0)
+                    if (!setVolume(db)) Log.w(TAG, "Receiver ignored volume $volume %")
+                }
+                delay(APP_VOLUME_POLL_MS)
+            }
+        }
+    }
+
+    private fun releaseRemoteVolume() {
+        volumeJob?.cancel()
+        volumeJob = null
+        silentChannel?.close()
+        silentChannel = null
+        savedAppVolume?.let { saved ->
+            shellCapture?.let { ShellOutputAudio.setAppVolume(it, it.appUid, saved) }
+        }
+        savedAppVolume = null
+        mediaSession?.run {
+            isActive = false
+            release()
+        }
+        mediaSession = null
+        unmuteFold()
+    }
+
+    /**
+     * Shell capture: the receiver is set to full volume and the Fold's media volume sets the loudness, so start
+     * the Fold's slider where the receiver's own volume was, instead of jumping to whatever the Fold had.
+     */
+    private fun matchFoldVolumeTo(fraction: Double?) {
+        fraction ?: return
+        val audio = getSystemService(AudioManager::class.java)
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val index = Math.round(fraction * max).toInt()
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0)
+        Log.i(TAG, "Fold media volume set to $index/$max to match the receiver (${Math.round(fraction * 100)} %)")
+    }
+
+    /** Mutes the Fold's media stream unless it was already muted, so stop restores it. */
+    private fun muteFold() {
+        val audio = getSystemService(AudioManager::class.java)
+        if (mutedFold || audio.isStreamMute(AudioManager.STREAM_MUSIC)) return
+        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+        mutedFold = true
+    }
+
+    private fun unmuteFold() {
+        if (!mutedFold) return
+        getSystemService(AudioManager::class.java)
+            .adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+        mutedFold = false
+    }
+
+    /**
+     * Keeps Wi-Fi out of power save and the CPU awake while casting; with the
+     * screen off Samsung otherwise batches packets (crackle, lag) and can stall
+     * the stream until the receiver gives up.
+     */
+    @Suppress("DEPRECATION")
+    private fun acquireLocks() {
+        releaseLocks()
+        val wifi = applicationContext.getSystemService(WifiManager::class.java)
+        wifiLocks = listOf(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, WifiManager.WIFI_MODE_FULL_HIGH_PERF).mapNotNull { mode ->
+            runCatching {
+                wifi.createWifiLock(mode, "FoldSync:airplay:$mode").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }.onFailure { Log.w(TAG, "Wi-Fi lock $mode unavailable", it) }.getOrNull()
+        }
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FoldSync:airplay")
+            .apply {
+                setReferenceCounted(false)
+                acquire(WAKE_LOCK_MAX_MS)
+            }
+    }
+
+    private fun releaseLocks() {
+        wifiLocks.forEach { runCatching { if (it.isHeld) it.release() } }
+        wifiLocks = emptyList()
+        wakeLock?.let { runCatching { if (it.isHeld) it.release() } }
+        wakeLock = null
     }
 
     private fun notification(name: String, mode: String): Notification {
@@ -275,23 +506,10 @@ class AudioCastService : Service() {
             .build()
     }
 
-    /**
-     * Asks Wi-Fi to skip power-save and background scans while casting, the
-     * main cause of AirPlay dropouts. Android only honours it while FoldSync
-     * is in the foreground with the screen on, so it mostly helps mirroring.
-     */
-    private fun holdLowLatencyWifi() {
-        if (wifiLock?.isHeld == true) return
-        runCatching {
-            wifiLock = getSystemService(WifiManager::class.java)
-                .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "FoldSync:airplay")
-                .apply { setReferenceCounted(false); acquire() }
-        }.onFailure { Log.w(TAG, "No low-latency Wi-Fi lock", it) }
-    }
-
-    private fun releaseWifi() {
-        runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
-        wifiLock = null
+    /** Which cgroups this process is in when a cast starts (the app was seen in cpu:/background). */
+    private fun logSchedulingGroup() {
+        val groups = runCatching { java.io.File("/proc/self/cgroup").readLines().joinToString(" ") }.getOrNull()
+        Log.i(TAG, "Cast starting; process cgroups: $groups")
     }
 
     private fun setCastingReceiver(name: String?) {
@@ -305,12 +523,14 @@ class AudioCastService : Service() {
         setCastingReceiver(null)
         job?.cancel()
         audioJob?.cancel()
+        releaseRemoteVolume()
         runCatching { audioEncoder?.close() }
         runCatching { source?.close() }
         runCatching { session?.close() }
         runCatching { projection?.stop() }
-        releaseWifi()
+        releaseLocks()
         scope.cancel()
+        castDispatcher.close()
         super.onDestroy()
     }
 
@@ -325,6 +545,14 @@ class AudioCastService : Service() {
         const val MODE_VIDEO = "video"
         const val MODE_AV = "video_audio"
         private val credentials = InMemoryCredentialStore()
+        private const val SAMPLE_RATE = 44_100
+        private const val VOLUME_STEPS = 16
+        private const val MIN_DB = -30.0
+        private const val MUTE_DB = -144.0
+        /** How often FoldSync's per-app volume is read during a one-app cast. */
+        private const val APP_VOLUME_POLL_MS = 200L
+        /** Safety net in case cleanup never runs. */
+        private const val WAKE_LOCK_MAX_MS = 6 * 60 * 60 * 1000L
 
         fun stop(context: android.content.Context) {
             context.stopService(Intent(context, AudioCastService::class.java))

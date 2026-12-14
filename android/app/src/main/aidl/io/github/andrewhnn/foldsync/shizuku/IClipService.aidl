@@ -1,6 +1,7 @@
 package io.github.andrewhnn.foldsync.shizuku;
 
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import io.github.andrewhnn.foldsync.shizuku.IClipCallback;
 
 /**
@@ -83,4 +84,36 @@ interface IClipService {
      * accessibility services, leaving other services as they are. Returns "removed", "absent" or "error ...".
      */
     String removeHoverService() = 13;
+
+    /**
+     * AirPlay audio: records the whole audio output (REMOTE_SUBMIX) as 16-bit stereo PCM at [sampleRate] and
+     * returns the read end of a pipe carrying it, or null if capture could not start. Playback leaves the Fold's
+     * speaker while it runs. Ends when stopOutputAudio is called or the app closes the pipe.
+     */
+    ParcelFileDescriptor startOutputAudio(int sampleRate) = 14;
+
+    /** Ends the output-audio capture, if any. */
+    void stopOutputAudio() = 15;
+
+    /**
+     * AirPlay audio from one app: an AudioPolicy loopback mix of [uid]'s playback, as startOutputAudio returns it.
+     * That app's audio leaves the Fold's speaker and is captured before volume; other apps play as usual.
+     * Null if the policy could not be registered.
+     */
+    ParcelFileDescriptor startAppAudio(int sampleRate, int uid) = 16;
+
+    /**
+     * The uid of the app chosen as "A single app" in the active MediaProjection's consent prompt (matched by the
+     * projection's launch cookie to a task), or -1 for the entire screen, no projection, or unknown.
+     */
+    int projectedAppUid() = 17;
+
+    /**
+     * Samsung's per-app volume for [uid] (0..100, 100 = unchanged), or -1 if unavailable. It is applied before an
+     * app mix captures the audio, so it sets that app's loudness on the receiver.
+     */
+    int getAppVolume(int uid) = 18;
+
+    /** Sets Samsung's per-app volume for [uid] (0..100). Returns "ok <now>" or "error <reason>". */
+    String setAppVolume(int uid, int volume) = 19;
 }
