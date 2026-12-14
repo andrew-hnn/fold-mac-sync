@@ -9,8 +9,11 @@ public struct HotspotState: Equatable {
     public var pass: String
     /// Short reason from the Fold, nil if none.
     public var error: String?
+    /// Turned on on the phone, not by this Mac: shown, but only joined when the user asks.
+    public var byPhone: Bool
 
-    public init(on: Bool, ssid: String = "", pass: String = "", error: String? = nil) {
+    public init(on: Bool, ssid: String = "", pass: String = "", error: String? = nil, byPhone: Bool = false) {
+        self.byPhone = on && byPhone
         self.on = on
         self.ssid = ssid
         self.pass = on ? pass : ""
@@ -28,6 +31,7 @@ public struct HotspotState: Equatable {
         self.on = on
         ssid = on ? (body["ssid"]?.stringValue ?? "") : ""
         pass = on ? (body["pass"]?.stringValue ?? "") : ""
+        byPhone = on && body["by"]?.stringValue == "phone"
         if let e = body["error"]?.stringValue, !e.trimmingCharacters(in: .whitespaces).isEmpty {
             error = e
         } else {
@@ -41,7 +45,10 @@ public struct HotspotState: Equatable {
             "ssid": .string(on ? ssid : ""),
             "error": error.map(JSONValue.string) ?? .null,
         ]
-        if on { b["pass"] = .string(pass) }
+        if on {
+            b["pass"] = .string(pass)
+            b["by"] = .string(byPhone ? "phone" : "mac")
+        }
         return b
     }
 }

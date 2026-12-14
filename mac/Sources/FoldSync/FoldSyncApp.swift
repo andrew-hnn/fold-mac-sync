@@ -22,6 +22,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApplication.shared.setActivationPolicy(.accessory)
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        HotspotControlState.off.save()
+    }
+
     /// A Dock click while running. The Dock icon only exists while a screen window is open or the Fold
     /// has an app open (Handoff, v6).
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

@@ -213,32 +213,69 @@ ENT
     rm -f "$PROFILE_PLIST"
     ENT_ARGS=(--entitlements "$ENT_FILE")
 fi
-# Control Centre button "Use Fold as display" (macOS 26): a WidgetKit ControlWidget app extension
-# (ControlExtension/). SwiftPM can't build extensions and App Intents need Xcode's metadata step, so it is
-# built with xcodebuild from an XcodeGen project. Needs full Xcode 26+, `brew install xcodegen`, and a
-# signing team: set FOLDSYNC_TEAM_ID (and FOLDSYNC_SIGN_IDENTITY to a certificate of that team, since the
-# app and its extension must be signed by the same team). Without them the button is skipped; the
-# shortcut route in README.md ("Use Fold as display" in Control Centre) still works.
-if [ -n "${FOLDSYNC_TEAM_ID:-}" ]; then
-    if ! command -v xcodegen >/dev/null || ! xcodebuild -version >/dev/null 2>&1; then
-        echo "warning: FOLDSYNC_TEAM_ID is set but xcodegen or full Xcode is missing: no Control Centre button" >&2
-    else
-        if [ "$SIGN_ID" = "-" ]; then
-            echo "warning: set FOLDSYNC_SIGN_IDENTITY to a certificate of team $FOLDSYNC_TEAM_ID; an ad-hoc signed app may not load the Control Centre extension" >&2
-        fi
-        CONTROLS_BUILD="$(pwd)/build/controls"
-        (cd ControlExtension && xcodegen generate --spec project.yml --project "$CONTROLS_BUILD" --quiet)
-        xcodebuild -project "$CONTROLS_BUILD/FoldSyncControls.xcodeproj" -target FoldSyncControls \
-            -configuration Release -allowProvisioningUpdates \
-            SYMROOT="$CONTROLS_BUILD/out" OBJROOT="$CONTROLS_BUILD/obj" \
-            DEVELOPMENT_TEAM="$FOLDSYNC_TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD" MARKETING_VERSION="$VERSION" \
-            build
-        mkdir -p "$APP/Contents/PlugIns"
-        rm -rf "$APP/Contents/PlugIns/FoldSyncControls.appex"
-        # ditto keeps the extension's own signature and provisioning profile; the app is signed below without --deep.
-        ditto "$CONTROLS_BUILD/out/Release/FoldSyncControls.appex" "$APP/Contents/PlugIns/FoldSyncControls.appex"
-        echo "Embedded the Control Centre extension (Use Fold as display)"
+# Control Centre controls (macOS 26): "Fold Hotspot" and "Use Fold as display", a WidgetKit extension
+# (ControlExtension/) compiled here like the Live Activity one. It needs:
+# - full Xcode, for appintentsmetadataprocessor: the system finds a control's App Intents in its output;
+# - a signing certificate with a team: the hotspot's state is shared through the app group "<team>.foldsync",
+#   which macOS allows without a provisioning profile only for the team that signed the app.
+# Otherwise it is skipped; the shortcut route in README.md still works.
+CONTROLS="$APP/Contents/PlugIns/FoldSyncControls.appex"
+APP_GROUP=""
+TEAM=""
+if [ "$SIGN_ID" != "-" ]; then
+    # The team is the certificate subject's OU. An identity may be given by name or by SHA-1.
+    CERT_SHA="$(security find-identity -v -p codesigning | grep -F "$SIGN_ID" | awk 'NR == 1 { print $2 }')"
+    TEAM="$(security find-certificate -a -Z -p | awk -v sha="$CERT_SHA" \
+        '/^SHA-1 hash:/ { hit = ($3 == sha && !seen++) } hit && /BEGIN CERT/ { p = 1 } p { print } /END CERT/ { p = 0; hit = 0 }' \
+        | openssl x509 -noout -subject -nameopt multiline 2>/dev/null | awk -F' = ' '/organizationalUnitName/ { print $2 }' || true)"
+fi
+if [ -z "$TEAM" ]; then
+    echo "No team signing identity (FOLDSYNC_SIGN_IDENTITY): building without Control Centre controls"
+elif [ "${SDK_VERSION%%.*}" -lt 26 ] || ! xcrun --find appintentsmetadataprocessor >/dev/null 2>&1; then
+    echo "warning: the Control Centre controls need full Xcode 26 or later: skipped" >&2
+else
+    APP_GROUP="$TEAM.foldsync"
+    CB="$(pwd)/build/controls"
+    rm -rf "$CB"
+    mkdir -p "$CB" "$CONTROLS/Contents/MacOS" "$CONTROLS/Contents/Resources"
+    CONTROL_TARGET="$(uname -m)-apple-macos26.0"
+    printf '%s\n' "$(pwd)/ControlExtension/FoldSyncControls.swift" "$(pwd)/Sources/FoldSync/HotspotControlState.swift" > "$CB/sources"
+    # The protocols whose constant values the metadata processor wants extracted (what Xcode passes too).
+    echo '["AppIntent","AppEntity","AppEnum","AppShortcutsProvider","AppIntentsPackage","EntityQuery","DynamicOptionsProvider","SetValueIntent","TransientAppEntity"]' > "$CB/protocols.json"
+    xcrun swiftc -sdk "$SDK" -target "$CONTROL_TARGET" -O -whole-module-optimization \
+        -parse-as-library -application-extension -module-name FoldSyncControls \
+        -emit-const-values-path "$CB/FoldSyncControls.swiftconstvalues" \
+        -Xfrontend -const-gather-protocols-file -Xfrontend "$CB/protocols.json" \
+        -Xlinker -e -Xlinker _NSExtensionMain \
+        "@$CB/sources" \
+        -framework WidgetKit -framework SwiftUI -framework AppIntents -framework AppKit \
+        -o "$CONTROLS/Contents/MacOS/FoldSyncControls"
+    echo "$CB/FoldSyncControls.swiftconstvalues" > "$CB/constvalues"
+    xcrun appintentsmetadataprocessor --output "$CONTROLS/Contents/Resources" \
+        --toolchain-dir "$(dirname "$(dirname "$(dirname "$(xcrun --find swiftc)")")")" \
+        --module-name FoldSyncControls --sdk-root "$SDK" \
+        --xcode-version "$(xcodebuild -version | awk '/Build version/ { print $3 }')" \
+        --platform-family macOS --deployment-target 26.0 --target-triple "$CONTROL_TARGET" \
+        --source-file-list "$CB/sources" --swift-const-vals-list "$CB/constvalues" --force --quiet-warnings
+    if ! grep -q SetFoldHotspotIntent "$CONTROLS/Contents/Resources/Metadata.appintents/extract.actionsdata"; then
+        echo "error: no App Intents metadata for the Control Centre controls" >&2
+        exit 1
     fi
+    sed -e "s/@VERSION@/$VERSION/" -e "s/@BUILD@/$BUILD/" -e "s/@BUNDLE_ID@/$BUNDLE_ID.controls/" \
+        -e "s/@APP_GROUP@/$APP_GROUP/" ControlExtension/Info.plist > "$CONTROLS/Contents/Info.plist"
+    sed -e "s/@APP_GROUP@/$APP_GROUP/" ControlExtension/FoldSyncControls.entitlements > "$CB/entitlements"
+    plutil -lint "$CONTROLS/Contents/Info.plist" "$CB/entitlements" >/dev/null
+    codesign --force --sign "$SIGN_ID" --entitlements "$CB/entitlements" "$CONTROLS"
+
+    # The app's side of the app group.
+    plutil -insert FoldSyncAppGroup -string "$APP_GROUP" "$APP/Contents/Info.plist"
+    if [ ${#ENT_ARGS[@]} -eq 0 ]; then
+        ENT_FILE="build/FoldSync.entitlements"
+        plutil -create xml1 "$ENT_FILE"
+        ENT_ARGS=(--entitlements "$ENT_FILE")
+    fi
+    plutil -insert 'com\.apple\.security\.application-groups' -json "[\"$APP_GROUP\"]" "$ENT_FILE"
+    echo "Embedded the Control Centre controls (Fold Hotspot, Use Fold as display)"
 fi
 
 codesign --force --sign "$SIGN_ID" ${ENT_ARGS[@]+"${ENT_ARGS[@]}"} "$APP"

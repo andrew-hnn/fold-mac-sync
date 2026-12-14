@@ -286,7 +286,7 @@ class SyncService : Service(), BleGattServer.Listener {
         }
         removeOldHoverService()
         if (hotspot == null) {
-            val h = HotspotManager(shizukuClipboard!!, notifSink)
+            val h = HotspotManager(this, shizukuClipboard!!, notifSink)
             hotspot = h
             // Link to the Mac up/down drives the 2-minute auto-off.
             SyncState.status

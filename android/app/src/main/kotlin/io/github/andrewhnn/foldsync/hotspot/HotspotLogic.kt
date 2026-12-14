@@ -48,8 +48,17 @@ object AppleIe {
             ie.bytes[0] == PAYLOAD[0] && ie.bytes[1] == PAYLOAD[1] && ie.bytes[2] == PAYLOAD[2] && ie.bytes[3] == PAYLOAD[3]
 }
 
-/** What the Fold reports in `hotspot_state`. [pass] is only sent while [on]. */
-data class HotspotStatus(val on: Boolean, val ssid: String = "", val pass: String = "", val error: String? = null)
+/**
+ * What the Fold reports in `hotspot_state`. [pass] is only sent while [on]. [byPhone]: it was turned on on the
+ * phone, not by the Mac, so the Mac only shows it (and [pass] is left out unless the Mac asked for the hotspot).
+ */
+data class HotspotStatus(
+    val on: Boolean,
+    val ssid: String = "",
+    val pass: String = "",
+    val error: String? = null,
+    val byPhone: Boolean = false,
+)
 
 object HotspotMessages {
     const val ERROR_MAX = 200
@@ -59,7 +68,7 @@ object HotspotMessages {
             .put("on", s.on)
             .put("ssid", if (s.on) s.ssid else "")
             .put("error", s.error?.take(ERROR_MAX) ?: JSONObject.NULL)
-        if (s.on) o.put("pass", s.pass)
+        if (s.on) o.put("pass", s.pass).put("by", if (s.byPhone) "phone" else "mac")
         return o
     }
 
@@ -173,7 +182,7 @@ object ApState {
  */
 class ApOffDebounce(private val graceMs: Long = GRACE_MS) {
     companion object {
-        const val GRACE_MS = 20_000L
+        const val GRACE_MS = 10_000L
     }
 
     private var offSince: Long? = null

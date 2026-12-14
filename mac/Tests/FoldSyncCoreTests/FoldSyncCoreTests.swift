@@ -401,6 +401,10 @@ final class HotspotTests: XCTestCase {
         XCTAssertEqual(HotspotState(on: false, ssid: "s").body["ssid"], .string(""))
         XCTAssertEqual(HotspotState(on: true, ssid: "s", pass: "pw").body["pass"], .string("pw"))
         XCTAssertEqual(HotspotState(on: true).body["error"], JSONValue.null)
+        // An older Fold sends no "by": the Mac asked for it.
+        XCTAssertEqual(HotspotState(body: ["on": .bool(true)])?.byPhone, false)
+        XCTAssertEqual(HotspotState(body: ["on": .bool(true), "by": .string("phone")])?.byPhone, true)
+        XCTAssertEqual(HotspotState(body: ["on": .bool(false), "by": .string("phone")])?.byPhone, false)
     }
 
     func testHotspotRequestRoundTripsThroughCodec() throws {

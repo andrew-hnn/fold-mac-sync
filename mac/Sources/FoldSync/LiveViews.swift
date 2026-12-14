@@ -70,7 +70,6 @@ struct LiveSection: View {
     @ViewBuilder
     private var content: some View {
         if !live.items.isEmpty {
-            Divider()
             ForEach(live.items, id: \.key) { p in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
@@ -121,6 +120,7 @@ struct LiveSection: View {
                         }
                     }
                 }
+                .menuCard()
             }
             if let problem = live.activityProblem {
                 Text(problem).font(.caption2).foregroundStyle(.tertiary).lineLimit(2)
