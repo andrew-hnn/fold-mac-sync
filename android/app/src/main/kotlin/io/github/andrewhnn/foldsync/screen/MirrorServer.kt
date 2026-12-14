@@ -12,6 +12,7 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
+import io.github.andrewhnn.foldsync.protocol.BitrateControl
 import io.github.andrewhnn.foldsync.protocol.ScreenProto
 import org.json.JSONObject
 import java.lang.reflect.Method
@@ -42,6 +43,8 @@ class MirrorServer(
     companion object {
         private const val TAG = "FoldSyncMirror"
         private const val BIT_RATE = 12_000_000
+        /** Where a session over Tailscale starts, as it may be relayed; it rises if the link allows. */
+        private const val TAILNET_BIT_RATE = 3_000_000
         private const val MAX_FPS = 60
         private const val MAX_SIDE = 2560
         /** InputManager.INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH */
@@ -53,6 +56,10 @@ class MirrorServer(
     @Volatile private var sizeChanged = false
     @Volatile private var codec: MediaCodec? = null
     private var encodeThread: Thread? = null
+    /** Encode thread only, once set in [start]. */
+    private var bitrate = BitrateControl(BIT_RATE, max = BIT_RATE)
+    private var blockedMs = 0L
+    private var blockedSince = 0L
     private var watchThread: Thread? = null
 
     /** Logical size of display 0 in pixels (rotation applied), and density. */
@@ -77,6 +84,10 @@ class MirrorServer(
     fun start(addrs: List<String>, port: Int): String? {
         disp = if (app != null) Disp(app.w, app.h, app.dpi) else readDisplay() ?: return "cannot read display 0"
         if (!link.connect(addrs, port)) return "could not reach the Mac on ${addrs.joinToString()}:$port"
+        if (link.peerAddress?.let(BitrateControl::isTailnet) == true) {
+            bitrate = BitrateControl(TAILNET_BIT_RATE, max = BIT_RATE)
+        }
+        Log.i(TAG, "starting at ${bitrate.rate / 1000} kbps, send queue ${if (link.queuedBytes() != null) "readable" else "not readable"}")
         running = true
         keyboard = UhidKeyboard.open()
         if (keyboard != null) HideSoftKeyboard.acquire()
@@ -131,7 +142,7 @@ class MirrorServer(
         val h = ((d.h * scale).toInt() / 8) * 8
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitrate.rate)
             setInteger(MediaFormat.KEY_FRAME_RATE, MAX_FPS)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10)
             // Re-send the last frame after 100 ms of a static screen, so the Mac always has a fresh one.
@@ -171,7 +182,10 @@ class MirrorServer(
                         val payload = ByteArray(ScreenProto.FRAME_HEADER + info.size)
                         ScreenProto.frameHeader(payload, (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0, info.presentationTimeUs)
                         buf.get(payload, ScreenProto.FRAME_HEADER, info.size)
+                        val t0 = SystemClock.elapsedRealtime()
                         if (!link.send(ScreenProto.VIDEO_FRAME, payload)) break
+                        blockedMs += SystemClock.elapsedRealtime() - t0
+                        adaptBitrate(c)
                     }
                 } finally {
                     c.releaseOutputBuffer(idx, false)
@@ -184,6 +198,18 @@ class MirrorServer(
             vd?.let { v -> runCatching { v.javaClass.getMethod("release").invoke(v) } }
             surface?.release()
         }
+    }
+
+    /** After each frame: follow the link's speed. The encoder takes a new rate without restarting. */
+    private fun adaptBitrate(c: MediaCodec) {
+        val now = SystemClock.elapsedRealtime()
+        // Without the queue's size, all we can see is whether writes block, which means it is full.
+        val queued = link.queuedBytes() ?: if (blockedMs * 2 > now - blockedSince) link.sendBufferBytes() else 0L
+        if (now - blockedSince >= 250) { blockedSince = now; blockedMs = 0 }
+        val rate = bitrate.sample(now, link.writtenBytes, queued) ?: return
+        Log.i(TAG, "bit rate ${rate / 1000} kbps (queued ${queued / 1024} KB)")
+        runCatching { c.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, rate) }) }
+            .onFailure { Log.w(TAG, "cannot change the bit rate", it) }
     }
 
     private fun createVirtualDisplay(w: Int, h: Int, surface: Surface): Any {

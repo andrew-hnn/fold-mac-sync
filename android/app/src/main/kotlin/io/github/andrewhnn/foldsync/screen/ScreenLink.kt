@@ -1,13 +1,17 @@
 package io.github.andrewhnn.foldsync.screen
 
+import android.os.ParcelFileDescriptor
+import android.system.Os
 import android.util.Log
 import io.github.andrewhnn.foldsync.protocol.ScreenProto
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.FileDescriptor
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The Fold's end of one screen-sharing session: an outgoing TCP connection to the Mac's session
@@ -26,6 +30,10 @@ class ScreenLink(
     companion object {
         private const val TAG = "FoldSyncScreenLink"
         private const val CONNECT_TIMEOUT_MS = 2_000
+        /** SIOCOUTQ (= TIOCOUTQ): bytes in a TCP socket's send queue that the peer has not acknowledged. */
+        private const val SIOCOUTQ = 0x5411
+        /** Frame overhead on the wire: length, type and GCM tag. */
+        private const val OVERHEAD = 4 + 1 + 16
     }
 
     private var socket: Socket? = null
@@ -33,6 +41,15 @@ class ScreenLink(
     private val closed = AtomicBoolean(false)
     @Volatile private var lastHeard = 0L
     private var pinger: Thread? = null
+    private val written = AtomicLong(0)
+    @Volatile private var queueFd: ParcelFileDescriptor? = null
+
+    /** The Mac's address this session connected to. */
+    @Volatile var peerAddress: String? = null
+        private set
+
+    /** Bytes given to the socket so far. */
+    val writtenBytes: Long get() = written.get()
 
     val isOpen: Boolean get() = writer != null && !closed.get()
 
@@ -46,6 +63,7 @@ class ScreenLink(
                 s.sendBufferSize = 1 shl 20
                 s.connect(InetSocketAddress(a, port), CONNECT_TIMEOUT_MS)
                 socket = s
+                peerAddress = a
                 writer = ScreenProto.FrameWriter(BufferedOutputStream(s.getOutputStream(), 64 * 1024), ScreenProto.CounterCipher(sendKey))
                 Log.i(TAG, "connected to $a:$port")
                 return true
@@ -97,12 +115,28 @@ class ScreenLink(
         }, "screen-ping").apply { isDaemon = true; start() }
     }
 
+    /** Hidden Os.ioctlInt(fd, cmd); null if this Android doesn't have it. */
+    private val ioctlInt by lazy {
+        runCatching { Os::class.java.getMethod("ioctlInt", FileDescriptor::class.java, Int::class.javaPrimitiveType) }.getOrNull()
+    }
+
+    /** Bytes written but not yet acknowledged by the Mac, or null if the system won't say. */
+    fun queuedBytes(): Long? = runCatching {
+        val s = socket ?: return null
+        val fd = queueFd ?: ParcelFileDescriptor.fromSocket(s).also { queueFd = it }
+        (ioctlInt?.invoke(null, fd.fileDescriptor, SIOCOUTQ) as? Int)?.toLong()
+    }.getOrNull()
+
+    /** The socket's real send buffer size (the system may not grant what was asked). */
+    fun sendBufferBytes(): Long = runCatching { socket?.sendBufferSize?.toLong() }.getOrNull() ?: 0L
+
     /** Returns false (and ends the session) if the write fails. Blocks while the socket is full. */
     fun send(type: Byte, payload: ByteArray = ByteArray(0)): Boolean {
         val w = writer ?: return false
         if (closed.get()) return false
         return try {
             w.write(type, payload)
+            written.addAndGet((payload.size + OVERHEAD).toLong())
             true
         } catch (e: IOException) {
             finish("send failed: ${e.message}", sendBye = false)
@@ -123,6 +157,7 @@ class ScreenLink(
         }
         pinger?.interrupt()
         runCatching { socket?.close() }
+        runCatching { queueFd?.close() }
         socket = null
         writer = null
         onClosed(reason)
