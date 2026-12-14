@@ -67,6 +67,13 @@ class HotspotLogicTest {
     }
 
     @Test
+    fun stateBody_saysWhoTurnedItOn() {
+        assertEquals("mac", HotspotMessages.stateBody(HotspotStatus(on = true)).getString("by"))
+        assertEquals("phone", HotspotMessages.stateBody(HotspotStatus(on = true, byPhone = true)).getString("by"))
+        assertFalse(HotspotMessages.stateBody(HotspotStatus(on = false, byPhone = true)).has("by"))
+    }
+
+    @Test
     fun stateBody_off_omitsPass() {
         val b = HotspotMessages.stateBody(HotspotStatus(on = false, ssid = "Fold", pass = "secret123", error = "x".repeat(500)))
         assertFalse(b.getBoolean("on"))

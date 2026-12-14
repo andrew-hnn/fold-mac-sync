@@ -132,8 +132,10 @@ the Fold turns AirDrop off while its hotspot runs, so it never turns the hotspot
 - `hotspot` Mac -> Fold, `{"on":true}` or `{"on":false}`. A body without a boolean `on` is ignored.
 - `hotspot_state` Fold -> Mac after every attempt and change: `on`, `ssid` (`""` when off), `pass` (only when
   `on`; `""` for an open network), `error` (`null`, or a short human-readable reason, max 200 chars, e.g.
-  Shizuku not running, tethering error code). It is also re-sent when the Mac subscribes again, if the
-  Fold reported a state since the service started. The Mac treats "no answer in 45 s" as an error.
+  Shizuku not running, tethering error code), and while on `by`: `"mac"` or `"phone"` (who turned it on; absent =
+  `"mac"`). The Fold also sends it whenever the hotspot changes on the phone itself (soft AP broadcasts) and each
+  time the Mac subscribes, so the Mac shows the real state. For `by:"phone"`, `pass` is `""` unless the Mac asked
+  with `on:true`, and the Mac joins only then. The Mac treats "no answer in 45 s" as an error.
 - On `on:true` the Fold (as shell, in the Shizuku UserService):
   1. reads the soft AP config (`IWifiManager.getSoftApConfiguration`) and, if it lacks the Apple vendor
      element, adds it and writes the config back (`SoftApConfiguration.Builder#setVendorElements`, API 33,
@@ -152,7 +154,8 @@ the Fold turns AirDrop off while its hotspot runs, so it never turns the hotspot
   10 minutes (received packets on the AP interface or a REACHABLE/DELAY/PROBE neighbour, polled every 30 s),
   or, if client activity can't be measured on the device, 60 minutes after start. Also when the FoldSync
   service stops. If the hotspot is turned off on the phone, the Fold sends `on:false`.
-  `on:false` for a hotspot the Mac did not start only reports state; it does not turn the user's hotspot off.
+  A hotspot turned on on the phone has no auto-off. `on:true` for it only sends its state with the passphrase;
+  `on:false` turns it off, since the Mac's switch shows it as on.
 - Logs on both sides contain outcomes only, never the SSID or passphrase.
 - The Mac joins with CoreWLAN (`scanForNetworks(withName:)` then `associate(to:password:)`), which needs
   Location permission to see SSIDs; it asks for it the first time the user presses Hotspot. Turning it off

@@ -16,10 +16,19 @@ private enum SettingsSection: CaseIterable {
 
     var icon: String {
         switch self {
-        case .general: "gearshape"
+        case .general: "gearshape.fill"
         case .screen: "display"
-        case .calls: "phone"
-        case .handoff: "bell"
+        case .calls: "phone.fill"
+        case .handoff: "bell.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .general: .gray
+        case .screen: .blue
+        case .calls: .green
+        case .handoff: .red
         }
     }
 }
@@ -37,8 +46,16 @@ private struct SettingsSidebar: View {
             set: { if let section = $0 { navigation.section = section } }
         )) {
             ForEach(SettingsSection.allCases, id: \.self) { section in
-                Label(section.title, systemImage: section.icon)
-                    .tag(section)
+                Label {
+                    Text(section.title)
+                } icon: {
+                    Image(systemName: section.icon)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: 20, height: 20)
+                        .background(section.color.gradient, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+                .tag(section)
             }
         }
         .listStyle(.sidebar)
@@ -76,14 +93,24 @@ private struct SettingsView: View {
 private struct GeneralSettings: View {
     @EnvironmentObject private var state: AppState
 
+    private var deviceName: String {
+        if case .paired(let name) = state.pairing { return name }
+        return state.pairingText
+    }
+
+    private var deviceStatus: String {
+        state.ble == .connected ? "Connected" : "Bluetooth: \(state.bleText)"
+    }
+
     var body: some View {
         Form {
-            Section("Connection") {
-                LabeledContent("Pairing", value: state.pairingText)
-                LabeledContent("Bluetooth", value: state.bleText)
-                Button("Pair new phone…") { state.startPairing() }
+            Section {
+                DeviceRow(name: deviceName, status: deviceStatus, connected: state.ble == .connected) {
+                    state.startPairing()
+                }
+            } footer: {
                 if case .paired = state.pairing {
-                    Text("Pairing again replaces the current phone.")
+                    Text("Pairing a new phone replaces the current one.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -99,12 +126,41 @@ private struct GeneralSettings: View {
             } header: {
                 Text("Hotspot")
             } footer: {
-                Text("Asks the Fold to turn its hotspot on and joins it. It turns off on the Fold by itself after 10 idle minutes or 2 minutes without the Bluetooth link.")
+                Text("Also in Control Centre: choose Edit Controls and add Fold Hotspot. The Fold can’t use AirDrop while its hotspot is on. It turns off on the Fold by itself after 10 idle minutes or 2 minutes without the Bluetooth link.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// The paired phone and its link, with the way to replace it.
+struct DeviceRow: View {
+    let name: String
+    let status: String
+    let connected: Bool
+    let pair: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "iphone")
+                .font(.system(size: 24))
+                .foregroundStyle(.secondary)
+                .frame(width: 36, height: 36)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.headline)
+                HStack(spacing: 5) {
+                    Circle().fill(connected ? Color.green : Color.secondary).frame(width: 7, height: 7)
+                        .accessibilityHidden(true)
+                    Text(status).font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Button("Pair New Phone…", action: pair)
+        }
+        .padding(.vertical, 4)
     }
 }
 
@@ -118,6 +174,9 @@ private struct HotspotRow: View {
             set: { state.setHotspot($0) }
         ))
         LabeledContent("Status", value: state.hotspotText)
+        if state.hotspotPhase == .onPhone {
+            Button("Join This Hotspot") { state.setHotspot(true) }
+        }
     }
 }
 
