@@ -289,6 +289,10 @@ The Mac menu's Playback setting (Low latency / Smooth, 120 ms) picks it.
 `addrs` are the Mac's IPv4 addresses, best first (Wi-Fi/Ethernet, then Tailscale). The Fold tries each with a
 2 s connect timeout and keeps the first that connects.
 
+In `mirror` and `app` mode the Fold follows the link's speed (BitrateControl): it starts at 12 Mbps, or at 3 Mbps
+when it connected to a Tailscale address (100.64.0.0/10), and moves between 1 and 12 Mbps depending on how long the
+unacknowledged bytes in its socket would take to drain. Nothing changes on the wire.
+
 ### Session keys and framing
 Per direction, `k = HKDF-SHA256(IKM = kFoldToMac or kMacToFold, salt = ASCII "foldsync-screen-v1" || salt, info =
 ASCII "screen", L = 32)`. Each frame on the TCP stream is `[length u32 BE][AES-256-GCM ciphertext || tag]`, where
