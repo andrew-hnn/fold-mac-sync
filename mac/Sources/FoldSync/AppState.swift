@@ -4,6 +4,9 @@ import FoldSyncCore
 import Foundation
 import os
 import Security
+#if compiler(>=6.2)
+import WidgetKit
+#endif
 
 let appLog = Logger(subsystem: "io.github.andrewhnn.foldsync.mac", category: "app")
 
@@ -21,6 +24,8 @@ enum HotspotPhase: Equatable {
     /// The Fold's hotspot is on; joining it.
     case joining
     case joined
+    /// Turned on on the phone; this Mac hasn't been asked to join it.
+    case onPhone
     /// On, but the Mac can't join by itself (no Location access or the join failed).
     case onNotJoined(String)
     case error(String)
@@ -140,12 +145,17 @@ final class AppState: ObservableObject {
     /// Calls in progress on the Fold, by id.
     @Published private(set) var calls: [String: CallInfo] = [:]
 
-    /// v4: the user wants the Fold's hotspot on (the menu toggle). The Fold's answer sets it.
-    @Published private(set) var hotspotWanted = false
-    @Published private(set) var hotspotPhase: HotspotPhase = .off
+    /// v4: the Fold's hotspot is on, or was just asked for. The Fold reports every change, including ones made on
+    /// the phone itself.
+    @Published private(set) var hotspotWanted = false { didSet { publishHotspotControl() } }
+    @Published private(set) var hotspotPhase: HotspotPhase = .off { didSet { publishHotspotControl() } }
+    /// What Control Centre was last told (nil: nothing yet, so a state left by an earlier run is replaced).
+    private var hotspotControl: HotspotControlState?
     private let hotspot = HotspotController()
     /// Latest `on` state from the Fold, kept until joined (contains the passphrase; never logged).
     private var hotspotNetwork: HotspotState?
+    /// The user asked this Mac for the hotspot, so join it even if it was turned on on the phone.
+    private var hotspotJoinAsked = false
     /// Bumped per request and per answer; a stale 45 s timeout sees a different value and does nothing.
     private var hotspotRequestGen = 0
     /// URLs (foldsync://hotspot/...) that arrived before this object existed.
@@ -297,6 +307,7 @@ final class AppState: ObservableObject {
 
         live.endStaleActivities()
 
+        publishHotspotControl()
         AppState.current = self
         let urls = AppState.pendingURLs
         AppState.pendingURLs.removeAll()
@@ -517,6 +528,7 @@ final class AppState: ObservableObject {
         // Location lets CoreWLAN see SSIDs; asked once, on the first press only.
         if on { hotspot.requestLocationIfNeeded() }
         hotspotWanted = on
+        hotspotJoinAsked = on
         if !on { hotspotNetwork = nil }
         guard send(Message.hotspot(from: deviceId, on: on)) else {
             hotspotWanted = false
@@ -565,7 +577,32 @@ final class AppState: ObservableObject {
             appLog.info("ignoring URL with host \(url.host ?? "-", privacy: .public)")
             return
         }
-        setHotspot(cmd.resolve(current: hotspotWanted))
+        whenConnected { [weak self] in
+            guard let self else { return }
+            self.setHotspot(cmd.resolve(current: self.hotspotWanted))
+            // Control Centre already shows what was asked for: correct it even if nothing changed here.
+            self.publishHotspotControl(force: true)
+        }
+    }
+
+    /// Keeps Control Centre's hotspot control (ControlExtension/) in step.
+    func publishHotspotControl(force: Bool = false) {
+        let now = hotspotWanted ? HotspotControlState(on: true, status: hotspotControlText) : .off
+        guard force || now != hotspotControl else { return }
+        hotspotControl = now
+        guard now.save() else { return }
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) { ControlCenter.shared.reloadControls(ofKind: HotspotControlState.kind) }
+        #endif
+    }
+
+    /// Short, and without the network's name (hotspotText can contain it).
+    private var hotspotControlText: String {
+        switch hotspotPhase {
+        case .onNotJoined: return "On, not joined"
+        case .off, .error, .onPhone: return "On"
+        default: return hotspotText
+        }
     }
 
     private func handleHotspotState(_ s: HotspotState) {
@@ -574,13 +611,24 @@ final class AppState: ObservableObject {
         appLog.info("hotspot_state on=\(s.on, privacy: .public) error=\(s.error != nil, privacy: .public)")
         guard s.on else {
             hotspotWanted = false
+            hotspotJoinAsked = false
             hotspotNetwork = nil
             hotspotPhase = s.error.map { HotspotPhase.error($0) } ?? .off
             return
         }
         hotspotWanted = true
-        hotspotNetwork = s
-        joinHotspotIfPossible()
+        if let error = s.error {
+            // Still on although it was asked to turn off.
+            hotspotPhase = .onNotJoined(error)
+        } else if s.byPhone, !hotspotJoinAsked || s.pass.isEmpty {
+            // Not asked for, or only a change report (the Fold's answer to a request has the passphrase).
+            hotspotNetwork = nil
+            hotspotPhase = !s.ssid.isEmpty && HotspotController.currentSSID() == s.ssid ? .joined : .onPhone
+        } else {
+            hotspotJoinAsked = false
+            hotspotNetwork = s
+            joinHotspotIfPossible()
+        }
     }
 
     private func joinHotspotIfPossible() {
@@ -626,6 +674,7 @@ final class AppState: ObservableObject {
         case .requesting(let on): return on ? "Turning on…" : "Turning off…"
         case .joining: return "Joining…"
         case .joined: return "Connected"
+        case .onPhone: return "Turned on on the phone"
         case .onNotJoined(let why): return "On — \(why)"
         case .error(let why): return why
         }

@@ -50,9 +50,10 @@ The icon appears in the menu bar (no Dock icon). To start at login, add `FoldSyn
 System Settings > General > Login Items. Move it to `/Applications` first if you like, together with
 `Fold Mirroring.app` (keep the two side by side).
 
-The menu holds status and the everyday actions: **Use my phone**, **Use as display**, call audio
-during a call, **Hotspot**, **Settings…** (Cmd-,) and Quit. Everything set once (pairing, pause,
-notifications, Dock, calls, playback) is in the Settings window.
+The panel holds the everyday actions: **Use my phone**, **Use as display**, call audio during a call, files and
+the Fold's live cards. It mentions the connection only when something is wrong. The hotspot is switched from
+Control Centre (or Settings) and shows in the panel while it is on. Everything set once is in **FoldSync
+Settings…** (Cmd-,).
 
 Logs: `log stream --predicate 'subsystem == "io.github.andrewhnn.foldsync.mac"'`.
 
@@ -147,26 +148,23 @@ AirPlay receivers and Sidecar iPads. FoldSync instead offers `foldsync://display
 `/off`), which does what **Use as display** does (launching FoldSync if needed and waiting up to 10 s for
 Bluetooth); pressing it again ends the session.
 
-### The built-in button (macOS 26)
+### The built-in controls (macOS 26)
 
-`ControlExtension/` is a WidgetKit `ControlWidget` extension with one button, **Use Fold as display**,
-which opens `foldsync://display/toggle`. `scripts/bundle.sh` builds it and embeds it as
-`FoldSync.app/Contents/PlugIns/FoldSyncControls.appex` when you give it a signing team:
+`ControlExtension/` is a WidgetKit extension with two controls: **Fold Hotspot**, a switch that shows whether the
+hotspot is on, and **Use Fold as display**, a button. `scripts/bundle.sh` compiles and embeds it as
+`FoldSync.app/Contents/PlugIns/FoldSyncControls.appex` when you sign with a certificate that has a team (a free
+Apple account's will do) and full Xcode 26 or later is selected:
 
 ```sh
-brew install xcodegen                     # once; full Xcode 26+ is also needed for this part
-security find-identity -v -p codesigning  # pick an "Apple Development: …" identity; its team ID is in
-                                          # Xcode > Settings > Accounts, or the OU of the certificate
-FOLDSYNC_TEAM_ID=ABCDE12345 \
-FOLDSYNC_SIGN_IDENTITY="Apple Development: Your Name (XXXXXXXXXX)" \
-scripts/bundle.sh
+security find-identity -v -p codesigning  # pick an "Apple Development: …" identity
+FOLDSYNC_SIGN_IDENTITY="Apple Development: Your Name (XXXXXXXXXX)" scripts/bundle.sh
 ```
 
-Xcode must be signed in to that team's account (Xcode > Settings > Accounts), because the build creates
-a development profile for the extension's bundle ID, `io.github.andrewhnn.foldsync.mac.controls`. Change
-the bundle IDs only together: the extension's (in `ControlExtension/project.yml`) must start with
-FoldSync's (`BUNDLE_ID` in `bundle.sh`). Then open FoldSync once and add the button in Control Centre >
-**Edit Controls** (it is listed under FoldSync). Without `FOLDSYNC_TEAM_ID` the extension is skipped.
+Open FoldSync once, then add the controls in Control Centre > **Edit Controls** (listed under FoldSync). They can
+also go in the menu bar. Without such a certificate the extension is skipped.
+
+The extension has no Bluetooth link, so it opens `foldsync://` URLs and FoldSync does the work. FoldSync reports
+the hotspot's state back through the app group `<team>.foldsync`, which needs no provisioning profile.
 
 ### Without Xcode: a shortcut
 
@@ -189,7 +187,7 @@ its own Dock icon instead. While it is shown FoldSync also appears in Cmd-Tab.
 
 ## Instant hotspot (v4)
 
-The **Hotspot** toggle asks the Fold to turn on its Wi-Fi hotspot and joins it (CoreWLAN). The Fold
+The **Fold Hotspot** switch (Control Centre, or Settings > General) asks the Fold to turn on its Wi-Fi hotspot and joins it (CoreWLAN). The Fold
 adds Apple's vendor element to its beacon, so macOS lists it under **Personal Hotspot** and treats it
 as metered (Low Data Mode). The Fold needs Shizuku running with FoldSync's permission; otherwise the
 menu shows the error the Fold reports.
@@ -209,27 +207,3 @@ open foldsync://hotspot/toggle
 
 In Shortcuts, use **Open URLs** with that URL. On macOS 26 a shortcut can be added to Control Centre
 (Edit Controls > Shortcuts), which gives a Control Centre button without an app extension.
-
-### Design note: a native Control Centre toggle
-
-`ControlExtension/` (see "Use Fold as display" in Control Centre) now provides the extension, team signing
-and build steps below, so a hotspot control could be added there as a second control. A plain button opening
-`foldsync://hotspot/toggle` needs nothing more; a toggle that shows the state needs steps 2 and 3.
-
-A real Control Centre control is a WidgetKit `ControlWidget` (macOS 26), which lives in an app
-extension. SwiftPM can't build or embed app extensions, so it is not built here. It would take:
-
-1. An Xcode project (hand-made or generated with xcodegen from a `project.yml`) with the app target
-   and a **Widget Extension** target, both signed with the same team (ad-hoc signing is not enough for
-   extensions to load reliably) and sharing an App Group.
-2. In the extension: a `ControlWidgetToggle` whose value comes from a small `ControlValueProvider`
-   reading the current hotspot state from the App Group's `UserDefaults` (written by the app on every
-   `hotspot_state`).
-3. A `SetValueIntent` (App Intent) for the toggle. The extension has no BLE link, so the intent must
-   hand off to the main app: either set `openAppWhenRun`/run it in the app process (App Intents in the
-   app target with `@available(macOS 26, *)`), or have it open `foldsync://hotspot/on|off`. The app then
-   calls `ControlCenter.shared.reloadControls(ofKind:)` when the state changes.
-4. Move `FoldSyncCore` into a shared framework or keep it a SwiftPM package dependency of both targets.
-
-Until then the URL scheme + Shortcut route above covers it.
-

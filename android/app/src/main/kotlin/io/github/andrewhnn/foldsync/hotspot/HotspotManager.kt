@@ -1,10 +1,15 @@
 package io.github.andrewhnn.foldsync.hotspot
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
+import androidx.core.content.ContextCompat
 import io.github.andrewhnn.foldsync.notif.NotifBridge
 import io.github.andrewhnn.foldsync.shizuku.IClipService
 import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
@@ -16,11 +21,12 @@ import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
  * as shell in the Shizuku UserService; without Shizuku the Mac gets an error.
  *
  * The Fold turns AirDrop off while its hotspot runs, so this never turns it on by itself and only
- * auto-offs a hotspot the Mac asked for. Logs never contain the SSID or passphrase.
+ * auto-offs a hotspot the Mac asked for. A hotspot turned on on the phone is reported too, so the Mac always
+ * shows the real state: on every change (soft AP broadcasts) and whenever the Mac subscribes. Logs never contain the SSID or passphrase.
  *
  * State lives on one HandlerThread; public methods may be called from any thread.
  */
-class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: NotifBridge.Sink) {
+class HotspotManager(private val context: Context, private val shizuku: ShizukuClipboard, private val sink: NotifBridge.Sink) {
 
     companion object {
         private const val TAG = "FoldSyncHotspot"
@@ -32,6 +38,13 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
         /** Poll interval while an off reading waits out [ApOffDebounce]'s grace period. */
         private const val SUSPECT_POLL_MS = 3_000L
         private const val ENABLE_WAIT_MS = 15_000L
+        /** WifiManager.WIFI_AP_STATE_CHANGED_ACTION and its state extra (hidden constants). */
+        private const val ACTION_AP_STATE = "android.net.wifi.WIFI_AP_STATE_CHANGED"
+        private const val EXTRA_AP_STATE = "wifi_state"
+        /** Sent by Tethering as well; a second trigger should a release hold back the first. */
+        private const val ACTION_TETHER_STATE = "android.net.conn.TETHER_STATE_CHANGED"
+        /** After the last broadcast: the AP interface needs a moment to come up or go away. */
+        private const val SETTLE_MS = 1_500L
     }
 
     private enum class Phase { IDLE, STARTING, ON, STOPPING }
@@ -57,6 +70,31 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
     /** A vendor-element check/re-apply is running on the Shizuku thread. */
     private var ieBusy = false
 
+    /** Last state broadcast, used when Shizuku can't be asked. */
+    private var broadcastState = ApState.UNKNOWN
+    private val settled = Runnable { refresh() }
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            if (stopped) return
+            if (i.action == ACTION_AP_STATE) broadcastState = i.getIntExtra(EXTRA_AP_STATE, ApState.UNKNOWN)
+            if (phase == Phase.ON) {
+                // Went off (or restarts): look now instead of at the next poll.
+                if (i.action == ACTION_AP_STATE && !ApState.isOnOrComing(broadcastState)) {
+                    handler.removeCallbacks(poll)
+                    handler.post(poll)
+                }
+                return
+            }
+            handler.removeCallbacks(settled)
+            handler.postDelayed(settled, SETTLE_MS)
+        }
+    }
+
+    init {
+        val filter = IntentFilter(ACTION_AP_STATE).apply { addAction(ACTION_TETHER_STATE) }
+        ContextCompat.registerReceiver(context, receiver, filter, null, handler, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
     // ---- inputs ----
 
     /** `hotspot` from the Mac. */
@@ -78,10 +116,42 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
         }
     }
 
-    /** The Mac subscribed: tell it the current state if this service ever reported one. */
+    /** The Mac subscribed: tell it the current state. */
     fun resendCurrent() {
-        handler.post { lastState?.let { if (!stopped) send(it) } }
+        handler.post {
+            if (stopped) return@post
+            if (phase == Phase.ON) lastState?.let { send(it) } else refresh(force = true)
+        }
     }
+
+    // ---- a hotspot the Mac did not start ----
+
+    /**
+     * Reports the hotspot's real state while it isn't ours, if it differs from what the Mac knows or with
+     * [force]. [error] goes along (a stop that failed).
+     */
+    private fun refresh(force: Boolean = false, error: String? = null) {
+        if (stopped || phase != Phase.IDLE || !sink.macSubscribed) return
+        shizuku.withService { svc ->
+            val info = svc?.let { info(it) }
+            handler.post {
+                if (stopped || phase != Phase.IDLE) return@post
+                val on = (info?.let { apState(it) } ?: broadcastState) == AP_ENABLED
+                val now = if (on) phoneStatus(info, error = error) else HotspotStatus(on = false, error = error)
+                val last = lastState
+                if (force || last == null || last.on != now.on || last.ssid != now.ssid || error != null) report(now)
+            }
+        }
+    }
+
+    /** A hotspot turned on on the phone. Its passphrase goes to the Mac only when the Mac asked to join. */
+    private fun phoneStatus(info: Bundle?, withPass: Boolean = false, error: String? = null) = HotspotStatus(
+        on = true,
+        ssid = info?.getString("ssid").orEmpty(),
+        pass = if (withPass) info?.getString("pass").orEmpty() else "",
+        error = error,
+        byPhone = true,
+    )
 
     /**
      * SyncService is going away: turn off a hotspot the Mac asked for, then quit. Main thread, before
@@ -90,6 +160,7 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
     fun shutdown() {
         if (stopped) return
         stopped = true
+        runCatching { context.unregisterReceiver(receiver) }
         if (phase == Phase.ON || phase == Phase.STARTING || phase == Phase.STOPPING) {
             Log.i(TAG, "service stopping: turning hotspot off")
             shizuku.withService { svc -> svc?.let { runCatching { it.hotspotStop() } } }
@@ -120,6 +191,19 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
         shizuku.withService { svc ->
             if (svc == null) {
                 handler.post { startFinished(null, "Shizuku service unavailable") }
+                return@withService
+            }
+            val before = info(svc)
+            if (before != null && apState(before) == AP_ENABLED) {
+                // Already turned on on the phone: let the Mac join, but leave it the user's (no auto-off).
+                handler.post {
+                    if (stopped || phase != Phase.STARTING) return@post
+                    phase = Phase.IDLE
+                    shizuku.setHold(false)
+                    Log.i(TAG, "on: already on, started on the phone")
+                    report(phoneStatus(before, withPass = true))
+                    if (offAfterStart) turnOff("mac")
+                }
                 return@withService
             }
             val result = try {
@@ -174,10 +258,10 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
         when (phase) {
             Phase.STARTING -> { offAfterStart = true; return }
             Phase.STOPPING -> return
-            Phase.IDLE -> {
-                // Not ours (or already off). Only an explicit Mac `off` acts on a hotspot we did not start,
-                // and only by reporting: the user may have turned it on themselves on the phone.
-                report(HotspotStatus(on = false))
+            // Not ours, or already off. The Mac shows the phone's own hotspot as on, so its switch turns that
+            // off too; auto-off never gets here (it needs Phase.ON).
+            Phase.IDLE -> if (!ShizukuClipboard.usable()) {
+                refresh(force = true, error = "Shizuku is not running on the phone")
                 return
             }
             Phase.ON -> Unit
@@ -188,7 +272,11 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
         handler.removeCallbacks(ieCheck)
         shizuku.withService { svc ->
             val result = try {
-                svc?.hotspotStop() ?: "error Shizuku service unavailable"
+                if (svc != null && info(svc)?.let { apState(it) } == ApState.DISABLED) {
+                    "ok already off"
+                } else {
+                    svc?.hotspotStop() ?: "error Shizuku service unavailable"
+                }
             } catch (t: Throwable) {
                 "error ${t.javaClass.simpleName}"
             }
@@ -203,7 +291,8 @@ class HotspotManager(private val shizuku: ShizukuClipboard, private val sink: No
         phase = Phase.IDLE
         shizuku.setHold(false)
         val error = if (result.startsWith("ok")) null else result.substringBefore(" | ").removePrefix("error").trim()
-        report(HotspotStatus(on = false, error = error))
+        // A failed stop may have left it on: report what is really there.
+        if (error == null) report(HotspotStatus(on = false)) else refresh(force = true, error = error)
     }
 
     // ---- while on ----
