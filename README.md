@@ -18,3 +18,8 @@ on-demand LAN fallback. Built to coexist with Quick Share <-> AirDrop, which KDE
   --function <id from the list> --parameters '{}'`. Gemini itself only calls apps that Google has
   approved through its Connected Apps preview (a Play-listed app), so on a sideloaded build these are ready but
   Gemini may not offer them yet.
+- **Fold (shortcuts, tile, automation):** long-press the FoldSync icon for Mac display, Mirror on Mac, Stop sharing
+  and Clipboard to Mac; a "Mac display" Quick Settings tile; and for Tasker / Modes and Routines, start the activity
+  `io.github.andrewhnn.foldsync/.assistant.AutomationAction` with action
+  `io.github.andrewhnn.foldsync.action.{USE_AS_MAC_DISPLAY,MIRROR_ON_MAC,STOP_SCREEN_SHARING,SEND_CLIPBOARD_TO_MAC,SEND_TEXT_TO_MAC}`
+  (text in `android.intent.extra.TEXT`) and extra `key` = the automation key (FoldSync → Shortcuts and automation → Copy key).

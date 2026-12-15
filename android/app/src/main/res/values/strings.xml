@@ -57,4 +57,13 @@
     <string name="toast_share_limit">Share up to 16 files or copy one image at a time.</string>
     <string name="toast_share_file_error">Could not open the shared files as PNG, JPEG, or regular files.</string>
     <string name="appfunctions_description">Send text to your Mac, check the connection, and start or stop screen sharing with your Mac.</string>
+    <string name="shortcut_display_short">Mac display</string>
+    <string name="shortcut_display_long">Use as Mac display</string>
+    <string name="shortcut_mirror_short">Mirror on Mac</string>
+    <string name="shortcut_mirror_long">Show this screen on the Mac</string>
+    <string name="shortcut_stop_short">Stop sharing</string>
+    <string name="shortcut_stop_long">Stop screen sharing with the Mac</string>
+    <string name="shortcut_clip_short">Clipboard to Mac</string>
+    <string name="shortcut_clip_long">Send clipboard to Mac</string>
+    <string name="mac_display_tile_label">Mac display</string>
 </resources>

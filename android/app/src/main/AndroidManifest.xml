@@ -105,7 +105,42 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- Mac actions for the launcher shortcuts (not exported) and, through the exported alias, automation apps
+             (Tasker, Modes and Routines). The alias requires the automation key from FoldSync's settings. -->
+        <activity
+            android:name=".assistant.MacActionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.FoldSync.Transparent" />
+        <activity-alias
+            android:name=".assistant.AutomationAction"
+            android:exported="true"
+            android:targetActivity=".assistant.MacActionActivity">
+            <intent-filter>
+                <action android:name="io.github.andrewhnn.foldsync.action.USE_AS_MAC_DISPLAY" />
+                <action android:name="io.github.andrewhnn.foldsync.action.MIRROR_ON_MAC" />
+                <action android:name="io.github.andrewhnn.foldsync.action.STOP_SCREEN_SHARING" />
+                <action android:name="io.github.andrewhnn.foldsync.action.SEND_CLIPBOARD_TO_MAC" />
+                <action android:name="io.github.andrewhnn.foldsync.action.SEND_TEXT_TO_MAC" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+
+        <service
+            android:name=".assistant.MacDisplayTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_computer"
+            android:label="@string/mac_display_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <activity
             android:name=".handoff.ContinueFromMacActivity"

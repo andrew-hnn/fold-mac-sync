@@ -67,6 +67,8 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.github.andrewhnn.foldsync.R
+import io.github.andrewhnn.foldsync.assistant.MacActions
+import io.github.andrewhnn.foldsync.assistant.MacDisplayTileService
 import io.github.andrewhnn.foldsync.airplay.AirPlayActivity
 import io.github.andrewhnn.foldsync.airplay.AirPlayTileService
 import io.github.andrewhnn.foldsync.airplay.AudioCastService
@@ -239,6 +241,52 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** Shortcuts, the Mac display tile and the automation intents (assistant/MacActionActivity). */
+    @Composable
+    private fun AutomationCard() {
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                CardTitle("Shortcuts and automation")
+                Text(
+                    "Long-press the FoldSync icon for Mac display, Mirror on Mac, Stop sharing and Clipboard to Mac. " +
+                        "Tasker or Modes and Routines can start the activity " +
+                        "io.github.andrewhnn.foldsync/.assistant.AutomationAction with the action " +
+                        "io.github.andrewhnn.foldsync.action.USE_AS_MAC_DISPLAY, MIRROR_ON_MAC, STOP_SCREEN_SHARING, " +
+                        "SEND_CLIPBOARD_TO_MAC or SEND_TEXT_TO_MAC (text in android.intent.extra.TEXT), " +
+                        "and the extra \"key\" set to your automation key.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        onClick = {
+                            val clip = android.content.ClipData.newPlainText("FoldSync automation key",
+                                MacActions.automationKey(this@MainActivity))
+                            getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Copy key") }
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        OutlinedButton(
+                            onClick = { addMacDisplayTile() },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Add Mac display tile") }
+                    }
+                }
+            }
+        }
+    }
+
+    @androidx.annotation.RequiresApi(33)
+    private fun addMacDisplayTile() {
+        getSystemService(StatusBarManager::class.java).requestAddTileService(
+            ComponentName(this, MacDisplayTileService::class.java),
+            getString(R.string.mac_display_tile_label),
+            Icon.createWithResource(this, R.drawable.ic_computer),
+            mainExecutor,
+        ) { }
     }
 
     @androidx.annotation.RequiresApi(33)
@@ -615,6 +663,8 @@ class MainActivity : ComponentActivity() {
                 if (paired) CursorStyleCard()
 
                 NotificationsCard(refreshKey, onChanged)
+
+                if (paired) AutomationCard()
 
                 if (paired && getSystemService(android.content.pm.ShortcutManager::class.java).isRequestPinShortcutSupported) {
                     OutlinedButton(
