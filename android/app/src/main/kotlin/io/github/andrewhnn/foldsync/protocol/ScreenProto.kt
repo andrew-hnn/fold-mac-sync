@@ -19,6 +19,9 @@ import javax.crypto.spec.SecretKeySpec
 object ScreenProto {
     const val T_SCREEN_START = "screen_start"
     const val T_SCREEN_STOP = "screen_stop"
+    /** Fold -> Mac: please start ("extend", "mirror") or stop ("stop") screen sharing; the Mac then sends screen_start. */
+    const val T_SCREEN_ASK = "screen_ask"
+    const val ASK_STOP = "stop"
 
     const val MODE_EXTEND = "extend"
     const val MODE_MIRROR = "mirror"

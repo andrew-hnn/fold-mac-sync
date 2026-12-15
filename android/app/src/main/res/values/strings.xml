@@ -56,4 +56,5 @@
     <string name="toast_transfer_unavailable">Connect to a Mac running an updated FoldSync.</string>
     <string name="toast_share_limit">Share up to 16 files or copy one image at a time.</string>
     <string name="toast_share_file_error">Could not open the shared files as PNG, JPEG, or regular files.</string>
+    <string name="appfunctions_description">Send text to your Mac, check the connection, and start or stop screen sharing with your Mac.</string>
 </resources>

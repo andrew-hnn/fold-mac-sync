@@ -99,6 +99,26 @@ notification; removing it on the phone removes it on the Mac, and closing it on 
 it on the phone. Turning the toggle off ignores incoming notifications. The menu shows how many
 were mirrored today.
 
+## Siri, Shortcuts and Spotlight
+
+`scripts/bundle.sh` builds FoldSync's App Intents in (needs full Xcode for `appintentsmetadataprocessor`), so these
+work with Siri, in the Shortcuts app and in Spotlight without any setup:
+
+| Say to Siri | Action (Shortcuts) |
+|---|---|
+| "Send my clipboard to my Fold with FoldSync" | Send Clipboard to Fold |
+| "Send text to my Fold with FoldSync" (Siri asks for the text) | Send Text to Fold |
+| "FoldSync status" / "Is my Fold connected in FoldSync" | Get Fold Status (also returns the text) |
+| "Use my Fold as a display with FoldSync" | Use Fold as Display |
+| "Mirror my Fold with FoldSync" | Mirror Fold |
+| "Stop screen sharing in FoldSync" | Stop Fold Screen Sharing |
+| "Turn on / off my Fold hotspot with FoldSync" | Turn On / Turn Off Fold Hotspot, Turn Fold Hotspot On or Off |
+| (Shortcuts only) | Send File to Fold |
+
+They run inside FoldSync (launched in the background if needed) and wait up to 10 s for the phone to connect.
+If Siri doesn't know the phrases after installing a new build, open FoldSync once, or open the Shortcuts app
+(the system indexes App Shortcuts when the app's metadata changes).
+
 ## Automation
 
 Screen sharing can be started and stopped without the menu, e.g. from Shortcuts (Run Shell Script)

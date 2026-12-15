@@ -81,4 +81,6 @@ object ClipSource {
     const val SHARE = "share"
     const val SHIZUKU = "shizuku"
     const val WATCHER = "watcher"
+    /** Sent by an assistant (Gemini) through FoldSync's AppFunctions. */
+    const val ASSISTANT = "assistant"
 }

@@ -42,6 +42,12 @@ if [ "${1:-}" = "--xcode" ]; then
         build
     BIN_DIR="$DERIVED_DATA/Build/Products/Release"
 else
+    # App Intents: FoldSync's constant values for appintentsmetadataprocessor (see Package.swift).
+    INTENTS_DIR="$(pwd)/build/intents"
+    rm -rf "$INTENTS_DIR"
+    mkdir -p "$INTENTS_DIR"
+    echo '["AppIntent","AppEntity","AppEnum","AppShortcutsProvider","AppIntentsPackage","EntityQuery","DynamicOptionsProvider","SetValueIntent","TransientAppEntity"]' > "$INTENTS_DIR/protocols.json"
+    export FOLDSYNC_CONST_VALUES_DIR="$INTENTS_DIR"
     SWIFT_FLAGS=(-Xlinker -platform_version -Xlinker macos -Xlinker "$MIN_MACOS" -Xlinker "$SDK_VERSION")
     if [ -n "$LIVE_FLAG" ]; then SWIFT_FLAGS+=(-Xswiftc "$LIVE_FLAG"); fi
     swift build -c release "${SWIFT_FLAGS[@]}"
@@ -53,6 +59,27 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/FoldSync" "$APP/Contents/MacOS/FoldSync"
 # App icon (Dock, Finder, and the large icon on every notification). Source: Resources/FoldSync-icon.svg.
 cp Resources/FoldSync.icns "$APP/Contents/Resources/FoldSync.icns"
+
+# App Intents (Siri, Shortcuts, Spotlight): Metadata.appintents from the build's constant values. Needs full
+# Xcode for appintentsmetadataprocessor; without it the app works, just without those actions.
+if [ -n "${INTENTS_DIR:-}" ] && [ -s "$INTENTS_DIR/FoldSync.swiftconstvalues" ] \
+    && xcrun --find appintentsmetadataprocessor >/dev/null 2>&1; then
+    find "$(pwd)/Sources/FoldSync" -name '*.swift' | sort > "$INTENTS_DIR/sources"
+    echo "$INTENTS_DIR/FoldSync.swiftconstvalues" > "$INTENTS_DIR/constvalues"
+    xcrun appintentsmetadataprocessor --output "$APP/Contents/Resources" \
+        --toolchain-dir "$(dirname "$(dirname "$(dirname "$(xcrun --find swiftc)")")")" \
+        --module-name FoldSync --sdk-root "$SDK" \
+        --xcode-version "$(xcodebuild -version | awk '/Build version/ { print $3 }')" \
+        --platform-family macOS --deployment-target "$MIN_MACOS" --target-triple "$(uname -m)-apple-macos$MIN_MACOS" \
+        --source-file-list "$INTENTS_DIR/sources" --swift-const-vals-list "$INTENTS_DIR/constvalues" --force --quiet-warnings
+    if grep -q SendClipboardToFoldIntent "$APP/Contents/Resources/Metadata.appintents/extract.actionsdata"; then
+        echo "Embedded App Intents metadata (Siri, Shortcuts, Spotlight)"
+    else
+        echo "warning: no App Intents metadata; Siri and Shortcuts won't see FoldSync's actions" >&2
+    fi
+else
+    echo "warning: App Intents metadata skipped (needs full Xcode and the release build's constant values)" >&2
+fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

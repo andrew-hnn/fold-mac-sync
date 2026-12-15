@@ -57,6 +57,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import org.json.JSONObject
 
 /**
  * Foreground service (type connectedDevice) that hosts the BLE GATT server while paired.
@@ -70,6 +71,10 @@ class SyncService : Service(), BleGattServer.Listener {
 
         /** The Shizuku UserService binding while the sync service runs; AirPlay uses it for output audio. */
         internal var shizuku: ShizukuClipboard? = null
+            private set
+
+        /** The running service, for in-process callers (AppFunctions, assistant/FoldSyncFunctions.kt). */
+        @Volatile internal var running: SyncService? = null
             private set
 
         private const val TAG = "FoldSyncService"
@@ -223,6 +228,7 @@ class SyncService : Service(), BleGattServer.Listener {
         )
         inForeground = true
         transfers = transferManager
+        running = this
         SyncState.status.map { it.ble }.distinctUntilChanged().onEach {
             if (it != SyncState.Ble.SUBSCRIBED && ble?.isSubscribed != true) transferManager.setSupported(false)
         }.launchIn(scope)
@@ -325,6 +331,7 @@ class SyncService : Service(), BleGattServer.Listener {
     }
 
     override fun onDestroy() {
+        if (running === this) running = null
         if (inForeground) unregisterReceiver(screenOffReceiver)
         if (transfers === transferManager) transfers = null
         transferManager.setSupported(false)
@@ -351,6 +358,25 @@ class SyncService : Service(), BleGattServer.Listener {
     }
 
     // ---- sending ----
+
+    // ---- assistant (AppFunctions) ----
+
+    /** The Mac is connected and listening right now. */
+    internal val isMacSubscribed: Boolean get() = ble?.isSubscribed == true
+
+    internal val macName: String? get() = store.macName?.takeIf { it.isNotBlank() }
+
+    /** Main thread. Puts [text] on the Mac's clipboard; queued until the Mac reconnects. False if over the cap. */
+    internal fun sendTextToMac(text: String): Boolean {
+        if (Message.clip(store.deviceId, text, ClipSource.ASSISTANT) == null) return false
+        sendClip(text, ClipSource.ASSISTANT)
+        return true
+    }
+
+    /** Asks the Mac to start or stop screen sharing (`screen_ask`, docs/protocol.md). False if not connected. */
+    internal fun askMacScreen(mode: String): Boolean =
+        ble?.isSubscribed == true &&
+            sendMessage(Message.new(ScreenProto.T_SCREEN_ASK, store.deviceId, JSONObject().put("mode", mode)))
 
     /** Main thread: the Shizuku listener saw a new non-sensitive text clip (already <= 32 KiB). */
     private fun onShizukuClip(text: String) {

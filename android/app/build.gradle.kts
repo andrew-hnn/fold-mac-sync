@@ -1,6 +1,8 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    // AppFunctions compiler (assistant/FoldSyncFunctions.kt).
+    alias(libs.plugins.ksp)
 }
 
 // CI decodes the DEBUG_KEYSTORE_B64 secret to android/debug.keystore so every debug APK has the
@@ -70,6 +72,9 @@ dependencies {
     implementation(libs.play.services.code.scanner)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
+    // Actions for Gemini and other assistants (assistant/FoldSyncFunctions.kt).
+    implementation(libs.androidx.appfunctions)
+    ksp(libs.androidx.appfunctions.compiler)
 
     testImplementation(libs.junit)
     // Real org.json for JVM tests (android.jar only has stubs that throw).

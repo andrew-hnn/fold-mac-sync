@@ -277,6 +277,7 @@ connects to it. The Mac closes the listener as soon as the Fold has connected (o
 
 Mode `app` (v6): the Mac's user clicked a mirrored notification. The body adds `"notif_key"` (the notification's key) and `"pkg"`. The Fold creates a new virtual display of its own (1080x2336, 420 dpi; public, own content only, touch, trusted, own focus, destroy content on removal), opens the notification's content intent on it (sent as shell with the launch display set; else the package's launcher activity via `am start --display`) and streams it exactly like `mirror` (HELLO `"mode":"app"`; the Mac shows it in a window titled with the app name and its input is injected into that display). Ending the session removes the display; the app's activities on it are closed.
 | `screen_stop` | both | `{"sid":"<uuid>","reason":"..."?}` (the Fold also sends it when it cannot start, with `reason`) |
+| `screen_ask` | fold->mac | `{"mode":"extend"\|"mirror"\|"stop"}`: an assistant on the Fold (Gemini, through FoldSync's AppFunctions) asks the Mac to start or stop a session. The Mac acts as if its menu item was chosen (`mirror` opens Fold Mirroring when installed) and then sends `screen_start` / `screen_stop` as usual. Older Macs ignore it. |
 
 `buffer_ms` (optional, extend only; absent or 0 = low latency) asks the Fold for smooth playback: each decoded
 frame is shown at the cadence of its pts, starting `buffer_ms` behind its arrival, so delivery gaps shorter than

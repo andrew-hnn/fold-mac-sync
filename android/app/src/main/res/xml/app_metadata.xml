@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What assistants (Gemini) are told about FoldSync's AppFunctions (assistant/FoldSyncFunctions.kt). -->
+<AppFunctionAppMetadata xmlns:appfn="http://schemas.android.com/apk/androidx.appfunctions"
+    appfn:instructions="FoldSync links this phone with the user's paired Mac. It can put text on the Mac's clipboard, report whether the Mac is connected, and ask the Mac to use the phone as a second display, mirror the phone's screen in a Mac window, or stop screen sharing. 'My Mac', 'my computer' and 'my laptop' mean the paired Mac."
+    appfn:displayDescription="@string/appfunctions_description" />
