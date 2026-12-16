@@ -117,7 +117,7 @@ class RecordService : Service() {
     }
 
     private suspend fun sendEnd(sid: String, count: Int) {
-        val node = phoneNode() ?: return Log.w(TAG, "phone not reachable; end of $sid not sent")
+        val node = phoneNode() ?: run { Log.w(TAG, "phone not reachable; end of $sid not sent"); return }
         runCatching {
             Wearable.getMessageClient(this).sendMessage(node, "${RecapPaths.END}/$sid", count.toString().toByteArray()).await()
         }.onFailure { Log.w(TAG, "end message failed", it) }
