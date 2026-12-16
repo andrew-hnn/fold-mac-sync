@@ -31,9 +31,12 @@
 
         <!-- Started only from the visible activity or a notification tap: a microphone foreground service
              can't get mic access when started from the background (Android 14+, still true on Wear OS 7). -->
+        <!-- Exported only to DUMP holders (adb shell): a start from the shell uid counts as a system start, so
+             the mic works without the app being visible. Apps can't hold DUMP. -->
         <service
             android:name=".RecordService"
-            android:exported="false"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
             android:foregroundServiceType="microphone" />
 
         <!-- Background start for tests and later for schedules. DUMP = only adb shell can send it. -->
