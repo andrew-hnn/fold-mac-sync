@@ -69,6 +69,12 @@ jobs:
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@v5
+        with:
+          name: foldsync-wear-debug-apk
+          path: android/wear/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
       - name: Stop Gradle
         if: always()
         run: ./gradlew --stop || true

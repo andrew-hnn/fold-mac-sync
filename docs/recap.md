@@ -1,0 +1,69 @@
+# Recap: conversation summaries from the Galaxy Watch
+
+An Android take on Apple's Siri Recap (Audio Intelligence, watchOS 27.3): the watch listens during a
+conversation, and you get a short summary with no speaker names. Apple sends encrypted audio to the iPhone
+to transcribe and writes the summary in Private Cloud Compute. Here the Fold transcribes on the phone and
+only the text goes to Claude.
+
+## Pipeline
+
+```
+Galaxy Watch8 (Wear OS 7)          Galaxy Z Fold (FoldSync app)                  Claude API
+RecordService (mic FGS)  --chunks->  RecapListenerService  -> OpusDecoder
+60 s Ogg/Opus, 16 kHz,     Data       (filesDir/recap-audio)    -> Transcriber          --text-->  claude-opus-5-5
+16 kbit/s (~120 KB/min)    Layer      deletes audio after        (on-device SpeechRecognizer,     (effort low,
+deleted after send         channel    transcription              EXTRA_AUDIO_SOURCE)              server fallback)
+                                      RecapsActivity  <-  RecapStore (filesDir/recaps/*.json)  <-  summary
+```
+
+- **Where the code lives:** in this repo. The watch app is `android/wear`, a second Gradle module, and the
+  phone side is `android/app/.../recap`. The Wearable Data Layer only pairs apps with the **same
+  applicationId and signing key**, so the watch app is `io.github.andrewhnn.foldsync`, signed with the
+  shared debug key, and mirroring recaps to the Mac later is a FoldSync message away.
+- **Paths:** `/recap/audio/<session>/<index>` is one channel per chunk. `/recap/end/<session>` is a message
+  whose payload is the chunk count. The phone declares the `foldsync_recap` capability in `res/values/wear.xml`.
+- **Retention:** watch audio is deleted as soon as it is sent. Phone audio is deleted once there is a
+  transcript, and kept only if transcription failed, so it can be retried. The recap stores the summary and
+  transcript until you delete it.
+
+## Wear OS 7 constraints
+
+Wear OS 7 is Android 17 (API 37). See the
+[Wear OS 7 behaviour changes](https://developer.android.com/training/wearables/versions/7/changes).
+
+1. **The mic can't start from the background.** Since Android 14, a `microphone` foreground service gets
+   mic access only if it starts while the app is visible or from an explicit user action, such as a
+   notification tap or a tile. Wear OS 7's *background audio hardening* tightens this for playback and focus
+   too. So recording starts from the watch app's button. A scheduled recap ("weekdays at 10:00",
+   "at the office") has to post a notification with a **Start** action at that time, not record by itself.
+2. **The FGS can't be `shortService`.** It's a `microphone` service with an ongoing notification and a Stop action.
+3. **Battery:** the FGS keeps the mic and CPU awake, and each chunk briefly wakes Bluetooth. Plan on
+   sessions (a meeting, a dinner) rather than all day. Opus at 16 kbit/s keeps radio time small.
+4. **Local network permission** (`ACCESS_LOCAL_NETWORK`, target 37) doesn't apply: the Data Layer goes
+   through Play services. Both modules stay at `targetSdk 35` like the rest of FoldSync.
+
+## Transcription on the Fold
+
+The prototype uses Android's on-device `SpeechRecognizer` (`createOnDeviceSpeechRecognizer`) and feeds it
+the decoded audio through `EXTRA_AUDIO_SOURCE` as one segmented session. Nothing is bundled, but:
+
+- FoldSync needs `RECORD_AUDIO` granted, because the recogniser checks the caller. The Recaps screen asks
+  for it, or run `adb shell pm grant io.github.andrewhnn.foldsync android.permission.RECORD_AUDIO`.
+- The language pack must be downloaded on the phone. The language comes from the Recaps screen and
+  defaults to the phone's locale. Set `vi-VN` for Vietnamese conversations.
+- If the Fold's recogniser rejects file input or does poorly in noise, swap in whisper.cpp (JNI, `small`
+  or `base` model, ~150–500 MB) behind the same `Transcriber.transcribe(chunks, language)` signature.
+
+## Summary
+
+`Summariser` sends the transcript only, with a system prompt asking for a title, 3–6 bullet points, and
+to-dos with no speaker attribution, in the transcript's language. The model is `claude-opus-5-5` at effort
+`low`, with server-side refusal fallback. The API key is typed into the Recaps screen and stored in app-private prefs.
+
+## Not in the prototype (next steps)
+
+- Scheduled or place-based start, via a notification with a Start action, and a Wear tile for one-tap start.
+- Live Rewind (the last 15 s): a rolling in-memory ring buffer in the same FGS, sent on demand. It needs
+  the FGS running, so it costs the same battery as a recap session.
+- Mirroring recaps to the Mac over FoldSync (a new `recap` message) and a 7-day auto-delete with "keep".
+- Resuming a recap the Fold didn't finish if the FoldSync process was killed mid-transcription.

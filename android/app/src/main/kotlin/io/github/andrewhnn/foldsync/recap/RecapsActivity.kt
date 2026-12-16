@@ -1,0 +1,83 @@
+package io.github.andrewhnn.foldsync.recap
+
+import android.Manifest
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import io.github.andrewhnn.foldsync.ui.theme.FoldSyncTheme
+import java.text.DateFormat
+import java.util.Date
+
+/** Lists recaps from the watch, newest first, and holds the Claude API key and transcription language. */
+class RecapsActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // The on-device recogniser checks the caller's RECORD_AUDIO even when audio comes from a file.
+        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1)
+        val prefs = RecapProcessor.prefs(this)
+        setContent {
+            FoldSyncTheme {
+                val tick by RecapProcessor.changes.collectAsState()
+                var recaps by remember { mutableStateOf(RecapStore.all(this)) }
+                LaunchedEffect(tick) { recaps = RecapStore.all(this@RecapsActivity) }
+                var key by remember { mutableStateOf(prefs.getString("anthropic_key", "").orEmpty()) }
+                var lang by remember { mutableStateOf(prefs.getString("language", "").orEmpty()) }
+                var open by remember { mutableStateOf<String?>(null) }
+                Scaffold { pad ->
+                    LazyColumn(Modifier.fillMaxSize().padding(pad).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        item { Text("Recaps", style = MaterialTheme.typography.headlineMedium) }
+                        item {
+                            OutlinedTextField(key, { key = it; prefs.edit().putString("anthropic_key", it.trim()).apply() },
+                                label = { Text("Claude API key") }, singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                        }
+                        item {
+                            OutlinedTextField(lang, { lang = it; prefs.edit().putString("language", it.trim().ifEmpty { null }).apply() },
+                                label = { Text("Transcription language (blank = phone's, e.g. en-US, vi-VN)") }, singleLine = true,
+                                modifier = Modifier.fillMaxWidth())
+                        }
+                        if (recaps.isEmpty()) item { Text("Start a recap on your watch. It shows up here when you stop it.") }
+                        items(recaps, key = { it.id }) { r ->
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(r.endedAt))} · ${r.minutes} min",
+                                        style = MaterialTheme.typography.labelMedium)
+                                    if (r.summary.isNotBlank()) Text(r.summary)
+                                    r.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                                    if (open == r.id) Text(r.transcript, style = MaterialTheme.typography.bodySmall)
+                                    Row {
+                                        TextButton({ open = if (open == r.id) null else r.id }) { Text(if (open == r.id) "Hide transcript" else "Transcript") }
+                                        TextButton({ RecapStore.delete(this@RecapsActivity, r.id); recaps = RecapStore.all(this@RecapsActivity) }) { Text("Delete") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

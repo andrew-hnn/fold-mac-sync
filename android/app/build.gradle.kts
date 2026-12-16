@@ -48,6 +48,13 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    packaging {
+        resources {
+            // Duplicate metadata from the Anthropic SDK's Jackson/OkHttp/Kotlin dependencies.
+            excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES", "META-INF/INDEX.LIST")
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -70,6 +77,10 @@ dependencies {
     implementation(libs.play.services.code.scanner)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
+    // Conversation recaps: watch audio over the Data Layer, summaries from Claude.
+    implementation(libs.play.services.wearable)
+    implementation(libs.kotlinx.coroutines.play.services)
+    implementation(libs.anthropic.java)
 
     testImplementation(libs.junit)
     // Real org.json for JVM tests (android.jar only has stubs that throw).

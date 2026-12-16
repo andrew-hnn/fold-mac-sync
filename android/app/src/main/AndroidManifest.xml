@@ -245,5 +245,28 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- Conversation recaps from the Galaxy Watch app (android/wear, docs/recap.md). -->
+        <activity
+            android:name=".recap.RecapsActivity"
+            android:exported="true"
+            android:label="Recaps"
+            android:taskAffinity="io.github.andrewhnn.foldsync.recaps">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".recap.RecapListenerService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/recap/end" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.CHANNEL_EVENT" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/recap/audio" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>
