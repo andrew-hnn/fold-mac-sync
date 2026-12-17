@@ -5,6 +5,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The on-device speech recogniser checks the caller's RECORD_AUDIO even though audio comes from files. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Recaps are transcribed and summarised in a foreground service so they finish with the screen off. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
         android:allowBackup="false"
@@ -33,5 +37,17 @@
                 <data android:scheme="wear" android:host="*" android:pathPrefix="/recap/audio" />
             </intent-filter>
         </service>
+        <service
+            android:name=".ProcessingService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProcessing" />
+        <receiver
+            android:name=".DebugReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="io.github.andrewhnn.recap.PROCESS" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

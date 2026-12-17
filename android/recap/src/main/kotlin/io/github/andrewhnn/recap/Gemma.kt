@@ -77,37 +77,36 @@ object Gemma {
         cacheDir = ctx.cacheDir.path,
     )).also { it.initialize() }
 
-    class Result(val transcript: String, val summary: String)
+    /** Listens to the chunks (audio in) and writes what was said, 30 s at a time. */
+    suspend fun transcribe(ctx: Context, chunks: List<File>, language: String): String = withEngine(ctx) { engine ->
+        val parts = mutableListOf<String>()
+        for (wav in segments(chunks)) {
+            val t = System.currentTimeMillis()
+            // A fresh conversation per segment keeps the context small.
+            val text = engine.createConversation().use { conv ->
+                conv.sendMessage(Contents.of(
+                    Content.AudioBytes(wav),
+                    Content.Text("Transcribe this audio exactly as spoken, in its original language " +
+                        "(likely $language). Output only the transcript. If nobody speaks, output nothing."),
+                )).toString().trim()
+            }
+            Log.i(TAG, "segment ${parts.size}: ${text.length} chars in ${System.currentTimeMillis() - t} ms")
+            if (text.isNotBlank()) parts += text
+        }
+        parts.joinToString("\n")
+    }
 
-    /** Listens to the chunks (audio in), writes the transcript, then the recap. Loads the model once. */
-    suspend fun process(ctx: Context, chunks: List<File>, language: String, system: String): Result = withContext(Dispatchers.Default) {
+    /** Writes the recap from a transcript. */
+    suspend fun summarise(ctx: Context, system: String, transcript: String): String = withEngine(ctx) { engine ->
+        engine.createConversation().use { it.sendMessage("$system\n\nTranscript:\n$transcript").toString().trim() }
+    }
+
+    private suspend fun <T> withEngine(ctx: Context, block: (Engine) -> T): T = withContext(Dispatchers.Default) {
         val t0 = System.currentTimeMillis()
         val engine = engine(ctx)
         try {
             Log.i(TAG, "engine ready in ${System.currentTimeMillis() - t0} ms")
-            val parts = mutableListOf<String>()
-            for (wav in segments(chunks)) {
-                val t = System.currentTimeMillis()
-                // A fresh conversation per segment keeps the context small.
-                val text = engine.createConversation().use { conv ->
-                    conv.sendMessage(Contents.of(
-                        Content.AudioBytes(wav),
-                        Content.Text("Transcribe this audio exactly as spoken, in its original language " +
-                            "(likely $language). Output only the transcript. If nobody speaks, output nothing."),
-                    )).toString().trim()
-                }
-                Log.i(TAG, "segment ${parts.size}: ${text.length} chars in ${System.currentTimeMillis() - t} ms")
-                if (text.isNotBlank()) parts += text
-            }
-            val transcript = parts.joinToString("\n")
-            val summary = if (transcript.isBlank()) "No speech recognised." else {
-                val t = System.currentTimeMillis()
-                engine.createConversation().use { conv ->
-                    conv.sendMessage("$system\n\nTranscript:\n$transcript").toString().trim()
-                }.also { Log.i(TAG, "summary in ${System.currentTimeMillis() - t} ms") }
-            }
-            Log.i(TAG, "done in ${System.currentTimeMillis() - t0} ms")
-            Result(transcript, summary)
+            block(engine).also { Log.i(TAG, "done in ${System.currentTimeMillis() - t0} ms") }
         } finally { engine.close() }
     }
 

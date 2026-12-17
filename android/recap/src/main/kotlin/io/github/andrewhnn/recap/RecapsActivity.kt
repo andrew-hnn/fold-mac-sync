@@ -44,6 +44,7 @@ class RecapsActivity : ComponentActivity() {
         // The on-device recogniser checks the caller's RECORD_AUDIO even when audio comes from a file.
         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1)
         val prefs = RecapProcessor.prefs(this)
+        Background.ensure(this)
         // Stop playback when the app goes away.
         lifecycle.addObserver(androidx.lifecycle.LifecycleEventObserver { _, e ->
             if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) Player.stop()

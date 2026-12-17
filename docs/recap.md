@@ -101,3 +101,12 @@ to-dos with no speaker attribution, in the transcript's language. The model is `
   It listens to the audio itself (30 s WAV segments decoded from the watch's Ogg chunks), writes the transcript, then the recap.
   It is downloaded from the Recaps screen with the system download manager. Order: Gemma if downloaded, else ML Kit speech
   (or the platform recogniser) plus Nano or Claude.
+
+## Background processing (Dec 17)
+
+- The watch usually ends a session while the Fold is in a pocket, so processing runs in `ProcessingService`
+  (foreground service, type mediaProcessing). Android only lets the Data Layer listener start it in the background
+  because Recap asks to be exempt from battery optimisation.
+- AICore refuses Gemini Nano inference for apps that aren't in the foreground (`BACKGROUND_USE_BLOCKED`, error 30).
+  So the summary order is Nano, then Gemma 4 (LiteRT-LM has no such rule), then Claude. Transcripts: Gemma, then ML Kit speech.
+- Test hook: `adb shell am broadcast -n io.github.andrewhnn.recap/.DebugReceiver -a io.github.andrewhnn.recap.PROCESS --es session <id>`.
