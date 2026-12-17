@@ -20,9 +20,14 @@ object WatchSync {
     const val ITEM = "/recap/item"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** First line of the summary is the title (see Summariser.SYSTEM). */
+    /** First line of the summary is the title; an optional "Topic: x" line follows (see Summariser.SYSTEM). */
     fun title(r: Recap): String = r.summary.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
-    fun body(r: Recap): String = r.summary.lineSequence().dropWhile { it.isBlank() }.drop(1).joinToString("\n").trim()
+    fun topic(r: Recap): String = r.summary.lineSequence().filter { it.isNotBlank() }.drop(1).firstOrNull()
+        ?.takeIf { it.trim().startsWith("Topic:", ignoreCase = true) }?.substringAfter(':')?.trim()?.takeIf { it.isNotEmpty() } ?: "Other"
+    fun body(r: Recap): String {
+        val lines = r.summary.lineSequence().dropWhile { it.isBlank() }.drop(1).dropWhile { it.isBlank() }.toList()
+        return (if (lines.firstOrNull()?.trim()?.startsWith("Topic:", ignoreCase = true) == true) lines.drop(1) else lines).joinToString("\n").trim()
+    }
 
     fun push(ctx: Context, r: Recap) {
         val app = ctx.applicationContext

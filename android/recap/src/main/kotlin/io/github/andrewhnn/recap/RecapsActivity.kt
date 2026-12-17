@@ -45,13 +45,31 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.andrewhnn.recap.ui.RecapTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Recap list -> recap detail (summary, player, transcript); settings are behind the gear. */
+/**
+ * Tabs: Summaries (by day, then topic) and Recordings (audio with its transcript attached).
+ * Unfolded / tablet widths show list and detail side by side; the cover screen shows one pane at a time.
+ */
 class RecapsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,109 +79,180 @@ class RecapsActivity : ComponentActivity() {
         lifecycle.addObserver(androidx.lifecycle.LifecycleEventObserver { _, e ->
             if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) Player.stop()
         })
-        setContent {
-            RecapTheme {
-                val tick by RecapProcessor.changes.collectAsState()
-                var recaps by remember { mutableStateOf(RecapStore.all(this)) }
-                LaunchedEffect(tick) { recaps = RecapStore.all(this@RecapsActivity) }
-                var openId by remember { mutableStateOf<String?>(null) }
-                var settings by remember { mutableStateOf(false) }
-                val current = recaps.firstOrNull { it.id == openId }
-                BackHandler(settings || current != null) {
-                    if (settings) settings = false else { Player.stop(); openId = null }
+        setContent { RecapTheme { RecapsApp() } }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RecapsApp() {
+    val ctx = LocalContext.current
+    val tick by RecapProcessor.changes.collectAsState()
+    var recaps by remember { mutableStateOf(RecapStore.all(ctx)) }
+    LaunchedEffect(tick) { recaps = RecapStore.all(ctx) }
+    var tab by rememberSaveable { mutableStateOf(0) }
+    var openId by rememberSaveable { mutableStateOf<String?>(null) }
+    var settings by rememberSaveable { mutableStateOf(false) }
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    val recordings = remember(recaps) { recaps.filter { RecapStore.audio(ctx, it.id).isNotEmpty() } }
+    val shown = if (tab == 0) recaps else recordings
+    val current = shown.firstOrNull { it.id == openId } ?: if (wide) shown.firstOrNull() else null
+    BackHandler(settings || (!wide && openId != null)) { if (settings) settings = false else { Player.stop(); openId = null } }
+    if (settings) { SettingsScreen(onBack = { settings = false }); return }
+    fun delete(r: Recap) { Player.stop(); RecapStore.delete(ctx, r.id); openId = null; recaps = RecapStore.all(ctx) }
+    val detail: @Composable (Recap) -> Unit = { r ->
+        if (tab == 0) SummaryDetail(r, onRecording = { tab = 1; openId = r.id }, onDelete = { delete(r) })
+        else RecordingDetail(r, onDelete = { delete(r) })
+    }
+    val showingDetail = !wide && current != null
+    Scaffold(topBar = {
+        Column {
+            TopAppBar(
+                title = { Text(if (showingDetail) "" else "Recaps") },
+                navigationIcon = { if (showingDetail) IconButton({ Player.stop(); openId = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                actions = {
+                    if (current != null && (wide || showingDetail)) {
+                        if (RecapStore.audio(ctx, current.id).isNotEmpty()) IconButton({ RecapProcessor.process(ctx, current.id, RecapStore.audio(ctx, current.id).size) }) { Icon(Icons.Filled.Refresh, "Redo summary") }
+                        IconButton({ delete(current) }) { Icon(Icons.Filled.Delete, "Delete") }
+                    }
+                    IconButton({ settings = true }) { Icon(Icons.Filled.Settings, "Settings") }
+                })
+            if (!showingDetail) PrimaryTabRow(selectedTabIndex = tab) {
+                Tab(tab == 0, { tab = 0; Player.stop() }, text = { Text("Summaries") })
+                Tab(tab == 1, { tab = 1; Player.stop() }, text = { Text("Recordings") })
+            }
+        }
+    }) { pad ->
+        Box(Modifier.padding(pad).fillMaxSize()) {
+            when {
+                showingDetail -> detail(current!!)
+                wide -> Row(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(0.4f).fillMaxSize()) { RecapList(tab, shown, current?.id) { openId = it.id } }
+                    Box(Modifier.weight(0.6f).fillMaxSize()) { if (current != null) detail(current) else Empty() }
                 }
-                when {
-                    settings -> SettingsScreen(onBack = { settings = false })
-                    current != null -> DetailScreen(current, onBack = { Player.stop(); openId = null },
-                        onDeleted = { Player.stop(); openId = null; recaps = RecapStore.all(this) })
-                    else -> ListScreen(recaps, onOpen = { openId = it.id }, onSettings = { settings = true })
-                }
+                else -> RecapList(tab, shown, null) { openId = it.id }
             }
         }
     }
 }
 
+@Composable
+private fun Empty() = Text("Start a recap on your watch. Summaries show up here when you stop it, and sync back to the watch.",
+    Modifier.padding(24.dp), style = MaterialTheme.typography.bodyLarge)
+
+private fun dayOf(r: Recap): LocalDate = Instant.ofEpochMilli(r.endedAt).atZone(ZoneId.systemDefault()).toLocalDate()
+private fun dayLabel(d: LocalDate): String {
+    val today = LocalDate.now()
+    return when (d) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> d.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))
+    }
+}
 private fun whenText(r: Recap) = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(r.endedAt))
+private fun timeText(r: Recap) = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(r.endedAt))
 private fun titleOf(r: Recap) = WatchSync.title(r).ifBlank { if (r.error != null) "Recap needs attention" else "Recap" }
 private fun clock(ms: Long) = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Summaries: day headers (newest first), topic subheaders inside each day. Recordings: day headers, newest first. */
 @Composable
-private fun ListScreen(recaps: List<Recap>, onOpen: (Recap) -> Unit, onSettings: () -> Unit) {
-    Scaffold(topBar = {
-        TopAppBar(title = { Text("Recaps") }, actions = {
-            IconButton(onSettings) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
-        })
-    }) { pad ->
-        if (recaps.isEmpty()) {
-            Text("Start a recap on your watch. Summaries show up here when you stop it, and sync back to the watch.",
-                Modifier.padding(pad).padding(24.dp), style = MaterialTheme.typography.bodyLarge)
-        } else LazyColumn(Modifier.fillMaxSize().padding(pad), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            items(recaps, key = { it.id }) { r ->
-                Column(Modifier.fillMaxWidth().clickable { onOpen(r) }.padding(horizontal = 20.dp, vertical = 12.dp)) {
-                    Text(titleOf(r), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val preview = WatchSync.body(r).ifBlank { r.error.orEmpty() }.replace('\n', ' ')
-                    if (preview.isNotBlank()) Text(preview, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("${whenText(r)} · ${r.minutes} min", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+private fun RecapList(tab: Int, items: List<Recap>, selected: String?, onOpen: (Recap) -> Unit) {
+    if (items.isEmpty()) { Empty(); return }
+    LazyColumn(Modifier.fillMaxSize()) {
+        items.groupBy(::dayOf).toSortedMap(compareByDescending { it }).forEach { (day, ofDay) ->
+            item(key = "day$day") {
+                Text(dayLabel(day), Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary)
             }
+            if (tab == 0) {
+                ofDay.groupBy(WatchSync::topic).entries.sortedByDescending { e -> e.value.maxOf { it.endedAt } }.forEach { (topic, rs) ->
+                    item(key = "topic$day$topic") {
+                        Text(topic, Modifier.padding(start = 20.dp, top = 6.dp), style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    items(rs, key = { "s${it.id}" }) { r -> SummaryRow(r, r.id == selected, onOpen) }
+                }
+            } else items(ofDay, key = { "r${it.id}" }) { r -> RecordingRow(r, r.id == selected, onOpen) }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DetailScreen(r: Recap, onBack: () -> Unit, onDeleted: () -> Unit) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
+private fun RowShell(selected: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)
+        .then(if (selected) Modifier.padding(0.dp) else Modifier)
+        .padding(horizontal = 20.dp, vertical = 10.dp)) { content() }
+    HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+private fun SummaryRow(r: Recap, selected: Boolean, onOpen: (Recap) -> Unit) = RowShell(selected, { onOpen(r) }) {
+    Text(titleOf(r), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val preview = WatchSync.body(r).ifBlank { r.error.orEmpty() }.replace('\n', ' ')
+    if (preview.isNotBlank()) Text(preview, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("${timeText(r)} · ${r.minutes} min", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun RecordingRow(r: Recap, selected: Boolean, onOpen: (Recap) -> Unit) = RowShell(selected, { onOpen(r) }) {
+    Text("${timeText(r)} · ${r.minutes} min", style = MaterialTheme.typography.titleMedium)
+    Text(listOf(WatchSync.title(r).ifBlank { null }, if (r.transcript.isNotBlank()) "Transcript attached" else "No transcript").filterNotNull().joinToString(" · "),
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+/** Summary only; the audio and transcript are one tap away on the Recordings tab. */
+@Composable
+private fun SummaryDetail(r: Recap, onRecording: () -> Unit, onDelete: () -> Unit) {
+    val ctx = LocalContext.current
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Text(titleOf(r), style = MaterialTheme.typography.headlineSmall)
+            Text("${whenText(r)} · ${r.minutes} min · ${WatchSync.topic(r)}", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        val body = WatchSync.body(r)
+        if (body.isNotBlank()) item { Text(body, style = MaterialTheme.typography.bodyLarge) }
+        r.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+        if (RecapStore.audio(ctx, r.id).isNotEmpty()) item { TextButton(onRecording) { Text("Open recording and transcript") } }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+/** The stored audio with a seekable player, and the transcript attached below it. */
+@Composable
+private fun RecordingDetail(r: Recap, onDelete: () -> Unit) {
+    val ctx = LocalContext.current
     val chunks = remember(r.id, r.endedAt) { RecapStore.audio(ctx, r.id) }
     LaunchedEffect(r.id, r.endedAt) { if (chunks.isNotEmpty()) Player.load(r.id, chunks) }
+    androidx.compose.runtime.DisposableEffect(r.id) { onDispose { Player.stop() } }
     val st by Player.state.collectAsState()
-    var transcriptOpen by remember { mutableStateOf(false) }
-    Scaffold(topBar = {
-        TopAppBar(title = {}, navigationIcon = {
-            IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-        }, actions = {
-            if (chunks.isNotEmpty()) IconButton({ RecapProcessor.process(ctx, r.id, chunks.size) }) {
-                Icon(Icons.Filled.Refresh, contentDescription = "Redo summary")
-            }
-            IconButton({ RecapStore.delete(ctx, r.id); onDeleted() }) { Icon(Icons.Filled.Delete, contentDescription = "Delete") }
-        })
-    }) { pad ->
-        LazyColumn(Modifier.fillMaxSize().padding(pad).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item {
-                Text(titleOf(r), style = MaterialTheme.typography.headlineSmall)
-                Text("${whenText(r)} · ${r.minutes} min", style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (chunks.isNotEmpty()) item {
-                val mine = st.id == r.id
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Slider(value = if (mine && st.durMs > 0) st.posMs.toFloat() / st.durMs else 0f,
-                            onValueChange = { if (mine) Player.seekTo((it * st.durMs).toLong()) })
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(clock(if (mine) st.posMs else 0), style = MaterialTheme.typography.labelSmall)
-                            Text(clock(if (mine) st.durMs else 0), style = MaterialTheme.typography.labelSmall)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton({ Player.seekTo(st.posMs - 15_000) }) { Text("-15 s") }
-                            Button({ Player.toggle() }) { Text(if (mine && st.playing) "Pause" else "Play") }
-                            TextButton({ Player.seekTo(st.posMs + 15_000) }) { Text("+15 s") }
-                        }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Text(whenText(r), style = MaterialTheme.typography.headlineSmall)
+            Text("${r.minutes} min", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        item {
+            val mine = st.id == r.id
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Slider(value = if (mine && st.durMs > 0) st.posMs.toFloat() / st.durMs else 0f,
+                        onValueChange = { if (mine) Player.seekTo((it * st.durMs).toLong()) })
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(clock(if (mine) st.posMs else 0), style = MaterialTheme.typography.labelSmall)
+                        Text(clock(if (mine) st.durMs else 0), style = MaterialTheme.typography.labelSmall)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton({ Player.seekTo(st.posMs - 15_000) }) { Text("-15 s") }
+                        Button({ Player.toggle() }) { Text(if (mine && st.playing) "Pause" else "Play") }
+                        TextButton({ Player.seekTo(st.posMs + 15_000) }) { Text("+15 s") }
                     }
                 }
             }
-            val body = WatchSync.body(r)
-            if (body.isNotBlank()) item { Text(body, style = MaterialTheme.typography.bodyLarge) }
-            r.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
-            item {
-                TextButton({ transcriptOpen = !transcriptOpen }) { Text(if (transcriptOpen) "Hide transcript" else "Show transcript") }
-                if (transcriptOpen) Text(r.transcript.ifBlank { "No transcript." }, style = MaterialTheme.typography.bodyMedium)
-            }
-            item { androidx.compose.foundation.layout.Spacer(Modifier.padding(24.dp)) }
         }
+        item { Text("Transcript", style = MaterialTheme.typography.titleSmall) }
+        item { Text(r.transcript.ifBlank { "No transcript." }, style = MaterialTheme.typography.bodyMedium) }
+        item { Spacer(Modifier.height(24.dp)) }
     }
 }
 

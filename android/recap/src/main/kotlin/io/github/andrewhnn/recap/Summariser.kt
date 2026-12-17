@@ -17,6 +17,7 @@ object Summariser {
         The transcript has no speaker names and may contain recognition errors; don't guess who said what.
         Reply in the transcript's language with:
         - a one-line title,
+        - a second line "Topic: " plus a 1 to 3 word category for the conversation (e.g. Work, Family, Shopping, Health, Planning, Study),
         - 3 to 6 short bullet points on what was discussed or decided,
         - "To do:" bullets for any commitments or follow-ups, only if there are some.
         Plain text, no Markdown headings. Keep it under 150 words.
