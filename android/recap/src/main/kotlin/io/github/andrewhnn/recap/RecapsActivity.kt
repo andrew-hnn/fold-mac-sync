@@ -289,7 +289,17 @@ private fun SummaryDetail(r: Recap, onRecording: () -> Unit, onDelete: () -> Uni
         val body = WatchSync.body(r)
         if (body.isNotBlank()) item { Text(body, style = MaterialTheme.typography.bodyLarge) }
         r.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
-        if (RecapStore.audio(ctx, r.id).isNotEmpty()) item { FilledTonalButton(onRecording, shapes = ButtonDefaults.shapes()) { Text("Open recording and transcript") } }
+        val chunks = RecapStore.audio(ctx, r.id)
+        if (chunks.isNotEmpty()) item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({ RecapProcessor.process(ctx, r.id, chunks.size) }, shapes = ButtonDefaults.shapes()) {
+                    Icon(Icons.Rounded.Refresh, null, Modifier.size(ButtonDefaults.IconSize))
+                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                    Text("Regenerate summary", style = MaterialTheme.typography.labelLargeEmphasized)
+                }
+                FilledTonalButton(onRecording, shapes = ButtonDefaults.shapes()) { Text("Open recording and transcript") }
+            }
+        }
         item { Spacer(Modifier.height(24.dp)) }
     }
 }

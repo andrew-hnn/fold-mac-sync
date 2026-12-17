@@ -6,9 +6,19 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.wear.compose.material3.ColorScheme
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.dynamicColorScheme
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
@@ -28,31 +38,47 @@ class RecapDetailActivity : ComponentActivity() {
         val chunks = WatchStore.audio(this, id)
         WatchPlayer.load(chunks)
         setContent {
-            MaterialTheme {
+            MaterialTheme(colorScheme = dynamicColorScheme(this@RecapDetailActivity) ?: ColorScheme()) {
                 AppScaffold {
                     val st by WatchPlayer.state.collectAsState()
                     val list = rememberScalingLazyListState()
+                    val scope = rememberCoroutineScope()
+                    var regen by remember { mutableStateOf<String?>(null) }
+                    val side = Modifier.padding(horizontal = 8.dp)
                     ScreenScaffold(scrollState = list) { pad ->
-                        ScalingLazyColumn(state = list, contentPadding = pad) {
+                        ScalingLazyColumn(state = list, contentPadding = pad, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (recap == null) { item { Text("This recap was removed.") }; return@ScalingLazyColumn }
-                            item { ListHeader { Text(recap.title.ifBlank { "Recap" }, maxLines = 3) } }
+                            item { ListHeader { Text(recap.title.ifBlank { "Recap" }, maxLines = 3, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) } }
                             if (chunks.isNotEmpty()) {
                                 item {
                                     Button(onClick = WatchPlayer::toggle, modifier = Modifier.fillMaxWidth(),
-                                        label = { Text(if (st.playing) "Pause" else "Play") },
-                                        secondaryLabel = { Text("${clock(st.posMs)} / ${clock(st.durMs)}") })
+                                        label = { Text(if (st.playing) "Pause" else "Play", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
+                                        secondaryLabel = { Text("${clock(st.posMs)} / ${clock(st.durMs)}", style = MaterialTheme.typography.labelMedium) })
                                 }
                                 item {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                        Button(onClick = { WatchPlayer.seekTo(st.posMs - 15_000) }, label = { Text("-15") })
-                                        Button(onClick = { WatchPlayer.seekTo(st.posMs + 15_000) }, label = { Text("+15") })
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        FilledTonalButton(onClick = { WatchPlayer.seekTo(st.posMs - 15_000) }, modifier = Modifier.weight(1f),
+                                            label = { Text("-15 s", maxLines = 1) })
+                                        FilledTonalButton(onClick = { WatchPlayer.seekTo(st.posMs + 15_000) }, modifier = Modifier.weight(1f),
+                                            label = { Text("+15 s", maxLines = 1) })
                                     }
                                 }
                             }
-                            if (recap.summary.isNotBlank()) item { Text(recap.summary) }
-                            if (recap.error.isNotBlank()) item { Text(recap.error) }
-                            item { ListHeader { Text("Transcript") } }
-                            item { Text(recap.transcript.ifBlank { "No transcript." }) }
+                            if (recap.summary.isNotBlank()) {
+                                item { ListHeader { Text("Summary", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold) } }
+                                item { Text(recap.summary, side, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface) }
+                            }
+                            if (recap.error.isNotBlank()) item { Text(recap.error, side, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                            if (chunks.isNotEmpty()) item {
+                                FilledTonalButton(onClick = {
+                                    regen = "Sending…"
+                                    scope.launch { regen = if (RecapRegen.request(applicationContext, id, chunks.size)) "Sent to your Fold" else "Fold not reachable" }
+                                }, modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("Regenerate summary", maxLines = 2, fontWeight = FontWeight.SemiBold) },
+                                    secondaryLabel = regen?.let { { Text(it, style = MaterialTheme.typography.labelSmall) } })
+                            }
+                            item { ListHeader { Text("Transcript", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold) } }
+                            item { Text(recap.transcript.ifBlank { "No transcript." }, side, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
                     }
                 }
