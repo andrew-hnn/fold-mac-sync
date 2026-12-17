@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,7 +18,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -56,8 +59,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -123,12 +124,8 @@ private fun RecapsApp() {
                         if (RecapStore.audio(ctx, current.id).isNotEmpty()) IconButton({ RecapProcessor.process(ctx, current.id, RecapStore.audio(ctx, current.id).size) }) { Icon(Icons.Rounded.Refresh, "Redo summary") }
                         IconButton({ delete(current) }) { Icon(Icons.Rounded.Delete, "Delete") }
                     }
-                    IconButton({ settings = true }) { Icon(Icons.Rounded.Settings, "Settings") }
+                    androidx.compose.material3.FilledTonalIconButton({ settings = true }) { Icon(Icons.Rounded.Settings, "Settings") }
                 })
-            if (!showingDetail) PrimaryTabRow(selectedTabIndex = tab) {
-                Tab(tab == 0, { tab = 0; Player.stop() }, text = { Text("Summaries") })
-                Tab(tab == 1, { tab = 1; Player.stop() }, text = { Text("Recordings") })
-            }
         }
     }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
@@ -138,14 +135,49 @@ private fun RecapsApp() {
                     // List pane = 40% of the window, clamped to 168..320 dp (Fold Review's list pane).
                     androidx.compose.material3.Surface(Modifier.width((widthDp * 0.4f).coerceIn(168f, 320f).dp).fillMaxSize(),
                         shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                        RecapList(tab, shown, current?.id) { openId = it.id }
+                        Box(Modifier.fillMaxSize()) {
+                            RecapList(tab, shown, current?.id) { openId = it.id }
+                            TabPill(tab, { tab = it; Player.stop() }, Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(12.dp))
+                        }
                     }
                     androidx.compose.material3.Surface(Modifier.weight(1f).fillMaxSize(),
                         shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                         if (current != null) detail(current) else Empty()
                     }
                 }
-                else -> RecapList(tab, shown, null) { openId = it.id }
+                else -> Box(Modifier.fillMaxSize()) {
+                    RecapList(tab, shown, null) { openId = it.id }
+                    TabPill(tab, { tab = it; Player.stop() }, Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(16.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Floating pill at the bottom (like Pixel's Now Playing): the active view is a filled capsule with its label. */
+@Composable
+private fun TabPill(tab: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier) {
+    androidx.compose.material3.Surface(modifier, shape = androidx.compose.foundation.shape.CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 3.dp, shadowElevation = 6.dp) {
+        Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            PillItem(tab == 0, Icons.Rounded.AutoAwesome, "Summaries") { onTab(0) }
+            PillItem(tab == 1, Icons.Rounded.GraphicEq, "Recordings") { onTab(1) }
+        }
+    }
+}
+
+@Composable
+private fun PillItem(selected: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    androidx.compose.material3.Surface(onClick = onClick, shape = androidx.compose.foundation.shape.CircleShape,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant) {
+        // Tapping an item springs it open to show its label; the other collapses back to just its icon.
+        Row(Modifier.height(48.dp).animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.7f, stiffness = 400f))
+            .padding(horizontal = 14.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Icon(icon, if (selected) null else label)
+            androidx.compose.animation.AnimatedVisibility(selected, enter = androidx.compose.animation.expandHorizontally() + androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.shrinkHorizontally() + androidx.compose.animation.fadeOut()) {
+                Text(label, Modifier.padding(start = 8.dp, end = 4.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1)
             }
         }
     }
@@ -173,7 +205,7 @@ private fun clock(ms: Long) = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
 @Composable
 private fun RecapList(tab: Int, items: List<Recap>, selected: String?, onOpen: (Recap) -> Unit) {
     if (items.isEmpty()) { Empty(); return }
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {
         items.groupBy(::dayOf).toSortedMap(compareByDescending { it }).forEach { (day, ofDay) ->
             item(key = "day$day") {
                 Text(dayLabel(day), Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall,
