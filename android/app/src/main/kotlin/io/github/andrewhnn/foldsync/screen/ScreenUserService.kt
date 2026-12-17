@@ -23,6 +23,7 @@ class ScreenUserService : IScreenService.Stub() {
     init {
         // A session killed before it could end cleanly may have left the on-screen keyboard setting off.
         HideSoftKeyboard.restoreIfStale()
+        FlatMouse.release()
     }
     private var mirror: MirrorServer? = null
     /** Universal Control: its own session, alongside a mirror or app session. */
@@ -142,6 +143,39 @@ class ScreenUserService : IScreenService.Stub() {
         if (err != null) synchronized(lock) { if (control === server) control = null }
         Log.i(TAG, "startControl: ${err ?: "ok"}")
         return err
+    }
+
+    override fun startControlBle(sid: String, cb: IScreenCallback): String? {
+        val server: ControlServer
+        synchronized(lock) {
+            control?.stop("replaced by a new session")
+            if (callback == null) {
+                runCatching { cb.asBinder().linkToDeath(callbackDeath, 0) }
+            }
+            callback = cb
+            lateinit var srv: ControlServer
+            // Keys are unused here: the app encrypts and decrypts the BLE frames.
+            srv = ControlServer(sid, ByteArray(32), ByteArray(32), { x, y, visible -> runCatching { cb.onPointer(sid, x, y, visible) } }) { reason ->
+                synchronized(lock) { if (control === srv) control = null }
+                runCatching { cb.onEnded(sid, reason) }
+            }
+            server = srv
+            control = srv
+        }
+        val err = try {
+            server.startBle { type, payload -> cb.onControlSend(sid, type, payload) }
+        } catch (t: Throwable) {
+            Log.e(TAG, "control (BLE) start failed", t)
+            "${t.javaClass.simpleName}: ${t.message}"
+        }
+        if (err != null) synchronized(lock) { if (control === server) control = null }
+        Log.i(TAG, "startControlBle: ${err ?: "ok"}")
+        return err
+    }
+
+    override fun controlFrame(sid: String, type: Byte, payload: ByteArray) {
+        val srv = synchronized(lock) { control } ?: return
+        if (srv.sid == sid) srv.frame(type, payload)
     }
 
     override fun stopControl() {

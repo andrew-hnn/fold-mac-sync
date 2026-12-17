@@ -50,7 +50,7 @@ class UhidKeyboard private constructor(private val fd: FileDescriptor) {
         )
 
         /** struct uhid_create2_req after the u32 type: name[128] phys[64] uniq[64] rd_size u16 bus u16 vendor product version country u32, rd_data. */
-        fun create2(descriptor: ByteArray = REPORT_DESCRIPTOR, name: String = NAME): ByteArray {
+        fun create2(descriptor: ByteArray = REPORT_DESCRIPTOR, name: String = NAME, product: Int = PRODUCT): ByteArray {
             val b = ByteBuffer.allocate(4 + 128 + 64 + 64 + 2 + 2 + 4 * 4 + descriptor.size).order(ByteOrder.LITTLE_ENDIAN)
             b.putInt(UHID_CREATE2)
             b.put(fixed(name, 128))
@@ -59,7 +59,7 @@ class UhidKeyboard private constructor(private val fd: FileDescriptor) {
             b.putShort(descriptor.size.toShort())
             b.putShort(BUS_USB.toShort())
             b.putInt(VENDOR)
-            b.putInt(PRODUCT)
+            b.putInt(product)
             b.putInt(0) // version
             b.putInt(0) // country
             b.put(descriptor)

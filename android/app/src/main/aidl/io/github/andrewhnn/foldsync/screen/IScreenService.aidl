@@ -41,4 +41,14 @@ interface IScreenService {
 
     /** Ends the control session, if any. */
     void stopControl() = 6;
+
+    /**
+     * Universal Control over Bluetooth, when the Mac can't be reached on the Wi-Fi: like startControl,
+     * but frames go through the app, which owns the GATT server (IScreenCallback.onControlSend out,
+     * controlFrame in, already decrypted). Returns null on success, else the reason.
+     */
+    String startControlBle(String sid, IScreenCallback cb) = 7;
+
+    /** A frame from the Mac for the Bluetooth control session [sid]. */
+    oneway void controlFrame(String sid, byte type, in byte[] payload) = 8;
 }

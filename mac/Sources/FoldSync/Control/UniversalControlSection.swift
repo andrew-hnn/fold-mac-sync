@@ -18,6 +18,8 @@ struct UniversalControlSection: View {
                     Text("Below").tag(ControlSide?.some(.below))
                 }
                 .pickerStyle(.segmented)
+                Toggle("Use Bluetooth only", isOn: $control.bluetoothOnly)
+                    .help("Off: Wi-Fi when it's good, Bluetooth when it's slow or missing. On: always Bluetooth (a little less smooth, but doesn't depend on the Wi-Fi). Applies from the next connection.")
                 Text(control.statusText)
                     .font(.callout)
                     .foregroundStyle(.secondary)

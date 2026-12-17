@@ -45,6 +45,9 @@ class BleGattServer(context: Context, private val listener: Listener) {
 
         /** A complete, still-encrypted envelope arrived on rx. Called on the BLE thread. */
         fun onEnvelope(envelope: ByteArray)
+
+        /** One sealed Universal Control frame written to ctl (no chunking). Called on the BLE thread, in order. */
+        fun onControlFrame(sealed: ByteArray) {}
     }
 
     companion object {
@@ -52,6 +55,8 @@ class BleGattServer(context: Context, private val listener: Listener) {
         val SERVICE_UUID: UUID = UUID.fromString("6b0f0001-5f2e-4d4c-9a51-46d0c0a51a00")
         val RX_UUID: UUID = UUID.fromString("6b0f0002-5f2e-4d4c-9a51-46d0c0a51a00")
         val TX_UUID: UUID = UUID.fromString("6b0f0003-5f2e-4d4c-9a51-46d0c0a51a00")
+        /** Universal Control frames over Bluetooth: Mac writes without response, Fold notifies. */
+        val CTL_UUID: UUID = UUID.fromString("6b0f0004-5f2e-4d4c-9a51-46d0c0a51a00")
         val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
         const val DEFAULT_MTU = 23
         private const val ATT_HEADER = 3
@@ -60,6 +65,7 @@ class BleGattServer(context: Context, private val listener: Listener) {
         private const val RETRY_DELAY_MS = 20L
     }
 
+    /** [seq] < 0: a control frame on ctl (one notification, no chunks). */
     private class Pending(val device: BluetoothDevice, val seq: Int, val chunk: ByteArray)
 
     private val appContext = context.applicationContext
@@ -69,6 +75,11 @@ class BleGattServer(context: Context, private val listener: Listener) {
 
     private var server: BluetoothGattServer? = null
     private var tx: BluetoothGattCharacteristic? = null
+    private var ctl: BluetoothGattCharacteristic? = null
+    /** The peer also subscribed to ctl (a Mac that can run Universal Control over Bluetooth). */
+    @Volatile private var ctlAddr: String? = null
+    private val ctlSubscribed: Boolean get() = peer?.address?.let { it == ctlAddr } == true
+    val canSendControl: Boolean get() = ctlSubscribed
     private var advertising = false
     private var started = false
 
@@ -144,6 +155,23 @@ class BleGattServer(context: Context, private val listener: Listener) {
         pump()
     }
 
+    /** Queues one sealed control frame for the Mac on ctl. Returns false if it can't go (not subscribed, too long). */
+    fun sendControl(sealed: ByteArray): Boolean {
+        val dev = peer ?: return false
+        if (!ctlSubscribed) return false
+        handler.post {
+            if (dev != peer || !ctlSubscribed) return@post
+            val mtu = mtus[dev.address] ?: DEFAULT_MTU
+            if (sealed.size > minOf(mtu - ATT_HEADER, MAX_ATTR_LEN)) {
+                Log.w(TAG, "control frame of ${sealed.size} bytes too long for MTU $mtu")
+                return@post
+            }
+            queue.addLast(Pending(dev, -1, sealed))
+            pump()
+        }
+        return true
+    }
+
     // ---- internals (BLE thread only) ----
 
     private fun openServer() {
@@ -178,10 +206,24 @@ class BleGattServer(context: Context, private val listener: Listener) {
             BluetoothGattCharacteristic.PROPERTY_WRITE,
             BluetoothGattCharacteristic.PERMISSION_WRITE,
         )
+        val ctlChar = BluetoothGattCharacteristic(
+            CTL_UUID,
+            BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_NOTIFY,
+            BluetoothGattCharacteristic.PERMISSION_WRITE,
+        ).apply {
+            addDescriptor(
+                BluetoothGattDescriptor(
+                    CCCD_UUID,
+                    BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE,
+                ),
+            )
+        }
         tx = txChar
+        ctl = ctlChar
         val service = BluetoothGattService(SERVICE_UUID, BluetoothGattService.SERVICE_TYPE_PRIMARY).apply {
             addCharacteristic(rxChar)
             addCharacteristic(txChar)
+            addCharacteristic(ctlChar)
         }
         // Advertising starts from onServiceAdded.
         if (!s.addService(service)) setState(SyncState.Ble.ERROR, "addService failed")
@@ -195,7 +237,9 @@ class BleGattServer(context: Context, private val listener: Listener) {
         }
         server = null
         tx = null
+        ctl = null
         peer = null
+        ctlAddr = null
         connected.clear()
         mtus.clear()
         reassemblers.clear()
@@ -260,7 +304,7 @@ class BleGattServer(context: Context, private val listener: Listener) {
         if (inFlight) return
         val p = queue.firstOrNull() ?: return
         val s = server
-        val c = tx
+        val c = if (p.seq < 0) ctl else tx
         if (s == null || c == null || p.device != peer) {
             queue.clear()
             return
@@ -271,7 +315,7 @@ class BleGattServer(context: Context, private val listener: Listener) {
             retries = 0
         } else if (++retries > MAX_NOTIFY_RETRIES) {
             Log.w(TAG, "notify keeps failing; dropping message seq ${p.seq}")
-            queue.removeAll { it.seq == p.seq }
+            if (p.seq < 0) queue.removeFirst() else queue.removeAll { it.seq == p.seq }
             retries = 0
             pump()
         } else {
@@ -324,6 +368,7 @@ class BleGattServer(context: Context, private val listener: Listener) {
                     mtus.remove(addr)
                     reassemblers.remove(addr)
                     preparedWrites.remove(addr)
+                    if (ctlAddr == addr) ctlAddr = null
                     if (peer?.address == addr) {
                         peer = null
                         queue.clear()
@@ -354,6 +399,17 @@ class BleGattServer(context: Context, private val listener: Listener) {
         ) {
             handler.post {
                 val data = value ?: ByteArray(0)
+                if (characteristic.uuid == CTL_UUID && !preparedWrite) {
+                    if (responseNeeded) respond(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
+                    if (device.address == peer?.address) {
+                        try {
+                            listener.onControlFrame(data)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "onControlFrame failed", e)
+                        }
+                    }
+                    return@post
+                }
                 if (characteristic.uuid != RX_UUID) {
                     if (responseNeeded) respond(device, requestId, BluetoothGatt.GATT_WRITE_NOT_PERMITTED, offset, null)
                     return@post
@@ -392,6 +448,12 @@ class BleGattServer(context: Context, private val listener: Listener) {
             value: ByteArray?,
         ) {
             handler.post {
+                if (descriptor.uuid == CCCD_UUID && descriptor.characteristic?.uuid == CTL_UUID) {
+                    if (responseNeeded) respond(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, null)
+                    val on = value != null && value.isNotEmpty() && (value[0].toInt() and 0x03) != 0
+                    ctlAddr = if (on) device.address else ctlAddr.takeIf { it != device.address }
+                    return@post
+                }
                 if (descriptor.uuid != CCCD_UUID || descriptor.characteristic?.uuid != TX_UUID) {
                     if (responseNeeded) respond(device, requestId, BluetoothGatt.GATT_WRITE_NOT_PERMITTED, offset, null)
                     return@post
@@ -426,7 +488,8 @@ class BleGattServer(context: Context, private val listener: Listener) {
             descriptor: BluetoothGattDescriptor,
         ) {
             handler.post {
-                val value = if (descriptor.uuid == CCCD_UUID && peer?.address == device.address) {
+                val on = if (descriptor.characteristic?.uuid == CTL_UUID) ctlAddr == device.address else peer?.address == device.address
+                val value = if (descriptor.uuid == CCCD_UUID && on) {
                     BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
                 } else {
                     BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE

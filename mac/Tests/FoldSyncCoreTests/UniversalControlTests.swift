@@ -150,4 +150,25 @@ final class UniversalControlTests: XCTestCase {
         XCTAssertEqual(ControlSide.above.towards(dx: 3, dy: 9), -9)
         XCTAssertEqual(ControlSide.below.towards(dx: 3, dy: 9), 9)
     }
+
+    func testControlMovePayloadMatchesTheFold() {
+        let m = ControlMove(buttons: 1, dx: -3.5, dy: 12, side: .right)
+        XCTAssertEqual([UInt8](m.payload), [1, 0xC0, 0x60, 0, 0, 0x41, 0x40, 0, 0, 1])
+        XCTAssertEqual(ControlMove(buttons: 0, dx: 0, dy: 0, side: .below).payload.last, 3)
+    }
+
+    func testExitFraction() {
+        XCTAssertEqual(ControlMove.exitFraction(Data([0x3F, 0, 0, 0])), 0.5)
+        XCTAssertEqual(ControlMove.exitFraction(Data([0x40, 0, 0, 0])), 1) // 2.0, clamped
+        XCTAssertNil(ControlMove.exitFraction(Data([0x3F])))
+    }
+
+    func testTrackStaysOnTheFold() {
+        var t = ControlTracker(side: .right, width: 100, height: 200, scale: 2)
+        t.enter(fraction: 0.5)
+        let d = t.track(dx: -10, dy: 3)
+        XCTAssertEqual(d.dx, -20)
+        XCTAssertEqual(d.dy, 6)
+        XCTAssertEqual(t.x, 0) // clamped at the Mac-facing edge, no exit
+    }
 }
