@@ -40,4 +40,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.play.services.wearable)
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
 }

@@ -42,7 +42,7 @@ class RecordService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> if (!running) start()
+            ACTION_START -> if (!running) { scheduled = intent.getBooleanExtra(EXTRA_SCHEDULED, false); start() }
             ACTION_STOP -> stop()
         }
         return START_NOT_STICKY
@@ -152,6 +152,9 @@ class RecordService : Service() {
     companion object {
         const val ACTION_START = "start"
         const val ACTION_STOP = "stop"
+        const val EXTRA_SCHEDULED = "scheduled"
+        /** Started by the schedule (stops at the window's end) rather than by hand. */
+        @Volatile var scheduled = false
         private const val CHUNK_MS = 60_000L
         private const val TAG = "RecapRecord"
         @Volatile var running = false

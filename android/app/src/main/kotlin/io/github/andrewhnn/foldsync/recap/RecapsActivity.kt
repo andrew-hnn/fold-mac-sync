@@ -27,6 +27,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.google.android.gms.wearable.PutDataMapRequest
+import com.google.android.gms.wearable.Wearable
 import io.github.andrewhnn.foldsync.ui.theme.FoldSyncTheme
 import java.text.DateFormat
 import java.util.Date
@@ -45,6 +47,7 @@ class RecapsActivity : ComponentActivity() {
                 LaunchedEffect(tick) { recaps = RecapStore.all(this@RecapsActivity) }
                 var key by remember { mutableStateOf(prefs.getString("anthropic_key", "").orEmpty()) }
                 var lang by remember { mutableStateOf(prefs.getString("language", "").orEmpty()) }
+                var schedule by remember { mutableStateOf(prefs.getString("schedule", "").orEmpty()) }
                 var open by remember { mutableStateOf<String?>(null) }
                 Scaffold { pad ->
                     LazyColumn(Modifier.fillMaxSize().padding(pad).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -58,6 +61,19 @@ class RecapsActivity : ComponentActivity() {
                             OutlinedTextField(lang, { lang = it; prefs.edit().putString("language", it.trim().ifEmpty { null }).apply() },
                                 label = { Text("Transcription language (blank = phone's, e.g. en-US, vi-VN)") }, singleLine = true,
                                 modifier = Modifier.fillMaxWidth())
+                        }
+                        item {
+                            OutlinedTextField(schedule, { schedule = it },
+                                label = { Text("Schedule (e.g. Mon-Fri 09:00-10:00; Sat 20:00-21:30)") },
+                                modifier = Modifier.fillMaxWidth())
+                            TextButton({
+                                prefs.edit().putString("schedule", schedule.trim()).apply()
+                                // Synced to the watch app, which arms the alarms. Blank clears the schedule.
+                                val req = PutDataMapRequest.create("/recap/schedule").apply {
+                                    dataMap.putString("spec", schedule.trim())
+                                }.asPutDataRequest().setUrgent()
+                                Wearable.getDataClient(this@RecapsActivity).putDataItem(req)
+                            }) { Text("Send schedule to watch") }
                         }
                         if (recaps.isEmpty()) item { Text("Start a recap on your watch. It shows up here when you stop it.") }
                         items(recaps, key = { it.id }) { r ->

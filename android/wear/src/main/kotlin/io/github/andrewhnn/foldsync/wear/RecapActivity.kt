@@ -31,6 +31,11 @@ class RecapActivity : Activity() {
     override fun onResume() {
         super.onResume()
         render()
+        // Scheduled starts go through Shizuku; ask for its permission once while the app is on screen.
+        runCatching {
+            if (rikka.shizuku.Shizuku.pingBinder() && rikka.shizuku.Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED)
+                rikka.shizuku.Shizuku.requestPermission(7)
+        }
     }
 
     private fun render() {

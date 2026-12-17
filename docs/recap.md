@@ -42,6 +42,28 @@ Wear OS 7 is Android 17 (API 37). See the
 4. **Local network permission** (`ACCESS_LOCAL_NETWORK`, target 37) doesn't apply: the Data Layer goes
    through Play services. Both modules stay at `targetSdk 35` like the rest of FoldSync.
 
+## Scheduled recaps (tested Dec 17 on the Watch8, Android 17)
+
+What the watch allowed, tested over adb:
+
+- With the battery allowlist only, the service **starts**, but `startForeground` throws "Foreground service
+  started from background can not have … microphone access". `appops set RECORD_AUDIO allow` changes nothing,
+  because the uid mode stays pinned to `foreground`.
+- A **shell** start works: `am start-foreground-service -n …/.wear.RecordService` from adb gets
+  `allowWiu` with code `SYSTEM_UID`, recording is "not silenced", and chunks run ~180 KB/min with the watch
+  on its home screen. `RecordService` is exported only to `DUMP` holders, which apps can't hold.
+
+So a schedule window (set on the Fold's Recaps screen, synced as the `/recap/schedule` data item, e.g.
+`Mon-Fri 09:00-10:00; Sat 20:00-21:30`) fires an exact alarm. At the start, `ShizukuStarter` runs
+that `am` command as shell through **Shizuku on the watch**. At the end, the app stops its own service. The
+mic is open only inside a window or a manual session. Without Shizuku, the alarm posts a "Start recap"
+notification instead, and tapping it is a user start, which also gets the mic.
+
+Shizuku setup on the watch: install it, then start it over adb with
+`adb shell sh /storage/emulated/0/Android/data/moe.shizuku.privileged.api/start.sh`, and allow
+Recap in its prompt. It has to be started again after each watch reboot. **Turn wireless debugging off
+afterwards:** left on, it keeps Wi-Fi and adbd awake and drained the watch overnight.
+
 ## Transcription on the Fold
 
 The prototype uses Android's on-device `SpeechRecognizer` (`createOnDeviceSpeechRecognizer`) and feeds it
@@ -62,7 +84,7 @@ to-dos with no speaker attribution, in the transcript's language. The model is `
 
 ## Not in the prototype (next steps)
 
-- Scheduled or place-based start, via a notification with a Start action, and a Wear tile for one-tap start.
+- Place-based start (geofence events may start the FGS, but the mic still needs the Shizuku shell start), and a Wear tile for one-tap start.
 - Live Rewind (the last 15 s): a rolling in-memory ring buffer in the same FGS, sent on demand. It needs
   the FGS running, so it costs the same battery as a recap session.
 - Mirroring recaps to the Mac over FoldSync (a new `recap` message) and a 7-day auto-delete with "keep".
