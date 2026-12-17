@@ -40,7 +40,7 @@ class RecapActivity : ComponentActivity() {
             MaterialTheme {
                 AppScaffold {
                     val tick by WatchStore.changes.collectAsState()
-                    var recaps by remember { mutableStateOf(WatchStore.all(this)) }
+                    var recaps by remember { mutableStateOf(WatchStore.all(this@RecapActivity)) }
                     LaunchedEffect(tick) { recaps = WatchStore.all(this@RecapActivity) }
                     LaunchedEffect(Unit) { while (true) { running = RecordService.running; delay(1000) } }
                     val list = rememberScalingLazyListState()
@@ -81,11 +81,11 @@ class RecapActivity : ComponentActivity() {
         }
         val missing = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isNotEmpty()) { requestPermissions(missing.toTypedArray(), 1); return }
+        if (missing.isNotEmpty()) { askPermissions.launch(missing.toTypedArray()); return }
         startForegroundService(Intent(this, RecordService::class.java).setAction(RecordService.ACTION_START))
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    private val askPermissions = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) toggle()
     }
 }
