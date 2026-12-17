@@ -404,11 +404,15 @@ Accessibility); pressing Control+Option+Command together brings it back at once.
 at the edge stays usable. If the link drops, the Mac gets its pointer back at once.
 
 The Fold (shell UserService) injects mouse events (SOURCE_MOUSE: hover moves, primary button press/release,
-scroll) into display 0 and draws a pointer of its own in an overlay window (the app holds SYSTEM_ALERT_WINDOW,
-granted by shell with appops, no prompt), because Android shows no pointer for injected events. The overlay is
-offset one pixel from the hot spot and never takes touches. On entry it wakes the screen and creates the UHID
-keyboard from Keyboard below; on POINTER_LEAVE it releases any held button, removes the keyboard (the on-screen
-keyboard comes back) and hides the pointer. Keys are raw HID only: the Mac's input method is not used here, so
+scroll) into display 0. Android shows no pointer for injected events, so on entry the Fold also creates a
+hover-only UHID pen digitizer ("FoldSync Mac pointer": USB, Digitizer/Pen, X and Y absolute 0..0x7FFF in the
+display's natural orientation, never touching) and moves it with every POINTER. Android draws its own stylus
+hover pointer for it above every window, the lock screen and shade included, exactly where the injected events
+land (absolute positions, so no pointer speed or acceleration). If /dev/uhid can't be opened, and until the pen
+exists, the app draws a pointer in an overlay window instead (SYSTEM_ALERT_WINDOW, granted by shell with appops,
+no prompt; offset one pixel from the hot spot, never takes touches, hidden under the lock screen). On entry it
+wakes the screen and creates the UHID keyboard from Keyboard below; on POINTER_LEAVE it releases any held button,
+removes the keyboard (the on-screen keyboard comes back) and the pen, and hides the pointer. Keys are raw HID only: the Mac's input method is not used here, so
 text is typed with the Fold's physical keyboard layout.
 
 ### Universal Control over Bluetooth (v9)

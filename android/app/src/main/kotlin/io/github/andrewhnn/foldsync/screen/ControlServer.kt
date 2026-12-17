@@ -18,8 +18,9 @@ import java.util.concurrent.TimeUnit
  * Universal Control (docs/protocol.md "Universal Control"), in the Shizuku UserService as shell: the
  * Mac's mouse and keyboard drive display 0. No video. Mouse input is injected as SOURCE_MOUSE events
  * (hover, primary button, scroll); the Mac's keyboard is a UHID hardware keyboard that exists only
- * while the pointer is on the Fold. Android draws no pointer for injected events, so [cursor] tells
- * the app where to draw one (or to hide it).
+ * while the pointer is on the Fold. Android draws no pointer for injected events, so a hover-only UHID pen
+ * ([UhidPointer]) makes Android draw its own pointer, which shows over the lock screen too. Where /dev/uhid
+ * isn't available, [cursor] tells the app where to draw one in its overlay (or to hide it).
  *
  * Frames come over the session's TCP link ([start]) or, when the Wi-Fi can't carry it, over BLE
  * ([startBle]): the app owns the GATT server and the BLE keys, so it decrypts the Mac's frames and hands
@@ -38,7 +39,7 @@ class ControlServer(
         const val UNREACHABLE = "could not reach the Mac"
     }
 
-    private data class Disp(val w: Int, val h: Int, val dpi: Int)
+    private data class Disp(val w: Int, val h: Int, val dpi: Int, val rotation: Int = 0)
 
     private val link = ScreenLink(sendKey, recvKey, ::onFrame, ::onLinkClosed)
     @Volatile private var running = false
@@ -59,6 +60,10 @@ class ControlServer(
     /** Creating/removing the keyboard runs `settings` commands; keep that off the reader thread, in order. */
     private val kbdExec = Executors.newSingleThreadExecutor { r -> Thread(r, "control-kbd").apply { isDaemon = true } }
     @Volatile private var keyboard: UhidKeyboard? = null
+    /** Android's own pointer while the pointer is on the Fold; null until made (or if it can't be). */
+    @Volatile private var pen: UhidPointer? = null
+    /** The app's overlay cursor is showing (no [pen] yet). */
+    private var overlayShown = false
 
     /** Blocking connect; null on success, else why not. */
     fun start(addrs: List<String>, port: Int): String? {
@@ -149,7 +154,24 @@ class ControlServer(
             buttonDown -> mouse(MotionEvent.ACTION_MOVE, x, y, MotionEvent.BUTTON_PRIMARY, now)
             else -> mouse(MotionEvent.ACTION_HOVER_MOVE, x, y, 0, now, down = now)
         }
-        cursor(x, y, true)
+        showPointer(x, y)
+    }
+
+    /** Moves Android's pointer ([pen]) to ([x], [y]) on display 0, or the overlay cursor until it exists. */
+    private fun showPointer(x: Float, y: Float) {
+        val p = pen
+        if (p == null) {
+            cursor(x, y, true)
+            overlayShown = true
+            return
+        }
+        val d = disp
+        val (nx, ny) = UhidPointer.toNatural(x / maxOf(1, d.w - 1), y / maxOf(1, d.h - 1), d.rotation)
+        p.hover(nx, ny)
+        if (overlayShown) {
+            cursor(x, y, false)
+            overlayShown = false
+        }
     }
 
     private fun release(x: Float, y: Float, now: Long) {
@@ -164,8 +186,16 @@ class ControlServer(
         Log.i(TAG, "pointer entered")
         wake()
         kbdExec.execute {
-            if (!running || keyboard != null) return@execute
-            keyboard = UhidKeyboard.open()?.also { HideSoftKeyboard.acquire() }
+            if (!running) return@execute
+            if (keyboard == null) keyboard = UhidKeyboard.open()?.also { HideSoftKeyboard.acquire() }
+            if (pen == null) {
+                val p = UhidPointer.open() ?: return@execute
+                synchronized(lock) {
+                    if (!running || !onFold) { p.close(); return@execute }
+                    pen = p
+                    showPointer(lastX, lastY)
+                }
+            }
         }
     }
 
@@ -175,8 +205,12 @@ class ControlServer(
         mouse(MotionEvent.ACTION_HOVER_EXIT, lastX, lastY, 0, now, down = now)
         onFold = false
         cursor(lastX, lastY, false)
+        overlayShown = false
+        val p = pen
+        pen = null
         Log.i(TAG, "pointer left")
         val close = Runnable {
+            p?.close()
             keyboard?.let { it.close(); HideSoftKeyboard.release() }
             keyboard = null
         }
@@ -249,6 +283,7 @@ class ControlServer(
                 c.getDeclaredField("logicalWidth").getInt(info),
                 c.getDeclaredField("logicalHeight").getInt(info),
                 c.getDeclaredField("logicalDensityDpi").getInt(info),
+                runCatching { c.getDeclaredField("rotation").getInt(info) }.getOrDefault(0),
             )
         }
     } catch (t: Throwable) {
