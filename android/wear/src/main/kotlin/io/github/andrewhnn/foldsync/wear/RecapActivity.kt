@@ -13,13 +13,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.ColorScheme
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.dynamicColorScheme
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TitleCard
@@ -37,7 +43,8 @@ class RecapActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
+            // The system's (Material You) palette when the watch has one, the stock Wear palette otherwise.
+            MaterialTheme(colorScheme = dynamicColorScheme(this@RecapActivity) ?: ColorScheme()) {
                 AppScaffold {
                     val tick by WatchStore.changes.collectAsState()
                     var recaps by remember { mutableStateOf(WatchStore.all(this@RecapActivity)) }
@@ -45,18 +52,20 @@ class RecapActivity : ComponentActivity() {
                     LaunchedEffect(Unit) { while (true) { running = RecordService.running; delay(1000) } }
                     val list = rememberScalingLazyListState()
                     ScreenScaffold(scrollState = list) { pad ->
-                        ScalingLazyColumn(state = list, contentPadding = pad) {
+                        ScalingLazyColumn(state = list, contentPadding = pad, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             item { ListHeader { Text(getString(R.string.app_name)) } }
                             item {
                                 Button(onClick = ::toggle, modifier = Modifier.fillMaxWidth(),
-                                    label = { Text(getString(if (running) R.string.stop else R.string.start)) },
-                                    secondaryLabel = { Text(getString(if (running) R.string.recording_short else R.string.idle_short)) })
+                                    label = { Text(getString(if (running) R.string.stop else R.string.start), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
+                                    secondaryLabel = { Text(getString(if (running) R.string.recording_short else R.string.idle_short), style = MaterialTheme.typography.bodySmall) })
                             }
                             for (r in recaps) item(key = r.id) {
                                 TitleCard(onClick = { startActivity(Intent(this@RecapActivity, RecapDetailActivity::class.java).putExtra("id", r.id)) },
                                     modifier = Modifier.fillMaxWidth(),
-                                    title = { Text(r.title.ifBlank { if (r.error.isNotBlank()) "Needs attention" else "Recap" }, maxLines = 2) },
-                                    subtitle = { Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(r.endedAt)) + " · ${r.minutes} min") })
+                                    title = { Text(r.title.ifBlank { if (r.error.isNotBlank()) "Needs attention" else "Recap" }, maxLines = 2,
+                                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) },
+                                    subtitle = { Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(r.endedAt)) + " · ${r.minutes} min",
+                                        style = MaterialTheme.typography.labelSmall) })
                             }
                         }
                     }
