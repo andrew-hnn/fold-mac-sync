@@ -409,6 +409,33 @@ keyboard from Keyboard below; on POINTER_LEAVE it releases any held button, remo
 keyboard comes back) and hides the pointer. Keys are raw HID only: the Mac's input method is not used here, so
 text is typed with the Fold's physical keyboard layout.
 
+### Universal Control over Bluetooth (v9)
+A `control` session can run over BLE instead of the Wi-Fi, so the cursor keeps working when the Wi-Fi is slow
+or missing (around 15-30 ms per update instead of a few ms, but steady). The GATT service gains a third
+characteristic, `ctl` `6b0f0004-...`: the Mac writes to it **without response**, the Fold notifies on it. Each
+write or notification is exactly one sealed frame, `[ciphertext || tag]` of `[type u8][payload]` (no length
+prefix, no chunking; every control frame fits one ATT packet at the MTU macOS negotiates). Frames, PING/BYE and
+the counter nonces are as on the TCP link, with keys of their own so the two never share a nonce:
+`kBle = HKDF-SHA256(IKM = the direction's session key, salt = ASCII "foldsync-control-ble", info = ASCII "ble", L = 32)`.
+The Mac subscribes to `ctl` after `tx`; an older Fold has no `ctl`, and the Mac then never offers BLE.
+
+`screen_start` for `control` adds `"ble":true` when the Mac can take the session over BLE. The Fold tries the
+`addrs` as before; if none connects (or `addrs` is empty, with `port` 0: Bluetooth only), it sends its HELLO on
+`ctl` instead and the session runs there. The Mac accepts the HELLO from whichever transport brings it first.
+
+The Mac starts with Bluetooth only when the user turned on "Use Bluetooth only", when it has no LAN address,
+or for 10 minutes after the Wi-Fi was found bad. Mid-session, on the TCP link it sends each PING with an 8-byte
+payload (its monotonic clock, ns); the Fold echoes it as PONG (0x31; only for PINGs with a payload, so older
+Macs never see it). Two round trips of 150 ms or more in the last four, one of 500 ms, a ping unanswered by
+the next one, or the link dropping makes the Mac switch: it ends the TCP session with BYE and starts a new
+`control` session over Bluetooth only. The pointer stays where it was: once the new session is ready the Mac
+sends POINTER again and the Fold re-enters. While a BLE link is backed up, the Mac collapses consecutive
+POINTERs with the same buttons into the latest and adds up consecutive SCROLLs.
+
+The Fold's shell service can't reach the GATT server, so in a BLE session the app decrypts the Mac's frames and
+hands them over (`IScreenService.controlFrame`), and encrypts the service's frames
+(`IScreenCallback.onControlSend`).
+
 ### Live activities (v7)
 - `live`: Fold -> Mac for ongoing "live" cards: Android 16 promoted notifications (`FLAG_PROMOTED_ONGOING`,
   `ProgressStyle`) and Samsung Now Bar cards (`android.ongoingActivityNoti.*` extras, e.g. Clock timer and

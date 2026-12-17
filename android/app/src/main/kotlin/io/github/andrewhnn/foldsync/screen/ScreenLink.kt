@@ -87,7 +87,8 @@ class ScreenLink(
                     val (type, payload) = reader.read()
                     lastHeard = System.currentTimeMillis()
                     when (type) {
-                        ScreenProto.PING -> Unit
+                        // A PING with a payload asks for it back (control sessions measure the Wi-Fi).
+                        ScreenProto.PING -> if (payload.isNotEmpty()) send(ScreenProto.PONG, payload)
                         ScreenProto.BYE -> { reason = "Mac ended the session"; break }
                         else -> onFrame(type, payload)
                     }

@@ -11,6 +11,11 @@ import Security
 /// (ControlInput) and its own `control` screen session, separate from ScreenSharing's, so it runs
 /// alongside an extend or mirror session. The session starts at the first push and ends when the
 /// Fold's screen turns off or the user disconnects.
+///
+/// The session's frames go over the Wi-Fi (TCP) when it works and over Bluetooth (BleControlLink) when
+/// it doesn't: no usable address, the Fold can't connect, the link drops, or its PING round trips show
+/// lag. A switch mid-session starts a new Bluetooth session and keeps the pointer where it is. After a
+/// switch, new sessions use Bluetooth for `bleStickiness`, then try the Wi-Fi again.
 @MainActor
 final class UniversalControl: ObservableObject {
     enum Status: Equatable {
@@ -42,7 +47,26 @@ final class UniversalControl: ObservableObject {
         return v > 0 ? min(4, max(0.25, v)) : 1
     }
 
+    /// Always use Bluetooth for Universal Control, never the Wi-Fi.
+    @Published var bluetoothOnly: Bool = UserDefaults.standard.bool(forKey: "ucBluetoothOnly") {
+        didSet { UserDefaults.standard.set(bluetoothOnly, forKey: "ucBluetoothOnly") }
+    }
+
+    /// The BLE central; set by AppState. Its control callbacks come here.
+    weak var central: BleCentral? {
+        didSet {
+            central?.onControlFrame = { [weak self] data in self?.bleFrame(data) }
+            central?.onControlWritable = { [weak self] in (self?.link as? BleControlLink)?.pump() }
+            central?.onControlLost = { [weak self] in
+                (self?.link as? BleControlLink)?.lost()
+                self?.pendingBle = nil
+            }
+        }
+    }
+
     @Published private(set) var status: Status = .off
+    /// The running session goes over Bluetooth.
+    @Published private(set) var overBluetooth = false
     @Published private(set) var lastError: String?
 
     var deviceId = ""
@@ -56,7 +80,13 @@ final class UniversalControl: ObservableObject {
     private var sid: String?
     private var keys: (send: SymmetricKey, recv: SymmetricKey)?
     private var listener: NWListener?
-    private var link: ScreenLink?
+    private var link: ControlTransport?
+    /// Bluetooth candidate for the session being set up: takes the Fold's HELLO on ctl.
+    private var pendingBle: BleControlLink?
+    private var quality = ControlLinkQuality()
+    /// Until then, new sessions go straight to Bluetooth (the Wi-Fi was bad).
+    private var preferBleUntil = Date.distantPast
+    private static let bleStickiness: TimeInterval = 10 * 60
     private var timeout: DispatchWorkItem?
 
     init() {
@@ -83,10 +113,12 @@ final class UniversalControl: ObservableObject {
         case .needsPermission: return "Allow FoldSync in Accessibility"
         case .ready: return lastError.map { "Ready (last: \($0))" } ?? edgeHint
         case .connecting: return "Connecting to \(peerName)…"
-        case .connected: return "Connected to \(peerName)"
-        case .onFold: return "Controlling \(peerName)"
+        case .connected: return "Connected to \(peerName)" + via
+        case .onFold: return "Controlling \(peerName)" + via
         }
     }
+
+    private var via: String { overBluetooth ? " over Bluetooth" : "" }
 
     private var edgeHint: String {
         switch placement {
@@ -157,6 +189,7 @@ final class UniversalControl: ObservableObject {
 
     private func startSession() {
         guard enabled, sid == nil else { return }
+        quality = ControlLinkQuality()
         guard let codec = codecProvider?() else {
             input.sessionEnded()
             lastError = "Pair with the Fold first"
@@ -170,8 +203,22 @@ final class UniversalControl: ObservableObject {
         }
         let sid = Message.newId()
         self.sid = sid
-        keys = (ScreenProto.sessionKey(directionKey: codec.sendKey, salt: salt),
-                ScreenProto.sessionKey(directionKey: codec.receiveKey, salt: salt))
+        let sessionKeys = (send: ScreenProto.sessionKey(directionKey: codec.sendKey, salt: salt),
+                           recv: ScreenProto.sessionKey(directionKey: codec.receiveKey, salt: salt))
+        keys = sessionKeys
+        let canBle = central?.canCarryControl == true
+        pendingBle = canBle ? central.map { BleControlLink(central: $0, sendKey: sessionKeys.send, recvKey: sessionKeys.recv) } : nil
+        status = .connecting
+        armTimeout(sid: sid)
+        if canBle, bluetoothOnly || Date() < preferBleUntil || ScreenSharing.localIPv4Addresses().isEmpty {
+            // Bluetooth only: no listener; the Fold answers on ctl.
+            appLog.info("control: starting over Bluetooth")
+            let msg = Message.screenStart(from: deviceId, sid: sid, mode: .control, salt: salt, port: 0, addrs: [], ble: true)
+            if sendToFold?(msg) != true {
+                endSession(reason: "\(peerName) is not connected over Bluetooth", notifyFold: false, isError: true)
+            }
+            return
+        }
         let l: NWListener
         do {
             let tcp = NWProtocolTCP.Options()
@@ -189,7 +236,10 @@ final class UniversalControl: ObservableObject {
             Task { @MainActor in self?.listenerChanged(state, sid: sid, salt: salt) }
         }
         l.start(queue: .main)
-        status = .connecting
+    }
+
+    private func armTimeout(sid: String) {
+        timeout?.cancel()
         let t = DispatchWorkItem { [weak self] in
             Task { @MainActor in
                 guard let self, self.sid == sid, self.link == nil else { return }
@@ -206,8 +256,9 @@ final class UniversalControl: ObservableObject {
         case .ready:
             guard let port = listener?.port?.rawValue else { return }
             let addrs = ScreenSharing.localIPv4Addresses()
-            guard !addrs.isEmpty else { endSession(reason: "no network address", notifyFold: false, isError: true); return }
-            let msg = Message.screenStart(from: deviceId, sid: sid, mode: .control, salt: salt, port: port, addrs: addrs)
+            let ble = pendingBle != nil
+            guard !addrs.isEmpty || ble else { endSession(reason: "no network address", notifyFold: false, isError: true); return }
+            let msg = Message.screenStart(from: deviceId, sid: sid, mode: .control, salt: salt, port: port, addrs: addrs, ble: ble)
             appLog.info("control: waiting on \(addrs.joined(separator: ","), privacy: .public):\(port, privacy: .public)")
             if sendToFold?(msg) != true {
                 endSession(reason: "\(peerName) is not connected over Bluetooth", notifyFold: false, isError: true)
@@ -241,8 +292,41 @@ final class UniversalControl: ObservableObject {
         }
     }
 
-    private func begin(_ link: ScreenLink, hello: [String: Any], sid: String) {
+    /// A sealed frame on ctl: the Fold's HELLO for a Bluetooth session, or a frame of the running one.
+    private func bleFrame(_ data: Data) {
+        if let b = link as? BleControlLink { b.handle(data); return }
+        guard let sid, link == nil, let candidate = pendingBle else { return }
+        guard let (type, payload) = candidate.open(data), type == .hello,
+              let o = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+              o["sid"] as? String == sid, o["mode"] as? String == ScreenProto.Mode.control.rawValue else {
+            appLog.error("control: dropped a Bluetooth frame that wasn't this session's HELLO")
+            pendingBle = nil
+            return
+        }
+        begin(candidate, hello: o, sid: sid)
+    }
+
+    /// The Wi-Fi link is too slow or dropped: carry on over Bluetooth in a new session, keeping the
+    /// pointer where it is (ControlInput resends it when the new session is ready).
+    private func switchToBluetooth(_ why: String) {
+        guard enabled, sid != nil, let old = link as? ScreenLink, central?.canCarryControl == true else { return }
+        appLog.info("control: switching to Bluetooth (\(why, privacy: .public))")
+        preferBleUntil = Date().addingTimeInterval(Self.bleStickiness)
+        old.onClose = nil
+        old.onRtt = nil
+        old.close("switching to Bluetooth")
+        link = nil
+        sid = nil
+        keys = nil
+        timeout?.cancel()
+        timeout = nil
+        startSession()
+    }
+
+    private func begin(_ link: ControlTransport, hello: [String: Any], sid: String) {
         self.link = link
+        pendingBle = nil
+        overBluetooth = link is BleControlLink
         edgeCue.update(nil)
         listener?.cancel()
         listener = nil
@@ -251,11 +335,26 @@ final class UniversalControl: ObservableObject {
         link.onClose = { [weak self] reason in
             Task { @MainActor in
                 guard let self, self.sid == sid else { return }
-                self.endSession(reason: reason, notifyFold: false, isError: !reason.contains("ended the session"))
+                let ended = reason.contains("ended the session")
+                if !ended, self.link is ScreenLink, self.central?.canCarryControl == true {
+                    self.switchToBluetooth(reason)
+                } else {
+                    self.endSession(reason: reason, notifyFold: false, isError: !ended)
+                }
+            }
+        }
+        if let tcp = link as? ScreenLink, !bluetoothOnly {
+            tcp.onRtt = { [weak self] rtt in
+                Task { @MainActor in
+                    guard let self, self.sid == sid, self.link === tcp else { return }
+                    if self.quality.feed(rtt: rtt) {
+                        self.switchToBluetooth("Wi-Fi round trip \(Int(rtt * 1000)) ms")
+                    }
+                }
             }
         }
         let input = self.input
-        let send: (ScreenProto.FrameType, Data) -> Void = { [weak link] t, p in link?.send(t, p) }
+        let send: (ScreenProto.FrameType, Data) -> Void = { [weak link] t, p in link?.send(t, p, droppable: false) }
         link.onFrame = { [weak self] type, payload in
             guard type == .size, let s = Self.size(payload) else { return }
             DispatchQueue.main.async {
@@ -267,7 +366,7 @@ final class UniversalControl: ObservableObject {
             endSession(reason: "bad HELLO", notifyFold: true, isError: true)
             return
         }
-        appLog.info("control: session started, Fold \(s.w, privacy: .public)x\(s.h, privacy: .public) dpi \(s.dpi, privacy: .public)")
+        appLog.info("control: session started\(self.via, privacy: .public), Fold \(s.w, privacy: .public)x\(s.h, privacy: .public) dpi \(s.dpi, privacy: .public)")
         input.sessionReady(width: s.w, height: s.h, dpi: s.dpi, send: send)
         link.startReading()
         status = .connected
@@ -297,6 +396,8 @@ final class UniversalControl: ObservableObject {
         listener = nil
         link?.close(reason)
         link = nil
+        pendingBle = nil
+        overBluetooth = false
         if isError { lastError = reason }
         if enabled, input.isRunning { status = .ready }
     }

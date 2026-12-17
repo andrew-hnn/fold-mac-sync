@@ -62,6 +62,8 @@ object ScreenProto {
     const val SHORTCUT_BRUSH_SMALLER: Byte = 5
     const val SHORTCUT_BRUSH_LARGER: Byte = 6
     const val PING: Byte = 0x30
+    /** Reply to a PING that carries a payload (the Mac measures the round trip in control sessions). */
+    const val PONG: Byte = 0x31
     const val BYE: Byte = 0x3F
 
     const val TOUCH_DOWN = 0
@@ -83,6 +85,16 @@ object ScreenProto {
     /** Session key for one direction from that direction's pairing key and the session salt. */
     fun sessionKey(directionKey: ByteArray, salt: ByteArray): ByteArray =
         Crypto.hkdfSha256(ikm = directionKey, salt = SALT_PREFIX + salt, info = INFO, length = Crypto.KEY_LEN)
+
+    private val BLE_SALT = "foldsync-control-ble".toByteArray(Charsets.US_ASCII)
+    private val BLE_INFO = "ble".toByteArray(Charsets.US_ASCII)
+
+    /**
+     * Key for a control session's frames over BLE (docs/protocol.md "Universal Control over Bluetooth"),
+     * from that direction's session key. Separate from the TCP key so the two counters never share nonces.
+     */
+    fun bleKey(sessionKey: ByteArray): ByteArray =
+        Crypto.hkdfSha256(ikm = sessionKey, salt = BLE_SALT, info = BLE_INFO, length = Crypto.KEY_LEN)
 
     fun decodeSalt(b64url: String): ByteArray? = try {
         Base64.getUrlDecoder().decode(b64url).takeIf { it.size == 16 }

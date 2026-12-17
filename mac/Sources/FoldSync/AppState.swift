@@ -289,6 +289,7 @@ final class AppState: ObservableObject {
         control.deviceId = deviceId
         control.sendToFold = { [weak self] msg in self?.send(msg) ?? false }
         control.codecProvider = { [weak self] in self?.codec }
+        control.central = central
         if let name = defaults.string(forKey: Keys.peerName) { control.peerName = name }
         control.resume()
 

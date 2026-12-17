@@ -10,4 +10,7 @@ interface IScreenCallback {
      * no pointer for injected mouse events, so the app draws one in an overlay.
      */
     oneway void onPointer(String sid, float x, float y, boolean visible) = 2;
+
+    /** Universal Control over Bluetooth: a frame for the Mac; the app encrypts and sends it. */
+    oneway void onControlSend(String sid, byte type, in byte[] payload) = 3;
 }

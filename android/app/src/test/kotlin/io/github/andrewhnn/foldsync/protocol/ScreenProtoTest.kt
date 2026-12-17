@@ -20,6 +20,12 @@ class ScreenProtoTest {
             ScreenProto.sessionKey(keys.macToFold, salt).toHex())
     }
 
+    // Universal Control over Bluetooth; same vector in the Swift ScreenTests.
+    @Test fun bleKey() {
+        assertEquals("9c9c23324ec315a19a1f6803fb9efd50d4d54d3a45e592ac1027739706a10ae2",
+            ScreenProto.bleKey(ByteArray(32) { it.toByte() }).toHex())
+    }
+
     @Test fun counterNonceVectors() {
         val k = ScreenProto.sessionKey(Crypto.deriveKeys(pairKey).foldToMac, salt)
         val c = ScreenProto.CounterCipher(k)

@@ -40,6 +40,8 @@ public enum ScreenProto {
         /// Mac -> Fold, control sessions: the pointer went back to the Mac.
         case pointerLeave = 0x29
         case ping = 0x30
+        /// Reply to a PING with a payload, echoing it (control sessions measure the Wi-Fi round trip).
+        case pong = 0x31
         case bye = 0x3F
         case transferMetadata = 0x40
         case transferPull = 0x41
@@ -68,6 +70,15 @@ public enum ScreenProto {
     /// Session key for one direction from that direction's pairing key and the 16-byte session salt.
     public static func sessionKey(directionKey: SymmetricKey, salt: Data) -> SymmetricKey {
         HKDF<SHA256>.deriveKey(inputKeyMaterial: directionKey, salt: saltPrefix + salt, info: info, outputByteCount: 32)
+    }
+
+    static let bleSalt = Data("foldsync-control-ble".utf8)
+    static let bleInfo = Data("ble".utf8)
+
+    /// Key for a control session's frames over BLE, from that direction's session key. Separate from the
+    /// TCP key so the two counters never share nonces.
+    public static func bleKey(sessionKey: SymmetricKey) -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: sessionKey, salt: bleSalt, info: bleInfo, outputByteCount: 32)
     }
 
     public static func base64url(_ d: Data) -> String {
@@ -346,7 +357,7 @@ extension Array where Element == UInt8 {
 public extension Message {
     /// `bufferMs` > 0 asks the Fold for smooth playback (extend mode; see FramePacer).
     static func screenStart(from: String, sid: String, mode: ScreenProto.Mode, salt: Data, port: UInt16, addrs: [String],
-                            bufferMs: Int = 0, notifKey: String? = nil, pkg: String? = nil) -> Message {
+                            bufferMs: Int = 0, notifKey: String? = nil, pkg: String? = nil, ble: Bool = false) -> Message {
         var body: [String: JSONValue] = [
             "sid": .string(sid),
             "mode": .string(mode.rawValue),
@@ -357,6 +368,7 @@ public extension Message {
         if bufferMs > 0 { body["buffer_ms"] = .int(Int64(bufferMs)) }
         if let notifKey { body["notif_key"] = .string(notifKey) }
         if let pkg { body["pkg"] = .string(pkg) }
+        if ble { body["ble"] = .bool(true) }
         return Message(t: ScreenProto.screenStart, from: from, body: body)
     }
 
