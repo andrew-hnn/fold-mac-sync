@@ -33,6 +33,15 @@ object RecapProcessor {
             val language = prefs.getString("language", null) ?: Locale.getDefault().toLanguageTag()
             var transcript = ""
             val recap = try {
+                Gemma.finishDownload(ctx)
+                val gemma = if (Gemma.available(ctx)) runCatching { Gemma.process(ctx, chunks, language, Summariser.SYSTEM) }
+                    .onFailure { Log.w("Recap", "Gemma failed", it) }.getOrNull() else null
+                if (gemma != null) {
+                    transcript = gemma.transcript
+                    val missing = expectedChunks - chunks.size
+                    return@withLock finish(ctx, Recap(session, System.currentTimeMillis(), chunks.size, gemma.summary, transcript,
+                        if (missing > 0) "$missing minute(s) of audio didn't arrive from the watch" else null))
+                }
                 // ML Kit speech (reads the Ogg chunks directly) first; the platform recogniser if it isn't on this phone.
                 transcript = runCatching { OnDevice.transcribe(chunks, language) }
                     .onFailure { Log.w("Recap", "ML Kit speech failed", it) }.getOrNull()
@@ -52,11 +61,15 @@ object RecapProcessor {
                 Log.w("Recap", "session $session failed", e)
                 Recap(session, System.currentTimeMillis(), chunks.size, "", transcript, e.message ?: e.toString())
             }
-            RecapStore.save(ctx, recap)
-            // Audio stays with the recap so it can be played back in the app; deleting the recap deletes it.
-            changes.value++
-            notify(ctx, recap)
+            finish(ctx, recap)
         }
+    }
+
+    private fun finish(ctx: Context, recap: Recap) {
+        RecapStore.save(ctx, recap)
+        // Audio stays with the recap so it can be played back in the app; deleting the recap deletes it.
+        changes.value++
+        notify(ctx, recap)
     }
 
     private fun notify(ctx: Context, r: Recap) {

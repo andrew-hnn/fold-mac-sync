@@ -74,6 +74,11 @@ class RecapsActivity : ComponentActivity() {
                                 Column(Modifier.padding(16.dp)) {
                                     Text("On-device AI", style = MaterialTheme.typography.titleSmall)
                                     Text(ai, style = MaterialTheme.typography.bodySmall)
+                                    var g by remember { mutableStateOf(Gemma.also { it.finishDownload(this@RecapsActivity) }.status(this@RecapsActivity)) }
+                                    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(3000); Gemma.finishDownload(this@RecapsActivity); g = Gemma.status(this@RecapsActivity) } }
+                                    Text(g, style = MaterialTheme.typography.bodySmall)
+                                    if (!Gemma.available(this@RecapsActivity) && !g.contains("downloading"))
+                                        TextButton({ Gemma.download(this@RecapsActivity); g = Gemma.status(this@RecapsActivity) }) { Text("Download Gemma 4 (2.6 GB, listens to audio on the phone)") }
                                     TextButton({
                                         scope.launch {
                                             val l = lang.ifBlank { Locale.getDefault().toLanguageTag() }
@@ -82,7 +87,7 @@ class RecapsActivity : ComponentActivity() {
                                             Log.i("RecapOnDevice", log.replace('\n', ';'))
                                             ai = OnDevice.status(l) + "\n" + log.lineSequence().lastOrNull { it.isNotBlank() }.orEmpty()
                                         }
-                                    }) { Text("Download models") }
+                                    }) { Text("Download ML Kit models") }
                                 }
                             }
                         }

@@ -93,3 +93,11 @@ to-dos with no speaker attribution, in the transcript's language. The model is `
   the FGS running, so it costs the same battery as a recap session.
 - Mirroring recaps to the Mac over FoldSync (a new `recap` message) and a 7-day auto-delete with "keep".
 - Resuming a recap the Fold didn't finish if the FoldSync process was killed mid-transcription.
+
+## On-device models (Dec 17)
+
+- Gemini Nano through ML Kit isn't offered on the Fold6 (AICore says feature 636 not found). ML Kit speech basic mode works.
+- Gemma 4 E2B (`gemma-4-E2B-it.litertlm`, 2.58 GB, Apache-2.0, from litert-community on Hugging Face) runs through LiteRT-LM on the CPU.
+  It listens to the audio itself (30 s WAV segments decoded from the watch's Ogg chunks), writes the transcript, then the recap.
+  It is downloaded from the Recaps screen with the system download manager. Order: Gemma if downloaded, else ML Kit speech
+  (or the platform recogniser) plus Nano or Claude.

@@ -58,4 +58,6 @@ dependencies {
     // On-device Gemini Nano (AICore) for summaries and ML Kit speech recognition for transcripts.
     implementation(libs.mlkit.genai.prompt)
     implementation(libs.mlkit.genai.speech)
+    // Gemma 4 E2B (audio in) through LiteRT-LM, for phones without Nano.
+    implementation(libs.litertlm.android)
 }
