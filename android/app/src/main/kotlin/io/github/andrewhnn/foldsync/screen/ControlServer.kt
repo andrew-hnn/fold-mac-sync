@@ -18,8 +18,9 @@ import java.util.concurrent.TimeUnit
  * Universal Control (docs/protocol.md "Universal Control"), in the Shizuku UserService as shell: the
  * Mac's mouse and keyboard drive display 0. No video. Mouse input is injected as SOURCE_MOUSE events
  * (hover, primary button, scroll); the Mac's keyboard is a UHID hardware keyboard that exists only
- * while the pointer is on the Fold. Android draws no pointer for injected events, so a hover-only UHID pen
- * ([UhidPointer]) makes Android draw its own pointer, which shows over the lock screen too. Where /dev/uhid
+ * while the pointer is on the Fold. Android draws no pointer for injected events, so a UHID drawing tablet
+ * whose pen only hovers ([UhidPointer]) makes Android draw its default arrow, which shows over the lock
+ * screen too. Where /dev/uhid
  * isn't available, [cursor] tells the app where to draw one in its overlay (or to hide it).
  *
  * Frames come over the session's TCP link ([start]) or, when the Wi-Fi can't carry it, over BLE
@@ -166,6 +167,13 @@ class ControlServer(
             return
         }
         val d = disp
+        val (nw, nh) = naturalSize(d)
+        if (p.width != nw || p.height != nh) {
+            // The display changed size (folded, unfolded): a tablet the new size.
+            p.close()
+            pen = UhidPointer.open(nw, nh)
+            return showPointer(x, y)
+        }
         val (nx, ny) = UhidPointer.toNatural(x / maxOf(1, d.w - 1), y / maxOf(1, d.h - 1), d.rotation)
         p.hover(nx, ny)
         if (overlayShown) {
@@ -189,7 +197,8 @@ class ControlServer(
             if (!running) return@execute
             if (keyboard == null) keyboard = UhidKeyboard.open()?.also { HideSoftKeyboard.acquire() }
             if (pen == null) {
-                val p = UhidPointer.open() ?: return@execute
+                val (nw, nh) = naturalSize(disp)
+                val p = UhidPointer.open(nw, nh) ?: return@execute
                 synchronized(lock) {
                     if (!running || !onFold) { p.close(); return@execute }
                     pen = p
@@ -255,6 +264,8 @@ class ControlServer(
     }
 
     // ---- display 0 ----
+
+    private fun naturalSize(d: Disp) = if (d.rotation and 1 == 1) d.h to d.w else d.w to d.h
 
     private fun sizeJson(d: Disp) = JSONObject().put("w", d.w).put("h", d.h).put("dpi", d.dpi)
 

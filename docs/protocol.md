@@ -405,14 +405,16 @@ at the edge stays usable. If the link drops, the Mac gets its pointer back at on
 
 The Fold (shell UserService) injects mouse events (SOURCE_MOUSE: hover moves, primary button press/release,
 scroll) into display 0. Android shows no pointer for injected events, so on entry the Fold also creates a
-hover-only UHID pen digitizer ("FoldSync Mac pointer": USB, Digitizer/Pen, X and Y absolute 0..0x7FFF in the
-display's natural orientation, never touching) and moves it with every POINTER. Android draws its own stylus
-hover pointer for it above every window, the lock screen and shade included, exactly where the injected events
-land (absolute positions, so no pointer speed or acceleration). If /dev/uhid can't be opened, and until the pen
-exists, the app draws a pointer in an overlay window instead (SYSTEM_ALERT_WINDOW, granted by shell with appops,
+virtual USB drawing tablet with UHID ("FoldSync Mac pointer": a Generic Desktop Pointer application with a
+stylus that only hovers, X and Y absolute in pixels of display 0 in its natural orientation) and moves it with
+every POINTER. Android 17 draws its default mouse arrow for a drawing tablet, above every window, the lock
+screen and shade included, exactly where the injected events land (absolute positions, so no pointer speed or
+acceleration). A Digitizer/Pen application would be marked direct by the kernel and get the S Pen hover dot
+instead. If /dev/uhid can't be opened, and until the tablet exists, the app draws a pointer in an overlay
+window instead (SYSTEM_ALERT_WINDOW, granted by shell with appops,
 no prompt; offset one pixel from the hot spot, never takes touches, hidden under the lock screen). On entry it
 wakes the screen and creates the UHID keyboard from Keyboard below; on POINTER_LEAVE it releases any held button,
-removes the keyboard (the on-screen keyboard comes back) and the pen, and hides the pointer. Keys are raw HID only: the Mac's input method is not used here, so
+removes the keyboard (the on-screen keyboard comes back) and the tablet, and hides the pointer. Keys are raw HID only: the Mac's input method is not used here, so
 text is typed with the Fold's physical keyboard layout.
 
 ### Universal Control over Bluetooth (v9)
