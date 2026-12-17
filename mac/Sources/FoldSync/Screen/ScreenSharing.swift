@@ -19,7 +19,11 @@ final class ScreenSharing: ObservableObject {
         case active(ScreenProto.Mode)
     }
 
-    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var phase: Phase = .idle {
+        didSet { if phase != oldValue { onPhaseChange?(phase) } }
+    }
+    /// Universal Control pauses while any screen session runs.
+    var onPhaseChange: ((Phase) -> Void)?
     @Published private(set) var lastError: String?
     /// Playback: false = low latency (each frame shown on arrival), true = smooth (frames paced
     /// `smoothBufferMs` behind arrival, hiding short Wi-Fi gaps). Applies to the next session.

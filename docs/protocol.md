@@ -379,8 +379,9 @@ the first left or right edge that successfully hands off the pointer and keeps i
 user looks at the Fold itself. It is a screen session with mode `control`, started by the Mac the first time
 the pointer is pushed past the edge (`screen_start` as above, without `buffer_ms`). If the pointer stays
 at that edge, it crosses as soon as the Fold connects. Moving away or clicking cancels the pending crossing.
-A progress cue appears at the Mac's edge for the initial connection. The session runs alongside extend,
-mirror and app sessions and stays connected while the pointer is back on the Mac. Turning off the Fold's
+A progress cue appears at the Mac's edge for the initial connection. Universal Control is off while an extend,
+mirror or app session runs or starts: the Mac ends the control session (`screen_stop`), turns its event tap off
+and turns it back on when screen sharing ends. Otherwise the session stays connected while the pointer is back on the Mac. Turning off the Fold's
 screen, disconnecting, or disabling Universal Control ends it. The next push starts a new session.
 
 The Fold's HELLO is `{"sid","mode":"control","w","h","dpi"}` with display 0's logical size (rotation applied)
@@ -390,24 +391,43 @@ and density; it sends SIZE (same JSON) when that changes (folded/unfolded, rotat
 |---|---|---|
 | 0x28 | POINTER | `[buttons u8: bit0 primary][x f32][y f32]`, x, y in 0..1 of display 0. The whole pointer state: the first one after start or POINTER_LEAVE means the pointer has entered the Fold |
 | 0x29 | POINTER_LEAVE | empty: the pointer went back to the Mac |
+| 0x2B | POINTER_MOVE | `[buttons u8][dx f32][dy f32][side u8]`, only when the Fold's HELLO has `"exit":"fold"`: a mouse move in Fold pixels (Mac delta × `dpi / 160 * speed`) and where the Fold sits (0 left, 1 right, 2 above, 3 below of the Mac). Sent instead of POINTER for moves; POINTER still comes on entry and button changes |
+| 0x2A | POINTER_EXIT | Fold -> Mac, same sessions: `[fraction f32]`, the pointer was pushed past the Fold's edge that faces the Mac, this far along it (0..1) |
 | 0x21 | SCROLL | as above, at the pointer |
 | 0x22 | KEY | right button = BACK, middle = HOME, side buttons = BACK |
 | 0x24 | HID_REPORT | the Mac keyboard's whole state, as in Keyboard below, sent only while the pointer is on the Fold |
 
 The Mac keeps the pointer position itself. Mouse deltas (already accelerated by macOS) move it by
 `dpi / 160 * speed` Fold pixels per Mac point, clamped to the display. Pushing past the Fold's edge that faces the Mac sends
-POINTER_LEAVE and puts the Mac pointer back at the matching place on its edge. The next handoff restores the
+POINTER_LEAVE and puts the Mac pointer back at the matching place on its edge. A Fold whose HELLO has
+`"exit":"fold"` owns its pointer instead: the Mac sends its moves as POINTER_MOVE, keeps its own copy only
+inside the Fold's screen, and leaves when the Fold sends POINTER_EXIT (at that fraction), then sends
+POINTER_LEAVE as usual. The Fold sends it once the pointer, at its Mac-facing edge, has been pushed 24 dp
+further with no button held. The next handoff restores the
 last position on the Fold, even if the display size changed in the meantime. While the pointer is on the Fold
 the Mac hides its own pointer, freezes it, and swallows mouse, scroll and key events (an event tap, which needs
 Accessibility); pressing Control+Option+Command together brings it back at once. Entering needs a push of 24 points past the edge, with no button held, so a scroll bar
 at the edge stays usable. If the link drops, the Mac gets its pointer back at once.
 
 The Fold (shell UserService) injects mouse events (SOURCE_MOUSE: hover moves, primary button press/release,
-scroll) into display 0 and draws a pointer of its own in an overlay window (the app holds SYSTEM_ALERT_WINDOW,
-granted by shell with appops, no prompt), because Android shows no pointer for injected events. The overlay is
-offset one pixel from the hot spot and never takes touches. On entry it wakes the screen and creates the UHID
-keyboard from Keyboard below; on POINTER_LEAVE it releases any held button, removes the keyboard (the on-screen
-keyboard comes back) and hides the pointer. Keys are raw HID only: the Mac's input method is not used here, so
+scroll) into display 0 only until its virtual mouse exists. On entry the Fold creates a virtual USB mouse
+with UHID ("FoldSync Mac mouse", 3 buttons, relative 16-bit X/Y), so Android draws its default arrow above every
+window, the lock screen and shade included, and from then on the mouse carries the moves and the primary button:
+Android clicks, drags and runs its gestures under its own arrow, as with a real mouse (injected events from a
+second device would cancel the mouse's, and the other way round). The new arrow is put at the entry point once
+(into the corner, across, and one fix from IInputManager.getCursorPositionInLogicalDisplay); after that Android
+owns its position, and nothing moves it but the Mac's moves (divided by Android's dpi/160 pixels per count).
+The Mac's moves are already accelerated by macOS (mouse or trackpad), so while the pointer is on the Fold it
+turns Android's mouse acceleration off and the pointer speed to default (system settings
+mouse_pointer_acceleration_enabled = 0, pointer_speed = 0) and puts the user's values back when it leaves; a
+marker file (/data/local/tmp/foldsync-mouse-restore) keeps them, so the next start fixes a session that died. The Fold reads the arrow's position when a move pushes towards the Mac-facing edge, to
+decide POINTER_EXIT. Scrolls stay injected, at the arrow. If /dev/uhid can't be opened, and until the mouse
+exists, the Fold tracks the position itself from the moves, injects mouse events (SOURCE_MOUSE: hover moves,
+primary button press/release) and the app draws a pointer in an overlay window instead (SYSTEM_ALERT_WINDOW,
+granted by shell with appops,
+no prompt; offset one pixel from the hot spot, never takes touches, hidden under the lock screen). On entry it
+wakes the screen and creates the UHID keyboard from Keyboard below; on POINTER_LEAVE it releases any held button,
+removes the keyboard (the on-screen keyboard comes back) and the mouse, and hides the pointer. Keys are raw HID only: the Mac's input method is not used here, so
 text is typed with the Fold's physical keyboard layout.
 
 ### Universal Control over Bluetooth (v9)

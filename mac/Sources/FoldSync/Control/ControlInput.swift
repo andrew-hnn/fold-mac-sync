@@ -32,6 +32,8 @@ final class ControlInput {
     /// The running session: Fold display size and how to send frames. Nil = no session.
     private var fold: (w: Int, h: Int, dpi: Int)?
     private var send: ((ScreenProto.FrameType, Data) -> Void)?
+    /// The Fold owns its arrow and says when the pointer comes back (POINTER_MOVE / POINTER_EXIT).
+    private var foldExits = false
     private var push = EdgePush()
     private var pushSide: ControlSide?
     private var edgeCue: ControlEdgeCue.State?
@@ -140,8 +142,9 @@ final class ControlInput {
     }
 
     /// A session is ready (HELLO) or the Fold's display changed (SIZE).
-    func sessionReady(width: Int, height: Int, dpi: Int, send: @escaping (ScreenProto.FrameType, Data) -> Void) {
+    func sessionReady(width: Int, height: Int, dpi: Int, foldExits: Bool = false, send: @escaping (ScreenProto.FrameType, Data) -> Void) {
         perform { [self] in
+            self.foldExits = foldExits
             if fold == nil { push.reset() }
             fold = (width, height, dpi)
             updateEdgeCue(nil)
@@ -159,6 +162,13 @@ final class ControlInput {
                     enter(hit, flags: CGEventSource.flagsState(.combinedSessionState))
                 }
             }
+        }
+    }
+
+    /// The Fold pushed the pointer past its edge that faces the Mac, `fraction` along it.
+    func foldExited(fraction: Double) {
+        perform { [self] in
+            if tracker != nil { leave(fraction: fraction) }
         }
     }
 
@@ -329,6 +339,14 @@ final class ControlInput {
         switch type {
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
             let dx = event.getDoubleValueField(.mouseEventDeltaX), dy = event.getDoubleValueField(.mouseEventDeltaY)
+            if foldExits {
+                // The Fold moves its own arrow and sends POINTER_EXIT at its edge.
+                let d = t.track(dx: dx, dy: dy)
+                tracker = t
+                guard d.dx != 0 || d.dy != 0 else { return true }
+                send(.pointerMove, ControlMove(buttons: buttons, dx: Float(d.dx), dy: Float(d.dy), side: t.side).payload)
+                return true
+            }
             if let back = t.move(dx: dx, dy: dy) {
                 leave(fraction: back)
                 return true

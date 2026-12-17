@@ -290,6 +290,7 @@ final class AppState: ObservableObject {
         control.sendToFold = { [weak self] msg in self?.send(msg) ?? false }
         control.codecProvider = { [weak self] in self?.codec }
         control.central = central
+        screen.onPhaseChange = { [weak self] phase in self?.control.screenSharing = phase != .idle }
         if let name = defaults.string(forKey: Keys.peerName) { control.peerName = name }
         control.resume()
 

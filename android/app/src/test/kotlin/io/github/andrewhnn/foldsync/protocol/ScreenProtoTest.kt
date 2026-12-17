@@ -92,4 +92,14 @@ class ScreenProtoTest {
         assertNull(ScreenProto.parsePointer(byteArrayOf(1, 2, 3)))
         assertNull(ScreenProto.parsePointer(ScreenProto.pointer(0, Float.NaN, 0f)))
     }
+
+    @Test
+    fun pointerMoveRoundTripsAndExitIsAFloat() {
+        val b = ScreenProto.pointerMove(1, -3.5f, 12f, 1)
+        assertEquals(10, b.size)
+        assertEquals(ScreenProto.PointerMove(1, -3.5f, 12f, 1), ScreenProto.parsePointerMove(b))
+        assertNull(ScreenProto.parsePointerMove(ScreenProto.pointerMove(0, 1f, 1f, 7)))
+        assertNull(ScreenProto.parsePointerMove(byteArrayOf(1, 2)))
+        assertArrayEquals(byteArrayOf(0x3F, 0x00, 0x00, 0x00), ScreenProto.pointerExit(0.5f))
+    }
 }

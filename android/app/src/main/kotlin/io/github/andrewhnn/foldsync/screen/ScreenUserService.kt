@@ -23,6 +23,7 @@ class ScreenUserService : IScreenService.Stub() {
     init {
         // A session killed before it could end cleanly may have left the on-screen keyboard setting off.
         HideSoftKeyboard.restoreIfStale()
+        FlatMouse.release()
     }
     private var mirror: MirrorServer? = null
     /** Universal Control: its own session, alongside a mirror or app session. */
