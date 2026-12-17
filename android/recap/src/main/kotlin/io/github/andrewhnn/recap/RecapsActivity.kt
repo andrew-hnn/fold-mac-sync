@@ -6,7 +6,14 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalFloatingToolbar
+import androidx.compose.material3.ToggleButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -154,31 +161,25 @@ private fun RecapsApp() {
     }
 }
 
-/** Floating pill at the bottom (like Pixel's Now Playing): the active view is a filled capsule with its label. */
+/** Bottom pill (Material 3 Expressive floating toolbar): the active view is a toggle button that shows its label. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun TabPill(tab: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier) {
-    androidx.compose.material3.Surface(modifier, shape = androidx.compose.foundation.shape.CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 3.dp, shadowElevation = 6.dp) {
-        Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            PillItem(tab == 0, Icons.Rounded.AutoAwesome, "Summaries") { onTab(0) }
-            PillItem(tab == 1, Icons.Rounded.GraphicEq, "Recordings") { onTab(1) }
-        }
+    HorizontalFloatingToolbar(expanded = true, modifier = modifier) {
+        PillItem(tab == 0, Icons.Rounded.AutoAwesome, "Summaries") { onTab(0) }
+        PillItem(tab == 1, Icons.Rounded.GraphicEq, "Recordings") { onTab(1) }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PillItem(selected: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    androidx.compose.material3.Surface(onClick = onClick, shape = androidx.compose.foundation.shape.CircleShape,
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent,
-        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant) {
-        // Tapping an item springs it open to show its label; the other collapses back to just its icon.
-        Row(Modifier.height(48.dp).animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.7f, stiffness = 400f))
-            .padding(horizontal = 14.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Icon(icon, if (selected) null else label)
-            androidx.compose.animation.AnimatedVisibility(selected, enter = androidx.compose.animation.expandHorizontally() + androidx.compose.animation.fadeIn(),
-                exit = androidx.compose.animation.shrinkHorizontally() + androidx.compose.animation.fadeOut()) {
-                Text(label, Modifier.padding(start = 8.dp, end = 4.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1)
-            }
+    ToggleButton(checked = selected, onCheckedChange = { onClick() }) {
+        Icon(icon, if (selected) null else label)
+        AnimatedVisibility(selected,
+            enter = expandHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+            exit = shrinkHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec())) {
+            Text(label, Modifier.padding(start = 8.dp), maxLines = 1)
         }
     }
 }
