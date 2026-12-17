@@ -1,0 +1,35 @@
+package io.github.andrewhnn.foldsync.wear
+
+import android.util.Log
+import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.wearable.DataEvent
+import com.google.android.gms.wearable.DataEventBuffer
+import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.Wearable
+import com.google.android.gms.wearable.WearableListenerService
+import java.io.File
+
+/** Stores the recaps (and audio Assets) the phone publishes as /recap/item/<id>; removes them when the phone deletes. */
+class RecapSyncListener : WearableListenerService() {
+    override fun onDataChanged(events: DataEventBuffer) {
+        for (e in events) {
+            val path = e.dataItem.uri.path ?: continue
+            if (!path.startsWith("/recap/item/")) continue
+            val id = path.substringAfterLast('/')
+            if (e.type == DataEvent.TYPE_DELETED) { WatchStore.delete(this, id); continue }
+            runCatching {
+                val map = DataMapItem.fromDataItem(e.dataItem).dataMap
+                val dir = WatchStore.audioDir(this, id).apply { deleteRecursively(); mkdirs() }
+                val n = map.getInt("chunks", 0)
+                for (i in 0 until n) {
+                    val asset = map.getAsset("a$i") ?: continue
+                    val tmp = File(dir, "$i.part")
+                    Tasks.await(Wearable.getDataClient(this).getFdForAsset(asset)).inputStream.use { inp -> tmp.outputStream().use { inp.copyTo(it) } }
+                    tmp.renameTo(File(dir, "$i.ogg"))
+                }
+                WatchStore.save(this, WatchRecap(id, map.getString("title").orEmpty(), map.getString("summary").orEmpty(),
+                    map.getString("transcript").orEmpty(), map.getLong("endedAt"), map.getInt("minutes"), map.getString("error").orEmpty()))
+            }.onFailure { Log.w("RecapSync", "item $id failed", it) }
+        }
+    }
+}

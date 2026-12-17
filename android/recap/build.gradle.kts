@@ -53,6 +53,7 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
+    implementation("androidx.compose.material:material-icons-core")
     implementation(libs.play.services.wearable)
     implementation(libs.anthropic.java)
     // On-device Gemini Nano (AICore) for summaries and ML Kit speech recognition for transcripts.

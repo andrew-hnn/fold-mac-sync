@@ -23,6 +23,7 @@ object RecapStore {
             .put("id", r.id).put("endedAt", r.endedAt).put("minutes", r.minutes)
             .put("summary", r.summary).put("transcript", r.transcript).put("error", r.error)
         File(dir(ctx), "${r.id}.json").writeText(json.toString())
+        WatchSync.push(ctx, r)
     }
 
     fun all(ctx: Context): List<Recap> = dir(ctx).listFiles().orEmpty()
@@ -32,6 +33,7 @@ object RecapStore {
     fun delete(ctx: Context, id: String) {
         File(dir(ctx), "$id.json").delete()
         audioDir(ctx, id).deleteRecursively()
+        WatchSync.delete(ctx, id)
     }
 
     /** The recording's 60 s chunks, in order (empty if none arrived or they were deleted). */

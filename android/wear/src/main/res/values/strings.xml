@@ -1,9 +1,11 @@
 <resources>
     <string name="app_name">Recap</string>
     <string name="start">Start recap</string>
-    <string name="stop">Stop and summarise</string>
+    <string name="stop">Stop</string>
     <string name="idle">Records this conversation and sends it to your Fold for a summary.</string>
     <string name="recording">Listening… the Fold will summarise when you stop.</string>
     <string name="notif_title">Recap is listening</string>
     <string name="notif_channel">Recording</string>
+    <string name="idle_short">Records and sends to your Fold</string>
+    <string name="recording_short">Listening…</string>
 </resources>
