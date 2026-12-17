@@ -13,14 +13,16 @@ import org.json.JSONObject
 import java.lang.reflect.Method
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Universal Control (docs/protocol.md "Universal Control"), in the Shizuku UserService as shell: the
  * Mac's mouse and keyboard drive display 0. No video. Mouse input is injected as SOURCE_MOUSE events
  * (hover, primary button, scroll); the Mac's keyboard is a UHID hardware keyboard that exists only
- * while the pointer is on the Fold. Android draws no pointer for injected events, so a UHID drawing tablet
- * whose pen only hovers ([UhidPointer]) makes Android draw its default arrow, which shows over the lock
- * screen too. Where /dev/uhid
+ * while the pointer is on the Fold. Android draws no pointer for injected events, so a virtual UHID mouse
+ * ([UhidMouse]) makes Android draw its default arrow, which shows over the lock screen too. It is moved by
+ * the Mac's deltas and then corrected to the Mac's position by reading where Android put the arrow. Where /dev/uhid
  * isn't available, [cursor] tells the app where to draw one in its overlay (or to hide it).
  *
  * Frames come over the session's TCP link ([start]) or, when the Wi-Fi can't carry it, over BLE
@@ -38,9 +40,11 @@ class ControlServer(
         private const val TAG = "FoldSyncControl"
         /** Start of [start]'s error when no address answered; the app then falls back to BLE. */
         const val UNREACHABLE = "could not reach the Mac"
+        /** How often the arrow is checked against the Mac's position while it moves. */
+        private const val CORRECT_MS = 60L
     }
 
-    private data class Disp(val w: Int, val h: Int, val dpi: Int, val rotation: Int = 0)
+    private data class Disp(val w: Int, val h: Int, val dpi: Int)
 
     private val link = ScreenLink(sendKey, recvKey, ::onFrame, ::onLinkClosed)
     @Volatile private var running = false
@@ -61,10 +65,19 @@ class ControlServer(
     /** Creating/removing the keyboard runs `settings` commands; keep that off the reader thread, in order. */
     private val kbdExec = Executors.newSingleThreadExecutor { r -> Thread(r, "control-kbd").apply { isDaemon = true } }
     @Volatile private var keyboard: UhidKeyboard? = null
-    /** Android's own pointer while the pointer is on the Fold; null until made (or if it can't be). */
-    @Volatile private var pen: UhidPointer? = null
-    /** The app's overlay cursor is showing (no [pen] yet). */
+    /** Moves Android's arrow while the pointer is on the Fold; null until made (or if it can't be). */
+    @Volatile private var arrow: UhidMouse? = null
+    /** The app's overlay cursor is showing (no [arrow] yet). */
     private var overlayShown = false
+    /** Where the arrow should be (display 0 pixels), and the part of a count not sent yet. Under [lock]. */
+    private var aimX = 0f
+    private var aimY = 0f
+    private var remX = 0f
+    private var remY = 0f
+    /** Pixels per mouse count: Android scales mouse motion by density (corrections absorb the rest). */
+    private val pxPerCount get() = maxOf(1f, disp.dpi / 160f)
+    private val ptrExec = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "control-arrow").apply { isDaemon = true } }
+    private var correction: java.util.concurrent.ScheduledFuture<*>? = null
 
     /** Blocking connect; null on success, else why not. */
     fun start(addrs: List<String>, port: Int): String? {
@@ -114,6 +127,7 @@ class ControlServer(
         watchThread?.interrupt()
         synchronized(lock) { if (onFold) leave() }
         kbdExec.shutdown()
+        ptrExec.shutdown()
         onEnded(reason)
     }
 
@@ -158,27 +172,52 @@ class ControlServer(
         showPointer(x, y)
     }
 
-    /** Moves Android's pointer ([pen]) to ([x], [y]) on display 0, or the overlay cursor until it exists. */
+    /** Moves Android's arrow ([arrow]) to ([x], [y]) on display 0, or the overlay cursor until it exists. */
     private fun showPointer(x: Float, y: Float) {
-        val p = pen
-        if (p == null) {
+        val m = arrow
+        if (m == null) {
             cursor(x, y, true)
             overlayShown = true
             return
         }
-        val d = disp
-        val (nw, nh) = naturalSize(d)
-        if (p.width != nw || p.height != nh) {
-            // The display changed size (folded, unfolded): a tablet the new size.
-            p.close()
-            pen = UhidPointer.open(nw, nh)
-            return showPointer(x, y)
-        }
-        val (nx, ny) = UhidPointer.toNatural(x / maxOf(1, d.w - 1), y / maxOf(1, d.h - 1), d.rotation)
-        p.hover(nx, ny)
+        val g = pxPerCount
+        val fx = (x - aimX) / g + remX
+        val fy = (y - aimY) / g + remY
+        val ix = fx.toInt()
+        val iy = fy.toInt()
+        remX = fx - ix
+        remY = fy - iy
+        aimX = x
+        aimY = y
+        m.move(ix, iy)
         if (overlayShown) {
             cursor(x, y, false)
             overlayShown = false
+        }
+        scheduleCorrection(CORRECT_MS)
+    }
+
+    /** Under [lock]. A correction runs at most every [delayMs] while the pointer moves, and once it stops. */
+    private fun scheduleCorrection(delayMs: Long) {
+        if (correction?.isDone == false || ptrExec.isShutdown) return
+        correction = runCatching { ptrExec.schedule(::correct, delayMs, TimeUnit.MILLISECONDS) }.getOrNull()
+    }
+
+    /** Reads where Android put the arrow and moves it the rest of the way to [aimX], [aimY] (ptrExec). */
+    private fun correct() {
+        repeat(4) {
+            val pos = UhidMouse.cursorPosition(0) ?: return
+            val g = pxPerCount
+            val (m, dx, dy) = synchronized(lock) {
+                val m = arrow ?: return
+                if (!onFold) return
+                remX = 0f
+                remY = 0f
+                Triple(m, aimX - pos.x, aimY - pos.y)
+            }
+            if (abs(dx) < g * 0.6f && abs(dy) < g * 0.6f) return
+            m.move((dx / g).roundToInt(), (dy / g).roundToInt())
+            Thread.sleep(25)
         }
     }
 
@@ -196,13 +235,20 @@ class ControlServer(
         kbdExec.execute {
             if (!running) return@execute
             if (keyboard == null) keyboard = UhidKeyboard.open()?.also { HideSoftKeyboard.acquire() }
-            if (pen == null) {
-                val (nw, nh) = naturalSize(disp)
-                val p = UhidPointer.open(nw, nh) ?: return@execute
+            if (arrow == null) {
+                val m = UhidMouse.open() ?: return@execute
                 synchronized(lock) {
-                    if (!running || !onFold) { p.close(); return@execute }
-                    pen = p
-                    showPointer(lastX, lastY)
+                    if (!running || !onFold) { m.close(); return@execute }
+                    arrow = m
+                    // The arrow is wherever Android left it: aim at the Mac's position and let a correction take it there.
+                    aimX = lastX
+                    aimY = lastY
+                    if (overlayShown) {
+                        cursor(lastX, lastY, false)
+                        overlayShown = false
+                    }
+                    m.move(0, 1) // shows the arrow
+                    scheduleCorrection(40)
                 }
             }
         }
@@ -215,11 +261,13 @@ class ControlServer(
         onFold = false
         cursor(lastX, lastY, false)
         overlayShown = false
-        val p = pen
-        pen = null
+        val m = arrow
+        arrow = null
+        correction?.cancel(false)
+        correction = null
         Log.i(TAG, "pointer left")
         val close = Runnable {
-            p?.close()
+            m?.close()
             keyboard?.let { it.close(); HideSoftKeyboard.release() }
             keyboard = null
         }
@@ -244,6 +292,8 @@ class ControlServer(
 
     /** One mouse event at ([x], [y]) on display 0, as scrcpy injects them. */
     private fun mouse(action: Int, x: Float, y: Float, buttonState: Int, now: Long, actionButton: Int = 0, down: Long = downTime) {
+        // With the virtual mouse, Android sends hover events for the arrow itself; a second stream would jitter.
+        if (arrow != null && (action == MotionEvent.ACTION_HOVER_MOVE || action == MotionEvent.ACTION_HOVER_EXIT)) return
         val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE })
         val coords = arrayOf(MotionEvent.PointerCoords().apply {
             this.x = x; this.y = y
@@ -265,7 +315,6 @@ class ControlServer(
 
     // ---- display 0 ----
 
-    private fun naturalSize(d: Disp) = if (d.rotation and 1 == 1) d.h to d.w else d.w to d.h
 
     private fun sizeJson(d: Disp) = JSONObject().put("w", d.w).put("h", d.h).put("dpi", d.dpi)
 
@@ -294,7 +343,6 @@ class ControlServer(
                 c.getDeclaredField("logicalWidth").getInt(info),
                 c.getDeclaredField("logicalHeight").getInt(info),
                 c.getDeclaredField("logicalDensityDpi").getInt(info),
-                runCatching { c.getDeclaredField("rotation").getInt(info) }.getOrDefault(0),
             )
         }
     } catch (t: Throwable) {
