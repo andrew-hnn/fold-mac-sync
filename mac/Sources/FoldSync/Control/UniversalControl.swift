@@ -133,15 +133,6 @@ final class UniversalControl: ObservableObject {
 
     private var via: String { overBluetooth ? " over Bluetooth" : "" }
 
-    /// Input Monitoring was refused: moves on the Fold get macOS's acceleration as well as Android's.
-    var rawMouseDenied: Bool { enabled && status != .needsPermission && !RawMouse.granted && !RawMouse.undetermined }
-
-    func openInputMonitoringSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
     private var edgeHint: String {
         switch placement {
         case .left: return "Push the pointer past the left edge"
@@ -190,9 +181,6 @@ final class UniversalControl: ObservableObject {
         // user turns the feature on, then wait for the grant.
         let trusted = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): userAction] as CFDictionary)
         if trusted, input.start(placement: placement, speed: speed) {
-            // Raw mouse counts (before macOS's acceleration) need Input Monitoring: ask once, when the user
-            // turns the feature on. Without it the Fold gets the accelerated moves.
-            if userAction, RawMouse.undetermined { RawMouse.requestAccess() }
             status = sessionStatus
             return
         }

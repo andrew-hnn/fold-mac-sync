@@ -49,10 +49,6 @@ final class ControlInput {
     private var mods: HidMods = []
     private var keys: [(code: UInt16, usage: UInt8)] = []
     private var cursorHidden = false
-    /// Raw mouse counts while the pointer is on a Fold that owns its arrow (Input Monitoring).
-    private let raw = RawMouse()
-    /// When raw counts last came: the tap's (accelerated) deltas are skipped while they flow.
-    private var lastRaw = -Double.infinity
 
     var isRunning: Bool { tap != nil }
 
@@ -307,19 +303,13 @@ final class ControlInput {
         CGAssociateMouseAndMouseCursorPosition(0)
         if !cursorHidden { CGDisplayHideCursor(CGMainDisplayID()); cursorHidden = true }
         send(.pointer, t.pointer(buttons: 0).payload)
-        if foldExits, let runLoop {
-            raw.onMove = { [weak self] dx, dy in self?.rawMove(dx: dx, dy: dy) }
-            lastRaw = -Double.infinity
-            raw.start(on: runLoop)
-        }
-        appLog.info("control: pointer entered the Fold (\(side.rawValue, privacy: .public) edge)\(self.raw.isRunning ? ", raw mouse" : "", privacy: .public)")
+        appLog.info("control: pointer entered the Fold (\(side.rawValue, privacy: .public) edge)")
         onActiveChanged?(true)
     }
 
     /// Back to the Mac: at `fraction` along the edge it left from (nil: where it was waiting).
     private func leave(fraction: Double?) {
         guard let t = tracker else { return }
-        raw.stop()
         lastFoldPosition = t.position
         if let send {
             if !keys.isEmpty || !mods.isEmpty { send(.hidReport, Data(count: 8)) }
@@ -340,16 +330,6 @@ final class ControlInput {
         onActiveChanged?(false)
     }
 
-    /// Raw mouse counts (tap thread): sent as they are, in Fold pixels at Android's dpi/160 pixels per count,
-    /// so the Fold's virtual mouse gets the same counts and only Android accelerates them.
-    private func rawMove(dx: Int, dy: Int) {
-        guard foldExits, var t = tracker, let send else { return }
-        lastRaw = ProcessInfo.processInfo.systemUptime
-        let d = t.track(dx: Double(dx), dy: Double(dy))
-        tracker = t
-        send(.pointerMove, ControlMove(buttons: buttons, dx: Float(d.dx), dy: Float(d.dy), side: t.side).payload)
-    }
-
     /// Pointer on the Fold. True = the event is swallowed.
     private func onFold(_ type: CGEventType, _ event: CGEvent) -> Bool {
         guard var t = tracker, let send else {
@@ -360,9 +340,7 @@ final class ControlInput {
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
             let dx = event.getDoubleValueField(.mouseEventDeltaX), dy = event.getDoubleValueField(.mouseEventDeltaY)
             if foldExits {
-                // The Fold moves its own arrow and sends POINTER_EXIT at its edge. Raw mouse counts, when they
-                // flow, replace these accelerated deltas (a trackpad, which has none, still comes this way).
-                if raw.isRunning, ProcessInfo.processInfo.systemUptime - lastRaw < 0.25 { return true }
+                // The Fold moves its own arrow and sends POINTER_EXIT at its edge.
                 let d = t.track(dx: dx, dy: dy)
                 tracker = t
                 guard d.dx != 0 || d.dy != 0 else { return true }

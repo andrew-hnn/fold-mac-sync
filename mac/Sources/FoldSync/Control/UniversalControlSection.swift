@@ -27,12 +27,6 @@ struct UniversalControlSection: View {
                 if control.status == .needsPermission {
                     Button("Open Accessibility Settings…") { control.openAccessibilitySettings() }
                 }
-                if control.rawMouseDenied {
-                    Text("Allow FoldSync in Input Monitoring so the mouse feels the same on the Fold (without it, macOS's pointer speed-up applies twice).")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    Button("Open Input Monitoring Settings…") { control.openInputMonitoringSettings() }
-                }
                 if control.status == .connecting || control.status == .connected || control.status == .onFold {
                     Button("Disconnect") { control.disconnect() }
                 }
