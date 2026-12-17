@@ -212,6 +212,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 Text("In a window the watch listens briefly at each check and keeps recording only while people talk. Changes sync to the watch automatically.",
                     style = MaterialTheme.typography.bodySmall)
             }
+            item { ModesSection() }
             item {
                 OutlinedTextField(key, { key = it; prefs.edit().putString("anthropic_key", it.trim()).apply() },
                     label = { Text("Claude API key (fallback summaries)") }, singleLine = true,
