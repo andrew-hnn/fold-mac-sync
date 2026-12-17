@@ -12,7 +12,7 @@ import kotlinx.coroutines.withContext
 object Summariser {
     private const val MODEL = "claude-opus-5-5"
 
-    private val SYSTEM = """
+    val SYSTEM = """
         You write recaps of conversations from an automatic speech transcript recorded on a watch.
         The transcript has no speaker names and may contain recognition errors; don't guess who said what.
         Reply in the transcript's language with:

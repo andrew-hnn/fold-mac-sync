@@ -33,11 +33,16 @@ object RecapProcessor {
             val language = prefs.getString("language", null) ?: Locale.getDefault().toLanguageTag()
             var transcript = ""
             val recap = try {
-                transcript = Transcriber.transcribe(ctx, chunks, language)
+                // ML Kit speech (reads the Ogg chunks directly) first; the platform recogniser if it isn't on this phone.
+                transcript = runCatching { OnDevice.transcribe(chunks, language) }
+                    .onFailure { Log.w("Recap", "ML Kit speech failed", it) }.getOrNull()
+                    ?.also { Log.i("Recap", "transcribed with ML Kit") }
+                    ?: Transcriber.transcribe(ctx, chunks, language)
                 val key = prefs.getString("anthropic_key", null).orEmpty()
                 val summary = when {
                     transcript.isBlank() -> "No speech recognised."
-                    key.isBlank() -> error("Add a Claude API key in Recaps to get summaries")
+                    OnDevice.nanoAvailable() -> OnDevice.summarise(Summariser.SYSTEM, transcript).also { Log.i("Recap", "summarised with Gemini Nano") }
+                    key.isBlank() -> error("Gemini Nano isn't available on this phone. Add a Claude API key in Recaps to get summaries")
                     else -> Summariser.summarise(key, transcript)
                 }
                 val missing = expectedChunks - chunks.size

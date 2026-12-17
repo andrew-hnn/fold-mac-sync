@@ -32,6 +32,10 @@ import com.google.android.gms.wearable.Wearable
 import io.github.andrewhnn.recap.ui.RecapTheme
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
+import android.util.Log
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 
 /** Lists recaps from the watch, newest first, and holds the Claude API key and transcription language. */
 class RecapsActivity : ComponentActivity() {
@@ -59,6 +63,29 @@ class RecapsActivity : ComponentActivity() {
                 Scaffold { pad ->
                     LazyColumn(Modifier.fillMaxSize().padding(pad).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         item { Text("Recaps", style = MaterialTheme.typography.headlineMedium) }
+                        item {
+                            var ai by remember { mutableStateOf("Checking on-device AI…") }
+                            val scope = rememberCoroutineScope()
+                            LaunchedEffect(lang) {
+                                ai = OnDevice.status(lang.ifBlank { Locale.getDefault().toLanguageTag() })
+                                Log.i("RecapOnDevice", ai.replace('\n', ';'))
+                            }
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(16.dp)) {
+                                    Text("On-device AI", style = MaterialTheme.typography.titleSmall)
+                                    Text(ai, style = MaterialTheme.typography.bodySmall)
+                                    TextButton({
+                                        scope.launch {
+                                            val l = lang.ifBlank { Locale.getDefault().toLanguageTag() }
+                                            ai = "Downloading…"
+                                            val log = OnDevice.download(l)
+                                            Log.i("RecapOnDevice", log.replace('\n', ';'))
+                                            ai = OnDevice.status(l) + "\n" + log.lineSequence().lastOrNull { it.isNotBlank() }.orEmpty()
+                                        }
+                                    }) { Text("Download models") }
+                                }
+                            }
+                        }
                         item {
                             OutlinedTextField(key, { key = it; prefs.edit().putString("anthropic_key", it.trim()).apply() },
                                 label = { Text("Claude API key") }, singleLine = true,
@@ -109,6 +136,7 @@ class RecapsActivity : ComponentActivity() {
                                             Text(if (playing == r.id) "Stop" else "Play recording")
                                         }
                                         TextButton({ open = if (open == r.id) null else r.id }) { Text(if (open == r.id) "Hide transcript" else "Transcript") }
+                                        if (chunks.isNotEmpty()) TextButton({ RecapProcessor.process(this@RecapsActivity, r.id, chunks.size) }) { Text("Redo") }
                                         TextButton({ if (playing == r.id) Player.stop(); RecapStore.delete(this@RecapsActivity, r.id); recaps = RecapStore.all(this@RecapsActivity) }) { Text("Delete") }
                                     }
                                 }

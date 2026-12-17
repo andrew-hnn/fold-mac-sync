@@ -55,4 +55,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.play.services.wearable)
     implementation(libs.anthropic.java)
+    // On-device Gemini Nano (AICore) for summaries and ML Kit speech recognition for transcripts.
+    implementation(libs.mlkit.genai.prompt)
+    implementation(libs.mlkit.genai.speech)
 }
