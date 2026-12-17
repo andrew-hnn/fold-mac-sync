@@ -5,7 +5,7 @@ import android.util.Log
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.prompt.Generation
-import com.google.mlkit.genai.speechrecognition.AudioSource
+import com.google.mlkit.genai.common.audio.AudioSource
 import com.google.mlkit.genai.speechrecognition.SpeechRecognition
 import com.google.mlkit.genai.speechrecognition.SpeechRecognizerOptions
 import com.google.mlkit.genai.speechrecognition.SpeechRecognizerResponse
@@ -51,7 +51,7 @@ object OnDevice {
         }.onFailure { out.appendLine("Nano: ${it.message}") }
         runCatching {
             speechClient(language, false).use { c ->
-                if (c.checkStatus() == FeatureStatus.DOWNLOADABLE) c.download.collect { out.appendLine("Speech: $it") }
+                if (c.checkStatus() == FeatureStatus.DOWNLOADABLE) c.download().collect { out.appendLine("Speech: $it") }
             }
         }.onFailure { out.appendLine("Speech: ${it.message}") }
         return out.toString().ifBlank { "Nothing to download" }
