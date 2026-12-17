@@ -18,6 +18,8 @@ public enum FoldSyncProtocol {
         public static let rxUUID = "6b0f0002-5f2e-4d4c-9a51-46d0c0a51a00"
         /// Fold notifies the Mac.
         public static let txUUID = "6b0f0003-5f2e-4d4c-9a51-46d0c0a51a00"
+        /// Universal Control frames: Mac writes without response, Fold notifies (one sealed frame each).
+        public static let ctlUUID = "6b0f0004-5f2e-4d4c-9a51-46d0c0a51a00"
     }
 
     public enum LAN {

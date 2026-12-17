@@ -20,9 +20,13 @@ import java.util.concurrent.TimeUnit
  * (hover, primary button, scroll); the Mac's keyboard is a UHID hardware keyboard that exists only
  * while the pointer is on the Fold. Android draws no pointer for injected events, so [cursor] tells
  * the app where to draw one (or to hide it).
+ *
+ * Frames come over the session's TCP link ([start]) or, when the Wi-Fi can't carry it, over BLE
+ * ([startBle]): the app owns the GATT server and the BLE keys, so it decrypts the Mac's frames and hands
+ * them to [frame], and encrypts what this sends.
  */
 class ControlServer(
-    private val sid: String,
+    val sid: String,
     sendKey: ByteArray,
     recvKey: ByteArray,
     private val cursor: (x: Float, y: Float, visible: Boolean) -> Unit,
@@ -30,12 +34,17 @@ class ControlServer(
 ) {
     companion object {
         private const val TAG = "FoldSyncControl"
+        /** Start of [start]'s error when no address answered; the app then falls back to BLE. */
+        const val UNREACHABLE = "could not reach the Mac"
     }
 
     private data class Disp(val w: Int, val h: Int, val dpi: Int)
 
     private val link = ScreenLink(sendKey, recvKey, ::onFrame, ::onLinkClosed)
     @Volatile private var running = false
+    /** BLE mode: where frames to the Mac go (the app). Null on the TCP link. */
+    @Volatile private var bleOut: ((Byte, ByteArray) -> Unit)? = null
+    private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var disp = Disp(0, 0, 0)
     private var watchThread: Thread? = null
 
@@ -55,18 +64,46 @@ class ControlServer(
     fun start(addrs: List<String>, port: Int): String? {
         disp = readDisplay() ?: return "cannot read display 0"
         allowOverlay()
-        if (!link.connect(addrs, port)) return "could not reach the Mac on ${addrs.joinToString()}:$port"
+        if (!link.connect(addrs, port)) return "$UNREACHABLE on ${addrs.joinToString()}:$port"
         running = true
-        link.send(ScreenProto.HELLO, sizeJson(disp).put("sid", sid).put("mode", ScreenProto.MODE_CONTROL).toString().toByteArray(Charsets.UTF_8))
+        sendHello()
         link.startReading()
         watchThread = Thread(::watchLoop, "control-watch").apply { isDaemon = true; start() }
-        Log.i(TAG, "control session $sid: ${disp.w}x${disp.h} dpi ${disp.dpi}")
+        Log.i(TAG, "control session $sid over Wi-Fi: ${disp.w}x${disp.h} dpi ${disp.dpi}")
         return null
     }
 
-    fun stop(reason: String) = link.close(reason)
+    /** BLE mode: no socket; [out] carries frames to the Mac and [frame] brings the Mac's. */
+    fun startBle(out: (Byte, ByteArray) -> Unit): String? {
+        disp = readDisplay() ?: return "cannot read display 0"
+        allowOverlay()
+        bleOut = out
+        running = true
+        sendHello()
+        watchThread = Thread(::watchLoop, "control-watch").apply { isDaemon = true; start() }
+        Log.i(TAG, "control session $sid over Bluetooth: ${disp.w}x${disp.h} dpi ${disp.dpi}")
+        return null
+    }
+
+    /** BLE mode: one frame from the Mac, decrypted by the app (binder thread, in order). */
+    fun frame(type: Byte, payload: ByteArray) {
+        if (bleOut != null) onFrame(type, payload)
+    }
+
+    fun stop(reason: String) {
+        if (bleOut != null) onLinkClosed(reason) else link.close(reason)
+    }
+
+    private fun sendHello() =
+        send(ScreenProto.HELLO, sizeJson(disp).put("sid", sid).put("mode", ScreenProto.MODE_CONTROL).toString().toByteArray(Charsets.UTF_8))
+
+    private fun send(type: Byte, payload: ByteArray) {
+        val out = bleOut
+        if (out != null) runCatching { out(type, payload) } else link.send(type, payload)
+    }
 
     private fun onLinkClosed(reason: String) {
+        if (!closed.compareAndSet(false, true)) return
         running = false
         watchThread?.interrupt()
         synchronized(lock) { if (onFold) leave() }
@@ -195,7 +232,7 @@ class ControlServer(
                 if (d != disp) {
                     Log.i(TAG, "display 0 changed ${disp.w}x${disp.h} -> ${d.w}x${d.h}")
                     disp = d
-                    link.send(ScreenProto.SIZE, sizeJson(d).toString().toByteArray(Charsets.UTF_8))
+                    send(ScreenProto.SIZE, sizeJson(d).toString().toByteArray(Charsets.UTF_8))
                 }
             }
         } catch (_: InterruptedException) {

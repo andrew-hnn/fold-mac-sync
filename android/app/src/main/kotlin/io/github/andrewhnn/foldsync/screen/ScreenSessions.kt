@@ -29,7 +29,8 @@ import java.util.concurrent.Executors
  *   is in the background), which connects and shows the Mac's virtual display.
  * - control (Universal Control): binds [ScreenUserService] and asks it to inject the Mac's mouse and
  *   keyboard into display 0; [ControlCursor] draws the pointer. A slot of its own ([control]), so it
- *   runs alongside the other modes and neither replaces the other.
+ *   runs alongside the other modes and neither replaces the other. When the Mac can't be reached on
+ *   the Wi-Fi (or asks for Bluetooth), the session's frames go over BLE instead ([BleControl]).
  *
  * The shell UserService process lives only while a session needs it; it is unbound afterwards.
  */
@@ -54,6 +55,8 @@ object ScreenSessions {
         /** App mode: the Mac-side notification key and package of the app to open. */
         val notifKey: String? = null,
         val pkg: String? = null,
+        /** Control: the Mac takes the session over BLE if the Wi-Fi doesn't connect (or has no addresses). */
+        val ble: Boolean = false,
     ) {
         /** Modes that run in the shell UserService (stream a display of the Fold to the Mac). */
         val usesShell get() = mode == ScreenProto.MODE_MIRROR || mode == ScreenProto.MODE_APP || mode == ScreenProto.MODE_CONTROL
@@ -63,6 +66,75 @@ object ScreenSessions {
     interface Sink {
         val deviceId: String
         fun sendToMac(msg: Message): Boolean
+
+        /** The Mac subscribed to the control characteristic. */
+        val canSendControl: Boolean get() = false
+
+        /** One sealed control frame to the Mac over BLE. */
+        fun sendControl(sealed: ByteArray): Boolean = false
+    }
+
+    /**
+     * A control session carried over BLE (docs/protocol.md "Universal Control over Bluetooth"): the same
+     * frames and counter-nonce AES-GCM as the TCP link, one frame per GATT write or notification,
+     * with BLE keys of their own. Decrypts the Mac's frames for the shell service and encrypts its replies.
+     */
+    private class BleControl(val sid: String, sendKey: ByteArray, recvKey: ByteArray, val sink: Sink, val svc: IScreenService) {
+        private val sendCipher = ScreenProto.CounterCipher(sendKey)
+        private val recvCipher = ScreenProto.CounterCipher(recvKey)
+        private val sendLock = Any()
+        @Volatile var lastHeard = android.os.SystemClock.elapsedRealtime()
+        @Volatile var closed = false
+
+        fun send(type: Byte, payload: ByteArray = ByteArray(0)): Boolean = synchronized(sendLock) {
+            if (closed) return false
+            val plain = ByteArray(1 + payload.size)
+            plain[0] = type
+            System.arraycopy(payload, 0, plain, 1, payload.size)
+            // Sealed and queued under the lock, so frames leave in counter order.
+            sink.sendControl(sendCipher.seal(plain))
+        }
+
+        /** BLE thread, in order. */
+        fun onSealed(sealed: ByteArray) {
+            if (closed) return
+            val plain = recvCipher.open(sealed)
+            if (plain == null || plain.isEmpty()) {
+                ended(sid, "Bluetooth control frame failed to decrypt", notifyMac = true)
+                return
+            }
+            lastHeard = android.os.SystemClock.elapsedRealtime()
+            when (plain[0]) {
+                ScreenProto.PING -> Unit
+                ScreenProto.BYE -> ended(sid, "Mac ended the session", notifyMac = false)
+                else -> runCatching { svc.controlFrame(sid, plain[0], plain.copyOfRange(1, plain.size)) }
+            }
+        }
+    }
+
+    @Volatile private var bleControl: BleControl? = null
+
+    private val blePing = object : Runnable {
+        override fun run() {
+            val b = bleControl ?: return
+            if (android.os.SystemClock.elapsedRealtime() - b.lastHeard > ScreenProto.PEER_TIMEOUT_MS) {
+                ended(b.sid, "Mac stopped responding over Bluetooth", notifyMac = true)
+                return
+            }
+            b.send(ScreenProto.PING)
+            main.postDelayed(this, ScreenProto.PING_INTERVAL_MS)
+        }
+    }
+
+    /** From SyncService (BLE thread): a sealed frame on the control characteristic. */
+    fun onControlFrame(sealed: ByteArray) {
+        bleControl?.onSealed(sealed)
+    }
+
+    private fun closeBle() {
+        bleControl?.closed = true
+        bleControl = null
+        main.removeCallbacks(blePing)
     }
 
     @Volatile var sink: Sink? = null
@@ -127,6 +199,10 @@ object ScreenSessions {
             main.post { if (sid != null) ended(sid, reason ?: "ended", notifyMac = true) }
         }
 
+        override fun onControlSend(sid: String?, type: Byte, payload: ByteArray?) {
+            bleControl?.takeIf { it.sid == sid }?.send(type, payload ?: ByteArray(0))
+        }
+
         override fun onPointer(sid: String?, x: Float, y: Float, visible: Boolean) {
             val ctx = app ?: return
             if (sid == null || sid != control?.sid) return
@@ -143,7 +219,10 @@ object ScreenSessions {
         val port = body.optInt("port", 0)
         val arr = body.optJSONArray("addrs")
         val addrs = (0 until (arr?.length() ?: 0)).mapNotNull { arr?.optString(it)?.takeIf { s -> s.isNotBlank() } }
-        if (sid.isEmpty() || salt == null || port !in 1..65535 || addrs.isEmpty() ||
+        // Control over Bluetooth only: no listener on the Mac, so no port or addresses.
+        val ble = mode == ScreenProto.MODE_CONTROL && body.optBoolean("ble", false)
+        val bleOnly = ble && addrs.isEmpty()
+        if (sid.isEmpty() || salt == null || (!bleOnly && (port !in 1..65535 || addrs.isEmpty())) ||
             (mode != ScreenProto.MODE_EXTEND && mode != ScreenProto.MODE_MIRROR && mode != ScreenProto.MODE_APP &&
                 mode != ScreenProto.MODE_CONTROL)
         ) {
@@ -160,6 +239,7 @@ object ScreenSessions {
             // Package: given, else from the notification key ("<user>|<pkg>|<id>|<tag>|<uid>").
             pkg = body.optString("pkg").takeIf { it.isNotEmpty() }
                 ?: body.optString("notif_key").split('|').getOrNull(1)?.takeIf { it.isNotEmpty() },
+            ble = ble,
         )
         main.post { start(context.applicationContext, p) }
     }
@@ -241,17 +321,38 @@ object ScreenSessions {
             if (control !== p) return@withService
             if (svc == null) { ended(p.sid, err ?: "Shizuku unavailable", notifyMac = true); return@withService }
             io.execute {
-                val result = try {
+                var result = if (p.addrs.isEmpty()) ControlServer.UNREACHABLE else try {
                     svc.startControl(p.sid, p.addrs.toTypedArray(), p.port, p.sendKey, p.recvKey, callback)
                 } catch (t: Throwable) {
                     "${t.javaClass.simpleName}: ${t.message}"
                 }
+                var overBle = false
+                if (result != null && p.ble && result.startsWith(ControlServer.UNREACHABLE) && control === p) {
+                    Log.i(TAG, "control ${p.sid}: Wi-Fi unreachable ($result), using Bluetooth")
+                    result = startBle(svc, p)
+                    overBle = result == null
+                }
                 main.post {
                     if (result != null) ended(p.sid, result, notifyMac = true)
-                    else if (control === p) SyncState.update { it.copy(lastEvent = "Universal Control: ready") }
+                    else if (control === p) {
+                        if (overBle) main.postDelayed(blePing, ScreenProto.PING_INTERVAL_MS)
+                        SyncState.update { it.copy(lastEvent = "Universal Control: ready" + if (overBle) " (Bluetooth)" else "") }
+                    }
                 }
             }
         }
+    }
+
+    /** io thread. Null on success. */
+    private fun startBle(svc: IScreenService, p: Params): String? {
+        val s = sink
+        if (s == null || !s.canSendControl) return "Wi-Fi unreachable and the Mac's Bluetooth link can't carry control"
+        val link = BleControl(p.sid, ScreenProto.bleKey(p.sendKey), ScreenProto.bleKey(p.recvKey), s, svc)
+        // The service sends HELLO through onControlSend as it starts, so the link must be in place first.
+        bleControl = link
+        val r = try { svc.startControlBle(p.sid, callback) } catch (t: Throwable) { "${t.javaClass.simpleName}: ${t.message}" }
+        if (r != null) { link.closed = true; if (bleControl === link) bleControl = null }
+        return r
     }
 
     private fun launchExtend(context: Context, p: Params) {
@@ -293,6 +394,7 @@ object ScreenSessions {
         main.post {
             control?.takeIf { it.sid == sid }?.let {
                 control = null
+                closeBle()
                 ControlCursor.hide()
                 Log.i(TAG, "control session $sid ended: $reason")
                 if (notifyMac) sendStop(sid, reason)
@@ -315,6 +417,7 @@ object ScreenSessions {
             Log.i(TAG, "stopping control session ${p.sid}: $reason")
             service?.let { s -> io.execute { runCatching { s.stopControl() } } }
             control = null
+            closeBle()
             ControlCursor.hide()
             if (notifyMac) sendStop(p.sid, reason)
             maybeUnbind()

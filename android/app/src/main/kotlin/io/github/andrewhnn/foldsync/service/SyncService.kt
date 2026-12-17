@@ -189,6 +189,8 @@ class SyncService : Service(), BleGattServer.Listener {
     private val screenSink = object : ScreenSessions.Sink {
         override val deviceId: String get() = store.deviceId
         override fun sendToMac(msg: Message): Boolean = ble?.isSubscribed == true && sendMessage(msg)
+        override val canSendControl: Boolean get() = ble?.canSendControl == true
+        override fun sendControl(sealed: ByteArray): Boolean = ble?.sendControl(sealed) == true
     }
 
     /** Last text the automatic listener sent, to drop repeat callbacks for one copy. */
@@ -415,6 +417,8 @@ class SyncService : Service(), BleGattServer.Listener {
         handoff?.onSubscribed()
         NotifListener.resendLive()
     }
+
+    override fun onControlFrame(sealed: ByteArray) = ScreenSessions.onControlFrame(sealed)
 
     override fun onEnvelope(envelope: ByteArray) {
         val pairing = store.load() ?: return

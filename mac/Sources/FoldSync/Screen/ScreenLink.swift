@@ -8,6 +8,10 @@ import Network
 final class ScreenLink {
     var onFrame: ((ScreenProto.FrameType, Data) -> Void)?
     var onClose: ((String) -> Void)?
+    /// Set before `startReading()` to time each PING (Universal Control): called on `queue` with the
+    /// round trip, or with how long a ping has gone unanswered. Only once the Fold has echoed one, so
+    /// a Fold that doesn't echo is never judged.
+    var onRtt: ((TimeInterval) -> Void)?
 
     let queue: DispatchQueue
     private let frameLimit: Int
@@ -23,6 +27,8 @@ final class ScreenLink {
     private var inFlight = 0
     private static let maxInFlight = 3 * 1024 * 1024
     private let onQueueKey = DispatchSpecificKey<Bool>()
+    private var pingSentAt: UInt64?
+    private var echoes = false
 
     init(connection: NWConnection, sendKey: SymmetricKey, recvKey: SymmetricKey,
          frameLimit: Int = ScreenProto.maxFrame, qos: DispatchQoS = .userInteractive, keepalive: Bool = true) {
@@ -69,6 +75,7 @@ final class ScreenLink {
             self.lastHeard = Date()
             switch type {
             case .ping: break
+            case .pong: self.pong(payload)
             case .bye: self.finish("Fold ended the session"); return
             default: self.onFrame?(type, payload)
             }
@@ -107,12 +114,28 @@ final class ScreenLink {
             guard let self else { return }
             if Date().timeIntervalSince(self.lastHeard) > ScreenProto.peerTimeout {
                 self.finish("Fold stopped responding")
+            } else if self.onRtt != nil {
+                let now = DispatchTime.now().uptimeNanoseconds
+                if let sent = self.pingSentAt, self.echoes {
+                    self.onRtt?(Double(now - sent) / 1e9)
+                }
+                self.pingSentAt = now
+                self.send(.ping, withUnsafeBytes(of: now.bigEndian) { Data($0) })
             } else {
                 self.send(.ping)
             }
         }
         t.resume()
         pinger = t
+    }
+
+    /// On `queue`: the Fold echoed a timed PING.
+    private func pong(_ payload: Data) {
+        guard payload.count == 8, let sent = pingSentAt,
+              payload.reduce(UInt64(0), { $0 << 8 | UInt64($1) }) == sent else { return }
+        pingSentAt = nil
+        echoes = true
+        onRtt?(Double(DispatchTime.now().uptimeNanoseconds - sent) / 1e9)
     }
 
     /// Any thread. With `droppable`, the frame is skipped (returns false) while the socket is backed up.
