@@ -56,7 +56,11 @@ What the watch allowed, tested over adb:
 So a schedule window (set on the Fold's Recaps screen, synced as the `/recap/schedule` data item, e.g.
 `Mon-Fri 09:00-10:00; Sat 20:00-21:30`) fires an exact alarm. At the start, `ShizukuStarter` runs
 that `am` command as shell through **Shizuku on the watch**. At the end, the app stops its own service. The
-mic is open only inside a window or a manual session. Without Shizuku, the alarm posts a "Start recap"
+mic is open only inside a window or a manual session, and inside a window it is mostly off: every 3 minutes
+(setting) it listens for 10 s, and only if that sounds like speech (MediaRecorder peak above a threshold in
+≥15% of 100 ms polls) does it keep recording, in 60 s chunks, until a minute without speech. With nobody
+talking that's ~6% mic time. The CPU sleeps between checks; an exact allow-while-idle alarm wakes it (Doze can
+stretch the gap to ~9 min). Manual sessions record continuously. Without Shizuku, the alarm posts a "Start recap"
 notification instead, and tapping it is a user start, which also gets the mic.
 
 Shizuku setup on the watch: install it, then start it over adb with

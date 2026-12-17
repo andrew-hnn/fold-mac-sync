@@ -1,5 +1,6 @@
 package io.github.andrewhnn.foldsync.wear
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,20 +10,24 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.MediaRecorder
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.Wearable
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.UUID
 
@@ -44,31 +49,108 @@ class RecordService : Service() {
         when (intent?.action) {
             ACTION_START -> if (!running) { scheduled = intent.getBooleanExtra(EXTRA_SCHEDULED, false); start() }
             ACTION_STOP -> stop()
+            ACTION_WAKE -> { if (!wakeLock.isHeld) wakeLock.acquire(CHUNK_MS * 3); wake?.complete(Unit) }
         }
         return START_NOT_STICKY
     }
 
     private fun start() {
         startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        wakeLock.acquire(CHUNK_MS * 3)
         running = true
         session = UUID.randomUUID().toString()
         chunks = 0
-        val pending = File(filesDir, "pending").apply { mkdirs() }
-        loop = scope.launch {
-            while (isActive) {
-                val file = File(pending, "$session-${"%04d".format(chunks)}.ogg")
-                val recorder = recorder(file)
-                try {
-                    var elapsed = 0L
-                    while (isActive && elapsed < CHUNK_MS) { delay(500); elapsed += 500 }
-                } finally {
-                    runCatching { recorder.stop() }.onFailure { file.delete() }
-                    recorder.release()
-                    if (file.exists()) chunks++
-                    scope.launch { flush() }
+        loop = scope.launch { if (scheduled) adaptive() else continuous() }
+    }
+
+    private fun nextFile() = File(File(filesDir, "pending").apply { mkdirs() }, "$session-${"%04d".format(chunks)}.ogg")
+
+    /** Manual session: the user said a conversation is happening, so record it all in 60 s chunks. */
+    private suspend fun continuous() {
+        while (currentCoroutineContext().isActive) recordChunk { _, _ -> false }
+    }
+
+    /**
+     * Scheduled window: mostly off. Every [gapMs] it listens for [probeMs]; if that sounds like speech it keeps
+     * recording in 60 s chunks until there has been [SILENCE_MS] without speech, then goes quiet again.
+     * The service (and its mic access) stays up for the whole window; only the recorder is switched on and off.
+     */
+    private suspend fun adaptive() {
+        val prefs = Scheduler.prefs(this)
+        val probeMs = prefs.getInt("probeSec", 10) * 1000L
+        val gapMs = prefs.getInt("gapSec", 180) * 1000L
+        while (currentCoroutineContext().isActive) {
+            var voiced = 0
+            var polls = 0
+            var decided: Boolean? = null
+            // The probe is the start of a chunk: if it's speech, this file becomes the first minute of the conversation.
+            val talking = recordChunk(keepIf = { decided ?: (voiced * 100 >= polls * SPEECH_PERCENT) }) { amp, t ->
+                if (decided == null) {
+                    polls++
+                    if (amp > SPEECH_AMP) voiced++
+                    if (t >= probeMs) decided = voiced * 100 >= polls * SPEECH_PERCENT
+                }
+                decided == false // stop early: nobody talking
+            }
+            if (talking) {
+                var lastSpeech = System.currentTimeMillis()
+                while (currentCoroutineContext().isActive && System.currentTimeMillis() - lastSpeech < SILENCE_MS) {
+                    recordChunk { amp, _ ->
+                        val now = System.currentTimeMillis()
+                        if (amp > SPEECH_AMP) lastSpeech = now
+                        now - lastSpeech >= SILENCE_MS
+                    }
                 }
             }
+            Log.i(TAG, "probe: ${if (talking) "conversation ended" else "quiet ($voiced/$polls voiced)"}; next check in ${gapMs / 1000} s")
+            withWakeLockReleased { sleepUntilAlarm(gapMs) }
         }
+    }
+
+    /**
+     * Records one chunk of up to [CHUNK_MS], polling the level every 100 ms. [stopEarly] gets the peak since the
+     * last poll and the elapsed ms. Returns whether the chunk was kept ([keepIf], default keep).
+     */
+    private suspend fun recordChunk(keepIf: () -> Boolean = { true }, stopEarly: (Int, Long) -> Boolean): Boolean {
+        val file = nextFile()
+        val recorder = recorder(file)
+        val t0 = System.currentTimeMillis()
+        var keep = false
+        try {
+            recorder.maxAmplitude // reset the peak
+            while (currentCoroutineContext().isActive) {
+                delay(100)
+                val t = System.currentTimeMillis() - t0
+                if (t >= CHUNK_MS || stopEarly(recorder.maxAmplitude, t)) break
+            }
+        } finally {
+            keep = keepIf()
+            runCatching { recorder.stop() }.onFailure { file.delete() }
+            recorder.release()
+            if (!keep) file.delete()
+            if (file.exists()) { chunks++; scope.launch { flush() } }
+        }
+        return keep
+    }
+
+    @Volatile private var wake: CompletableDeferred<Unit>? = null
+
+    /** Waits [ms] with the CPU allowed to sleep: an exact allow-while-idle alarm wakes the watch for the next probe. */
+    private suspend fun sleepUntilAlarm(ms: Long) {
+        val d = CompletableDeferred<Unit>().also { wake = it }
+        val pi = PendingIntent.getService(this, 3, Intent(this, RecordService::class.java).setAction(ACTION_WAKE), PendingIntent.FLAG_IMMUTABLE)
+        val am = getSystemService(AlarmManager::class.java)
+        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + ms, pi)
+        try { withTimeoutOrNull(ms + 5_000) { d.await() } } finally { am.cancel(pi); wake = null }
+    }
+
+    /** Holds a partial wake lock while recording so chunk timing holds with the screen off; lets the CPU sleep in gaps. */
+    private val wakeLock by lazy {
+        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "foldsync:recap")
+    }
+    private suspend fun withWakeLockReleased(block: suspend () -> Unit) {
+        if (wakeLock.isHeld) wakeLock.release()
+        try { block() } finally { wakeLock.acquire(CHUNK_MS * 3) }
     }
 
     private fun stop() {
@@ -80,6 +162,7 @@ class RecordService : Service() {
             flush()
             sendEnd(session, chunks)
             running = false
+            if (wakeLock.isHeld) wakeLock.release()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -145,6 +228,7 @@ class RecordService : Service() {
 
     override fun onDestroy() {
         running = false
+        if (wakeLock.isHeld) wakeLock.release()
         scope.cancel()
         super.onDestroy()
     }
@@ -152,10 +236,17 @@ class RecordService : Service() {
     companion object {
         const val ACTION_START = "start"
         const val ACTION_STOP = "stop"
+        private const val ACTION_WAKE = "wake"
         const val EXTRA_SCHEDULED = "scheduled"
         /** Started by the schedule (stops at the window's end) rather than by hand. */
         @Volatile var scheduled = false
         private const val CHUNK_MS = 60_000L
+        /** MediaRecorder peak (0..32767) that counts as speech near the wrist; tune from the probe logs. */
+        private const val SPEECH_AMP = 1500
+        /** Share of 100 ms polls above [SPEECH_AMP] for a probe to count as a conversation. */
+        private const val SPEECH_PERCENT = 15
+        /** A conversation ends after this long without speech. */
+        private const val SILENCE_MS = 60_000L
         private const val TAG = "RecapRecord"
         @Volatile var running = false
     }

@@ -48,6 +48,8 @@ class RecapsActivity : ComponentActivity() {
                 var key by remember { mutableStateOf(prefs.getString("anthropic_key", "").orEmpty()) }
                 var lang by remember { mutableStateOf(prefs.getString("language", "").orEmpty()) }
                 var schedule by remember { mutableStateOf(prefs.getString("schedule", "").orEmpty()) }
+                var probe by remember { mutableStateOf(prefs.getInt("probeSec", 10).toString()) }
+                var gap by remember { mutableStateOf((prefs.getInt("gapSec", 180) / 60).toString()) }
                 var open by remember { mutableStateOf<String?>(null) }
                 Scaffold { pad ->
                     LazyColumn(Modifier.fillMaxSize().padding(pad).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -66,11 +68,23 @@ class RecapsActivity : ComponentActivity() {
                             OutlinedTextField(schedule, { schedule = it },
                                 label = { Text("Schedule (e.g. Mon-Fri 09:00-10:00; Sat 20:00-21:30)") },
                                 modifier = Modifier.fillMaxWidth())
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(probe, { probe = it.filter(Char::isDigit) }, label = { Text("Listen (s)") },
+                                    singleLine = true, modifier = Modifier.weight(1f))
+                                OutlinedTextField(gap, { gap = it.filter(Char::isDigit) }, label = { Text("Every (min)") },
+                                    singleLine = true, modifier = Modifier.weight(1f))
+                            }
+                            Text("In a window the watch listens briefly at each check and keeps recording only while people talk.",
+                                style = MaterialTheme.typography.bodySmall)
                             TextButton({
-                                prefs.edit().putString("schedule", schedule.trim()).apply()
+                                val probeSec = (probe.toIntOrNull() ?: 10).coerceIn(3, 60)
+                                val gapSec = ((gap.toIntOrNull() ?: 3) * 60).coerceIn(60, 1800)
+                                prefs.edit().putString("schedule", schedule.trim()).putInt("probeSec", probeSec).putInt("gapSec", gapSec).apply()
                                 // Synced to the watch app, which arms the alarms. Blank clears the schedule.
                                 val req = PutDataMapRequest.create("/recap/schedule").apply {
                                     dataMap.putString("spec", schedule.trim())
+                                    dataMap.putInt("probeSec", probeSec)
+                                    dataMap.putInt("gapSec", gapSec)
                                 }.asPutDataRequest().setUrgent()
                                 Wearable.getDataClient(this@RecapsActivity).putDataItem(req)
                             }) { Text("Send schedule to watch") }
