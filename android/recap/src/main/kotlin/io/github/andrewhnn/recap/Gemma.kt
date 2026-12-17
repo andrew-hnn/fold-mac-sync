@@ -103,8 +103,9 @@ object Gemma {
             val text = engine.createConversation().use { conv ->
                 conv.sendMessage(Contents.of(
                     Content.AudioBytes(wav),
-                    Content.Text("Transcribe this audio exactly as spoken, in its original language " +
-                        "(likely $language). Output only the transcript. If nobody speaks, output nothing."),
+                    Content.Text("Transcribe this audio exactly as spoken. People may speak Vietnamese, English or both; " +
+                        "write each part in the language actually spoken and never translate. Output only the transcript. " +
+                        "If nobody speaks, output nothing."),
                 )).toString().trim()
             }
             Log.i(TAG, "segment ${parts.size}: ${text.length} chars in ${System.currentTimeMillis() - t} ms")
