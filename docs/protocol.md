@@ -400,7 +400,10 @@ and density; it sends SIZE (same JSON) when that changes (folded/unfolded, rotat
 The Mac keeps the pointer position itself. Mouse deltas (already accelerated by macOS) move it by
 `dpi / 160 * speed` Fold pixels per Mac point, clamped to the display. Pushing past the Fold's edge that faces the Mac sends
 POINTER_LEAVE and puts the Mac pointer back at the matching place on its edge. A Fold whose HELLO has
-`"exit":"fold"` owns its pointer instead: the Mac sends its moves as POINTER_MOVE, keeps its own copy only
+`"exit":"fold"` owns its pointer instead: the Mac sends its moves as POINTER_MOVE (with Input Monitoring,
+a mouse's raw counts from IOHIDManager, before macOS's acceleration, times `dpi / 160 * speed`, so the Fold's
+virtual mouse gets the mouse's own counts and only Android accelerates; a trackpad, or no Input Monitoring,
+sends the event tap's accelerated deltas), keeps its own copy only
 inside the Fold's screen, and leaves when the Fold sends POINTER_EXIT (at that fraction), then sends
 POINTER_LEAVE as usual. The Fold sends it once the pointer, at its Mac-facing edge, has been pushed 24 dp
 further with no button held. The next handoff restores the
