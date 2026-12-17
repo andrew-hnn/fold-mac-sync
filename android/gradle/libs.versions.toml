@@ -5,6 +5,7 @@ kotlin = "2.4.21"
 # (activity 1.11+, core 1.17+ and Compose 1.9+ need compileSdk 36).
 activityCompose = "1.10.1"
 composeBom = "2025.06.01"
+wearCompose = "1.5.0"
 codeScanner = "16.1.0"
 material = "1.12.0"
 junit = "4.13.2"
@@ -14,6 +15,11 @@ coroutines = "1.11.0"
 bouncycastle = "1.82"
 jmdns = "3.6.1"
 coreKtx = "1.18.0"
+playServicesWearable = "19.0.0"
+anthropic = "3.23.0"
+mlkitPrompt = "1.0.0"
+mlkitSpeech = "1.0.0-beta1"
+litertlm = "latest.release" # Gemma 4 .litertlm files need runtime >= 0.20.0
 # Gemini (and other assistants) call FoldSync through AppFunctions; needs compileSdk 37 and AGP 9.1+.
 appfunctions = "1.0.0"
 ksp = "2.3.15"
@@ -22,6 +28,8 @@ ksp = "2.3.15"
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 androidx-compose-ui = { module = "androidx.compose.ui:ui" }
+androidx-wear-compose-material3 = { module = "androidx.wear.compose:compose-material3", version.ref = "wearCompose" }
+androidx-wear-compose-foundation = { module = "androidx.wear.compose:compose-foundation", version.ref = "wearCompose" }
 androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
 play-services-code-scanner = { module = "com.google.android.gms:play-services-code-scanner", version.ref = "codeScanner" }
 material = { module = "com.google.android.material:material", version.ref = "material" }
@@ -33,6 +41,12 @@ kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutine
 bouncycastle-provider = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 jmdns = { module = "org.jmdns:jmdns", version.ref = "jmdns" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
+play-services-wearable = { module = "com.google.android.gms:play-services-wearable", version.ref = "playServicesWearable" }
+kotlinx-coroutines-play-services = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-play-services", version.ref = "coroutines" }
+mlkit-genai-prompt = { module = "com.google.mlkit:genai-prompt", version.ref = "mlkitPrompt" }
+mlkit-genai-speech = { module = "com.google.mlkit:genai-speech-recognition", version.ref = "mlkitSpeech" }
+litertlm-android = { module = "com.google.ai.edge.litertlm:litertlm-android", version.ref = "litertlm" }
+anthropic-java = { module = "com.anthropic:anthropic-java", version.ref = "anthropic" }
 androidx-appfunctions = { module = "androidx.appfunctions:appfunctions", version.ref = "appfunctions" }
 androidx-appfunctions-compiler = { module = "androidx.appfunctions:appfunctions-compiler", version.ref = "appfunctions" }
 

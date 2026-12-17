@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-feature android:name="android.hardware.type.watch" />
+    <uses-feature android:name="android.hardware.microphone" android:required="true" />
+
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Scheduled recaps: exact alarms at window start/end, re-armed after boot. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@android:drawable/ic_btn_speak_now"
+        android:label="@string/app_name"
+        android:theme="@android:style/Theme.DeviceDefault">
+
+        <!-- Needs the FoldSync phone app: audio goes to the Fold to be transcribed and summarised. -->
+        <meta-data android:name="com.google.android.wearable.standalone" android:value="false" />
+
+        <activity
+            android:name=".RecapActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity android:name=".RecapDetailActivity" android:exported="false" />
+
+        <!-- Recaps (summary, transcript, audio) the phone app publishes. -->
+        <service android:name=".RecapSyncListener" android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/recap/item/" />
+            </intent-filter>
+        </service>
+
+        <!-- Started only from the visible activity or a notification tap: a microphone foreground service
+             can't get mic access when started from the background (Android 14+, still true on Wear OS 7). -->
+        <!-- Exported only to DUMP holders (adb shell): a start from the shell uid counts as a system start, so
+             the mic works without the app being visible. Apps can't hold DUMP. -->
+        <service
+            android:name=".RecordService"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:foregroundServiceType="microphone" />
+
+        <!-- Background start for tests and later for schedules. DUMP = only adb shell can send it. -->
+        <receiver
+            android:name=".RemoteStartReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="io.github.andrewhnn.foldsync.recap.START" />
+                <action android:name="io.github.andrewhnn.foldsync.recap.STOP" />
+                <action android:name="io.github.andrewhnn.foldsync.recap.SET_SCHEDULE" />
+            </intent-filter>
+        </receiver>
+
+        <receiver android:name=".AlarmReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <service android:name=".ScheduleListener" android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data android:scheme="wear" android:host="*" android:path="/recap/schedule" />
+            </intent-filter>
+        </service>
+
+        <!-- Shizuku (started over adb on the watch) runs the shell start for scheduled recaps. -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+    </application>
+</manifest>

@@ -1,0 +1,91 @@
+package io.github.andrewhnn.foldsync.wear
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.material3.AppScaffold
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.TitleCard
+import kotlinx.coroutines.delay
+import java.text.DateFormat
+import java.util.Date
+
+/**
+ * Home: the record button, then the recaps the phone synced (newest first). Starting a recording from here
+ * (the app is visible) is what lets the mic foreground service record.
+ */
+class RecapActivity : ComponentActivity() {
+    private var running by mutableStateOf(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme {
+                AppScaffold {
+                    val tick by WatchStore.changes.collectAsState()
+                    var recaps by remember { mutableStateOf(WatchStore.all(this@RecapActivity)) }
+                    LaunchedEffect(tick) { recaps = WatchStore.all(this@RecapActivity) }
+                    LaunchedEffect(Unit) { while (true) { running = RecordService.running; delay(1000) } }
+                    val list = rememberScalingLazyListState()
+                    ScreenScaffold(scrollState = list) { pad ->
+                        ScalingLazyColumn(state = list, contentPadding = pad) {
+                            item { ListHeader { Text(getString(R.string.app_name)) } }
+                            item {
+                                Button(onClick = ::toggle, modifier = Modifier.fillMaxWidth(),
+                                    label = { Text(getString(if (running) R.string.stop else R.string.start)) },
+                                    secondaryLabel = { Text(getString(if (running) R.string.recording_short else R.string.idle_short)) })
+                            }
+                            for (r in recaps) item(key = r.id) {
+                                TitleCard(onClick = { startActivity(Intent(this@RecapActivity, RecapDetailActivity::class.java).putExtra("id", r.id)) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    title = { Text(r.title.ifBlank { if (r.error.isNotBlank()) "Needs attention" else "Recap" }, maxLines = 2) },
+                                    subtitle = { Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(r.endedAt)) + " · ${r.minutes} min") })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Scheduled starts go through Shizuku; ask for its permission once while the app is on screen.
+        runCatching {
+            if (rikka.shizuku.Shizuku.pingBinder() && rikka.shizuku.Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED)
+                rikka.shizuku.Shizuku.requestPermission(7)
+        }
+    }
+
+    private fun toggle() {
+        if (RecordService.running) {
+            startService(Intent(this, RecordService::class.java).setAction(RecordService.ACTION_STOP))
+            return
+        }
+        val missing = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) { askPermissions.launch(missing.toTypedArray()); return }
+        startForegroundService(Intent(this, RecordService::class.java).setAction(RecordService.ACTION_START))
+    }
+
+    private val askPermissions = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) toggle()
+    }
+}

@@ -1,0 +1,48 @@
+package io.github.andrewhnn.recap
+
+import android.util.Log
+import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.wearable.ChannelClient
+import com.google.android.gms.wearable.MessageEvent
+import com.google.android.gms.wearable.Wearable
+import com.google.android.gms.wearable.WearableListenerService
+import java.io.File
+
+/**
+ * Receives recap audio from the Galaxy Watch app (android/wear). Each 60-second chunk arrives on its own
+ * channel at /recap/audio/<session>/<index>; /recap/end/<session> says the session is over and how many
+ * chunks it had. Both callbacks run on the listener's background thread, so blocking here is fine.
+ */
+class RecapListenerService : WearableListenerService() {
+
+    override fun onChannelOpened(channel: ChannelClient.Channel) {
+        val parts = channel.path.removePrefix("$AUDIO/").split("/")
+        if (!channel.path.startsWith("$AUDIO/") || parts.size != 2) return
+        val (session, index) = parts
+        val client = Wearable.getChannelClient(this)
+        val dest = File(RecapStore.audioDir(this, session).apply { mkdirs() }, "$index.ogg")
+        val tmp = File(dest.path + ".part")
+        try {
+            Tasks.await(client.getInputStream(channel)).use { input -> tmp.outputStream().use { input.copyTo(it) } }
+            tmp.renameTo(dest)
+        } catch (e: Exception) {
+            Log.w(TAG, "chunk $session/$index failed", e)
+            tmp.delete()
+        } finally {
+            client.close(channel)
+        }
+    }
+
+    override fun onMessageReceived(event: MessageEvent) {
+        if (!event.path.startsWith("$END/")) return
+        val session = event.path.removePrefix("$END/")
+        val count = String(event.data).toIntOrNull() ?: 0
+        RecapProcessor.process(applicationContext, session, count)
+    }
+
+    companion object {
+        const val AUDIO = "/recap/audio"
+        const val END = "/recap/end"
+        private const val TAG = "RecapListener"
+    }
+}

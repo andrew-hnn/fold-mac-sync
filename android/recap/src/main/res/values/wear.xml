@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The watch app (android/wear) looks for this capability to find the phone. -->
+    <string-array name="android_wear_capabilities" translatable="false">
+        <item>foldsync_recap</item>
+    </string-array>
+</resources>
