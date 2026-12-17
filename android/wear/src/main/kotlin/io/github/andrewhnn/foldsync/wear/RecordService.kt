@@ -160,7 +160,7 @@ class RecordService : Service() {
             job.cancel()
             job.join()
             flush()
-            sendEnd(session, chunks)
+            if (chunks > 0) sendEnd(session, chunks) // a quiet window makes no recap
             running = false
             if (wakeLock.isHeld) wakeLock.release()
             stopForeground(STOP_FOREGROUND_REMOVE)
