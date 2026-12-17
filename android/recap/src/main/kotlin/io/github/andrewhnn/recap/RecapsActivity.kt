@@ -67,6 +67,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.andrewhnn.recap.ui.RecapTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -140,7 +142,7 @@ private fun RecapsApp() {
                 navigationIcon = { if (showingDetail) IconButton({ Player.stop(); openId = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 actions = {
                     if (current != null && (wide || showingDetail)) {
-                        if (RecapStore.audio(ctx, current.id).isNotEmpty()) IconButton({ RecapProcessor.process(ctx, current.id, RecapStore.audio(ctx, current.id).size) }) { Icon(Icons.Rounded.Refresh, "Redo summary") }
+                        if (RecapStore.audio(ctx, current.id).isNotEmpty()) IconButton({ RecapProcessor.process(ctx, current.id, RecapStore.audio(ctx, current.id).size) }) { Icon(Icons.Rounded.Refresh, "Redo transcript and summary") }
                         IconButton({ delete(current) }) { Icon(Icons.Rounded.Delete, "Delete") }
                     }
                     androidx.compose.material3.FilledTonalIconButton({ settings = true }) { Icon(Icons.Rounded.Settings, "Settings") }
@@ -230,13 +232,14 @@ private fun RecapList(tab: Int, items: List<Recap>, selected: String?, onOpen: (
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {
         items.groupBy(::dayOf).toSortedMap(compareByDescending { it }).forEach { (day, ofDay) ->
             item(key = "day$day") {
-                Text(dayLabel(day), Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary)
+                Text(dayLabel(day), Modifier.padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 6.dp),
+                    style = MaterialTheme.typography.titleMediumEmphasized, color = MaterialTheme.colorScheme.primary)
             }
             if (tab == 0) {
                 ofDay.groupBy(WatchSync::topic).entries.sortedByDescending { e -> e.value.maxOf { it.endedAt } }.forEach { (topic, rs) ->
                     item(key = "topic$day$topic") {
-                        Text(topic, Modifier.padding(start = 20.dp, top = 6.dp), style = MaterialTheme.typography.labelLarge,
+                        Text(topic.uppercase(), Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 4.dp),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, letterSpacing = 0.8.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     itemsIndexed(rs, key = { _, r -> "s${r.id}" }) { i, r -> SummaryRow(r, i, rs.size, r.id == selected, onOpen) }
@@ -276,21 +279,56 @@ private fun RecordingRow(r: Recap, index: Int, count: Int, selected: Boolean, on
             .filterNotNull().joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }) { Text("${timeText(r)} · ${r.minutes} min", style = MaterialTheme.typography.titleMediumEmphasized) }
 
+/** To-do lines in bold, bullets as dots, so the summary scans like Siri's. */
+private fun formatBody(body: String): androidx.compose.ui.text.AnnotatedString = androidx.compose.ui.text.buildAnnotatedString {
+    body.lines().forEachIndexed { i, raw ->
+        if (i > 0) append("\n")
+        val line = raw.trimEnd()
+        when {
+            line.trimStart().startsWith("To do", ignoreCase = true) ->
+                withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)) { append(line) }
+            line.trimStart().startsWith("- ") || line.trimStart().startsWith("* ") -> append("\u2022  " + line.trimStart().drop(2))
+            else -> append(line)
+        }
+    }
+}
+
 /** Summary only; the audio and transcript are one tap away on the Recordings tab. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SummaryDetail(r: Recap, onRecording: () -> Unit, onDelete: () -> Unit) {
     val ctx = LocalContext.current
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val regen by RegenSummary.running.collectAsState()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
-            Text(titleOf(r), style = MaterialTheme.typography.headlineSmallEmphasized)
-            Text("${whenText(r)} · ${r.minutes} min · ${WatchSync.topic(r)}", style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(WatchSync.topic(r).uppercase(), style = MaterialTheme.typography.labelMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, letterSpacing = 0.8.sp),
+                color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(4.dp))
+            Text(titleOf(r), style = MaterialTheme.typography.headlineMediumEmphasized)
+            Spacer(Modifier.height(4.dp))
+            Text("${whenText(r)} · ${r.minutes} min", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val body = WatchSync.body(r)
-        if (body.isNotBlank()) item { Text(body, style = MaterialTheme.typography.bodyLarge) }
-        r.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
-        if (RecapStore.audio(ctx, r.id).isNotEmpty()) item { FilledTonalButton(onRecording, shapes = ButtonDefaults.shapes()) { Text("Open recording and transcript") } }
-        item { Spacer(Modifier.height(24.dp)) }
+        if (body.isNotBlank()) item { Text(formatBody(body), style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp)) }
+        r.error?.let { item { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) } }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                if (r.transcript.isNotBlank()) Button({ RegenSummary.run(ctx, r) }, enabled = regen == null, shapes = ButtonDefaults.shapes(),
+                    contentPadding = ButtonDefaults.ContentPadding) {
+                    Icon(Icons.Rounded.Refresh, null, Modifier.size(ButtonDefaults.IconSize))
+                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                    Text(if (regen == r.id) "Regenerating…" else "Regenerate summary", style = MaterialTheme.typography.labelLarge)
+                }
+                if (regen == r.id) androidx.compose.material3.ContainedLoadingIndicator(Modifier.size(40.dp))
+            }
+            if (r.transcript.isNotBlank()) Text("Regenerating writes a new summary from the transcript text, not from the audio.",
+                Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (RecapStore.audio(ctx, r.id).isNotEmpty()) item {
+            FilledTonalButton(onRecording, shapes = ButtonDefaults.shapes()) { Text("Open recording and transcript", style = MaterialTheme.typography.labelLarge) }
+        }
+        item { Spacer(Modifier.height(96.dp)) }
     }
 }
 
@@ -302,20 +340,22 @@ private fun RecordingDetail(r: Recap, onDelete: () -> Unit) {
     LaunchedEffect(r.id, r.endedAt) { if (chunks.isNotEmpty()) Player.load(r.id, chunks) }
     androidx.compose.runtime.DisposableEffect(r.id) { onDispose { Player.stop() } }
     val st by Player.state.collectAsState()
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
-            Text(whenText(r), style = MaterialTheme.typography.headlineSmallEmphasized)
-            Text("${r.minutes} min", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(whenText(r), style = MaterialTheme.typography.headlineMediumEmphasized)
+            Spacer(Modifier.height(4.dp))
+            Text("${r.minutes} min recording", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         item {
             val mine = st.id == r.id
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
+            Card(Modifier.fillMaxWidth(), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
                     Slider(value = if (mine && st.durMs > 0) st.posMs.toFloat() / st.durMs else 0f,
                         onValueChange = { if (mine) Player.seekTo((it * st.durMs).toLong()) })
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(clock(if (mine) st.posMs else 0), style = MaterialTheme.typography.labelSmall)
-                        Text(clock(if (mine) st.durMs else 0), style = MaterialTheme.typography.labelSmall)
+                        Text(clock(if (mine) st.posMs else 0), style = MaterialTheme.typography.labelLarge)
+                        Text(clock(if (mine) st.durMs else 0), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         IconButton({ Player.seekTo(st.posMs - 10_000) }) { Icon(Icons.Rounded.Replay10, "Back 10 seconds") }
@@ -331,8 +371,17 @@ private fun RecordingDetail(r: Recap, onDelete: () -> Unit) {
                 }
             }
         }
-        item { Text("Transcript", style = MaterialTheme.typography.titleSmall) }
-        item { Text(r.transcript.ifBlank { "No transcript." }, style = MaterialTheme.typography.bodyMedium) }
+        item {
+            Text("Transcript", style = MaterialTheme.typography.titleMediumEmphasized)
+            Spacer(Modifier.height(4.dp))
+            Text("Note: when Gemma 4 made this recap, the summary was written from the audio itself, not from this transcript, so the two can differ. " +
+                "Summaries from Gemini Nano or Claude are written from this transcript.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        item { androidx.compose.foundation.text.selection.SelectionContainer {
+            Text(r.transcript.ifBlank { "No transcript." }, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
+                color = if (r.transcript.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+        } }
         item { Spacer(Modifier.height(24.dp)) }
     }
 }
