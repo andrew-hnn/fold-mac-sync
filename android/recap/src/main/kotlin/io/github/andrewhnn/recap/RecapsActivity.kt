@@ -65,6 +65,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledIconToggleButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalConfiguration
@@ -218,36 +225,42 @@ private fun RecapList(tab: Int, items: List<Recap>, selected: String?, onOpen: (
                         Text(topic, Modifier.padding(start = 20.dp, top = 6.dp), style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    items(rs, key = { "s${it.id}" }) { r -> SummaryRow(r, r.id == selected, onOpen) }
+                    itemsIndexed(rs, key = { _, r -> "s${r.id}" }) { i, r -> SummaryRow(r, i, rs.size, r.id == selected, onOpen) }
                 }
-            } else items(ofDay, key = { "r${it.id}" }) { r -> RecordingRow(r, r.id == selected, onOpen) }
+            } else itemsIndexed(ofDay, key = { _, r -> "r${r.id}" }) { i, r -> RecordingRow(r, i, ofDay.size, r.id == selected, onOpen) }
         }
     }
 }
 
+/** One row of a segmented group (Material 3 Expressive SegmentedListItem): the group's first and last rows get the big corners. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun RowShell(selected: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)
-        .then(if (selected) Modifier.padding(0.dp) else Modifier)
-        .padding(horizontal = 20.dp, vertical = 10.dp)) { content() }
-    HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
+private fun SegmentRow(index: Int, count: Int, selected: Boolean, onClick: () -> Unit, overline: String? = null,
+                       supporting: (@Composable () -> Unit)? = null, content: @Composable () -> Unit) {
+    SegmentedListItem(
+        selected = selected, onClick = onClick,
+        shapes = ListItemDefaults.segmentedShapes(index, count),
+        colors = ListItemDefaults.segmentedColors(),
+        modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 2.dp),
+        overlineContent = overline?.let { { Text(it) } },
+        supportingContent = supporting,
+        content = content,
+    )
 }
 
 @Composable
-private fun SummaryRow(r: Recap, selected: Boolean, onOpen: (Recap) -> Unit) = RowShell(selected, { onOpen(r) }) {
-    Text(titleOf(r), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    val preview = WatchSync.body(r).ifBlank { r.error.orEmpty() }.replace('\n', ' ')
-    if (preview.isNotBlank()) Text(preview, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Text("${timeText(r)} · ${r.minutes} min", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
+private fun SummaryRow(r: Recap, index: Int, count: Int, selected: Boolean, onOpen: (Recap) -> Unit) =
+    SegmentRow(index, count, selected, { onOpen(r) }, overline = "${timeText(r)} · ${r.minutes} min", supporting = {
+        val preview = WatchSync.body(r).ifBlank { r.error.orEmpty() }.replace('\n', ' ')
+        if (preview.isNotBlank()) Text(preview, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }) { Text(titleOf(r), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMediumEmphasized) }
 
 @Composable
-private fun RecordingRow(r: Recap, selected: Boolean, onOpen: (Recap) -> Unit) = RowShell(selected, { onOpen(r) }) {
-    Text("${timeText(r)} · ${r.minutes} min", style = MaterialTheme.typography.titleMedium)
-    Text(listOf(WatchSync.title(r).ifBlank { null }, if (r.transcript.isNotBlank()) "Transcript attached" else "No transcript").filterNotNull().joinToString(" · "),
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-}
+private fun RecordingRow(r: Recap, index: Int, count: Int, selected: Boolean, onOpen: (Recap) -> Unit) =
+    SegmentRow(index, count, selected, { onOpen(r) }, supporting = {
+        Text(listOf(WatchSync.title(r).ifBlank { null }, if (r.transcript.isNotBlank()) "Transcript attached" else "No transcript")
+            .filterNotNull().joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }) { Text("${timeText(r)} · ${r.minutes} min", style = MaterialTheme.typography.titleMediumEmphasized) }
 
 /** Summary only; the audio and transcript are one tap away on the Recordings tab. */
 @Composable
@@ -255,14 +268,14 @@ private fun SummaryDetail(r: Recap, onRecording: () -> Unit, onDelete: () -> Uni
     val ctx = LocalContext.current
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Text(titleOf(r), style = MaterialTheme.typography.headlineSmall)
+            Text(titleOf(r), style = MaterialTheme.typography.headlineSmallEmphasized)
             Text("${whenText(r)} · ${r.minutes} min · ${WatchSync.topic(r)}", style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val body = WatchSync.body(r)
         if (body.isNotBlank()) item { Text(body, style = MaterialTheme.typography.bodyLarge) }
         r.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
-        if (RecapStore.audio(ctx, r.id).isNotEmpty()) item { TextButton(onRecording) { Text("Open recording and transcript") } }
+        if (RecapStore.audio(ctx, r.id).isNotEmpty()) item { FilledTonalButton(onRecording, shapes = ButtonDefaults.shapes()) { Text("Open recording and transcript") } }
         item { Spacer(Modifier.height(24.dp)) }
     }
 }
@@ -277,7 +290,7 @@ private fun RecordingDetail(r: Recap, onDelete: () -> Unit) {
     val st by Player.state.collectAsState()
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Text(whenText(r), style = MaterialTheme.typography.headlineSmall)
+            Text(whenText(r), style = MaterialTheme.typography.headlineSmallEmphasized)
             Text("${r.minutes} min", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         item {
@@ -292,10 +305,12 @@ private fun RecordingDetail(r: Recap, onDelete: () -> Unit) {
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         IconButton({ Player.seekTo(st.posMs - 10_000) }) { Icon(Icons.Rounded.Replay10, "Back 10 seconds") }
-                        FilledIconButton({ Player.toggle() }, Modifier.padding(horizontal = 12.dp).width(88.dp).height(64.dp),
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(if (mine && st.playing) 20.dp else 32.dp)) {
-                            Icon(if (mine && st.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (mine && st.playing) "Pause" else "Play",
-                                Modifier.height(32.dp).width(32.dp))
+                        val playing = mine && st.playing
+                        FilledIconToggleButton(checked = playing, onCheckedChange = { Player.toggle() },
+                            modifier = Modifier.padding(horizontal = 12.dp).size(IconButtonDefaults.mediumContainerSize(IconButtonDefaults.IconButtonWidthOption.Wide)),
+                            shapes = IconButtonDefaults.toggleableShapes()) {
+                            Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play",
+                                Modifier.size(IconButtonDefaults.mediumIconSize))
                         }
                         IconButton({ Player.seekTo(st.posMs + 10_000) }) { Icon(Icons.Rounded.Forward10, "Forward 10 seconds") }
                     }
