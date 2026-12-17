@@ -37,6 +37,10 @@
                 <data android:scheme="wear" android:host="*" android:pathPrefix="/recap/audio" />
             </intent-filter>
         </service>
+        <!-- Gemma's GPU backend (LiteRT-LM) loads the vendor OpenCL driver. -->
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+
         <service
             android:name=".ProcessingService"
             android:exported="false"

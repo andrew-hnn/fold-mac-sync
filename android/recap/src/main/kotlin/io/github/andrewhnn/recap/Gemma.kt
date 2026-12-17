@@ -70,12 +70,17 @@ object Gemma {
         }
     }
 
-    private fun engine(ctx: Context): Engine = Engine(EngineConfig(
-        modelPath = model(ctx).path,
-        backend = Backend.CPU(),
-        audioBackend = Backend.CPU(),
-        cacheDir = ctx.cacheDir.path,
-    )).also { it.initialize() }
+    /** Text on the GPU (Adreno, OpenCL), audio encoder on the CPU; all-CPU if the GPU can't be used. */
+    private fun engine(ctx: Context): Engine {
+        fun make(gpu: Boolean) = Engine(EngineConfig(
+            modelPath = model(ctx).path,
+            backend = if (gpu) Backend.GPU() else Backend.CPU(),
+            audioBackend = Backend.CPU(),
+            cacheDir = ctx.cacheDir.path,
+        )).also { it.initialize() }
+        return runCatching { make(gpu = true) }.onSuccess { Log.i(TAG, "engine on GPU") }
+            .getOrElse { Log.w(TAG, "GPU engine failed, using CPU", it); make(gpu = false) }
+    }
 
     class Result(val transcript: String, val summary: String)
 
