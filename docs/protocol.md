@@ -404,16 +404,18 @@ Accessibility); pressing Control+Option+Command together brings it back at once.
 at the edge stays usable. If the link drops, the Mac gets its pointer back at once.
 
 The Fold (shell UserService) injects mouse events (SOURCE_MOUSE: hover moves, primary button press/release,
-scroll) into display 0. Android shows no pointer for injected events, so on entry the Fold also creates a
-virtual USB mouse with UHID ("FoldSync Mac mouse", relative 16-bit X/Y, buttons never pressed) whose only job
-is Android's default arrow, which shows above every window, the lock screen and shade included. Each POINTER
-moves it by the Mac's delta (divided by Android's density scaling, dpi/160 pixels per count); because Android
-also accelerates mice, the Fold reads the arrow's real position (IInputManager.getCursorPositionInLogicalDisplay)
-every 60 ms while it moves and after it stops, and moves it the rest of the way. Measured on the Fold over a
-10 s fast wiggle: 2.5 px mean error while moving, under 1 px at rest. Clicks and scrolls stay injected at the
-Mac's exact position; injected hover events are skipped while the mouse exists (Android sends the arrow's
-own). If /dev/uhid can't be opened, and until the mouse exists, the app draws a pointer in an overlay window
-instead (SYSTEM_ALERT_WINDOW, granted by shell with appops,
+scroll) into display 0 only until its virtual mouse exists. On entry the Fold creates a virtual USB mouse
+with UHID ("FoldSync Mac mouse", 3 buttons, relative 16-bit X/Y), so Android draws its default arrow above every
+window, the lock screen and shade included, and from then on the mouse carries the motion and the primary
+button: Android clicks, drags and runs its gestures under its own arrow, as with a real mouse (injected events
+from a second device would cancel the mouse's, and the other way round). Each POINTER moves it by the Mac's delta
+divided by the pixels Android moves per count (density scaling and acceleration, learnt as it goes, starting at
+dpi/160). Once the arrow has rested 150 ms with no button held, the Fold reads where Android put it
+(IInputManager.getCursorPositionInLogicalDisplay) and nudges it to the Mac's position if it is 4 px or more off;
+the screen edges, where both clamp, line them up too. Scrolls stay injected at the pointer. If /dev/uhid can't
+be opened, and until the mouse exists, the Fold injects mouse events (SOURCE_MOUSE: hover moves, primary button
+press/release) and the app draws a pointer in an overlay window instead (SYSTEM_ALERT_WINDOW, granted by shell
+with appops,
 no prompt; offset one pixel from the hot spot, never takes touches, hidden under the lock screen). On entry it
 wakes the screen and creates the UHID keyboard from Keyboard below; on POINTER_LEAVE it releases any held button,
 removes the keyboard (the on-screen keyboard comes back) and the mouse, and hides the pointer. Keys are raw HID only: the Mac's input method is not used here, so

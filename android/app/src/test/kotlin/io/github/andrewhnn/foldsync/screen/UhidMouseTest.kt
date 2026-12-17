@@ -30,15 +30,15 @@ class UhidMouseTest {
 
     @Test
     fun reportCarriesSignedLittleEndianDeltas() {
-        val buf = ByteBuffer.wrap(UhidMouse.report(-3, 300)).order(ByteOrder.LITTLE_ENDIAN)
-        assertEquals(0, buf.get(0).toInt()) // no buttons
+        val buf = ByteBuffer.wrap(UhidMouse.report(UhidMouse.BUTTON_PRIMARY, -3, 300)).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(1, buf.get(0).toInt()) // primary held
         assertEquals(-3, buf.getShort(1).toInt())
         assertEquals(300, buf.getShort(3).toInt())
     }
 
     @Test
     fun reportClampsToSixteenBits() {
-        val buf = ByteBuffer.wrap(UhidMouse.report(100_000, -100_000)).order(ByteOrder.LITTLE_ENDIAN)
+        val buf = ByteBuffer.wrap(UhidMouse.report(0, 100_000, -100_000)).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(UhidMouse.MAX_STEP, buf.getShort(1).toInt())
         assertEquals(-UhidMouse.MAX_STEP, buf.getShort(3).toInt())
     }

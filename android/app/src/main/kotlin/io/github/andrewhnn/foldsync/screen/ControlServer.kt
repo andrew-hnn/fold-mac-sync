@@ -40,8 +40,10 @@ class ControlServer(
         private const val TAG = "FoldSyncControl"
         /** Start of [start]'s error when no address answered; the app then falls back to BLE. */
         const val UNREACHABLE = "could not reach the Mac"
-        /** How often the arrow is checked against the Mac's position while it moves. */
-        private const val CORRECT_MS = 60L
+        /** The arrow is checked against the Mac's position once it has rested this long. */
+        private const val REST_MS = 150L
+        /** Smaller misses aren't nudged (a visible jump for nothing). */
+        private const val SNAP_PX = 4f
     }
 
     private data class Disp(val w: Int, val h: Int, val dpi: Int)
@@ -74,8 +76,13 @@ class ControlServer(
     private var aimY = 0f
     private var remX = 0f
     private var remY = 0f
-    /** Pixels per mouse count: Android scales mouse motion by density (corrections absorb the rest). */
-    private val pxPerCount get() = maxOf(1f, disp.dpi / 160f)
+    /** Pixels per mouse count: starts at Android's density scaling, then learnt from the arrow's moves. */
+    @Volatile private var gain = 0f
+    private val pxPerCount get() = gain
+    private var sentX = 0
+    private var sentY = 0
+    private var lastPosX = Float.NaN
+    private var lastPosY = Float.NaN
     private val ptrExec = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "control-arrow").apply { isDaemon = true } }
     private var correction: java.util.concurrent.ScheduledFuture<*>? = null
 
@@ -157,6 +164,16 @@ class ControlServer(
         lastX = x
         lastY = y
         val primary = (p.buttons and ScreenProto.BUTTON_PRIMARY) != 0
+        val m = arrow
+        if (m != null) {
+            // The virtual mouse carries motion and the button: Android clicks where its arrow is.
+            showPointer(x, y)
+            if (primary != buttonDown) {
+                buttonDown = primary
+                m.buttons(if (primary) UhidMouse.BUTTON_PRIMARY else 0)
+            }
+            return
+        }
         val now = SystemClock.uptimeMillis()
         when {
             primary && !buttonDown -> {
@@ -190,35 +207,68 @@ class ControlServer(
         aimX = x
         aimY = y
         m.move(ix, iy)
+        sentX += ix
+        sentY += iy
         if (overlayShown) {
             cursor(x, y, false)
             overlayShown = false
         }
-        scheduleCorrection(CORRECT_MS)
+        scheduleCorrection(REST_MS)
     }
 
-    /** Under [lock]. A correction runs at most every [delayMs] while the pointer moves, and once it stops. */
+    /** Under [lock]. (Re)arms the correction for [delayMs] after the last move: it runs only once the arrow rests. */
     private fun scheduleCorrection(delayMs: Long) {
-        if (correction?.isDone == false || ptrExec.isShutdown) return
+        if (ptrExec.isShutdown) return
+        correction?.cancel(false)
         correction = runCatching { ptrExec.schedule(::correct, delayMs, TimeUnit.MILLISECONDS) }.getOrNull()
     }
 
-    /** Reads where Android put the arrow and moves it the rest of the way to [aimX], [aimY] (ptrExec). */
+    /**
+     * Reads where Android put the arrow and nudges it to [aimX], [aimY] (ptrExec), never while a button is
+     * held. It also learns how far Android moves the arrow per count (density scaling and acceleration), so
+     * later moves need smaller nudges.
+     */
     private fun correct() {
-        repeat(4) {
+        repeat(2) {
             val pos = UhidMouse.cursorPosition(0) ?: return
-            val g = pxPerCount
             val (m, dx, dy) = synchronized(lock) {
                 val m = arrow ?: return
-                if (!onFold) return
+                if (!onFold || buttonDown) return
+                learnGain(pos.x, pos.y)
                 remX = 0f
                 remY = 0f
                 Triple(m, aimX - pos.x, aimY - pos.y)
             }
-            if (abs(dx) < g * 0.6f && abs(dy) < g * 0.6f) return
-            m.move((dx / g).roundToInt(), (dy / g).roundToInt())
-            Thread.sleep(25)
+            val g = gain
+            if (abs(dx) < SNAP_PX && abs(dy) < SNAP_PX) return
+            val cx = (dx / g).roundToInt()
+            val cy = (dy / g).roundToInt()
+            m.move(cx, cy)
+            synchronized(lock) {
+                sentX += cx
+                sentY += cy
+            }
+            Thread.sleep(30)
         }
+    }
+
+    /** Under [lock]: updates [gain] from how far the arrow moved for the counts sent since the last reading. */
+    private fun learnGain(px: Float, py: Float) {
+        val d = disp
+        val lx = lastPosX
+        val ly = lastPosY
+        val sx = sentX
+        val sy = sentY
+        lastPosX = px
+        lastPosY = py
+        sentX = 0
+        sentY = 0
+        if (lx.isNaN() || px <= 0f || py <= 0f || px >= d.w - 1 || py >= d.h - 1) return // clamped at an edge
+        val samples = buildList {
+            if (abs(sx) >= 30) add((px - lx) / sx)
+            if (abs(sy) >= 30) add((py - ly) / sy)
+        }.filter { it in 0.5f..8f }
+        if (samples.isNotEmpty()) gain = gain * 0.7f + samples.average().toFloat() * 0.3f
     }
 
     private fun release(x: Float, y: Float, now: Long) {
@@ -239,7 +289,14 @@ class ControlServer(
                 val m = UhidMouse.open() ?: return@execute
                 synchronized(lock) {
                     if (!running || !onFold) { m.close(); return@execute }
+                    // A press injected before the mouse existed ends here; the mouse takes the button from now on.
+                    if (buttonDown) release(lastX, lastY, SystemClock.uptimeMillis())
                     arrow = m
+                    if (gain == 0f) gain = maxOf(1f, disp.dpi / 160f)
+                    lastPosX = Float.NaN
+                    lastPosY = Float.NaN
+                    sentX = 0
+                    sentY = 0
                     // The arrow is wherever Android left it: aim at the Mac's position and let a correction take it there.
                     aimX = lastX
                     aimY = lastY
@@ -256,7 +313,13 @@ class ControlServer(
 
     private fun leave() {
         val now = SystemClock.uptimeMillis()
-        if (buttonDown) release(lastX, lastY, now)
+        val held = arrow
+        if (held != null) {
+            if (buttonDown) held.buttons(0)
+            buttonDown = false
+        } else if (buttonDown) {
+            release(lastX, lastY, now)
+        }
         mouse(MotionEvent.ACTION_HOVER_EXIT, lastX, lastY, 0, now, down = now)
         onFold = false
         cursor(lastX, lastY, false)

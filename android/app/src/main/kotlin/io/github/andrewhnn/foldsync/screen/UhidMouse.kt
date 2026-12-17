@@ -14,10 +14,10 @@ import java.lang.reflect.Method
  * Android draws its default arrow for it, above every window, so the pointer shows on the lock screen, the
  * notification shade and secure screens too, which the app's overlay ([ControlCursor]) can't.
  *
- * It only moves the arrow: clicks, drags and scrolls stay injected mouse events at the Mac's exact position,
- * so what apps see is unchanged. A mouse is relative and Android scales and accelerates its motion, so
- * ControlServer moves it by the Mac's deltas and then reads where Android actually put the arrow
- * ([cursorPosition]) and moves it the rest of the way.
+ * It carries the motion and the buttons, so Android handles clicks, drags and gestures as from a real mouse,
+ * under its arrow (injected events from another device would cancel the mouse's, and the other way round).
+ * Android scales and accelerates its motion, so ControlServer moves it by the Mac's deltas and, once it
+ * rests, reads where Android put the arrow ([cursorPosition]) and nudges it to the Mac's position.
  */
 class UhidMouse private constructor(private val fd: FileDescriptor) {
 
@@ -28,7 +28,7 @@ class UhidMouse private constructor(private val fd: FileDescriptor) {
         const val NAME = "FoldSync Mac mouse"
         const val MAX_STEP = 0x7FFF
 
-        /** Mouse: 3 buttons (never pressed), 5 bits padding, X and Y as 16-bit relative values. */
+        /** Mouse: 3 buttons, 5 bits padding, X and Y as 16-bit relative values. */
         val REPORT_DESCRIPTOR = byteArrayOf(
             0x05, 0x01, 0x09, 0x02, 0xA1.toByte(), 0x01, // generic desktop, mouse, application
             0x09, 0x01, 0xA1.toByte(), 0x00, // pointer, physical
@@ -39,11 +39,13 @@ class UhidMouse private constructor(private val fd: FileDescriptor) {
             0xC0.toByte(), 0xC0.toByte(),
         )
 
-        /** One report: no buttons, moved by ([dx], [dy]) counts (clamped to 16 bits). */
-        fun report(dx: Int, dy: Int): ByteArray {
+        const val BUTTON_PRIMARY = 0x01
+
+        /** One report: [buttons] held, moved by ([dx], [dy]) counts (clamped to 16 bits). */
+        fun report(buttons: Int, dx: Int, dy: Int): ByteArray {
             val x = dx.coerceIn(-MAX_STEP, MAX_STEP)
             val y = dy.coerceIn(-MAX_STEP, MAX_STEP)
-            return byteArrayOf(0, x.toByte(), (x shr 8).toByte(), y.toByte(), (y shr 8).toByte())
+            return byteArrayOf((buttons and 0x07).toByte(), x.toByte(), (x shr 8).toByte(), y.toByte(), (y shr 8).toByte())
         }
 
         /** Creates the mouse, or null (logged) when /dev/uhid can't be opened or refuses it. */
@@ -84,13 +86,26 @@ class UhidMouse private constructor(private val fd: FileDescriptor) {
     }
 
     @Volatile private var closed = false
+    private var buttons = 0
 
-    /** Moves the arrow by ([dx], [dy]) counts. */
+    /** Moves the arrow by ([dx], [dy]) counts, buttons as they are. */
     @Synchronized
     fun move(dx: Int, dy: Int) {
-        if (closed || (dx == 0 && dy == 0)) return
+        if (dx != 0 || dy != 0) send(report(buttons, dx, dy))
+    }
+
+    /** Presses or releases the buttons in [mask] (where the arrow is). */
+    @Synchronized
+    fun buttons(mask: Int) {
+        if (mask == buttons) return
+        buttons = mask
+        send(report(buttons, 0, 0))
+    }
+
+    private fun send(r: ByteArray) {
+        if (closed) return
         try {
-            write(fd, UhidKeyboard.input2(report(dx, dy)))
+            write(fd, UhidKeyboard.input2(r))
         } catch (e: Exception) {
             Log.w(TAG, "mouse write failed: ${e.message}")
         }
@@ -100,6 +115,7 @@ class UhidMouse private constructor(private val fd: FileDescriptor) {
     @Synchronized
     fun close() {
         if (closed) return
+        if (buttons != 0) send(report(0, 0, 0))
         runCatching { write(fd, UhidKeyboard.destroy()) }
         closed = true
         runCatching { Os.close(fd) }
