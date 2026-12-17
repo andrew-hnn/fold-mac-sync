@@ -13,6 +13,15 @@ import android.util.Log
  */
 class RemoteStartReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // adb test hook: --es spec "daily 11:50-11:55" [--ei probeSec 10 --ei gapSec 60]
+        if (intent.action?.endsWith("SET_SCHEDULE") == true) {
+            Scheduler.prefs(context).edit()
+                .putInt("probeSec", intent.getIntExtra("probeSec", 10))
+                .putInt("gapSec", intent.getIntExtra("gapSec", 180))
+                .apply()
+            Scheduler.setSpec(context, intent.getStringExtra("spec").orEmpty())
+            return
+        }
         val action = if (intent.action?.endsWith("STOP") == true) RecordService.ACTION_STOP else RecordService.ACTION_START
         val svc = Intent(context, RecordService::class.java).setAction(action)
         runCatching {

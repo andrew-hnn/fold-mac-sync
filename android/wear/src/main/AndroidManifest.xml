@@ -50,6 +50,7 @@
             <intent-filter>
                 <action android:name="io.github.andrewhnn.foldsync.recap.START" />
                 <action android:name="io.github.andrewhnn.foldsync.recap.STOP" />
+                <action android:name="io.github.andrewhnn.foldsync.recap.SET_SCHEDULE" />
             </intent-filter>
         </receiver>
 
