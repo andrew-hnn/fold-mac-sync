@@ -80,31 +80,48 @@ class RecordService : Service() {
         val probeMs = prefs.getInt("probeSec", 10) * 1000L
         val gapMs = prefs.getInt("gapSec", 180) * 1000L
         while (currentCoroutineContext().isActive) {
+            quietCheckedAt = 0L
+            if (quietNow()) {
+                Log.i(TAG, "paused: ${quietReason} is on; next check in ${gapMs / 1000} s")
+                withWakeLockReleased { sleepUntilAlarm(gapMs) }
+                continue
+            }
             var voiced = 0
             var polls = 0
             var decided: Boolean? = null
             // The probe is the start of a chunk: if it's speech, this file becomes the first minute of the conversation.
-            val talking = recordChunk(keepIf = { decided ?: (voiced * 100 >= polls * SPEECH_PERCENT) }) { amp, t ->
+            val talking = recordChunk(keepIf = { !quietNow() && (decided ?: (voiced * 100 >= polls * SPEECH_PERCENT)) }) { amp, t ->
                 if (decided == null) {
                     polls++
                     if (amp > SPEECH_AMP) voiced++
                     if (t >= probeMs) decided = voiced * 100 >= polls * SPEECH_PERCENT
                 }
-                decided == false // stop early: nobody talking
+                decided == false || quietNow() // stop early: nobody talking, or a quiet mode just came on
             }
             if (talking) {
                 var lastSpeech = System.currentTimeMillis()
-                while (currentCoroutineContext().isActive && System.currentTimeMillis() - lastSpeech < SILENCE_MS) {
+                while (currentCoroutineContext().isActive && System.currentTimeMillis() - lastSpeech < SILENCE_MS && !quietNow()) {
                     recordChunk { amp, _ ->
                         val now = System.currentTimeMillis()
                         if (amp > SPEECH_AMP) lastSpeech = now
-                        now - lastSpeech >= SILENCE_MS
+                        now - lastSpeech >= SILENCE_MS || quietNow()
                     }
                 }
+                if (quietNow()) Log.i(TAG, "stopped: ${quietReason} came on")
             }
             Log.i(TAG, "probe: ${if (talking) "conversation ended" else "quiet ($voiced/$polls voiced)"}; next check in ${gapMs / 1000} s")
             withWakeLockReleased { sleepUntilAlarm(gapMs) }
         }
+    }
+
+    private var quietCheckedAt = 0L
+    private var quietReason: String? = null
+
+    /** Whether a quiet mode (Sleep, Theater, Do Not Disturb) is on; re-read at most every 2 s. */
+    private fun quietNow(): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - quietCheckedAt > 2_000) { quietReason = QuietModes.active(this); quietCheckedAt = now }
+        return quietReason != null
     }
 
     /**
