@@ -119,7 +119,6 @@ final class UniversalControl: ObservableObject {
     }
 
     private var via: String { overBluetooth ? " over Bluetooth" : "" }
-    }
 
     private var edgeHint: String {
         switch placement {
