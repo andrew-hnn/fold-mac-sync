@@ -44,26 +44,23 @@ object RecapProcessor {
             var transcript = ""
             val recap = try {
                 Gemma.finishDownload(ctx)
-                val gemma = Gemma.available(ctx)
-                // Transcript: Gemma listens to the audio itself; otherwise ML Kit speech, then the platform recogniser.
-                transcript = (if (gemma) runCatching { Gemma.transcribe(ctx, chunks, language) }
-                    .onFailure { Log.w("Recap", "Gemma transcript failed", it) }.getOrNull()
-                    ?.also { Log.i("Recap", "transcribed with Gemma") } else null)
+                // Gemma first: it listens to the audio itself and, unlike Nano, also runs in the background.
+                val gemma = if (Gemma.available(ctx)) runCatching { Gemma.process(ctx, chunks, language, Summariser.SYSTEM) }
+                    .onFailure { Log.w("Recap", "Gemma failed", it) }.getOrNull()?.also { Log.i("Recap", "transcribed and summarised with Gemma") }
+                    ?.takeIf { it.summary.isNotBlank() } else null
+                transcript = gemma?.transcript
                     ?: runCatching { OnDevice.transcribe(chunks, language) }
                         .onFailure { Log.w("Recap", "ML Kit speech failed", it) }.getOrNull()
                         ?.also { Log.i("Recap", "transcribed with ML Kit") }
                     ?: Transcriber.transcribe(ctx, chunks, language)
                 val key = prefs.getString("anthropic_key", null).orEmpty()
-                // Summary: Nano (AICore refuses apps in the background, so this can fail), then Gemma, then Claude.
-                val summary = if (transcript.isBlank()) "No speech recognised." else
+                // Without Gemma: Nano (AICore only allows it while Recap is on screen), then Claude.
+                val summary = gemma?.summary ?: if (transcript.isBlank()) "No speech recognised." else
                     (if (OnDevice.nanoAvailable()) runCatching { OnDevice.summarise(Summariser.SYSTEM, transcript) }
                         .onFailure { Log.w("Recap", "Nano summary failed (foreground=${Background.inForeground()})", it) }.getOrNull()
                         ?.takeIf { it.isNotBlank() }?.also { Log.i("Recap", "summarised with Gemini Nano") } else null)
-                    ?: (if (gemma) runCatching { Gemma.summarise(ctx, Summariser.SYSTEM, transcript) }
-                        .onFailure { Log.w("Recap", "Gemma summary failed", it) }.getOrNull()
-                        ?.also { Log.i("Recap", "summarised with Gemma") } else null)
                     ?: if (key.isNotBlank()) Summariser.summarise(key, transcript)
-                    else error("No on-device model could summarise this. Download Gemma 4 or add a Claude API key in Recaps")
+                    else error("No on-device model could summarise this in the background. Open Recap and tap Redo, download Gemma 4, or add a Claude API key")
                 val missing = expectedChunks - chunks.size
                 Recap(session, System.currentTimeMillis(), chunks.size, summary, transcript,
                     if (missing > 0) "$missing minute(s) of audio didn't arrive from the watch" else null)

@@ -77,8 +77,20 @@ object Gemma {
         cacheDir = ctx.cacheDir.path,
     )).also { it.initialize() }
 
+    class Result(val transcript: String, val summary: String)
+
+    /** Both steps with one model load: listen to the audio, then write the recap from that transcript. */
+    suspend fun process(ctx: Context, chunks: List<File>, language: String, system: String): Result = withEngine(ctx) { engine ->
+        val transcript = transcribe(engine, chunks, language)
+        val t = System.currentTimeMillis()
+        val summary = if (transcript.isBlank()) "No speech recognised." else
+            engine.createConversation().use { it.sendMessage("$system\n\nTranscript:\n$transcript").toString().trim() }
+        Log.i(TAG, "summary in ${System.currentTimeMillis() - t} ms")
+        Result(transcript, summary)
+    }
+
     /** Listens to the chunks (audio in) and writes what was said, 30 s at a time. */
-    suspend fun transcribe(ctx: Context, chunks: List<File>, language: String): String = withEngine(ctx) { engine ->
+    private fun transcribe(engine: Engine, chunks: List<File>, language: String): String {
         val parts = mutableListOf<String>()
         for (wav in segments(chunks)) {
             val t = System.currentTimeMillis()
@@ -93,12 +105,7 @@ object Gemma {
             Log.i(TAG, "segment ${parts.size}: ${text.length} chars in ${System.currentTimeMillis() - t} ms")
             if (text.isNotBlank()) parts += text
         }
-        parts.joinToString("\n")
-    }
-
-    /** Writes the recap from a transcript. */
-    suspend fun summarise(ctx: Context, system: String, transcript: String): String = withEngine(ctx) { engine ->
-        engine.createConversation().use { it.sendMessage("$system\n\nTranscript:\n$transcript").toString().trim() }
+        return parts.joinToString("\n")
     }
 
     private suspend fun <T> withEngine(ctx: Context, block: (Engine) -> T): T = withContext(Dispatchers.Default) {
