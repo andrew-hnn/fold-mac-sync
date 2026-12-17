@@ -16,10 +16,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -111,13 +117,13 @@ private fun RecapsApp() {
         Column {
             TopAppBar(
                 title = { Text(if (showingDetail) "" else "Recaps") },
-                navigationIcon = { if (showingDetail) IconButton({ Player.stop(); openId = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                navigationIcon = { if (showingDetail) IconButton({ Player.stop(); openId = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 actions = {
                     if (current != null && (wide || showingDetail)) {
-                        if (RecapStore.audio(ctx, current.id).isNotEmpty()) IconButton({ RecapProcessor.process(ctx, current.id, RecapStore.audio(ctx, current.id).size) }) { Icon(Icons.Filled.Refresh, "Redo summary") }
-                        IconButton({ delete(current) }) { Icon(Icons.Filled.Delete, "Delete") }
+                        if (RecapStore.audio(ctx, current.id).isNotEmpty()) IconButton({ RecapProcessor.process(ctx, current.id, RecapStore.audio(ctx, current.id).size) }) { Icon(Icons.Rounded.Refresh, "Redo summary") }
+                        IconButton({ delete(current) }) { Icon(Icons.Rounded.Delete, "Delete") }
                     }
-                    IconButton({ settings = true }) { Icon(Icons.Filled.Settings, "Settings") }
+                    IconButton({ settings = true }) { Icon(Icons.Rounded.Settings, "Settings") }
                 })
             if (!showingDetail) PrimaryTabRow(selectedTabIndex = tab) {
                 Tab(tab == 0, { tab = 0; Player.stop() }, text = { Text("Summaries") })
@@ -251,10 +257,14 @@ private fun RecordingDetail(r: Recap, onDelete: () -> Unit) {
                         Text(clock(if (mine) st.posMs else 0), style = MaterialTheme.typography.labelSmall)
                         Text(clock(if (mine) st.durMs else 0), style = MaterialTheme.typography.labelSmall)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton({ Player.seekTo(st.posMs - 15_000) }) { Text("-15 s") }
-                        Button({ Player.toggle() }) { Text(if (mine && st.playing) "Pause" else "Play") }
-                        TextButton({ Player.seekTo(st.posMs + 15_000) }) { Text("+15 s") }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        IconButton({ Player.seekTo(st.posMs - 10_000) }) { Icon(Icons.Rounded.Replay10, "Back 10 seconds") }
+                        FilledIconButton({ Player.toggle() }, Modifier.padding(horizontal = 12.dp).width(88.dp).height(64.dp),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(if (mine && st.playing) 20.dp else 32.dp)) {
+                            Icon(if (mine && st.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (mine && st.playing) "Pause" else "Play",
+                                Modifier.height(32.dp).width(32.dp))
+                        }
+                        IconButton({ Player.seekTo(st.posMs + 10_000) }) { Icon(Icons.Rounded.Forward10, "Forward 10 seconds") }
                     }
                 }
             }
@@ -289,7 +299,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
     }
     Scaffold(topBar = {
         TopAppBar(title = { Text("Settings") }, navigationIcon = {
-            IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            IconButton(onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
         })
     }) { pad ->
         LazyColumn(Modifier.fillMaxSize().padding(pad).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -50,10 +50,10 @@ dependencies {
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
-    implementation(platform(libs.androidx.compose.bom))
+    implementation(platform(libs.androidx.compose.bom.recap))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
-    implementation("androidx.compose.material:material-icons-core")
+    implementation(libs.androidx.compose.icons.extended)
     implementation(libs.play.services.wearable)
     implementation(libs.anthropic.java)
     // On-device Gemini Nano (AICore) for summaries and ML Kit speech recognition for transcripts.
