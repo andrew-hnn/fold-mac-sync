@@ -5,6 +5,11 @@ import android.util.Log
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.prompt.Generation
+import com.google.mlkit.genai.prompt.GenerativeModel
+import com.google.mlkit.genai.prompt.ModelPreference
+import com.google.mlkit.genai.prompt.ModelReleaseStage
+import com.google.mlkit.genai.prompt.generationConfig
+import com.google.mlkit.genai.prompt.modelConfig
 import com.google.mlkit.genai.common.audio.AudioSource
 import com.google.mlkit.genai.speechrecognition.SpeechRecognition
 import com.google.mlkit.genai.speechrecognition.SpeechRecognizerOptions
@@ -34,9 +39,29 @@ object OnDevice {
         preferredMode = if (advanced) SpeechRecognizerOptions.Mode.MODE_ADVANCED else SpeechRecognizerOptions.Mode.MODE_BASIC
     })
 
+    /** Nano configs to try, best first: the AICore Developer Preview models (Nano 4) need an explicit opt-in. */
+    private val nanoConfigs = listOf(
+        "preview full" to { Generation.getClient(generationConfig { modelConfig = modelConfig { releaseStage = ModelReleaseStage.PREVIEW; preference = ModelPreference.FULL } }) },
+        "preview fast" to { Generation.getClient(generationConfig { modelConfig = modelConfig { releaseStage = ModelReleaseStage.PREVIEW; preference = ModelPreference.FAST } }) },
+        "stable" to { Generation.getClient() },
+    )
+
+    private suspend fun nanoStatuses() = nanoConfigs.map { (n, f) ->
+        n to runCatching { f().checkStatus() }.onFailure { Log.w(TAG, "nano $n", it) }.getOrDefault(FeatureStatus.UNAVAILABLE)
+    }
+
+    /** The first Nano that's ready, if any. */
+    private suspend fun nano(): Pair<String, GenerativeModel>? {
+        for ((n, f) in nanoConfigs) {
+            val m = runCatching { f() }.getOrNull() ?: continue
+            if (runCatching { m.checkStatus() }.getOrNull() == FeatureStatus.AVAILABLE) return n to m
+        }
+        return null
+    }
+
     /** One line per feature, for the Recaps screen. */
     suspend fun status(language: String): String {
-        val nano = runCatching { name(Generation.getClient().checkStatus()) }.getOrElse { "error: ${it.message}" }
+        val nano = nanoStatuses().joinToString(", ") { (n, st) -> "$n ${name(st)}" }
         val basic = runCatching { speechClient(language, false).use { name(it.checkStatus()) } }.getOrElse { "error: ${it.message}" }
         val adv = runCatching { speechClient(language, true).use { name(it.checkStatus()) } }.getOrElse { "error: ${it.message}" }
         return "Gemini Nano: $nano\nSpeech ($language, basic): $basic\nSpeech ($language, advanced): $adv"
@@ -46,8 +71,10 @@ object OnDevice {
     suspend fun download(language: String): String {
         val out = StringBuilder()
         runCatching {
-            val g = Generation.getClient()
-            if (g.checkStatus() == FeatureStatus.DOWNLOADABLE) g.download().collect { out.appendLine("Nano: $it") }
+            for ((n, f) in nanoConfigs) {
+                val g = f()
+                if (g.checkStatus() == FeatureStatus.DOWNLOADABLE) { g.download().collect { out.appendLine("Nano $n: $it") }; break }
+            }
         }.onFailure { out.appendLine("Nano: ${it.message}") }
         runCatching {
             speechClient(language, false).use { c ->
@@ -57,11 +84,13 @@ object OnDevice {
         return out.toString().ifBlank { "Nothing to download" }
     }
 
-    suspend fun nanoAvailable() = runCatching { Generation.getClient().checkStatus() == FeatureStatus.AVAILABLE }.getOrDefault(false)
+    suspend fun nanoAvailable() = nano() != null
 
     /** Summary with Gemini Nano. */
     suspend fun summarise(system: String, transcript: String): String {
-        val r = Generation.getClient().generateContent("$system\n\nTranscript:\n$transcript")
+        val (n, m) = nano() ?: error("Gemini Nano isn't available")
+        Log.i(TAG, "summarising with Nano $n (${runCatching { m.getBaseModelName() }.getOrNull()})")
+        val r = m.generateContent("$system\n\nTranscript:\n$transcript")
         return r.candidates.firstOrNull()?.text?.trim().orEmpty()
     }
 
