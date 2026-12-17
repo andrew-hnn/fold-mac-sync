@@ -93,7 +93,9 @@ private fun RecapsApp() {
     var tab by rememberSaveable { mutableStateOf(0) }
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var settings by rememberSaveable { mutableStateOf(false) }
-    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    // Same rule as Fold Review: two panes from 438 dp (half of the unfolded Fold), one pane on the cover screen.
+    val widthDp = LocalConfiguration.current.screenWidthDp
+    val wide = widthDp >= 438
     val recordings = remember(recaps) { recaps.filter { RecapStore.audio(ctx, it.id).isNotEmpty() } }
     val shown = if (tab == 0) recaps else recordings
     val current = shown.firstOrNull { it.id == openId } ?: if (wide) shown.firstOrNull() else null
@@ -126,9 +128,16 @@ private fun RecapsApp() {
         Box(Modifier.padding(pad).fillMaxSize()) {
             when {
                 showingDetail -> detail(current!!)
-                wide -> Row(Modifier.fillMaxSize()) {
-                    Box(Modifier.weight(0.4f).fillMaxSize()) { RecapList(tab, shown, current?.id) { openId = it.id } }
-                    Box(Modifier.weight(0.6f).fillMaxSize()) { if (current != null) detail(current) else Empty() }
+                wide -> Row(Modifier.fillMaxSize().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // List pane = 40% of the window, clamped to 168..320 dp (Fold Review's list pane).
+                    androidx.compose.material3.Surface(Modifier.width((widthDp * 0.4f).coerceIn(168f, 320f).dp).fillMaxSize(),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        RecapList(tab, shown, current?.id) { openId = it.id }
+                    }
+                    androidx.compose.material3.Surface(Modifier.weight(1f).fillMaxSize(),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        if (current != null) detail(current) else Empty()
+                    }
                 }
                 else -> RecapList(tab, shown, null) { openId = it.id }
             }
