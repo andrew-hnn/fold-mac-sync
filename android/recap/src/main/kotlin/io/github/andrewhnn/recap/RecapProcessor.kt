@@ -25,7 +25,17 @@ object RecapProcessor {
 
     fun prefs(ctx: Context) = ctx.getSharedPreferences("recap", Context.MODE_PRIVATE)
 
-    fun process(ctx: Context, session: String, expectedChunks: Int) = scope.launch {
+    /** Processes in [ProcessingService] so the work (and a long Gemma run) survives the app being in the background. */
+    fun process(ctx: Context, session: String, expectedChunks: Int) {
+        val i = android.content.Intent(ctx, ProcessingService::class.java)
+            .putExtra("session", session).putExtra("chunks", expectedChunks)
+        runCatching { ctx.startForegroundService(i) }.onFailure {
+            Log.w("Recap", "foreground service not allowed, processing in place", it)
+            run(ctx, session, expectedChunks)
+        }
+    }
+
+    fun run(ctx: Context, session: String, expectedChunks: Int) = scope.launch {
         lock.withLock {
             val dir = RecapStore.audioDir(ctx, session)
             val chunks = dir.listFiles { f -> f.name.endsWith(".ogg") }.orEmpty().sortedBy { it.name }
@@ -34,26 +44,23 @@ object RecapProcessor {
             var transcript = ""
             val recap = try {
                 Gemma.finishDownload(ctx)
+                // Gemma first: it listens to the audio itself and, unlike Nano, also runs in the background.
                 val gemma = if (Gemma.available(ctx)) runCatching { Gemma.process(ctx, chunks, language, Summariser.SYSTEM) }
-                    .onFailure { Log.w("Recap", "Gemma failed", it) }.getOrNull() else null
-                if (gemma != null) {
-                    transcript = gemma.transcript
-                    val missing = expectedChunks - chunks.size
-                    return@withLock finish(ctx, Recap(session, System.currentTimeMillis(), chunks.size, gemma.summary, transcript,
-                        if (missing > 0) "$missing minute(s) of audio didn't arrive from the watch" else null))
-                }
-                // ML Kit speech (reads the Ogg chunks directly) first; the platform recogniser if it isn't on this phone.
-                transcript = runCatching { OnDevice.transcribe(chunks, language) }
-                    .onFailure { Log.w("Recap", "ML Kit speech failed", it) }.getOrNull()
-                    ?.also { Log.i("Recap", "transcribed with ML Kit") }
+                    .onFailure { Log.w("Recap", "Gemma failed", it) }.getOrNull()?.also { Log.i("Recap", "transcribed and summarised with Gemma") }
+                    ?.takeIf { it.summary.isNotBlank() } else null
+                transcript = gemma?.transcript
+                    ?: runCatching { OnDevice.transcribe(chunks, language) }
+                        .onFailure { Log.w("Recap", "ML Kit speech failed", it) }.getOrNull()
+                        ?.also { Log.i("Recap", "transcribed with ML Kit") }
                     ?: Transcriber.transcribe(ctx, chunks, language)
                 val key = prefs.getString("anthropic_key", null).orEmpty()
-                val summary = when {
-                    transcript.isBlank() -> "No speech recognised."
-                    OnDevice.nanoAvailable() -> OnDevice.summarise(Summariser.SYSTEM, transcript).also { Log.i("Recap", "summarised with Gemini Nano") }
-                    key.isBlank() -> error("Gemini Nano isn't available on this phone. Add a Claude API key in Recaps to get summaries")
-                    else -> Summariser.summarise(key, transcript)
-                }
+                // Without Gemma: Nano (AICore only allows it while Recap is on screen), then Claude.
+                val summary = gemma?.summary ?: if (transcript.isBlank()) "No speech recognised." else
+                    (if (OnDevice.nanoAvailable()) runCatching { OnDevice.summarise(Summariser.SYSTEM, transcript) }
+                        .onFailure { Log.w("Recap", "Nano summary failed (foreground=${Background.inForeground()})", it) }.getOrNull()
+                        ?.takeIf { it.isNotBlank() }?.also { Log.i("Recap", "summarised with Gemini Nano") } else null)
+                    ?: if (key.isNotBlank()) Summariser.summarise(key, transcript)
+                    else error("No on-device model could summarise this in the background. Open Recap and tap Redo, download Gemma 4, or add a Claude API key")
                 val missing = expectedChunks - chunks.size
                 Recap(session, System.currentTimeMillis(), chunks.size, summary, transcript,
                     if (missing > 0) "$missing minute(s) of audio didn't arrive from the watch" else null)

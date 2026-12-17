@@ -70,44 +70,56 @@ object Gemma {
         }
     }
 
-    private fun engine(ctx: Context): Engine = Engine(EngineConfig(
-        modelPath = model(ctx).path,
-        backend = Backend.CPU(),
-        audioBackend = Backend.CPU(),
-        cacheDir = ctx.cacheDir.path,
-    )).also { it.initialize() }
+    /** Text on the GPU (Adreno, OpenCL), audio encoder on the CPU; all-CPU if the GPU can't be used. */
+    private fun engine(ctx: Context): Engine {
+        fun make(gpu: Boolean) = Engine(EngineConfig(
+            modelPath = model(ctx).path,
+            backend = if (gpu) Backend.GPU() else Backend.CPU(),
+            audioBackend = Backend.CPU(),
+            cacheDir = ctx.cacheDir.path,
+        )).also { it.initialize() }
+        return runCatching { make(gpu = true) }.onSuccess { Log.i(TAG, "engine on GPU") }
+            .getOrElse { Log.w(TAG, "GPU engine failed, using CPU", it); make(gpu = false) }
+    }
 
     class Result(val transcript: String, val summary: String)
 
-    /** Listens to the chunks (audio in), writes the transcript, then the recap. Loads the model once. */
-    suspend fun process(ctx: Context, chunks: List<File>, language: String, system: String): Result = withContext(Dispatchers.Default) {
+    /** Both steps with one model load: listen to the audio, then write the recap from that transcript. */
+    suspend fun process(ctx: Context, chunks: List<File>, language: String, system: String): Result = withEngine(ctx) { engine ->
+        val transcript = transcribe(engine, chunks, language)
+        val t = System.currentTimeMillis()
+        val summary = if (transcript.isBlank()) "No speech recognised." else
+            engine.createConversation().use { it.sendMessage("$system\n\nTranscript:\n$transcript").toString().trim() }
+        Log.i(TAG, "summary in ${System.currentTimeMillis() - t} ms")
+        Result(transcript, summary)
+    }
+
+    /** Listens to the chunks (audio in) and writes what was said, 30 s at a time. */
+    private fun transcribe(engine: Engine, chunks: List<File>, language: String): String {
+        val parts = mutableListOf<String>()
+        for (wav in segments(chunks)) {
+            val t = System.currentTimeMillis()
+            // A fresh conversation per segment keeps the context small.
+            val text = engine.createConversation().use { conv ->
+                conv.sendMessage(Contents.of(
+                    Content.AudioBytes(wav),
+                    Content.Text("Transcribe this audio exactly as spoken. People may speak Vietnamese, English or both; " +
+                        "write each part in the language actually spoken and never translate. Output only the transcript. " +
+                        "If nobody speaks, output nothing."),
+                )).toString().trim()
+            }
+            Log.i(TAG, "segment ${parts.size}: ${text.length} chars in ${System.currentTimeMillis() - t} ms")
+            if (text.isNotBlank()) parts += text
+        }
+        return parts.joinToString("\n")
+    }
+
+    private suspend fun <T> withEngine(ctx: Context, block: (Engine) -> T): T = withContext(Dispatchers.Default) {
         val t0 = System.currentTimeMillis()
         val engine = engine(ctx)
         try {
             Log.i(TAG, "engine ready in ${System.currentTimeMillis() - t0} ms")
-            val parts = mutableListOf<String>()
-            for (wav in segments(chunks)) {
-                val t = System.currentTimeMillis()
-                // A fresh conversation per segment keeps the context small.
-                val text = engine.createConversation().use { conv ->
-                    conv.sendMessage(Contents.of(
-                        Content.AudioBytes(wav),
-                        Content.Text("Transcribe this audio exactly as spoken, in its original language " +
-                            "(likely $language). Output only the transcript. If nobody speaks, output nothing."),
-                    )).toString().trim()
-                }
-                Log.i(TAG, "segment ${parts.size}: ${text.length} chars in ${System.currentTimeMillis() - t} ms")
-                if (text.isNotBlank()) parts += text
-            }
-            val transcript = parts.joinToString("\n")
-            val summary = if (transcript.isBlank()) "No speech recognised." else {
-                val t = System.currentTimeMillis()
-                engine.createConversation().use { conv ->
-                    conv.sendMessage("$system\n\nTranscript:\n$transcript").toString().trim()
-                }.also { Log.i(TAG, "summary in ${System.currentTimeMillis() - t} ms") }
-            }
-            Log.i(TAG, "done in ${System.currentTimeMillis() - t0} ms")
-            Result(transcript, summary)
+            block(engine).also { Log.i(TAG, "done in ${System.currentTimeMillis() - t0} ms") }
         } finally { engine.close() }
     }
 

@@ -57,6 +57,7 @@ class RecapsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // The on-device recogniser checks the caller's RECORD_AUDIO even when audio comes from a file.
         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1)
+        Background.ensure(this)
         lifecycle.addObserver(androidx.lifecycle.LifecycleEventObserver { _, e ->
             if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) Player.stop()
         })
