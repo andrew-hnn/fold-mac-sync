@@ -8,6 +8,8 @@ object RecapPaths {
     const val END = "/recap/end"
     /** Data item with the recap schedule spec (string "spec"), written by the phone. */
     const val SCHEDULE = "/recap/schedule"
+    /** Data item with which modes pause automatic recording: booleans "enabled", "dnd", string array "ignore". */
+    const val QUIET = "/recap/quiet"
     /** Capability the phone app declares in res/values/wear.xml. */
     const val PHONE_CAPABILITY = "foldsync_recap"
 }
