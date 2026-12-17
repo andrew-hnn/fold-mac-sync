@@ -13,6 +13,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalFloatingToolbar
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.toShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.ToggleButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -184,9 +189,18 @@ private fun PillItem(selected: Boolean, icon: androidx.compose.ui.graphics.vecto
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Empty() = Text("Start a recap on your watch. Summaries show up here when you stop it, and sync back to the watch.",
-    Modifier.padding(24.dp), style = MaterialTheme.typography.bodyLarge)
+private fun Empty() = Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Box(Modifier.size(96.dp).clip(MaterialShapes.Cookie9Sided.toShape()).background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = androidx.compose.ui.Alignment.Center) {
+        Icon(Icons.Rounded.GraphicEq, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+    }
+    Text("No recaps yet", style = MaterialTheme.typography.headlineSmall)
+    Text("Start a recap on your watch. Summaries show up here when you stop it, and sync back to the watch.",
+        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+}
 
 private fun dayOf(r: Recap): LocalDate = Instant.ofEpochMilli(r.endedAt).atZone(ZoneId.systemDefault()).toLocalDate()
 private fun dayLabel(d: LocalDate): String {
