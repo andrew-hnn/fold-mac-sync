@@ -10,6 +10,7 @@ val sharedDebugKeystore = rootProject.file("debug.keystore")
 android {
     namespace = "io.github.andrewhnn.recap"
     compileSdk = 37
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "io.github.andrewhnn.recap"
