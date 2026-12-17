@@ -78,6 +78,7 @@ class RecapDetailActivity : ComponentActivity() {
                                     secondaryLabel = regen?.let { { Text(it, style = MaterialTheme.typography.labelSmall) } })
                             }
                             item { ListHeader { Text("Transcript", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold) } }
+                            item { Text("For reading only. The summary is made from the audio by the on-device model (Gemma), not from this text.", side, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             item { Text(recap.transcript.ifBlank { "No transcript." }, side, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
                     }

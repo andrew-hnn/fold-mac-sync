@@ -341,7 +341,12 @@ private fun RecordingDetail(r: Recap, onDelete: () -> Unit) {
                 }
             }
         }
-        item { Text("Transcript", style = MaterialTheme.typography.titleSmall) }
+        item {
+            Text("Transcript", style = MaterialTheme.typography.titleSmall)
+            Text("For reading only. The summary is made from the audio by the on-device model (Gemma), not from this text, so the two can differ. " +
+                "Without Gemma, the summary is written from this transcript instead.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         item { Text(r.transcript.ifBlank { "No transcript." }, style = MaterialTheme.typography.bodyMedium) }
         item { Spacer(Modifier.height(24.dp)) }
     }
