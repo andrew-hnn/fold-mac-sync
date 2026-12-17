@@ -21,8 +21,9 @@ import kotlin.math.roundToInt
  * Mac's mouse and keyboard drive display 0. No video. Mouse input is injected as SOURCE_MOUSE events
  * (hover, primary button, scroll); the Mac's keyboard is a UHID hardware keyboard that exists only
  * while the pointer is on the Fold. Android draws no pointer for injected events, so a virtual UHID mouse
- * ([UhidMouse]) makes Android draw its default arrow, which shows over the lock screen too. It is moved by
- * the Mac's deltas and then corrected to the Mac's position by reading where Android put the arrow. Where /dev/uhid
+ * ([UhidMouse]) makes Android draw its default arrow, which shows over the lock screen too. It carries the
+ * Mac's moves and button; Android owns the arrow's position, and the Fold sends the pointer back to the Mac
+ * when it is pushed past the Mac-facing edge (POINTER_EXIT). Where /dev/uhid
  * isn't available, [cursor] tells the app where to draw one in its overlay (or to hide it).
  *
  * Frames come over the session's TCP link ([start]) or, when the Wi-Fi can't carry it, over BLE
@@ -40,10 +41,8 @@ class ControlServer(
         private const val TAG = "FoldSyncControl"
         /** Start of [start]'s error when no address answered; the app then falls back to BLE. */
         const val UNREACHABLE = "could not reach the Mac"
-        /** The arrow is checked against the Mac's position once it has rested this long. */
-        private const val REST_MS = 150L
-        /** Smaller misses aren't nudged (a visible jump for nothing). */
-        private const val SNAP_PX = 4f
+        /** Pushing this far (Android dp) past the Mac-facing edge sends the pointer back, as entering needs. */
+        private const val EXIT_PUSH_DP = 24f
     }
 
     private data class Disp(val w: Int, val h: Int, val dpi: Int)
@@ -67,24 +66,24 @@ class ControlServer(
     /** Creating/removing the keyboard runs `settings` commands; keep that off the reader thread, in order. */
     private val kbdExec = Executors.newSingleThreadExecutor { r -> Thread(r, "control-kbd").apply { isDaemon = true } }
     @Volatile private var keyboard: UhidKeyboard? = null
-    /** Moves Android's arrow while the pointer is on the Fold; null until made (or if it can't be). */
+    /** Android's arrow (a virtual mouse) while the pointer is on the Fold; null until made, or if it can't be. */
     @Volatile private var arrow: UhidMouse? = null
-    /** The app's overlay cursor is showing (no [arrow] yet). */
+    /** The app's overlay cursor is showing (no [arrow]). */
     private var overlayShown = false
-    /** Where the arrow should be (display 0 pixels), and the part of a count not sent yet. Under [lock]. */
-    private var aimX = 0f
-    private var aimY = 0f
+    /** The part of a mouse count not sent yet. Under [lock]. */
     private var remX = 0f
     private var remY = 0f
-    /** Pixels per mouse count: starts at Android's density scaling, then learnt from the arrow's moves. */
-    @Volatile private var gain = 0f
-    private val pxPerCount get() = gain
-    private var sentX = 0
-    private var sentY = 0
-    private var lastPosX = Float.NaN
-    private var lastPosY = Float.NaN
-    private val ptrExec = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "control-arrow").apply { isDaemon = true } }
-    private var correction: java.util.concurrent.ScheduledFuture<*>? = null
+    /** The Mac sends POINTER_MOVE: Android owns the arrow's position and the Fold decides when it goes back. */
+    private var macMoves = false
+    /** Where the Fold sits next to the Mac (POINTER_MOVE side: 0 left, 1 right, 2 above, 3 below), -1 unknown. */
+    private var side = -1
+    /** How far the pointer has been pushed past the Mac-facing edge (px). */
+    private var exitPush = 0f
+    /** POINTER_EXIT sent; moves are ignored until the Mac's POINTER_LEAVE. */
+    private var exiting = false
+
+    /** Pixels Android moves its arrow per mouse count: its density scaling (it adds acceleration on top). */
+    private val pxPerCount get() = maxOf(1f, disp.dpi / 160f)
 
     /** Blocking connect; null on success, else why not. */
     fun start(addrs: List<String>, port: Int): String? {
@@ -121,7 +120,8 @@ class ControlServer(
     }
 
     private fun sendHello() =
-        send(ScreenProto.HELLO, sizeJson(disp).put("sid", sid).put("mode", ScreenProto.MODE_CONTROL).toString().toByteArray(Charsets.UTF_8))
+        send(ScreenProto.HELLO, sizeJson(disp).put("sid", sid).put("mode", ScreenProto.MODE_CONTROL)
+            .put("exit", ScreenProto.EXIT_FOLD).toString().toByteArray(Charsets.UTF_8))
 
     private fun send(type: Byte, payload: ByteArray) {
         val out = bleOut
@@ -134,7 +134,6 @@ class ControlServer(
         watchThread?.interrupt()
         synchronized(lock) { if (onFold) leave() }
         kbdExec.shutdown()
-        ptrExec.shutdown()
         onEnded(reason)
     }
 
@@ -144,6 +143,7 @@ class ControlServer(
         if (!running) return@synchronized
         when (type) {
             ScreenProto.POINTER -> ScreenProto.parsePointer(payload)?.let(::pointer)
+            ScreenProto.POINTER_MOVE -> if (onFold) ScreenProto.parsePointerMove(payload)?.let(::pointerMove)
             ScreenProto.POINTER_LEAVE -> if (onFold) leave()
             ScreenProto.SCROLL -> if (onFold) ScreenProto.parseScroll(payload)?.let(::scroll)
             ScreenProto.KEY -> if (onFold) ScreenProto.parseKey(payload)?.let { k ->
@@ -156,24 +156,107 @@ class ControlServer(
         }
     }
 
+    /** The Mac's whole pointer state: its position on entry (and from older Macs, every move), and the button. */
     private fun pointer(p: ScreenProto.Pointer) {
         val d = disp
         val x = p.x.coerceIn(0f, 1f) * (d.w - 1)
         val y = p.y.coerceIn(0f, 1f) * (d.h - 1)
-        if (!onFold) enter()
-        lastX = x
-        lastY = y
+        val entering = !onFold
+        if (entering) enter()
         val primary = (p.buttons and ScreenProto.BUTTON_PRIMARY) != 0
         val m = arrow
         if (m != null) {
-            // The virtual mouse carries motion and the button: Android clicks where its arrow is.
-            showPointer(x, y)
-            if (primary != buttonDown) {
-                buttonDown = primary
-                m.buttons(if (primary) UhidMouse.BUTTON_PRIMARY else 0)
-            }
+            // An older Mac moves the pointer with POINTER only: follow its moves. A newer one sends POINTER_MOVE.
+            if (!macMoves && !entering) moveArrow(m, x - lastX, y - lastY)
+            lastX = x
+            lastY = y
+            setButton(m, primary)
             return
         }
+        // No virtual mouse (yet): the newer Mac's moves come as POINTER_MOVE, so keep only its entry position.
+        if (!macMoves || entering) {
+            lastX = x
+            lastY = y
+        }
+        inject(lastX, lastY, primary)
+    }
+
+    /** A newer Mac's mouse move (Fold pixels): Android's arrow moves by it, and the Fold watches for the way back. */
+    private fun pointerMove(mv: ScreenProto.PointerMove) {
+        macMoves = true
+        side = mv.side
+        if (exiting) return
+        val primary = (mv.buttons and ScreenProto.BUTTON_PRIMARY) != 0
+        val m = arrow
+        if (m != null) {
+            moveArrow(m, mv.dx, mv.dy)
+            setButton(m, primary)
+            checkExit(mv.dx, mv.dy, primary) { UhidMouse.cursorPosition(0)?.let { it.x to it.y } }
+        } else {
+            val d = disp
+            lastX = (lastX + mv.dx).coerceIn(0f, (d.w - 1).toFloat())
+            lastY = (lastY + mv.dy).coerceIn(0f, (d.h - 1).toFloat())
+            inject(lastX, lastY, primary)
+            checkExit(mv.dx, mv.dy, primary) { lastX to lastY }
+        }
+    }
+
+    /** Moves Android's arrow by ([dx], [dy]) pixels' worth of mouse counts. Android owns where it ends up. */
+    private fun moveArrow(m: UhidMouse, dx: Float, dy: Float) {
+        val g = pxPerCount
+        val fx = dx / g + remX
+        val fy = dy / g + remY
+        val ix = fx.toInt()
+        val iy = fy.toInt()
+        remX = fx - ix
+        remY = fy - iy
+        m.move(ix, iy)
+    }
+
+    private fun setButton(m: UhidMouse, primary: Boolean) {
+        if (primary == buttonDown) return
+        buttonDown = primary
+        m.buttons(if (primary) UhidMouse.BUTTON_PRIMARY else 0)
+    }
+
+    /**
+     * Sends POINTER_EXIT once the pointer, already at the Fold's edge that faces the Mac, has been pushed
+     * [EXIT_PUSH_DP] further with no button held. [position] is where the pointer is (display 0 pixels).
+     */
+    private inline fun checkExit(dx: Float, dy: Float, primary: Boolean, position: () -> Pair<Float, Float>?) {
+        val toward = when (side) {
+            0 -> dx // the Fold is left of the Mac: its right edge faces it
+            1 -> -dx
+            2 -> dy // above: its bottom edge
+            3 -> -dy
+            else -> 0f
+        }
+        if (toward <= 0f || primary) {
+            exitPush = 0f
+            return
+        }
+        val (px, py) = position() ?: return
+        val d = disp
+        val atEdge = when (side) {
+            0 -> px >= d.w - 1.5f
+            1 -> px <= 0.5f
+            2 -> py >= d.h - 1.5f
+            else -> py <= 0.5f
+        }
+        if (!atEdge) {
+            exitPush = 0f
+            return
+        }
+        exitPush += toward
+        if (exitPush < EXIT_PUSH_DP * pxPerCount) return
+        val f = if (side < 2) py / maxOf(1, d.h - 1) else px / maxOf(1, d.w - 1)
+        exiting = true
+        Log.i(TAG, "pointer pushed back to the Mac at ${"%.2f".format(f)}")
+        send(ScreenProto.POINTER_EXIT, ScreenProto.pointerExit(f.coerceIn(0f, 1f)))
+    }
+
+    /** No virtual mouse: injected mouse events at ([x], [y]) and the app's overlay cursor. */
+    private fun inject(x: Float, y: Float, primary: Boolean) {
         val now = SystemClock.uptimeMillis()
         when {
             primary && !buttonDown -> {
@@ -186,89 +269,8 @@ class ControlServer(
             buttonDown -> mouse(MotionEvent.ACTION_MOVE, x, y, MotionEvent.BUTTON_PRIMARY, now)
             else -> mouse(MotionEvent.ACTION_HOVER_MOVE, x, y, 0, now, down = now)
         }
-        showPointer(x, y)
-    }
-
-    /** Moves Android's arrow ([arrow]) to ([x], [y]) on display 0, or the overlay cursor until it exists. */
-    private fun showPointer(x: Float, y: Float) {
-        val m = arrow
-        if (m == null) {
-            cursor(x, y, true)
-            overlayShown = true
-            return
-        }
-        val g = pxPerCount
-        val fx = (x - aimX) / g + remX
-        val fy = (y - aimY) / g + remY
-        val ix = fx.toInt()
-        val iy = fy.toInt()
-        remX = fx - ix
-        remY = fy - iy
-        aimX = x
-        aimY = y
-        m.move(ix, iy)
-        sentX += ix
-        sentY += iy
-        if (overlayShown) {
-            cursor(x, y, false)
-            overlayShown = false
-        }
-        scheduleCorrection(REST_MS)
-    }
-
-    /** Under [lock]. (Re)arms the correction for [delayMs] after the last move: it runs only once the arrow rests. */
-    private fun scheduleCorrection(delayMs: Long) {
-        if (ptrExec.isShutdown) return
-        correction?.cancel(false)
-        correction = runCatching { ptrExec.schedule(::correct, delayMs, TimeUnit.MILLISECONDS) }.getOrNull()
-    }
-
-    /**
-     * Reads where Android put the arrow and nudges it to [aimX], [aimY] (ptrExec), never while a button is
-     * held. It also learns how far Android moves the arrow per count (density scaling and acceleration), so
-     * later moves need smaller nudges.
-     */
-    private fun correct() {
-        repeat(2) {
-            val pos = UhidMouse.cursorPosition(0) ?: return
-            val (m, dx, dy) = synchronized(lock) {
-                val m = arrow ?: return
-                if (!onFold || buttonDown) return
-                learnGain(pos.x, pos.y)
-                remX = 0f
-                remY = 0f
-                Triple(m, aimX - pos.x, aimY - pos.y)
-            }
-            val g = gain
-            if (abs(dx) < SNAP_PX && abs(dy) < SNAP_PX) return
-            val cx = (dx / g).roundToInt()
-            val cy = (dy / g).roundToInt()
-            m.move(cx, cy)
-            synchronized(lock) {
-                sentX += cx
-                sentY += cy
-            }
-            Thread.sleep(30)
-        }
-    }
-
-    /** Under [lock]: updates [gain] from how far the arrow moved for the counts sent since the last reading. */
-    private fun learnGain(px: Float, py: Float) {
-        val d = disp
-        val lx = lastPosX
-        val ly = lastPosY
-        val sx = sentX
-        val sy = sentY
-        lastPosX = px
-        lastPosY = py
-        sentX = 0
-        sentY = 0
-        if (lx.isNaN() || px <= 0f || py <= 0f || px >= d.w - 1 || py >= d.h - 1) return // clamped at an edge
-        val samples = buildList {
-            if (abs(sx) >= 30) add((px - lx) / sx)
-            if (abs(sy) >= 30) add((py - ly) / sy)
-        }.filter { it in 0.5f..8f }
-        if (samples.isNotEmpty()) gain = gain * 0.7f + samples.average().toFloat() * 0.3f
+        cursor(x, y, true)
+        overlayShown = true
     }
 
     private fun release(x: Float, y: Float, now: Long) {
@@ -280,6 +282,10 @@ class ControlServer(
 
     private fun enter() {
         onFold = true
+        exiting = false
+        exitPush = 0f
+        remX = 0f
+        remY = 0f
         Log.i(TAG, "pointer entered")
         wake()
         kbdExec.execute {
@@ -287,28 +293,37 @@ class ControlServer(
             if (keyboard == null) keyboard = UhidKeyboard.open()?.also { HideSoftKeyboard.acquire() }
             if (arrow == null) {
                 val m = UhidMouse.open() ?: return@execute
+                place(m)
                 synchronized(lock) {
                     if (!running || !onFold) { m.close(); return@execute }
                     // A press injected before the mouse existed ends here; the mouse takes the button from now on.
                     if (buttonDown) release(lastX, lastY, SystemClock.uptimeMillis())
                     arrow = m
-                    if (gain == 0f) gain = maxOf(1f, disp.dpi / 160f)
-                    lastPosX = Float.NaN
-                    lastPosY = Float.NaN
-                    sentX = 0
-                    sentY = 0
-                    // The arrow is wherever Android left it: aim at the Mac's position and let a correction take it there.
-                    aimX = lastX
-                    aimY = lastY
+                    remX = 0f
+                    remY = 0f
                     if (overlayShown) {
                         cursor(lastX, lastY, false)
                         overlayShown = false
                     }
-                    m.move(0, 1) // shows the arrow
-                    scheduleCorrection(40)
                 }
             }
         }
+    }
+
+    /**
+     * Puts the new arrow where the pointer came in, once (kbdExec, before it takes moves): into the top left
+     * corner, across to the entry point, then one fix from where Android actually put it.
+     */
+    private fun place(m: UhidMouse) {
+        val g = pxPerCount
+        m.move(-UhidMouse.MAX_STEP, -UhidMouse.MAX_STEP)
+        Thread.sleep(20)
+        val (tx, ty) = synchronized(lock) { lastX to lastY }
+        m.move((tx / g).roundToInt(), (ty / g).roundToInt())
+        Thread.sleep(30)
+        val pos = UhidMouse.cursorPosition(0) ?: return
+        val (fx, fy) = synchronized(lock) { lastX to lastY }
+        m.move(((fx - pos.x) / g).roundToInt(), ((fy - pos.y) / g).roundToInt())
     }
 
     private fun leave() {
@@ -322,15 +337,13 @@ class ControlServer(
         }
         mouse(MotionEvent.ACTION_HOVER_EXIT, lastX, lastY, 0, now, down = now)
         onFold = false
+        exiting = false
         cursor(lastX, lastY, false)
         overlayShown = false
-        val m = arrow
         arrow = null
-        correction?.cancel(false)
-        correction = null
         Log.i(TAG, "pointer left")
         val close = Runnable {
-            m?.close()
+            held?.close()
             keyboard?.let { it.close(); HideSoftKeyboard.release() }
             keyboard = null
         }
@@ -340,10 +353,11 @@ class ControlServer(
 
     private fun scroll(s: ScreenProto.Scroll) {
         val now = SystemClock.uptimeMillis()
+        val at = if (arrow != null) UhidMouse.cursorPosition(0) else null
         val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE })
         val coords = arrayOf(MotionEvent.PointerCoords().apply {
-            x = lastX
-            y = lastY
+            x = at?.x ?: lastX
+            y = at?.y ?: lastY
             setAxisValue(MotionEvent.AXIS_HSCROLL, s.dx)
             setAxisValue(MotionEvent.AXIS_VSCROLL, s.dy)
         })

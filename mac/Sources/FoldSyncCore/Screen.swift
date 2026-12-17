@@ -41,6 +41,11 @@ public enum ScreenProto {
         case pointer = 0x28
         /// Mac -> Fold, control sessions: the pointer went back to the Mac.
         case pointerLeave = 0x29
+        /// Fold -> Mac, when the Fold's HELLO has `"exit":"fold"`: `[fraction f32]`, the pointer was pushed past the
+        /// Fold's edge that faces the Mac this far along it; the Mac takes it back there.
+        case pointerExit = 0x2A
+        /// Mac -> Fold, same sessions: `[buttons u8][dx f32][dy f32][side u8]` (ControlMove).
+        case pointerMove = 0x2B
         case ping = 0x30
         /// Reply to a PING with a payload, echoing it (control sessions measure the Wi-Fi round trip).
         case pong = 0x31

@@ -45,6 +45,34 @@ public struct ControlPointer: Equatable, Sendable {
     }
 }
 
+/// A Mac mouse move for a Fold that decides when the pointer goes back (HELLO `"exit":"fold"`): Fold pixels
+/// before Android's acceleration, and where the Fold sits next to the Mac (0 left, 1 right, 2 above, 3 below).
+public struct ControlMove: Equatable, Sendable {
+    public var buttons: UInt8
+    public var dx: Float
+    public var dy: Float
+    public var side: ControlSide
+
+    public init(buttons: UInt8, dx: Float, dy: Float, side: ControlSide) {
+        self.buttons = buttons; self.dx = dx; self.dy = dy; self.side = side
+    }
+
+    public var payload: Data {
+        var d = Data([buttons])
+        d.appendBE(dx.bitPattern); d.appendBE(dy.bitPattern)
+        d.append(UInt8(ControlSide.allCases.firstIndex(of: side) ?? 0))
+        return d
+    }
+
+    /// POINTER_EXIT's fraction along the edge, or nil.
+    public static func exitFraction(_ p: Data) -> Double? {
+        let b = [UInt8](p)
+        guard b.count >= 4 else { return nil }
+        let f = Float(bitPattern: b.readBE32(0))
+        return f.isFinite ? min(1, max(0, Double(f))) : nil
+    }
+}
+
 public enum ControlGeometry {
     /// A fixed placement uses its configured edge. Automatic placement looks at the outer
     /// horizontal edges, including when the Mac has more than one display.
@@ -195,6 +223,14 @@ public struct ControlTracker: Sendable {
         x = min(width - 1, max(0, nx))
         y = min(height - 1, max(0, ny))
         return nil
+    }
+
+    /// Applies a Mac mouse delta (points) inside the Fold's screen, never leaving it (the Fold decides that).
+    /// Returns the move in Fold pixels.
+    public mutating func track(dx: Double, dy: Double) -> (dx: Double, dy: Double) {
+        x = min(width - 1, max(0, x + dx * scale))
+        y = min(height - 1, max(0, y + dy * scale))
+        return (dx * scale, dy * scale)
     }
 
     /// The Fold's display changed size (folded, unfolded, rotated): keeps the same relative place.

@@ -16,8 +16,8 @@ import java.lang.reflect.Method
  *
  * It carries the motion and the buttons, so Android handles clicks, drags and gestures as from a real mouse,
  * under its arrow (injected events from another device would cancel the mouse's, and the other way round).
- * Android scales and accelerates its motion, so ControlServer moves it by the Mac's deltas and, once it
- * rests, reads where Android put the arrow ([cursorPosition]) and nudges it to the Mac's position.
+ * Android owns where the arrow is (it scales and accelerates the motion as for any mouse); [cursorPosition]
+ * reads it back, for placing the arrow on entry and for sending the pointer back to the Mac at the edge.
  */
 class UhidMouse private constructor(private val fd: FileDescriptor) {
 

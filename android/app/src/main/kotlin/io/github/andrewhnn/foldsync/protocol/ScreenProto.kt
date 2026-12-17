@@ -55,6 +55,18 @@ object ScreenProto {
     const val POINTER: Byte = 0x28
     /** Mac -> Fold, control sessions: the pointer went back to the Mac. */
     const val POINTER_LEAVE: Byte = 0x29
+    /**
+     * Fold -> Mac, control sessions whose Fold HELLO has `"exit":"fold"`: `[fraction f32]`. The pointer was pushed
+     * past the Fold's edge that faces the Mac, this far along it (0..1); the Mac takes it back there.
+     */
+    const val POINTER_EXIT: Byte = 0x2A
+    /**
+     * Mac -> Fold, same sessions: `[buttons u8][dx f32][dy f32][side u8]`, a mouse move in Fold pixels (before
+     * Android's acceleration) and where the Fold sits next to the Mac (0 left, 1 right, 2 above, 3 below).
+     */
+    const val POINTER_MOVE: Byte = 0x2B
+    /** HELLO key: the Fold decides when the pointer goes back to the Mac (POINTER_MOVE / POINTER_EXIT). */
+    const val EXIT_FOLD = "fold"
     const val BUTTON_PRIMARY = 1
     const val TOUCH_BAR_MAX_IMAGE = 512 * 1024
     const val SHORTCUT_UNDO: Byte = 0
@@ -215,6 +227,20 @@ object ScreenProto {
         val ptr = Pointer(b.get().toInt() and 0xFF, b.float, b.float)
         return ptr.takeIf { it.x.isFinite() && it.y.isFinite() }
     }
+
+    data class PointerMove(val buttons: Int, val dx: Float, val dy: Float, val side: Int)
+
+    fun pointerMove(buttons: Int, dx: Float, dy: Float, side: Int): ByteArray =
+        ByteBuffer.allocate(10).put(buttons.toByte()).putFloat(dx).putFloat(dy).put(side.toByte()).array()
+
+    fun parsePointerMove(p: ByteArray): PointerMove? {
+        if (p.size < 10) return null
+        val b = ByteBuffer.wrap(p)
+        val m = PointerMove(b.get().toInt() and 0xFF, b.float, b.float, b.get().toInt() and 0xFF)
+        return m.takeIf { it.dx.isFinite() && it.dy.isFinite() && it.side in 0..3 }
+    }
+
+    fun pointerExit(fraction: Float): ByteArray = ByteBuffer.allocate(4).putFloat(fraction).array()
 
     data class Key(val action: Int, val keycode: Int, val meta: Int)
 

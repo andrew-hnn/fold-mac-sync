@@ -374,11 +374,19 @@ final class UniversalControl: ObservableObject {
         }
         let input = self.input
         let send: (ScreenProto.FrameType, Data) -> Void = { [weak link] t, p in link?.send(t, p, droppable: false) }
+        let foldExits = hello["exit"] as? String == "fold"
         link.onFrame = { [weak self] type, payload in
+            if type == .pointerExit, let f = ControlMove.exitFraction(payload) {
+                DispatchQueue.main.async {
+                    guard self?.sid == sid else { return }
+                    input.foldExited(fraction: f)
+                }
+                return
+            }
             guard type == .size, let s = Self.size(payload) else { return }
             DispatchQueue.main.async {
                 guard self?.sid == sid else { return }
-                input.sessionReady(width: s.w, height: s.h, dpi: s.dpi, send: send)
+                input.sessionReady(width: s.w, height: s.h, dpi: s.dpi, foldExits: foldExits, send: send)
             }
         }
         guard let s = Self.size(hello) else {
@@ -386,7 +394,7 @@ final class UniversalControl: ObservableObject {
             return
         }
         appLog.info("control: session started\(self.via, privacy: .public), Fold \(s.w, privacy: .public)x\(s.h, privacy: .public) dpi \(s.dpi, privacy: .public)")
-        input.sessionReady(width: s.w, height: s.h, dpi: s.dpi, send: send)
+        input.sessionReady(width: s.w, height: s.h, dpi: s.dpi, foldExits: foldExits, send: send)
         link.startReading()
         status = .connected
     }
