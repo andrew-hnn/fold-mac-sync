@@ -379,8 +379,9 @@ the first left or right edge that successfully hands off the pointer and keeps i
 user looks at the Fold itself. It is a screen session with mode `control`, started by the Mac the first time
 the pointer is pushed past the edge (`screen_start` as above, without `buffer_ms`). If the pointer stays
 at that edge, it crosses as soon as the Fold connects. Moving away or clicking cancels the pending crossing.
-A progress cue appears at the Mac's edge for the initial connection. The session runs alongside extend,
-mirror and app sessions and stays connected while the pointer is back on the Mac. Turning off the Fold's
+A progress cue appears at the Mac's edge for the initial connection. Universal Control is off while an extend,
+mirror or app session runs or starts: the Mac ends the control session (`screen_stop`), turns its event tap off
+and turns it back on when screen sharing ends. Otherwise the session stays connected while the pointer is back on the Mac. Turning off the Fold's
 screen, disconnecting, or disabling Universal Control ends it. The next push starts a new session.
 
 The Fold's HELLO is `{"sid","mode":"control","w","h","dpi"}` with display 0's logical size (rotation applied)

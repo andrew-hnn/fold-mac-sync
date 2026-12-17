@@ -21,6 +21,8 @@ final class UniversalControl: ObservableObject {
     enum Status: Equatable {
         case off
         case needsPermission
+        /// Screen sharing is on: Universal Control waits until it ends.
+        case paused
         case ready
         case connecting
         case connected
@@ -50,6 +52,16 @@ final class UniversalControl: ObservableObject {
     /// Always use Bluetooth for Universal Control, never the Wi-Fi.
     @Published var bluetoothOnly: Bool = UserDefaults.standard.bool(forKey: "ucBluetoothOnly") {
         didSet { UserDefaults.standard.set(bluetoothOnly, forKey: "ucBluetoothOnly") }
+    }
+
+    /// A screen sharing session (extend, mirror, app) is running or starting; set by AppState. Universal
+    /// Control turns off meanwhile (tap off, session ended) and comes back when it ends.
+    var screenSharing = false {
+        didSet {
+            guard screenSharing != oldValue else { return }
+            appLog.info("control: \(self.screenSharing ? "paused for" : "resumed after", privacy: .public) screen sharing")
+            apply(userAction: false)
+        }
     }
 
     /// The BLE central; set by AppState. Its control callbacks come here.
@@ -111,6 +123,7 @@ final class UniversalControl: ObservableObject {
         switch status {
         case .off: return "Off"
         case .needsPermission: return "Allow FoldSync in Accessibility"
+        case .paused: return "Paused while screen sharing is on"
         case .ready: return lastError.map { "Ready (last: \($0))" } ?? edgeHint
         case .connecting: return "Connecting to \(peerName)…"
         case .connected: return "Connected to \(peerName)" + via
@@ -156,6 +169,12 @@ final class UniversalControl: ObservableObject {
             input.stop()
             endSession(reason: "Universal Control turned off", notifyFold: true, isError: false)
             status = .off
+            return
+        }
+        guard !screenSharing else {
+            endSession(reason: "Screen sharing started", notifyFold: true, isError: false)
+            input.stop()
+            status = .paused
             return
         }
         // The event tap swallows input, which needs Accessibility. Ask (system prompt) only when the
