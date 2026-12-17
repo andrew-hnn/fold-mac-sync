@@ -82,7 +82,7 @@ class ControlServer(
     /** POINTER_EXIT sent; moves are ignored until the Mac's POINTER_LEAVE. */
     private var exiting = false
 
-    /** Pixels Android moves its arrow per mouse count: its density scaling (it adds acceleration on top). */
+    /** Pixels Android moves its arrow per mouse count: its density scaling ([FlatMouse] turns acceleration off). */
     private val pxPerCount get() = maxOf(1f, disp.dpi / 160f)
 
     /** Blocking connect; null on success, else why not. */
@@ -292,10 +292,11 @@ class ControlServer(
             if (!running) return@execute
             if (keyboard == null) keyboard = UhidKeyboard.open()?.also { HideSoftKeyboard.acquire() }
             if (arrow == null) {
-                val m = UhidMouse.open() ?: return@execute
+                FlatMouse.acquire()
+                val m = UhidMouse.open() ?: return@execute FlatMouse.release()
                 place(m)
                 synchronized(lock) {
-                    if (!running || !onFold) { m.close(); return@execute }
+                    if (!running || !onFold) { m.close(); FlatMouse.release(); return@execute }
                     // A press injected before the mouse existed ends here; the mouse takes the button from now on.
                     if (buttonDown) release(lastX, lastY, SystemClock.uptimeMillis())
                     arrow = m
@@ -343,7 +344,7 @@ class ControlServer(
         arrow = null
         Log.i(TAG, "pointer left")
         val close = Runnable {
-            held?.close()
+            held?.let { it.close(); FlatMouse.release() }
             keyboard?.let { it.close(); HideSoftKeyboard.release() }
             keyboard = null
         }

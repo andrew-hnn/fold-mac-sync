@@ -416,8 +416,11 @@ window, the lock screen and shade included, and from then on the mouse carries t
 Android clicks, drags and runs its gestures under its own arrow, as with a real mouse (injected events from a
 second device would cancel the mouse's, and the other way round). The new arrow is put at the entry point once
 (into the corner, across, and one fix from IInputManager.getCursorPositionInLogicalDisplay); after that Android
-owns its position, with its own acceleration, and nothing moves it but the Mac's moves (divided by Android's
-dpi/160 pixels per count). The Fold reads the arrow's position when a move pushes towards the Mac-facing edge, to
+owns its position, and nothing moves it but the Mac's moves (divided by Android's dpi/160 pixels per count).
+The Mac's moves are already accelerated by macOS (mouse or trackpad), so while the pointer is on the Fold it
+turns Android's mouse acceleration off and the pointer speed to default (system settings
+mouse_pointer_acceleration_enabled = 0, pointer_speed = 0) and puts the user's values back when it leaves; a
+marker file (/data/local/tmp/foldsync-mouse-restore) keeps them, so the next start fixes a session that died. The Fold reads the arrow's position when a move pushes towards the Mac-facing edge, to
 decide POINTER_EXIT. Scrolls stay injected, at the arrow. If /dev/uhid can't be opened, and until the mouse
 exists, the Fold tracks the position itself from the moves, injects mouse events (SOURCE_MOUSE: hover moves,
 primary button press/release) and the app draws a pointer in an overlay window instead (SYSTEM_ALERT_WINDOW,
