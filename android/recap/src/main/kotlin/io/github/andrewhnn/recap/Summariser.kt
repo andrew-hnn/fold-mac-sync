@@ -1,4 +1,4 @@
-package io.github.andrewhnn.foldsync.recap
+package io.github.andrewhnn.recap
 
 import com.anthropic.client.okhttp.AnthropicOkHttpClient
 import com.anthropic.models.beta.AnthropicBeta

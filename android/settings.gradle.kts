@@ -23,5 +23,5 @@ dependencyResolutionManagement {
 rootProject.name = "FoldSync"
 include(":app")
 include(":airplay", ":capture")
-// Galaxy Watch app for conversation recaps (docs/recap.md). Same applicationId as :app (Data Layer needs it).
-include(":wear")
+// Conversation recaps (docs/recap.md): :wear on the Galaxy Watch, :recap on the phone (same applicationId).
+include(":wear", ":recap")

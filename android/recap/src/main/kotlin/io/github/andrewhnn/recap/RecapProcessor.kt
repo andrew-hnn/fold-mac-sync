@@ -1,4 +1,4 @@
-package io.github.andrewhnn.foldsync.recap
+package io.github.andrewhnn.recap
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -48,8 +48,7 @@ object RecapProcessor {
                 Recap(session, System.currentTimeMillis(), chunks.size, "", transcript, e.message ?: e.toString())
             }
             RecapStore.save(ctx, recap)
-            // Audio is deleted once there is a transcript; kept for a retry if transcription itself failed.
-            if (transcript.isNotBlank() || recap.error == null) dir.deleteRecursively()
+            // Audio stays with the recap so it can be played back in the app; deleting the recap deletes it.
             changes.value++
             notify(ctx, recap)
         }

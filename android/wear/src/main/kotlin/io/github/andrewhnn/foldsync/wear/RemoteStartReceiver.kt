@@ -8,7 +8,7 @@ import android.util.Log
 /**
  * Starts or stops a recap from the background, with no UI: the path a schedule, a place or the phone will use.
  * Only callers holding DUMP (adb shell) can send it, e.g.
- *   adb shell am broadcast -a io.github.andrewhnn.foldsync.recap.START -n io.github.andrewhnn.foldsync/.wear.RemoteStartReceiver
+ *   adb shell am broadcast -a io.github.andrewhnn.foldsync.recap.START -n io.github.andrewhnn.recap/io.github.andrewhnn.foldsync.wear.RemoteStartReceiver
  * Works only after the adb setup in docs/recap.md (battery allowlist + RECORD_AUDIO app op "allow").
  */
 class RemoteStartReceiver : BroadcastReceiver() {

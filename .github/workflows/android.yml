@@ -71,7 +71,13 @@ jobs:
 
       - uses: actions/upload-artifact@v5
         with:
-          name: foldsync-wear-debug-apk
+          name: recap-debug-apk
+          path: android/recap/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: recap-wear-debug-apk
           path: android/wear/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 

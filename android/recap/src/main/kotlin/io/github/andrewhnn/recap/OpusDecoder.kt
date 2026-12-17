@@ -1,4 +1,4 @@
-package io.github.andrewhnn.foldsync.recap
+package io.github.andrewhnn.recap
 
 import android.media.MediaCodec
 import android.media.MediaExtractor

@@ -13,18 +13,18 @@ RecordService (mic FGS)  --chunks->  RecapListenerService  -> OpusDecoder
 60 s Ogg/Opus, 16 kHz,     Data       (filesDir/recap-audio)    -> Transcriber          --text-->  claude-opus-5-5
 16 kbit/s (~120 KB/min)    Layer      deletes audio after        (on-device SpeechRecognizer,     (effort low,
 deleted after send         channel    transcription              EXTRA_AUDIO_SOURCE)              server fallback)
-                                      RecapsActivity  <-  RecapStore (filesDir/recaps/*.json)  <-  summary
+                                      Recap app       <-  RecapStore (filesDir/recaps/*.json)  <-  summary
 ```
 
-- **Where the code lives:** in this repo. The watch app is `android/wear`, a second Gradle module, and the
-  phone side is `android/app/.../recap`. The Wearable Data Layer only pairs apps with the **same
-  applicationId and signing key**, so the watch app is `io.github.andrewhnn.foldsync`, signed with the
-  shared debug key, and mirroring recaps to the Mac later is a FoldSync message away.
+- **Where the code lives:** in this repo, as its own app pair, separate from FoldSync (Dec 17, user's
+  preference). `android/wear` is the watch app and `android/recap` the phone app "Recap" (recordings,
+  transcripts, summaries, settings). The Wearable Data Layer only pairs apps with the **same applicationId
+  and signing key**, so both are `io.github.andrewhnn.recap`, signed with the shared debug key.
 - **Paths:** `/recap/audio/<session>/<index>` is one channel per chunk. `/recap/end/<session>` is a message
   whose payload is the chunk count. The phone declares the `foldsync_recap` capability in `res/values/wear.xml`.
-- **Retention:** watch audio is deleted as soon as it is sent. Phone audio is deleted once there is a
-  transcript, and kept only if transcription failed, so it can be retried. The recap stores the summary and
-  transcript until you delete it.
+- **Retention:** watch audio is deleted as soon as it is sent. On the phone the recording (Ogg/Opus
+  chunks), transcript and summary stay in the Recap app's private storage, playable in the app, until you
+  delete the recap there.
 
 ## Wear OS 7 constraints
 

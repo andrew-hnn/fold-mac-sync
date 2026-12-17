@@ -1,4 +1,4 @@
-package io.github.andrewhnn.foldsync.recap
+package io.github.andrewhnn.recap
 
 import android.content.Context
 import android.content.Intent

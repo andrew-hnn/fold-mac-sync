@@ -1,4 +1,4 @@
-package io.github.andrewhnn.foldsync.recap
+package io.github.andrewhnn.recap
 
 import android.Manifest
 import android.os.Bundle
@@ -29,7 +29,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
-import io.github.andrewhnn.foldsync.ui.theme.FoldSyncTheme
+import io.github.andrewhnn.recap.ui.RecapTheme
 import java.text.DateFormat
 import java.util.Date
 
@@ -40,8 +40,12 @@ class RecapsActivity : ComponentActivity() {
         // The on-device recogniser checks the caller's RECORD_AUDIO even when audio comes from a file.
         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1)
         val prefs = RecapProcessor.prefs(this)
+        // Stop playback when the app goes away.
+        lifecycle.addObserver(androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) Player.stop()
+        })
         setContent {
-            FoldSyncTheme {
+            RecapTheme {
                 val tick by RecapProcessor.changes.collectAsState()
                 var recaps by remember { mutableStateOf(RecapStore.all(this)) }
                 LaunchedEffect(tick) { recaps = RecapStore.all(this@RecapsActivity) }
@@ -50,6 +54,7 @@ class RecapsActivity : ComponentActivity() {
                 var schedule by remember { mutableStateOf(prefs.getString("schedule", "").orEmpty()) }
                 var probe by remember { mutableStateOf(prefs.getInt("probeSec", 10).toString()) }
                 var gap by remember { mutableStateOf((prefs.getInt("gapSec", 180) / 60).toString()) }
+                val playing by Player.playing.collectAsState()
                 var open by remember { mutableStateOf<String?>(null) }
                 Scaffold { pad ->
                     LazyColumn(Modifier.fillMaxSize().padding(pad).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -99,8 +104,12 @@ class RecapsActivity : ComponentActivity() {
                                     r.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                                     if (open == r.id) Text(r.transcript, style = MaterialTheme.typography.bodySmall)
                                     Row {
+                                        val chunks = RecapStore.audio(this@RecapsActivity, r.id)
+                                        if (chunks.isNotEmpty()) TextButton({ Player.toggle(r.id, chunks) }) {
+                                            Text(if (playing == r.id) "Stop" else "Play recording")
+                                        }
                                         TextButton({ open = if (open == r.id) null else r.id }) { Text(if (open == r.id) "Hide transcript" else "Transcript") }
-                                        TextButton({ RecapStore.delete(this@RecapsActivity, r.id); recaps = RecapStore.all(this@RecapsActivity) }) { Text("Delete") }
+                                        TextButton({ if (playing == r.id) Player.stop(); RecapStore.delete(this@RecapsActivity, r.id); recaps = RecapStore.all(this@RecapsActivity) }) { Text("Delete") }
                                     }
                                 }
                             }

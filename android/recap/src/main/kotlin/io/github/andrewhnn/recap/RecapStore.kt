@@ -1,4 +1,4 @@
-package io.github.andrewhnn.foldsync.recap
+package io.github.andrewhnn.recap
 
 import android.content.Context
 import org.json.JSONObject
@@ -29,7 +29,14 @@ object RecapStore {
         .mapNotNull { f -> runCatching { parse(JSONObject(f.readText())) }.getOrNull() }
         .sortedByDescending { it.endedAt }
 
-    fun delete(ctx: Context, id: String) { File(dir(ctx), "$id.json").delete() }
+    fun delete(ctx: Context, id: String) {
+        File(dir(ctx), "$id.json").delete()
+        audioDir(ctx, id).deleteRecursively()
+    }
+
+    /** The recording's 60 s chunks, in order (empty if none arrived or they were deleted). */
+    fun audio(ctx: Context, id: String): List<File> =
+        audioDir(ctx, id).listFiles { f -> f.name.endsWith(".ogg") }.orEmpty().sortedBy { it.name }
 
     private fun parse(o: JSONObject) = Recap(
         id = o.getString("id"),
