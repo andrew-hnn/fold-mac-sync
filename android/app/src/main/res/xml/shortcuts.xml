@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press shortcuts on the FoldSync icon (also usable from Modes and Routines / Tasker as app shortcuts).
+     They run assistant/MacActionActivity, which isn't exported: shortcuts start it as FoldSync itself. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="use_as_mac_display"
+        android:enabled="true"
+        android:icon="@drawable/ic_computer"
+        android:shortcutShortLabel="@string/shortcut_display_short"
+        android:shortcutLongLabel="@string/shortcut_display_long">
+        <intent
+            android:action="io.github.andrewhnn.foldsync.action.USE_AS_MAC_DISPLAY"
+            android:targetPackage="io.github.andrewhnn.foldsync"
+            android:targetClass="io.github.andrewhnn.foldsync.assistant.MacActionActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="mirror_on_mac"
+        android:enabled="true"
+        android:icon="@drawable/ic_tv"
+        android:shortcutShortLabel="@string/shortcut_mirror_short"
+        android:shortcutLongLabel="@string/shortcut_mirror_long">
+        <intent
+            android:action="io.github.andrewhnn.foldsync.action.MIRROR_ON_MAC"
+            android:targetPackage="io.github.andrewhnn.foldsync"
+            android:targetClass="io.github.andrewhnn.foldsync.assistant.MacActionActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="stop_screen_sharing"
+        android:enabled="true"
+        android:icon="@drawable/ic_stop_screen"
+        android:shortcutShortLabel="@string/shortcut_stop_short"
+        android:shortcutLongLabel="@string/shortcut_stop_long">
+        <intent
+            android:action="io.github.andrewhnn.foldsync.action.STOP_SCREEN_SHARING"
+            android:targetPackage="io.github.andrewhnn.foldsync"
+            android:targetClass="io.github.andrewhnn.foldsync.assistant.MacActionActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="send_clipboard_to_mac"
+        android:enabled="true"
+        android:icon="@drawable/ic_sync"
+        android:shortcutShortLabel="@string/shortcut_clip_short"
+        android:shortcutLongLabel="@string/shortcut_clip_long">
+        <intent
+            android:action="io.github.andrewhnn.foldsync.action.SEND_CLIPBOARD_TO_MAC"
+            android:targetPackage="io.github.andrewhnn.foldsync"
+            android:targetClass="io.github.andrewhnn.foldsync.assistant.MacActionActivity" />
+    </shortcut>
+</shortcuts>

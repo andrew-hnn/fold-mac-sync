@@ -331,6 +331,17 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// `screen_ask` from the Fold (Gemini on the phone, through its AppFunctions): same as the menu items.
+    private func handleScreenAsk(_ mode: String?) {
+        appLog.info("screen: Fold asked for \(mode ?? "nil", privacy: .public)")
+        switch mode {
+        case "extend": if !screen.isExtending { screen.start(.extend) }
+        case "mirror": openPhone()
+        case "stop": if screen.isRunning { screen.stop() }
+        default: break
+        }
+    }
+
     // MARK: Pairing
 
     /// Reads the pairing key off the main thread: a keychain access prompt (another build saved the
@@ -449,6 +460,8 @@ final class AppState: ObservableObject {
         case ScreenProto.screenStop:
             screen.handleStop(msg)
             control.handleStop(msg)
+        case ScreenProto.screenAsk:
+            handleScreenAsk(msg.string("mode"))
         case MessageType.call:
             if let call = CallInfo(message: msg) { handleCall(call) }
         case MessageType.hotspotState:
@@ -877,6 +890,26 @@ final class AppState: ObservableObject {
             return
         }
         _ = send(msg)
+    }
+
+    // MARK: App Intents (Siri, Shortcuts, Spotlight): see Intents/FoldSyncIntents.swift
+
+    var isConnected: Bool { ble == .connected && central.isReady }
+
+    /// Waits up to `seconds` for the Bluetooth link (an intent may have just launched FoldSync).
+    func waitUntilConnected(seconds: Double = 10) async -> Bool {
+        var left = Int(seconds * 4)
+        while !isConnected, left > 0, pairing != .unpaired {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            left -= 1
+        }
+        return isConnected
+    }
+
+    /// Puts `text` on the Fold's clipboard. Explicit, so it skips the pause switch and the loop guard.
+    func sendTextToFold(_ text: String) -> Bool {
+        guard let msg = Message.clip(from: deviceId, text: text, source: "intent") else { return false }
+        return send(msg)
     }
 
     private func sendHello() {

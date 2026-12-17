@@ -1,5 +1,17 @@
 // swift-tools-version:5.9
+import Foundation
 import PackageDescription
+
+// App Intents (Sources/FoldSync/Intents): the system finds them through metadata that appintentsmetadataprocessor
+// builds from the compiler's constant values. scripts/bundle.sh sets FOLDSYNC_CONST_VALUES_DIR for its release
+// (whole-module) build so FoldSync's constant values land there; plain `swift build` doesn't need them.
+let constValuesDir = ProcessInfo.processInfo.environment["FOLDSYNC_CONST_VALUES_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+let appSwiftSettings: [SwiftSetting] = constValuesDir.map { dir in
+    [.unsafeFlags([
+        "-emit-const-values-path", "\(dir)/FoldSync.swiftconstvalues",
+        "-Xfrontend", "-const-gather-protocols-file", "-Xfrontend", "\(dir)/protocols.json",
+    ])]
+} ?? []
 
 let package = Package(
     name: "FoldSync",
@@ -20,7 +32,10 @@ let package = Package(
         .executableTarget(
             name: "FoldSync",
             dependencies: ["FoldSyncCore", "CGVirtualDisplayBridge"],
+            swiftSettings: appSwiftSettings,
             linkerSettings: [
+                // Siri, Shortcuts and Spotlight actions (Sources/FoldSync/Intents).
+                .linkedFramework("AppIntents"),
                 .linkedFramework("IOBluetooth"),
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("Network"),

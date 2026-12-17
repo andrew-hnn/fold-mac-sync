@@ -6,6 +6,8 @@ import Foundation
 public enum ScreenProto {
     public static let screenStart = "screen_start"
     public static let screenStop = "screen_stop"
+    /// Fold -> Mac: start ("extend", "mirror") or stop ("stop") screen sharing, asked by an assistant on the Fold.
+    public static let screenAsk = "screen_ask"
 
     public enum Mode: String, Sendable {
         case extend
