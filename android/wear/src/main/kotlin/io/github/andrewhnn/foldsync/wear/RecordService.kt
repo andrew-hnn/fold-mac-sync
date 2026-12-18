@@ -1,5 +1,6 @@
 package io.github.andrewhnn.foldsync.wear
 
+import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,12 +9,16 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioFormat
+import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.Wearable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +34,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 /**
@@ -67,17 +73,16 @@ class RecordService : Service() {
 
     /** Manual session: the user said a conversation is happening, so record it all in 60 s chunks. */
     private suspend fun continuous() {
-        while (currentCoroutineContext().isActive) recordChunk { _, _ -> false }
+        while (currentCoroutineContext().isActive) recordManualChunk()
     }
 
     /**
-     * Scheduled window: mostly off. Every [gapMs] it listens for [probeMs]; if that sounds like speech it keeps
-     * recording in 60 s chunks until there has been [SILENCE_MS] without speech, then goes quiet again.
-     * The service (and its mic access) stays up for the whole window; only the recorder is switched on and off.
+     * Probes at the configured interval and records detected speech in 60 s chunks.
+     * Stops recording after [SILENCE_MS] without speech or when the conversation reaches the cap.
      */
     private suspend fun adaptive() {
         val prefs = Scheduler.prefs(this)
-        val probeMs = prefs.getInt("probeSec", 10) * 1000L
+        val probeMs = prefs.getInt("probeSec", 10).coerceIn(3, 60) * 1000L
         val gapMs = prefs.getInt("gapSec", 180) * 1000L
         while (currentCoroutineContext().isActive) {
             quietCheckedAt = 0L
@@ -87,31 +92,108 @@ class RecordService : Service() {
                 withWakeLockReleased { sleepUntilAlarm(gapMs) }
                 continue
             }
-            // Probe on raw PCM with a small voice detector (see SpeechProbe), not the recorder's peak level.
-            val probe = SpeechProbe.run(probeMs) { quietNow() }
-            val thr = SPEECH_AMP
-            val voiced = probe.speechFrames; val polls = probe.frames
-            val talking = probe.speech && !quietNow()
-            if (talking) {
-                var lastSpeech = System.currentTimeMillis()
-                val began = lastSpeech
-                val recent = ArrayDeque<Boolean>()
-                Scheduler.note(this, "recording a conversation")
-                // Speech = at least 3 loud polls in the last 3 s. A lone bang, a TV or a fan hum can't keep it going; the cap stops any runaway.
-                while (currentCoroutineContext().isActive && System.currentTimeMillis() - lastSpeech < SILENCE_MS && !quietNow() &&
-                    System.currentTimeMillis() - began < MAX_CONVERSATION_MS) {
-                    recordChunk { amp, _ ->
-                        val now = System.currentTimeMillis()
-                        recent.addLast(amp > thr); if (recent.size > 30) recent.removeFirst()
-                        if (recent.count { it } >= 3) lastSpeech = now
-                        now - lastSpeech >= SILENCE_MS || quietNow() || now - began >= MAX_CONVERSATION_MS
-                    }
-                }
-                if (quietNow()) Log.i(TAG, "stopped: ${quietReason} came on")
+            try {
+                listen(probeMs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "scheduled recording failed", e)
+                Scheduler.note(this, "scheduled recording failed")
             }
-            Log.i(TAG, "probe: ${if (talking) "conversation ended" else "quiet ($voiced/$polls voiced)"}; next check in ${gapMs / 1000} s")
-            Scheduler.note(this, if (talking) "recorded a conversation" else "listened, no speech ($voiced/$polls frames, mod ${"%.2f".format(probe.modulation)})")
             withWakeLockReleased { sleepUntilAlarm(gapMs) }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun listen(probeMs: Long) {
+        val min = AudioRecord.getMinBufferSize(SpeechProbe.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT)
+        check(min > 0) { "16 kHz mono PCM is unavailable" }
+        val input = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SpeechProbe.SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+            maxOf(min, SpeechProbe.FRAME_SAMPLES * Short.SIZE_BYTES * 8))
+        try {
+            check(input.state == AudioRecord.STATE_INITIALIZED) { "Microphone initialization failed" }
+            input.startRecording()
+            check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone did not start" }
+            val pcm = ShortArray(SpeechProbe.FRAME_SAMPLES)
+            val detector = SpeechProbe()
+            var result = SpeechProbe.Result(false, 0, 0, 0.0)
+            var talking = false
+            val job = currentCoroutineContext()
+            repeat((probeMs / SpeechProbe.FRAME_MS).toInt()) {
+                if (!job.isActive || quietNow()) return
+                readFrame(input, pcm)
+                detector.add(pcm)?.let {
+                    result = it
+                    talking = talking || it.speech
+                }
+            }
+            if (!job.isActive || quietNow()) return
+            if (!talking) {
+                Log.i(TAG, "probe: quiet (${result.speechFrames}/${result.frames} voiced)")
+                Scheduler.note(this, "listened, no speech (${result.speechFrames}/${result.frames} frames, mod ${"%.2f".format(result.modulation)})")
+                return
+            }
+
+            val began = SystemClock.elapsedRealtime()
+            var lastSpeech = began
+            fun shouldStop(): Boolean {
+                val now = SystemClock.elapsedRealtime()
+                return !job.isActive || quietNow() || now - lastSpeech >= SILENCE_MS ||
+                    now - began >= MAX_CONVERSATION_MS
+            }
+            Scheduler.note(this, "recording a conversation")
+            while (!shouldStop()) {
+                recordPcmChunk {
+                    if (shouldStop()) return@recordPcmChunk null
+                    readFrame(input, pcm)
+                    if (detector.add(pcm)?.speech == true) lastSpeech = SystemClock.elapsedRealtime()
+                    pcm
+                }
+            }
+            Log.i(TAG, if (quietNow()) "stopped: ${quietReason} came on" else "probe: conversation ended")
+            Scheduler.note(this, "recorded a conversation")
+        } finally {
+            try {
+                if (input.recordingState == AudioRecord.RECORDSTATE_RECORDING) input.stop()
+            } finally {
+                input.release()
+            }
+        }
+    }
+
+    private fun readFrame(input: AudioRecord, pcm: ShortArray) {
+        var offset = 0
+        while (offset < pcm.size) {
+            val read = input.read(pcm, offset, pcm.size - offset)
+            if (read <= 0) throw IOException("Microphone read failed ($read)")
+            offset += read
+        }
+    }
+
+    private fun recordPcmChunk(nextFrame: () -> ShortArray?) {
+        val file = nextFile()
+        val staging = File(filesDir, ".recording-$session.ogg")
+        val start = SystemClock.elapsedRealtime()
+        var kept = false
+        try {
+            val finished = OpusChunk(staging).use { chunk ->
+                repeat((CHUNK_MS / SpeechProbe.FRAME_MS).toInt()) {
+                    val pcm = nextFrame() ?: return@use chunk.finish()
+                    chunk.write(pcm)
+                }
+                chunk.finish()
+            }
+            if (finished) {
+                if (!staging.renameTo(file)) throw IOException("Could not publish ${file.name}")
+                kept = true
+                chunks++
+                scope.launch { flush() }
+            }
+        } finally {
+            staging.delete()
+            Scheduler.addMic(this, SystemClock.elapsedRealtime() - start, kept)
         }
     }
 
@@ -120,36 +202,23 @@ class RecordService : Service() {
 
     /** Whether a quiet mode (Sleep, Theater, Do Not Disturb) is on; re-read at most every 2 s. */
     private fun quietNow(): Boolean {
-        val now = android.os.SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
         if (now - quietCheckedAt > 2_000) { quietReason = QuietModes.active(this); quietCheckedAt = now }
         return quietReason != null
     }
 
-    /**
-     * Records one chunk of up to [CHUNK_MS], polling the level every 100 ms. [stopEarly] gets the peak since the
-     * last poll and the elapsed ms. Returns whether the chunk was kept ([keepIf], default keep).
-     */
-    private suspend fun recordChunk(keepIf: () -> Boolean = { true }, stopEarly: (Int, Long) -> Boolean): Boolean {
+    private suspend fun recordManualChunk() {
         val file = nextFile()
         val recorder = recorder(file)
-        val t0 = System.currentTimeMillis()
-        var keep = false
+        val start = SystemClock.elapsedRealtime()
         try {
-            recorder.maxAmplitude // reset the peak
-            while (currentCoroutineContext().isActive) {
-                delay(100)
-                val t = System.currentTimeMillis() - t0
-                if (t >= CHUNK_MS || stopEarly(recorder.maxAmplitude, t)) break
-            }
+            delay(CHUNK_MS)
         } finally {
-            keep = keepIf()
-            Scheduler.addMic(this@RecordService, System.currentTimeMillis() - t0, keep)
+            Scheduler.addMic(this, SystemClock.elapsedRealtime() - start, true)
             runCatching { recorder.stop() }.onFailure { file.delete() }
             recorder.release()
-            if (!keep) file.delete()
             if (file.exists()) { chunks++; scope.launch { flush() } }
         }
-        return keep
     }
 
     @Volatile private var wake: CompletableDeferred<Unit>? = null
@@ -261,10 +330,6 @@ class RecordService : Service() {
         /** Started by the schedule (stops at the window's end) rather than by hand. */
         @Volatile var scheduled = false
         private const val CHUNK_MS = 60_000L
-        /** MediaRecorder peak (0..32767) that counts as speech near the wrist; tune from the probe logs. */
-        private const val SPEECH_AMP = 1500
-        /** Share of 100 ms polls above [SPEECH_AMP] for a probe to count as a conversation. */
-        private const val SPEECH_PERCENT = 15
         /** A conversation ends after this long without speech. */
         private const val SILENCE_MS = 60_000L
         /** Longest single conversation before a forced pause and a fresh probe. */
