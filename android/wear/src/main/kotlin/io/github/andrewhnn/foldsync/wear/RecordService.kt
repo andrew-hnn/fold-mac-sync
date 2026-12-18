@@ -101,11 +101,17 @@ class RecordService : Service() {
             }
             if (talking) {
                 var lastSpeech = System.currentTimeMillis()
-                while (currentCoroutineContext().isActive && System.currentTimeMillis() - lastSpeech < SILENCE_MS && !quietNow()) {
+                val began = lastSpeech
+                val recent = ArrayDeque<Boolean>()
+                Scheduler.note(this, "recording a conversation")
+                // Speech = at least 3 loud polls in the last 3 s. A lone bang, a TV or a fan hum can't keep it going; the cap stops any runaway.
+                while (currentCoroutineContext().isActive && System.currentTimeMillis() - lastSpeech < SILENCE_MS && !quietNow() &&
+                    System.currentTimeMillis() - began < MAX_CONVERSATION_MS) {
                     recordChunk { amp, _ ->
                         val now = System.currentTimeMillis()
-                        if (amp > SPEECH_AMP) lastSpeech = now
-                        now - lastSpeech >= SILENCE_MS || quietNow()
+                        recent.addLast(amp > SPEECH_AMP); if (recent.size > 30) recent.removeFirst()
+                        if (recent.count { it } >= 3) lastSpeech = now
+                        now - lastSpeech >= SILENCE_MS || quietNow() || now - began >= MAX_CONVERSATION_MS
                     }
                 }
                 if (quietNow()) Log.i(TAG, "stopped: ${quietReason} came on")
@@ -268,6 +274,8 @@ class RecordService : Service() {
         private const val SPEECH_PERCENT = 15
         /** A conversation ends after this long without speech. */
         private const val SILENCE_MS = 60_000L
+        /** Longest single conversation before a forced pause and a fresh probe. */
+        private const val MAX_CONVERSATION_MS = 30 * 60_000L
         private const val TAG = "RecapRecord"
         @Volatile var running = false
     }
