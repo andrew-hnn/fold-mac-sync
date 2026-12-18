@@ -416,6 +416,16 @@ private fun SettingsScreen(onBack: () -> Unit) {
     var auto by remember { mutableStateOf(prefs.getBoolean("autoListen", true)) }
     var probe by remember { mutableStateOf(prefs.getInt("probeSec", 10).toString()) }
     var gap by remember { mutableStateOf((prefs.getInt("gapSec", 180) / 60).toString()) }
+    var diagnosticsUntil by remember { mutableStateOf(prefs.getLong("diagnosticsUntil", 0L)) }
+    val diagnosticsOn = diagnosticsUntil > System.currentTimeMillis()
+    LaunchedEffect(diagnosticsUntil) {
+        if (diagnosticsUntil > 0L) {
+            delay((diagnosticsUntil - System.currentTimeMillis()).coerceAtLeast(0L))
+            diagnosticsUntil = 0L
+            prefs.edit().remove("diagnosticsUntil").apply()
+            WatchSync.syncSchedule(ctx)
+        }
+    }
     // Automatic listening and its timing sync to the watch by themselves shortly after they change.
     LaunchedEffect(auto, probe, gap) {
         delay(800)
@@ -456,7 +466,19 @@ private fun SettingsScreen(onBack: () -> Unit) {
             item { ModesSection() }
             item {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text("Snippets: $snippetCount")
+                    Column(Modifier.weight(1f)) {
+                        Text("Diagnostic WAV uploads")
+                        Text("Saves and sends short probe clips for 30 minutes.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    androidx.compose.material3.Switch(diagnosticsOn, { enabled ->
+                        diagnosticsUntil = if (enabled) System.currentTimeMillis() + 30 * 60_000L else 0L
+                        prefs.edit().putLong("diagnosticsUntil", diagnosticsUntil).apply()
+                        WatchSync.syncSchedule(ctx)
+                    })
+                }
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text("Saved snippets: $snippetCount")
                     TextButton(
                         onClick = { scope.launch(Dispatchers.IO) { SnippetStore.clear(ctx) } },
                         enabled = snippetCount > 0,

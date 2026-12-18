@@ -181,17 +181,25 @@ object Scheduler {
             try {
                 val item = buf.firstOrNull() ?: return@addOnSuccessListener
                 val map = com.google.android.gms.wearable.DataMapItem.fromDataItem(item).dataMap
-                val spec = map.getString("spec").orEmpty()
-                if (spec != prefs(ctx).getString("spec", "").orEmpty()) {
-                    prefs(ctx).edit()
-                        .putInt("probeSec", map.getInt("probeSec", 10).coerceIn(3, 60))
-                        .putInt("gapSec", map.getInt("gapSec", 180).coerceIn(30, 1800)).apply()
-                    setSpec(ctx, spec)
-                    note(ctx, "schedule received from the Fold")
-                }
+                applyPhoneSchedule(ctx, map)
             } finally { buf.release() }
         }
     }
+
+    internal fun applyPhoneSchedule(ctx: Context, map: com.google.android.gms.wearable.DataMap) {
+        val prefs = prefs(ctx)
+        val spec = map.getString("spec").orEmpty()
+        val probeSec = map.getInt("probeSec", 10).coerceIn(3, 60)
+        val gapSec = map.getInt("gapSec", 180).coerceIn(30, 1800)
+        val scheduleChanged = spec != prefs.getString("spec", "").orEmpty() ||
+            probeSec != prefs.getInt("probeSec", 10) || gapSec != prefs.getInt("gapSec", DEFAULT_GAP_SEC)
+        prefs.edit().putInt("probeSec", probeSec).putInt("gapSec", gapSec)
+            .putLong("diagnosticsUntil", map.getLong("diagnosticsUntil", 0L)).apply()
+        if (scheduleChanged) setSpec(ctx, spec)
+    }
+
+    internal fun diagnosticsEnabled(ctx: Context): Boolean =
+        prefs(ctx).getLong("diagnosticsUntil", 0L) > System.currentTimeMillis()
 
     @Synchronized
     fun start(ctx: Context): Boolean {

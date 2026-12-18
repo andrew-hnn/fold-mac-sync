@@ -75,11 +75,12 @@ object WatchSync {
     }
 
     /** Publishes the schedule the watch arms its alarms from. */
-    fun pushSchedule(ctx: Context, spec: String, probeSec: Int, gapSec: Int) {
+    private fun pushSchedule(ctx: Context, spec: String, probeSec: Int, gapSec: Int, diagnosticsUntil: Long) {
         val req = PutDataMapRequest.create("/recap/schedule").apply {
             dataMap.putString("spec", spec)
             dataMap.putInt("probeSec", probeSec)
             dataMap.putInt("gapSec", gapSec)
+            dataMap.putLong("diagnosticsUntil", diagnosticsUntil)
         }.asPutDataRequest().setUrgent()
         Wearable.getDataClient(ctx.applicationContext).putDataItem(req)
     }
@@ -93,9 +94,12 @@ object WatchSync {
         val spec = if (prefs.getBoolean("autoListen", true)) ALL_DAY else ""
         val probeSec = prefs.getInt("probeSec", 10).coerceIn(3, 60)
         val gapSec = prefs.getInt("gapSec", 180).coerceIn(60, 1800)
-        if (spec != prefs.getString("schedule", null) || prefs.getInt("sentProbe", -1) != probeSec || prefs.getInt("sentGap", -1) != gapSec) {
-            prefs.edit().putString("schedule", spec).putInt("sentProbe", probeSec).putInt("sentGap", gapSec).apply()
-            pushSchedule(ctx, spec, probeSec, gapSec)
+        val diagnosticsUntil = prefs.getLong("diagnosticsUntil", 0L).takeIf { it > System.currentTimeMillis() } ?: 0L
+        if (spec != prefs.getString("schedule", null) || prefs.getInt("sentProbe", -1) != probeSec ||
+            prefs.getInt("sentGap", -1) != gapSec || prefs.getLong("sentDiagnosticsUntil", -1L) != diagnosticsUntil) {
+            prefs.edit().putString("schedule", spec).putInt("sentProbe", probeSec).putInt("sentGap", gapSec)
+                .putLong("sentDiagnosticsUntil", diagnosticsUntil).apply()
+            pushSchedule(ctx, spec, probeSec, gapSec, diagnosticsUntil)
         }
     }
 

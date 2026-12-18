@@ -314,6 +314,7 @@ class RecordService : Service() {
             var result = SpeechProbe.Result(false, 0, 0, 0)
             var speech: SpeechProbe.Result? = null
             val job = currentCoroutineContext()
+            val captureDiagnostics = Scheduler.diagnosticsEnabled(this)
             repeat((probeMs / SpeechProbe.FRAME_MS).toInt()) {
                 if (!job.isActive) return
                 if (pausedNow()) {
@@ -321,10 +322,12 @@ class RecordService : Service() {
                     return
                 }
                 readFrame(input, pcm)
-                detector.add(pcm, capture = true)?.let {
+                detector.add(pcm, capture = captureDiagnostics)?.let {
                     result = it
                     if (it.speech) speech = it
-                    saveSnippet(it, detector.snapshotPcm())
+                    if (captureDiagnostics && Scheduler.diagnosticsEnabled(this)) {
+                        saveSnippet(it, detector.snapshotPcm())
+                    }
                 }
             }
             if (!job.isActive) return
