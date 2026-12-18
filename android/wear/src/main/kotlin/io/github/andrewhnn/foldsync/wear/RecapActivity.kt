@@ -67,7 +67,7 @@ class RecapActivity : ComponentActivity() {
                                     status.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 }
                             }
-                            if (Scheduler.stale(this@RecapActivity)) item {
+                            if (!running && Scheduler.stale(this@RecapActivity)) item {
                                 Button(onClick = {
                                     Scheduler.note(this@RecapActivity, "restart requested from panel")
                                     Scheduler.reschedule(this@RecapActivity, catchUp = true)

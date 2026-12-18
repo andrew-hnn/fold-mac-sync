@@ -48,7 +48,10 @@ class RecordService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
         Log.e(TAG, "recording loop crashed", error)
         Scheduler.note(this, "error: loop crashed: ${error.javaClass.simpleName}")
-        android.os.Handler(mainLooper).post { if (scheduled && loop?.isActive != true) start() }
+        android.os.Handler(mainLooper).post {
+            if (activeService === this && scheduled && loop?.isActive != true &&
+                RecapSchedule.inside(Scheduler.windows(this), java.time.LocalDateTime.now())) start()
+        }
     })
     private val sendLock = Mutex()
     private val snippets = ProbeSnippets()
@@ -65,8 +68,14 @@ class RecordService : Service() {
             ACTION_STOP -> stop()
             ACTION_WAKE -> {
                 Scheduler.note(this, "probe alarm fired")
-                if (loop?.isActive != true && scheduled) start()
-                else { if (!wakeLock.isHeld) wakeLock.acquire(CHUNK_MS * 3); wake?.complete(Unit) }
+                if (loop?.isActive != true && RecapSchedule.inside(Scheduler.windows(this), java.time.LocalDateTime.now())) {
+                    scheduled = true
+                    start()
+                }
+                else if (loop?.isActive == true) {
+                    if (!wakeLock.isHeld) wakeLock.acquire(CHUNK_MS * 3)
+                    wake?.complete(Unit)
+                } else stopSelf()
             }
         }
         return START_NOT_STICKY
