@@ -145,7 +145,7 @@ private fun RecapsApp() {
                 navigationIcon = { if (showingDetail) IconButton({ Player.stop(); openId = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 actions = {
                     if (current != null && (wide || showingDetail)) {
-                        if (RecapStore.audio(ctx, current.id).isNotEmpty()) IconButton({ RecapProcessor.process(ctx, current.id, RecapStore.audio(ctx, current.id).size) }) { Icon(Icons.Rounded.Refresh, "Redo transcript and summary") }
+                        if (current.allParts().size == 1 && RecapStore.audio(ctx, current.id).isNotEmpty()) IconButton({ RecapProcessor.process(ctx, current.id, RecapStore.audio(ctx, current.id).size) }) { Icon(Icons.Rounded.Refresh, "Redo transcript and summary") }
                         IconButton({ delete(current) }) { Icon(Icons.Rounded.Delete, "Delete") }
                     }
                     androidx.compose.material3.FilledTonalIconButton({ settings = true }) { Icon(Icons.Rounded.Settings, "Settings") }
@@ -317,7 +317,7 @@ private fun SummaryDetail(r: Recap, onRecording: () -> Unit, onDelete: () -> Uni
         r.error?.let { item { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) } }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                if (r.transcript.isNotBlank()) Button({ RegenSummary.run(ctx, r) }, enabled = regen == null, shapes = ButtonDefaults.shapes(),
+                if (r.allParts().size == 1 && r.transcript.isNotBlank()) Button({ RegenSummary.run(ctx, r) }, enabled = regen == null, shapes = ButtonDefaults.shapes(),
                     contentPadding = ButtonDefaults.ContentPadding) {
                     Icon(Icons.Rounded.Refresh, null, Modifier.size(ButtonDefaults.IconSize))
                     Spacer(Modifier.width(ButtonDefaults.IconSpacing))
@@ -327,6 +327,12 @@ private fun SummaryDetail(r: Recap, onRecording: () -> Unit, onDelete: () -> Uni
             }
             if (r.transcript.isNotBlank()) Text("Regenerating writes a new summary from the transcript text, not from the audio.",
                 Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (r.allParts().size > 1) item {
+            Text("${r.allParts().size} conversations combined", style = MaterialTheme.typography.titleSmall)
+            TextButton({ RecapStore.undoMerge(ctx, r); Player.stop(); RecapProcessor.changes.value++ }) {
+                Text("Undo merge")
+            }
         }
         if (RecapStore.audio(ctx, r.id).isNotEmpty()) item {
             FilledTonalButton(onRecording, shapes = ButtonDefaults.shapes()) { Text("Open recording and transcript", style = MaterialTheme.typography.labelLarge) }
@@ -339,8 +345,9 @@ private fun SummaryDetail(r: Recap, onRecording: () -> Unit, onDelete: () -> Uni
 @Composable
 private fun RecordingDetail(r: Recap, onDelete: () -> Unit) {
     val ctx = LocalContext.current
-    val chunks = remember(r.id, r.endedAt) { RecapStore.audio(ctx, r.id) }
-    LaunchedEffect(r.id, r.endedAt) { if (chunks.isNotEmpty()) Player.load(r.id, chunks) }
+    val parts = r.allParts()
+    val chunksByPart = remember(r.id, r.endedAt) { parts.map { RecapStore.audioPart(ctx, it.id) } }
+    LaunchedEffect(r.id, r.endedAt) { if (chunksByPart.any { it.isNotEmpty() }) Player.load(r.id, chunksByPart) }
     androidx.compose.runtime.DisposableEffect(r.id) { onDispose { Player.stop() } }
     val st by Player.state.collectAsState()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 24.dp, vertical = 16.dp),
@@ -372,6 +379,13 @@ private fun RecordingDetail(r: Recap, onDelete: () -> Unit) {
                         IconButton({ Player.seekTo(st.posMs + 10_000) }) { Icon(Icons.Rounded.Forward10, "Forward 10 seconds") }
                     }
                 }
+            }
+        }
+        if (parts.size > 1) items(parts.size) { index ->
+            val part = parts[index]
+            val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(part.endedAt))
+            TextButton({ if (st.id == r.id) Player.seekTo(st.partStartsMs.getOrElse(index) { 0L }) }) {
+                Text("Part ${index + 1} · $time · ${part.minutes} min")
             }
         }
         item {

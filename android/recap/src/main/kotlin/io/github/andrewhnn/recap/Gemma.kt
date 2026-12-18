@@ -84,6 +84,11 @@ object Gemma {
 
     class Result(val transcript: String, val summary: String)
 
+    /** One text-only decision; does not load or send any audio or transcript. */
+    suspend fun decide(ctx: Context, prompt: String): String = withEngine(ctx) { engine ->
+        engine.createConversation().use { it.sendMessage(prompt).toString().trim() }
+    }
+
     /** Both steps with one model load: listen to the audio, then write the recap from that transcript. */
     suspend fun process(ctx: Context, chunks: List<File>, language: String, system: String): Result = withEngine(ctx) { engine ->
         val transcript = transcribe(engine, chunks, language)

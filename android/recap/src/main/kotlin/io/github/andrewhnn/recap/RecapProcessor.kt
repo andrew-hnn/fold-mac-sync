@@ -16,6 +16,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.Locale
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /** Transcribes on the phone and saves recaps of qualifying conversations. */
 object RecapProcessor {
@@ -77,8 +80,48 @@ object RecapProcessor {
                 Log.w("Recap", "session $session failed", e)
                 Recap(session, System.currentTimeMillis(), chunks.size, "", transcript, e.message ?: e.toString())
             }
-            finish(ctx, recap)
+            val target = if (recap.error == null && !Summariser.rejected(recap.summary)) try {
+                continuation(ctx, recap)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { Log.w("Recap", "continuation decision failed; keeping new recap", e); null } else null
+            finish(ctx, if (target == null) recap else merge(target, recap))
         }
+    }
+
+    private suspend fun continuation(ctx: Context, incoming: Recap): Recap? {
+        val zone = ZoneId.systemDefault()
+        val day = Instant.ofEpochMilli(incoming.endedAt).atZone(zone).toLocalDate()
+        val candidates = RecapStore.all(ctx).asSequence()
+            .filter { it.id != incoming.id && it.error == null && !Summariser.rejected(it.summary) }
+            .filter { Instant.ofEpochMilli(it.endedAt).atZone(zone).toLocalDate() == day }
+            .take(20).toList()
+        if (candidates.isEmpty()) return null
+        val choices = candidates.map { MergeDecision.Candidate(it.id, it.endedAt, it.summary) }
+        val prompt = MergeDecision.prompt(incoming.summary, choices, zone)
+        val key = prefs(ctx).getString("anthropic_key", null).orEmpty()
+        val answer = (if (runCatching { Gemma.available(ctx) }.getOrDefault(false)) runCatching { Gemma.decide(ctx, prompt) }
+            .onFailure { Log.w("Recap", "Gemma continuation decision failed", it) }.getOrNull() else null)
+            ?: (if (runCatching { OnDevice.nanoAvailable() }.getOrDefault(false)) runCatching { OnDevice.decide(prompt) }
+                .onFailure { Log.w("Recap", "Nano continuation decision failed", it) }.getOrNull() else null)
+            ?: (if (key.isNotBlank()) runCatching { Summariser.decide(key, prompt) }
+                .onFailure { Log.w("Recap", "Claude continuation decision failed", it) }.getOrNull() else null)
+            ?: "NEW"
+        val id = MergeDecision.parse(answer, choices) ?: return null
+        return candidates.firstOrNull { it.id == id }
+    }
+
+    private fun merge(earlier: Recap, incoming: Recap): Recap {
+        val time = Instant.ofEpochMilli(incoming.endedAt).atZone(ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofPattern("HH:mm"))
+        val marker = "Later, $time"
+        val notes = MergeDecision.points(incoming.summary)
+        return earlier.copy(
+            endedAt = incoming.endedAt,
+            minutes = earlier.minutes + incoming.minutes,
+            summary = earlier.summary.trimEnd() + "\n\n$marker\n$notes",
+            transcript = earlier.transcript.trimEnd() + "\n\n$marker\n" + incoming.transcript.trim(),
+            parts = earlier.allParts() + incoming.allParts(),
+        )
     }
 
     private fun finish(ctx: Context, recap: Recap) {

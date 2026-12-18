@@ -19,16 +19,25 @@ class RecapSyncListener : WearableListenerService() {
             if (e.type == DataEvent.TYPE_DELETED) { WatchStore.delete(this, id); continue }
             runCatching {
                 val map = DataMapItem.fromDataItem(e.dataItem).dataMap
-                val dir = WatchStore.audioDir(this, id).apply { deleteRecursively(); mkdirs() }
+                val dir = WatchStore.audioDir(this, id)
+                val staging = File(dir.parentFile, "$id.staging").apply { deleteRecursively(); mkdirs() }
                 val n = map.getInt("chunks", 0)
                 for (i in 0 until n) {
-                    val asset = map.getAsset("a$i") ?: continue
-                    val tmp = File(dir, "$i.part")
+                    val asset = map.getAsset("a$i") ?: error("Missing audio asset $i for $id")
+                    val tmp = File(staging, "$i.part")
                     Tasks.await(Wearable.getDataClient(this).getFdForAsset(asset)).inputStream.use { inp -> tmp.outputStream().use { inp.copyTo(it) } }
-                    tmp.renameTo(File(dir, "$i.ogg"))
+                    check(tmp.renameTo(File(staging, "$i.ogg"))) { "Could not finish audio asset $i" }
                 }
+                val backup = File(dir.parentFile, "$id.backup").apply { deleteRecursively() }
+                if (dir.exists()) check(dir.renameTo(backup)) { "Could not replace old audio" }
+                if (!staging.renameTo(dir)) {
+                    if (backup.exists()) backup.renameTo(dir)
+                    error("Could not publish updated audio")
+                }
+                backup.deleteRecursively()
                 WatchStore.save(this, WatchRecap(id, map.getString("title").orEmpty(), map.getString("summary").orEmpty(),
-                    map.getString("transcript").orEmpty(), map.getLong("endedAt"), map.getInt("minutes"), map.getString("error").orEmpty()))
+                    map.getString("transcript").orEmpty(), map.getLong("endedAt"), map.getInt("minutes"), map.getString("error").orEmpty(),
+                    map.getIntegerArrayList("partChunks")?.toList().orEmpty(), map.getLongArray("partTimes")?.toList().orEmpty()))
             }.onFailure { Log.w("RecapSync", "item $id failed", it) }
         }
     }

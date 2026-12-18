@@ -36,7 +36,7 @@ class RecapDetailActivity : ComponentActivity() {
         val id = intent.getStringExtra("id").orEmpty()
         val recap = WatchStore.get(this, id)
         val chunks = WatchStore.audio(this, id)
-        WatchPlayer.load(chunks)
+        WatchPlayer.load(chunks, recap?.partChunks.orEmpty())
         setContent {
             MaterialTheme(colorScheme = dynamicColorScheme(this@RecapDetailActivity) ?: ColorScheme()) {
                 AppScaffold {
@@ -55,6 +55,16 @@ class RecapDetailActivity : ComponentActivity() {
                                         label = { Text(if (st.playing) "Pause" else "Play", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
                                         secondaryLabel = { Text("${clock(st.posMs)} / ${clock(st.durMs)}", style = MaterialTheme.typography.labelMedium) })
                                 }
+                                if ((recap.partChunks.size) > 1) recap.partChunks.indices.forEach { index ->
+                                    item {
+                                        val whenAt = recap.partTimes.getOrNull(index)?.let {
+                                            java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(it))
+                                        }.orEmpty()
+                                        Button(onClick = { WatchPlayer.seekTo(st.partStartsMs.getOrElse(index) { 0L }) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            label = { Text("Part ${index + 1} · $whenAt") })
+                                    }
+                                }
                                 item {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         FilledTonalButton(onClick = { WatchPlayer.seekTo(st.posMs - 15_000) }, modifier = Modifier.weight(1f),
@@ -69,7 +79,7 @@ class RecapDetailActivity : ComponentActivity() {
                                 item { Text(recap.summary, side, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface) }
                             }
                             if (recap.error.isNotBlank()) item { Text(recap.error, side, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-                            if (chunks.isNotEmpty()) item {
+                            if (chunks.isNotEmpty() && recap.partChunks.size <= 1) item {
                                 FilledTonalButton(onClick = {
                                     regen = "Sending…"
                                     scope.launch { regen = if (RecapRegen.request(applicationContext, id, chunks.size)) "Sent to your Fold" else "Fold not reachable" }

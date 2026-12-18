@@ -12,7 +12,8 @@ import java.io.File
  * Call [load] for the recording on screen, then [toggle] / [seekTo]. Main thread only.
  */
 object Player {
-    data class State(val id: String? = null, val playing: Boolean = false, val posMs: Long = 0, val durMs: Long = 0)
+    data class State(val id: String? = null, val playing: Boolean = false, val posMs: Long = 0, val durMs: Long = 0,
+        val partStartsMs: List<Long> = emptyList())
 
     val state = MutableStateFlow(State())
     private var mp: MediaPlayer? = null
@@ -24,13 +25,20 @@ object Player {
         override fun run() { publish(); if (state.value.playing) handler.postDelayed(this, 250) }
     }
 
-    fun load(id: String, files: List<File>) {
-        if (state.value.id == id) return
+    fun load(id: String, parts: List<List<File>>) {
+        val files = parts.flatten()
+        if (state.value.id == id && chunks == files) return
         stop()
         chunks = files
         durs = files.map { duration(it) }
         idx = 0
-        state.value = State(id, false, 0, durs.sum())
+        var offset = 0L
+        val markers = parts.map { part ->
+            val start = offset
+            offset += part.sumOf { file -> durs[files.indexOf(file)] }
+            start
+        }
+        state.value = State(id, false, 0, durs.sum(), markers)
     }
 
     fun toggle() {

@@ -35,6 +35,7 @@ object WatchSync {
             val fds = mutableListOf<ParcelFileDescriptor>()
             try {
                 val files = RecapStore.audio(app, r.id)
+                val parts = r.allParts()
                 val req = PutDataMapRequest.create("$ITEM/${r.id}").apply {
                     dataMap.putString("title", title(r))
                     dataMap.putString("summary", body(r))
@@ -43,6 +44,8 @@ object WatchSync {
                     dataMap.putLong("endedAt", r.endedAt)
                     dataMap.putInt("minutes", r.minutes)
                     dataMap.putInt("chunks", files.size)
+                    dataMap.putIntegerArrayList("partChunks", ArrayList(parts.map { RecapStore.audioPart(app, it.id).size }))
+                    dataMap.putLongArray("partTimes", parts.map { it.endedAt }.toLongArray())
                     files.forEachIndexed { i, f ->
                         val fd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).also(fds::add)
                         dataMap.putAsset("a$i", Asset.createFromFd(fd))

@@ -9,7 +9,8 @@ import java.io.File
 
 /** Plays a recap's 60 s chunks as one timeline. Main thread only. Same idea as the phone's Player. */
 object WatchPlayer {
-    data class State(val playing: Boolean = false, val posMs: Long = 0, val durMs: Long = 0)
+    data class State(val playing: Boolean = false, val posMs: Long = 0, val durMs: Long = 0,
+        val partStartsMs: List<Long> = emptyList())
     val state = MutableStateFlow(State())
     private var mp: MediaPlayer? = null
     private var chunks = emptyList<File>()
@@ -18,10 +19,16 @@ object WatchPlayer {
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable { override fun run() { publish(); if (state.value.playing) handler.postDelayed(this, 500) } }
 
-    fun load(files: List<File>) {
+    fun load(files: List<File>, partChunks: List<Int> = emptyList()) {
         stop(); chunks = files
         durs = files.map { f -> runCatching { MediaMetadataRetriever().use { it.setDataSource(f.path); it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong() } }.getOrDefault(60_000L) }
-        state.value = State(false, 0, durs.sum())
+        var count = 0
+        val starts = partChunks.map { n ->
+            val start = durs.take(count).sum()
+            count += n
+            start
+        }
+        state.value = State(false, 0, durs.sum(), starts)
     }
 
     fun toggle() {

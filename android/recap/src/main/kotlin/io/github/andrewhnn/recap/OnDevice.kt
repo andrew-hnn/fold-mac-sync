@@ -94,6 +94,11 @@ object OnDevice {
         return r.candidates.firstOrNull()?.text?.trim().orEmpty()
     }
 
+    suspend fun decide(prompt: String): String {
+        val (_, model) = nano() ?: error("Gemini Nano isn't available")
+        return model.generateContent(prompt).candidates.firstOrNull()?.text?.trim().orEmpty()
+    }
+
     /** Transcript with ML Kit speech recognition, chunk by chunk (each chunk is an Ogg file from the watch). */
     suspend fun transcribe(chunks: List<File>, language: String): String? {
         val client = speechClient(language, advanced = false)

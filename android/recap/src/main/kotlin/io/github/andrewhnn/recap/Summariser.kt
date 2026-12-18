@@ -53,4 +53,16 @@ object Summariser {
             client.close()
         }
     }
+
+    suspend fun decide(apiKey: String, prompt: String): String = withContext(Dispatchers.IO) {
+        val client = AnthropicOkHttpClient.builder().apiKey(apiKey).build()
+        try {
+            val params = MessageCreateParams.builder().model(MODEL).maxTokens(80L)
+                .system("Return exactly one candidate id or NEW. When uncertain, return NEW.")
+                .addUserMessage(prompt).build()
+            val response = client.beta().messages().create(params)
+            if (response.stopReason().orElse(null) == BetaStopReason.REFUSAL) return@withContext "NEW"
+            response.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("\n").trim()
+        } finally { client.close() }
+    }
 }
