@@ -99,7 +99,14 @@ object Gemma {
         Log.i(TAG, "summary in ${System.currentTimeMillis() - t} ms")
         val continuation = if (summary.isBlank() || Summariser.rejected(summary)) null else
             decisionPrompt?.invoke(summary)?.let { prompt ->
-                engine.createConversation().use { it.sendMessage(prompt).toString().trim() }
+                try {
+                    engine.createConversation().use { it.sendMessage(prompt).toString().trim() }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "continuation decision failed", e)
+                    null
+                }
             }
         Result(transcript, summary, continuation)
     }
