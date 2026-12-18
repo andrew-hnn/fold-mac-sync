@@ -465,6 +465,24 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     }
                 }
             }
+            item {
+                // A new package or a reinstall starts battery-limited; background processing then gets cut off.
+                val pm = ctx.getSystemService(android.os.PowerManager::class.java)
+                var unrestricted by remember { mutableStateOf(pm.isIgnoringBatteryOptimizations(ctx.packageName)) }
+                LaunchedEffect(Unit) { while (true) { delay(2000); unrestricted = pm.isIgnoringBatteryOptimizations(ctx.packageName) } }
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Background running", style = MaterialTheme.typography.titleSmallEmphasized)
+                        Text(if (unrestricted) "Battery: unrestricted. Recap can process recordings in the background."
+                            else "Battery: optimised. Android may stop Recap from processing recordings in the background.",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (!unrestricted) FilledTonalButton({
+                            runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                android.net.Uri.parse("package:${ctx.packageName}"))) }
+                        }, shapes = ButtonDefaults.shapes()) { Text("Allow background running") }
+                    }
+                }
+            }
             item { TextButton({ WatchSync.pushAll(ctx) }) { Text("Resend all recaps to the watch") } }
         }
     }

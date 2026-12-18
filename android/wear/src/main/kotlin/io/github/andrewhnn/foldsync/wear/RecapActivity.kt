@@ -66,6 +66,11 @@ class RecapActivity : ComponentActivity() {
                                     status.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 }
                             }
+                            if (!Scheduler.ignoresBattery(this@RecapActivity)) item {
+                                Button(onClick = { Scheduler.requestBatteryExemption(this@RecapActivity) }, modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("Allow background running", fontWeight = FontWeight.SemiBold) },
+                                    secondaryLabel = { Text("Battery is limiting Recap", style = MaterialTheme.typography.bodySmall) })
+                            }
                             for (r in recaps) item(key = r.id) {
                                 TitleCard(onClick = { startActivity(Intent(this@RecapActivity, RecapDetailActivity::class.java).putExtra("id", r.id)) },
                                     modifier = Modifier.fillMaxWidth(),

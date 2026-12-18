@@ -48,6 +48,16 @@ object Scheduler {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
+    fun ignoresBattery(ctx: Context) = ctx.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
+
+    /** Asks for the battery-optimisation exemption (a reinstall or a new package starts without it). */
+    fun requestBatteryExemption(ctx: Context) {
+        val uri = android.net.Uri.parse("package:${ctx.packageName}")
+        runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .recoverCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { Log.w(TAG, "battery exemption screen not available", it) }
+    }
+
     /** One line about what the schedule did last, shown on the watch home screen (no adb needed to see it). */
     fun note(ctx: Context, text: String) {
         prefs(ctx).edit().putString("lastEvent", "${java.time.LocalTime.now().withNano(0).toString().take(5)} $text").apply()
@@ -64,6 +74,7 @@ object Scheduler {
                 out += "Next ${if (isStart) "start" else "end"}: ${at.dayOfWeek.name.take(3)} ${at.toLocalTime().toString().take(5)}"
             }
         }
+        out += if (ignoresBattery(ctx)) "Battery: unrestricted" else "Battery: OPTIMISED. Windows can be skipped. Tap Allow background running."
         out += if (ShizukuStarter.available()) "Shizuku: running" else "Shizuku: NOT running. Scheduled starts only post a Start notification."
         QuietModes.active(ctx)?.let { out += "Paused now by: $it" }
         prefs(ctx).getString("lastEvent", null)?.let { out += "Last: $it" }
