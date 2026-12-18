@@ -50,4 +50,5 @@ dependencies {
     implementation(libs.androidx.wear.compose.foundation)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
+    implementation(libs.webrtc.vad)
 }

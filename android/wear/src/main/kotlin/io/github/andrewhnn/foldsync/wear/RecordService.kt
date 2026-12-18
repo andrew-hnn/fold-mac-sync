@@ -48,6 +48,7 @@ class RecordService : Service() {
     private var loop: Job? = null
     private var session = ""
     private var chunks = 0
+    private var webRtcAvailable = true
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -93,7 +94,7 @@ class RecordService : Service() {
                 continue
             }
             try {
-                listen(probeMs)
+                SpeechProbe(webRtcAvailable, ::onVadFailure).use { listen(probeMs, it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -104,8 +105,14 @@ class RecordService : Service() {
         }
     }
 
+    private fun onVadFailure(error: Throwable) {
+        if (!webRtcAvailable) return
+        webRtcAvailable = false
+        Log.w(TAG, "WebRTC VAD failed, using the speech heuristic", error)
+    }
+
     @SuppressLint("MissingPermission")
-    private suspend fun listen(probeMs: Long) {
+    private suspend fun listen(probeMs: Long, detector: SpeechProbe) {
         val min = AudioRecord.getMinBufferSize(SpeechProbe.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT)
         check(min > 0) { "16 kHz mono PCM is unavailable" }
@@ -117,22 +124,22 @@ class RecordService : Service() {
             input.startRecording()
             check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone did not start" }
             val pcm = ShortArray(SpeechProbe.FRAME_SAMPLES)
-            val detector = SpeechProbe()
-            var result = SpeechProbe.Result(false, 0, 0, 0.0)
-            var talking = false
+            var result = SpeechProbe.Result(false, 0, 0)
+            var speech: SpeechProbe.Result? = null
             val job = currentCoroutineContext()
             repeat((probeMs / SpeechProbe.FRAME_MS).toInt()) {
                 if (!job.isActive || quietNow()) return
                 readFrame(input, pcm)
                 detector.add(pcm)?.let {
                     result = it
-                    talking = talking || it.speech
+                    if (it.speech) speech = it
                 }
             }
             if (!job.isActive || quietNow()) return
-            if (!talking) {
+            val detected = speech
+            if (detected == null) {
                 Log.i(TAG, "probe: quiet (${result.speechFrames}/${result.frames} voiced)")
-                Scheduler.note(this, "listened, no speech (${result.speechFrames}/${result.frames} frames, mod ${"%.2f".format(result.modulation)})")
+                Scheduler.note(this, "listened, no speech (${result.speechFrames}/${result.frames} frames)")
                 return
             }
 
@@ -143,7 +150,7 @@ class RecordService : Service() {
                 return !job.isActive || quietNow() || now - lastSpeech >= SILENCE_MS ||
                     now - began >= MAX_CONVERSATION_MS
             }
-            Scheduler.note(this, "recording a conversation")
+            Scheduler.note(this, "recording a conversation (${detected.speechFrames}/${detected.frames} frames)")
             while (!shouldStop()) {
                 recordPcmChunk {
                     if (shouldStop()) return@recordPcmChunk null
