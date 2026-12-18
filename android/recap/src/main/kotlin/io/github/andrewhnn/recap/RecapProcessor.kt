@@ -101,7 +101,7 @@ object RecapProcessor {
         val key = prefs(ctx).getString("anthropic_key", null).orEmpty()
         val answer = (if (runCatching { Gemma.available(ctx) }.getOrDefault(false)) runCatching { Gemma.decide(ctx, prompt) }
             .onFailure { Log.w("Recap", "Gemma continuation decision failed", it) }.getOrNull() else null)
-            ?: (if (runCatching { OnDevice.nanoAvailable() }.getOrDefault(false)) runCatching { OnDevice.decide(prompt) }
+            ?: (if (Background.inForeground() && runCatching { OnDevice.nanoAvailable() }.getOrDefault(false)) runCatching { OnDevice.decide(prompt) }
                 .onFailure { Log.w("Recap", "Nano continuation decision failed", it) }.getOrNull() else null)
             ?: (if (key.isNotBlank()) runCatching { Summariser.decide(key, prompt) }
                 .onFailure { Log.w("Recap", "Claude continuation decision failed", it) }.getOrNull() else null)
