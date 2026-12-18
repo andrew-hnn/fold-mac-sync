@@ -65,7 +65,7 @@ class RecordService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> if (!running) { scheduled = intent.getBooleanExtra(EXTRA_SCHEDULED, false); start() }
-            ACTION_STOP -> stop()
+            ACTION_STOP -> stop(intent.getStringExtra(EXTRA_REASON) ?: "user")
             ACTION_WAKE -> {
                 Scheduler.note(this, "probe alarm fired")
                 if (loop?.isActive != true && RecapSchedule.inside(Scheduler.windows(this), java.time.LocalDateTime.now())) {
@@ -362,7 +362,7 @@ class RecordService : Service() {
             return
         }
         loop = null
-        val status = if (reason == null) "recording stopped by user or schedule" else "recording stopped: $reason"
+        val status = "recording stopped: ${reason ?: "user"}"
         Scheduler.note(this, status)
         Log.i(TAG, status)
         scope.launch {
@@ -434,6 +434,7 @@ class RecordService : Service() {
     companion object {
         const val ACTION_START = "start"
         const val ACTION_STOP = "stop"
+        const val EXTRA_REASON = "reason"
         private const val ACTION_WAKE = "wake"
         const val EXTRA_SCHEDULED = "scheduled"
         /** Started by the schedule (stops at the window's end) rather than by hand. */

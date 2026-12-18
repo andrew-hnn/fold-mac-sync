@@ -183,7 +183,8 @@ object Scheduler {
     fun end(ctx: Context) {
         ctx.getSystemService(NotificationManager::class.java).cancel(2)
         if (RecordService.running && RecordService.scheduled) {
-            ctx.startService(Intent(ctx, RecordService::class.java).setAction(RecordService.ACTION_STOP))
+            ctx.startService(Intent(ctx, RecordService::class.java).setAction(RecordService.ACTION_STOP)
+                .putExtra(RecordService.EXTRA_REASON, if (prefs(ctx).getString("spec", "").isNullOrBlank()) "listening disabled" else "schedule ended"))
         }
     }
 }
