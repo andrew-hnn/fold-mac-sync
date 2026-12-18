@@ -41,7 +41,7 @@ internal class SpeechProbe(
             .build()
     } else null
 
-    fun add(pcm: ShortArray, capture: Boolean = false): Result? {
+    fun add(pcm: ShortArray, capture: Boolean = false, ongoing: Boolean = false): Result? {
         val frame = frames[nextFrame]
         if (capture) pcm.copyInto(pcmWindow, nextFrame * FRAME_SAMPLES)
         nextFrame = (nextFrame + 1) % WINDOW_FRAMES
@@ -54,7 +54,7 @@ internal class SpeechProbe(
 
         if (--untilCheck > 0) return null
         untilCheck = FRAMES_PER_SECOND
-        return evaluate()
+        return evaluate(ongoing)
     }
 
     fun snapshotPcm(): ShortArray = ShortArray(pcmWindow.size).also { snapshot ->
@@ -97,10 +97,11 @@ internal class SpeechProbe(
         frame.pitchPeriod = if (frame.energy > 60 && frame.crossings in 0.02..0.30) pitchPeriod(pcm) else 0
     }
 
-    private fun evaluate(): Result {
+    private fun evaluate(ongoing: Boolean): Result {
         for (i in frames.indices) energies[i] = frames[i].rms
         energies.sort()
-        val minLevel = maxOf(MIN_SPEECH_RMS, energies[WINDOW_FRAMES / 5] * ROOM_FLOOR_MULTIPLIER)
+        val minLevel = if (ongoing) maxOf(120.0, energies[WINDOW_FRAMES / 5] * 1.5)
+            else maxOf(MIN_SPEECH_RMS, energies[WINDOW_FRAMES / 5] * ROOM_FLOOR_MULTIPLIER)
         val useHeuristic = vad == null
         val heuristicFloor = if (useHeuristic) heuristicFloor() else 0.0
         var speechFrames = 0

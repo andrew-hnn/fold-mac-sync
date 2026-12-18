@@ -41,8 +41,13 @@ object Scheduler {
         val am = ctx.getSystemService(AlarmManager::class.java)
         val (at, isStart) = RecapSchedule.next(w, now) ?: return am.cancel(pending(ctx, false))
         val ms = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pending(ctx, isStart))
+        arm(am, ms, pending(ctx, isStart))
         Log.i(TAG, "next ${if (isStart) "start" else "end"} at $at")
+    }
+
+    fun arm(am: AlarmManager, at: Long, intent: PendingIntent) {
+        if (am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
+        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
     }
 
     private fun pending(ctx: Context, isStart: Boolean) = PendingIntent.getBroadcast(
@@ -62,7 +67,22 @@ object Scheduler {
 
     /** One line about what the schedule did last, shown on the watch home screen (no adb needed to see it). */
     fun note(ctx: Context, text: String) {
-        prefs(ctx).edit().putString("lastEvent", "${java.time.LocalTime.now().withNano(0).toString().take(5)} $text").apply()
+        val p = prefs(ctx)
+        val event = "${java.time.LocalTime.now().withNano(0)} $text"
+        val history = p.getString("events", "").orEmpty().lineSequence().filter { it.isNotBlank() }.toList()
+        p.edit().putString("events", (history + event).takeLast(30).joinToString("\n")).apply()
+    }
+
+    fun probe(ctx: Context, result: String) {
+        prefs(ctx).edit().putLong("lastProbe", System.currentTimeMillis()).apply()
+        note(ctx, "probe: $result")
+    }
+
+    fun stale(ctx: Context): Boolean {
+        val p = prefs(ctx)
+        if (p.getString("spec", "").isNullOrBlank()) return false
+        val last = p.getLong("lastProbe", 0L).takeIf { it > 0 } ?: p.getLong("serviceStart", 0L)
+        return last > 0 && System.currentTimeMillis() - last > p.getInt("gapSec", 180) * 2_000L
     }
 
     /** Mic time since the stats were last reset, so battery cost can be judged from the watch itself. */
@@ -101,7 +121,13 @@ object Scheduler {
         }
         QuietModes.active(ctx)?.let { out += "Paused now by: $it" }
         statsLine(ctx)?.let { out += it }
-        prefs(ctx).getString("lastEvent", null)?.let { out += "Last: $it" }
+        val p = prefs(ctx)
+        p.getLong("lastProbe", 0L).takeIf { it > 0 }?.let {
+            out += "Last probe: ${java.time.Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalTime().withNano(0)}"
+        }
+        out += "Alarms: ${p.getInt("alarms", 0)}"
+        out += "Events (latest first):"
+        out += p.getString("events", "").orEmpty().lineSequence().filter { it.isNotBlank() }.toList().asReversed()
         return out
     }
 
@@ -151,7 +177,7 @@ object Scheduler {
         val retry = PendingIntent.getBroadcast(ctx, 1,
             Intent(ctx, AlarmReceiver::class.java).setAction(ACTION_ALARM).putExtra("start", true),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        ctx.getSystemService(AlarmManager::class.java).setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 180_000, retry)
+        arm(ctx.getSystemService(AlarmManager::class.java), System.currentTimeMillis() + 180_000, retry)
     }
 
     fun end(ctx: Context) {
@@ -164,6 +190,8 @@ object Scheduler {
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
+        Scheduler.prefs(ctx).let { it.edit().putInt("alarms", it.getInt("alarms", 0) + 1).apply() }
+        Scheduler.note(ctx, "alarm fired: ${intent.action} ${if (intent.getBooleanExtra("start", false)) "start" else "end"}")
         // Starting waits for Shizuku's binder after a cold start, so work off the main thread.
         val result = goAsync()
         Thread {

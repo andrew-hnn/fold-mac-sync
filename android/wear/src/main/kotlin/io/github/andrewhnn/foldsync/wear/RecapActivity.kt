@@ -67,6 +67,12 @@ class RecapActivity : ComponentActivity() {
                                     status.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 }
                             }
+                            if (Scheduler.stale(this@RecapActivity)) item {
+                                Button(onClick = {
+                                    Scheduler.note(this@RecapActivity, "restart requested from panel")
+                                    Scheduler.reschedule(this@RecapActivity, catchUp = true)
+                                }, modifier = Modifier.fillMaxWidth(), label = { Text("Restart listening") })
+                            }
                             if (ShizukuStarter.state() == ShizukuStarter.State.NO_PERMISSION) item {
                                 Button(onClick = { runCatching { rikka.shizuku.Shizuku.requestPermission(7) } }, modifier = Modifier.fillMaxWidth(),
                                     label = { Text("Allow Shizuku", fontWeight = FontWeight.SemiBold) },
@@ -94,6 +100,7 @@ class RecapActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        Scheduler.reschedule(this, catchUp = true)
         Scheduler.syncFromPhone(this)
         // Scheduled starts go through Shizuku; ask for its permission once while the app is on screen.
         runCatching {
