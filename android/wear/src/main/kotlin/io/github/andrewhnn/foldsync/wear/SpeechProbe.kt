@@ -13,16 +13,18 @@ internal class SpeechProbe(
     useWebRtc: Boolean,
     private val onVadFailure: (Throwable) -> Unit,
 ) : Closeable {
-    data class Result(val speech: Boolean, val frames: Int, val speechFrames: Int)
+    data class Result(val speech: Boolean, val frames: Int, val speechFrames: Int, val level: Int)
 
     private class Frame {
         var voiced = false
+        var rms = 0.0
         var energy = 0.0
         var crossings = 0.0
         var pitchPeriod = 0
     }
 
     private val frames = Array(WINDOW_FRAMES) { Frame() }
+    private val pcmWindow = ShortArray(WINDOW_FRAMES * FRAME_SAMPLES)
     private val downsampled = DoubleArray(FRAME_SAMPLES / 4)
     private val energies = DoubleArray(WINDOW_FRAMES)
     private val pitchPeriods = IntArray(WINDOW_FRAMES)
@@ -39,8 +41,9 @@ internal class SpeechProbe(
             .build()
     } else null
 
-    fun add(pcm: ShortArray): Result? {
+    fun add(pcm: ShortArray, capture: Boolean = false): Result? {
         val frame = frames[nextFrame]
+        if (capture) pcm.copyInto(pcmWindow, nextFrame * FRAME_SAMPLES)
         nextFrame = (nextFrame + 1) % WINDOW_FRAMES
         vad?.let { engine ->
             val voiced = tryVad { engine.isSpeech(pcm) }
@@ -51,9 +54,13 @@ internal class SpeechProbe(
 
         if (--untilCheck > 0) return null
         untilCheck = FRAMES_PER_SECOND
-        if (vad == null) return heuristicResult()
-        val speechFrames = frames.count { it.voiced }
-        return Result(meetsSpeechThreshold(speechFrames), WINDOW_FRAMES, speechFrames)
+        return evaluate()
+    }
+
+    fun snapshotPcm(): ShortArray = ShortArray(pcmWindow.size).also { snapshot ->
+        val offset = nextFrame * FRAME_SAMPLES
+        pcmWindow.copyInto(snapshot, startIndex = offset)
+        pcmWindow.copyInto(snapshot, pcmWindow.size - offset, endIndex = offset)
     }
 
     private inline fun <T> tryVad(block: () -> T): T? = try {
@@ -74,39 +81,59 @@ internal class SpeechProbe(
 
     private fun updateHeuristic(frame: Frame, pcm: ShortArray) {
         var power = 0.0
+        var pcmPower = pcm[0].toDouble() * pcm[0]
         var crossings = 0
         for (i in 1 until FRAME_SAMPLES) {
             val previous = pcm[i - 1].toInt()
             val sample = pcm[i].toInt()
             val difference = (sample - previous).toDouble()
             power += difference * difference
+            pcmPower += sample.toDouble() * sample
             if ((sample >= 0) != (previous >= 0)) crossings++
         }
         frame.energy = sqrt(power / FRAME_SAMPLES)
+        frame.rms = sqrt(pcmPower / FRAME_SAMPLES)
         frame.crossings = crossings.toDouble() / FRAME_SAMPLES
         frame.pitchPeriod = if (frame.energy > 60 && frame.crossings in 0.02..0.30) pitchPeriod(pcm) else 0
     }
 
-    private fun heuristicResult(): Result {
+    private fun evaluate(): Result {
+        for (i in frames.indices) energies[i] = frames[i].rms
+        energies.sort()
+        val minLevel = maxOf(MIN_SPEECH_RMS, energies[WINDOW_FRAMES / 5] * ROOM_FLOOR_MULTIPLIER)
+        val useHeuristic = vad == null
+        val heuristicFloor = if (useHeuristic) heuristicFloor() else 0.0
+        var speechFrames = 0
+        var pitchedFrames = 0
+        for (frame in frames) {
+            if (frame.rms < minLevel) continue
+            val voiced = if (useHeuristic) {
+                frame.energy > heuristicFloor * 3 && frame.crossings in 0.02..0.30
+            } else frame.voiced
+            if (!voiced) continue
+            energies[speechFrames++] = frame.rms
+            if (frame.pitchPeriod > 0) pitchPeriods[pitchedFrames++] = frame.pitchPeriod
+        }
+        energies.sort(toIndex = speechFrames)
+        val level = if (speechFrames == 0) 0 else
+            ((energies[(speechFrames - 1) / 2] + energies[speechFrames / 2]) / 2).toInt()
+        val speech = meetsSpeechThreshold(speechFrames) && (!useHeuristic ||
+            (pitchedFrames * 100 >= WINDOW_FRAMES * 8 && hasVariablePitch(pitchedFrames) && hasModulation()))
+        return Result(speech, WINDOW_FRAMES, speechFrames, level)
+    }
+
+    private fun heuristicFloor(): Double {
         for (i in frames.indices) energies[i] = frames[i].energy
         energies.sort()
-        val floor = energies[WINDOW_FRAMES / 5].coerceAtLeast(20.0)
+        return energies[WINDOW_FRAMES / 5].coerceAtLeast(20.0)
+    }
+
+    private fun hasModulation(): Boolean {
         val mean = frames.sumOf { it.energy } / WINDOW_FRAMES
         val modulation = if (mean > 0) {
             sqrt(frames.sumOf { (it.energy - mean) * (it.energy - mean) } / WINDOW_FRAMES) / mean
         } else 0.0
-        var speechFrames = 0
-        var pitchedFrames = 0
-        for (frame in frames) {
-            if (frame.energy > floor * 3 && frame.crossings in 0.02..0.30) {
-                speechFrames++
-                if (frame.pitchPeriod > 0) pitchPeriods[pitchedFrames++] = frame.pitchPeriod
-            }
-        }
-        val speech = meetsSpeechThreshold(speechFrames) &&
-            pitchedFrames * 100 >= WINDOW_FRAMES * 8 && modulation > 0.45 &&
-            hasVariablePitch(pitchedFrames)
-        return Result(speech, WINDOW_FRAMES, speechFrames)
+        return modulation > 0.45
     }
 
     private fun meetsSpeechThreshold(speechFrames: Int) =
@@ -154,5 +181,9 @@ internal class SpeechProbe(
         private const val FRAMES_PER_SECOND = 1000 / FRAME_MS
         private const val WINDOW_FRAMES = 3 * FRAMES_PER_SECOND
         private const val MIN_SPEECH_PERCENT = 20
+        // Speech must rise above the room's 20th-percentile RMS by this factor.
+        private const val ROOM_FLOOR_MULTIPLIER = 2.5
+        // Reject quiet frames even when the room floor is near zero (16-bit PCM units).
+        private const val MIN_SPEECH_RMS = 200.0
     }
 }

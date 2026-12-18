@@ -4,6 +4,7 @@ package io.github.andrewhnn.foldsync.wear
 object RecapPaths {
     /** Channel per audio chunk: /recap/audio/<sessionId>/<index>. Body = Ogg/Opus file. */
     const val AUDIO = "/recap/audio"
+    const val SNIPPET_PREFIX = "/recap/snippet/"
     /** Message when a session ends: /recap/end/<sessionId>, payload = chunk count as UTF-8 decimal. */
     const val END = "/recap/end"
     /** Data item with the recap schedule spec (string "spec"), written by the phone. */

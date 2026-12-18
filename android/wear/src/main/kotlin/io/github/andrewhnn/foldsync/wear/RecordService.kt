@@ -45,6 +45,7 @@ import java.util.UUID
 class RecordService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val sendLock = Mutex()
+    private val snippets = ProbeSnippets()
     private var loop: Job? = null
     private var session = ""
     private var chunks = 0
@@ -124,22 +125,23 @@ class RecordService : Service() {
             input.startRecording()
             check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone did not start" }
             val pcm = ShortArray(SpeechProbe.FRAME_SAMPLES)
-            var result = SpeechProbe.Result(false, 0, 0)
+            var result = SpeechProbe.Result(false, 0, 0, 0)
             var speech: SpeechProbe.Result? = null
             val job = currentCoroutineContext()
             repeat((probeMs / SpeechProbe.FRAME_MS).toInt()) {
                 if (!job.isActive || quietNow()) return
                 readFrame(input, pcm)
-                detector.add(pcm)?.let {
+                detector.add(pcm, capture = true)?.let {
                     result = it
                     if (it.speech) speech = it
+                    saveSnippet(it, detector.snapshotPcm())
                 }
             }
             if (!job.isActive || quietNow()) return
             val detected = speech
             if (detected == null) {
                 Log.i(TAG, "probe: quiet (${result.speechFrames}/${result.frames} voiced)")
-                Scheduler.note(this, "listened, no speech (${result.speechFrames}/${result.frames} frames)")
+                Scheduler.note(this, "listened, no speech (${result.frameStatus()})")
                 return
             }
 
@@ -150,7 +152,7 @@ class RecordService : Service() {
                 return !job.isActive || quietNow() || now - lastSpeech >= SILENCE_MS ||
                     now - began >= MAX_CONVERSATION_MS
             }
-            Scheduler.note(this, "recording a conversation (${detected.speechFrames}/${detected.frames} frames)")
+            Scheduler.note(this, "recording a conversation (${detected.frameStatus()})")
             while (!shouldStop()) {
                 recordPcmChunk {
                     if (shouldStop()) return@recordPcmChunk null
@@ -160,12 +162,41 @@ class RecordService : Service() {
                 }
             }
             Log.i(TAG, if (quietNow()) "stopped: ${quietReason} came on" else "probe: conversation ended")
-            Scheduler.note(this, "recorded a conversation")
+            Scheduler.note(this, "recorded a conversation (${detected.frameStatus()})")
         } finally {
             try {
                 if (input.recordingState == AudioRecord.RECORDSTATE_RECORDING) input.stop()
             } finally {
                 input.release()
+            }
+        }
+    }
+
+    private fun SpeechProbe.Result.frameStatus() = "$speechFrames/$frames frames, RMS $level"
+
+    private fun saveSnippet(result: SpeechProbe.Result, pcm: ShortArray) {
+        val capturedAt = System.currentTimeMillis()
+        scope.launch(Dispatchers.IO) {
+            try {
+                val file = snippets.save(File(filesDir, "snippets"), capturedAt, result, pcm)
+                val node = phoneNode()
+                if (node == null) {
+                    Log.w(TAG, "phone not reachable; snippet ${file.name} kept on watch")
+                    return@launch
+                }
+                val client = Wearable.getChannelClient(this@RecordService)
+                val channel = client.openChannel(node, RecapPaths.SNIPPET_PREFIX + file.name).await()
+                try {
+                    client.getOutputStream(channel).await().use { out ->
+                        file.inputStream().use { it.copyTo(out) }
+                    }
+                } finally {
+                    client.close(channel).await()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "probe snippet save or send failed", e)
             }
         }
     }

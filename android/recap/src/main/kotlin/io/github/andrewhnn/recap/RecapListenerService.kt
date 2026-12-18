@@ -16,6 +16,10 @@ import java.io.File
 class RecapListenerService : WearableListenerService() {
 
     override fun onChannelOpened(channel: ChannelClient.Channel) {
+        if (channel.path.startsWith(SNIPPET_PREFIX)) {
+            receiveSnippet(channel)
+            return
+        }
         val parts = channel.path.removePrefix("$AUDIO/").split("/")
         if (!channel.path.startsWith("$AUDIO/") || parts.size != 2) return
         val (session, index) = parts
@@ -33,6 +37,21 @@ class RecapListenerService : WearableListenerService() {
         }
     }
 
+    private fun receiveSnippet(channel: ChannelClient.Channel) {
+        val client = Wearable.getChannelClient(this)
+        val name = channel.path.removePrefix(SNIPPET_PREFIX)
+        try {
+            if (!SnippetStore.isSnippetName(name)) return
+            Tasks.await(client.getInputStream(channel)).use { input ->
+                SnippetStore.receive(this, name, input)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "snippet receive failed", e)
+        } finally {
+            client.close(channel)
+        }
+    }
+
     override fun onMessageReceived(event: MessageEvent) {
         if (!event.path.startsWith("$END/")) return
         val session = event.path.removePrefix("$END/")
@@ -41,8 +60,10 @@ class RecapListenerService : WearableListenerService() {
     }
 
     companion object {
+        // Keep Data Layer paths in step with the watch's RecapPaths.
         const val AUDIO = "/recap/audio"
         const val END = "/recap/end"
+        const val SNIPPET_PREFIX = "/recap/snippet/"
         private const val TAG = "RecapListener"
     }
 }

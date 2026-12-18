@@ -89,7 +89,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -391,6 +393,9 @@ private fun RecordingDetail(r: Recap, onDelete: () -> Unit) {
 @Composable
 private fun SettingsScreen(onBack: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snippetCount by SnippetStore.count.collectAsState()
+    LaunchedEffect(ctx) { withContext(Dispatchers.IO) { SnippetStore.refresh(ctx) } }
     val prefs = RecapProcessor.prefs(ctx)
     var key by remember { mutableStateOf(prefs.getString("anthropic_key", "").orEmpty()) }
     var lang by remember { mutableStateOf(prefs.getString("language", "").orEmpty()) }
@@ -435,6 +440,15 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall)
             }
             item { ModesSection() }
+            item {
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text("Snippets: $snippetCount")
+                    TextButton(
+                        onClick = { scope.launch(Dispatchers.IO) { SnippetStore.clear(ctx) } },
+                        enabled = snippetCount > 0,
+                    ) { Text("Clear") }
+                }
+            }
             item {
                 OutlinedTextField(key, { key = it; prefs.edit().putString("anthropic_key", it.trim()).apply() },
                     label = { Text("Claude API key (fallback summaries)") }, singleLine = true,
