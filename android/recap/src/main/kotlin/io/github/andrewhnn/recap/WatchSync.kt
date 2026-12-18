@@ -10,6 +10,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 
 /**
@@ -19,6 +21,7 @@ import kotlinx.coroutines.tasks.await
 object WatchSync {
     const val ITEM = "/recap/item"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val sendLock = Mutex()
 
     /** First line of the summary is the title; an optional "Topic: x" line follows (see Summariser.SYSTEM). */
     fun title(r: Recap): String = r.summary.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
@@ -31,18 +34,19 @@ object WatchSync {
 
     fun push(ctx: Context, r: Recap) {
         val app = ctx.applicationContext
-        scope.launch {
+        scope.launch { sendLock.withLock {
             val fds = mutableListOf<ParcelFileDescriptor>()
             try {
-                val files = RecapStore.audio(app, r.id)
-                val parts = r.allParts()
+                val latest = RecapStore.get(app, r.id) ?: return@withLock
+                val files = RecapStore.audio(app, latest.id)
+                val parts = latest.allParts()
                 val req = PutDataMapRequest.create("$ITEM/${r.id}").apply {
-                    dataMap.putString("title", title(r))
-                    dataMap.putString("summary", body(r))
-                    dataMap.putString("transcript", r.transcript.take(40_000))
-                    dataMap.putString("error", r.error.orEmpty())
-                    dataMap.putLong("endedAt", r.endedAt)
-                    dataMap.putInt("minutes", r.minutes)
+                    dataMap.putString("title", title(latest))
+                    dataMap.putString("summary", body(latest))
+                    dataMap.putString("transcript", latest.transcript.take(40_000))
+                    dataMap.putString("error", latest.error.orEmpty())
+                    dataMap.putLong("endedAt", latest.endedAt)
+                    dataMap.putInt("minutes", latest.minutes)
                     dataMap.putInt("chunks", files.size)
                     dataMap.putIntegerArrayList("partChunks", ArrayList(parts.map { RecapStore.audioPart(app, it.id).size }))
                     dataMap.putLongArray("partTimes", parts.map { it.endedAt }.toLongArray())
@@ -57,16 +61,17 @@ object WatchSync {
             } finally {
                 fds.forEach { runCatching { it.close() } }
             }
-        }
+        } }
     }
 
     fun delete(ctx: Context, id: String) {
         val app = ctx.applicationContext
-        scope.launch {
+        scope.launch { sendLock.withLock {
+            if (RecapStore.get(app, id) != null) return@withLock
             runCatching {
                 Wearable.getDataClient(app).deleteDataItems(Uri.Builder().scheme("wear").authority("*").path("$ITEM/$id").build()).await()
             }
-        }
+        } }
     }
 
     /** Publishes the schedule the watch arms its alarms from. */

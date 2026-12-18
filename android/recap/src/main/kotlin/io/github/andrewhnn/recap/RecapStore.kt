@@ -38,8 +38,12 @@ object RecapStore {
         .mapNotNull { f -> runCatching { parse(JSONObject(f.readText())) }.getOrNull() }
         .sortedByDescending { it.endedAt }
 
+    fun get(ctx: Context, id: String): Recap? = runCatching {
+        parse(JSONObject(File(dir(ctx), "$id.json").readText()))
+    }.getOrNull()
+
     fun delete(ctx: Context, id: String) {
-        val recap = all(ctx).firstOrNull { it.id == id }
+        val recap = get(ctx, id)
         File(dir(ctx), "$id.json").delete()
         (recap?.allParts()?.map { it.id } ?: listOf(id)).forEach { audioDir(ctx, it).deleteRecursively() }
         WatchSync.delete(ctx, id)
@@ -52,7 +56,7 @@ object RecapStore {
     }
 
     /** The recording's 60 s chunks, in order (empty if none arrived or they were deleted). */
-    fun audio(ctx: Context, id: String): List<File> = all(ctx).firstOrNull { it.id == id }?.allParts()
+    fun audio(ctx: Context, id: String): List<File> = get(ctx, id)?.allParts()
         ?.flatMap { audioPart(ctx, it.id) } ?: audioPart(ctx, id)
 
     fun audioPart(ctx: Context, id: String): List<File> =
