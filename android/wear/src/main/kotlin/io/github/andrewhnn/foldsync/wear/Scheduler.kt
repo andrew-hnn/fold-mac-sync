@@ -105,8 +105,10 @@ object Scheduler {
     }
 
     fun start(ctx: Context) {
+        if (RecordService.running) return
         if (ShizukuStarter.startRecording(ctx)) { note(ctx, "window started"); return }
         note(ctx, "window start: Shizuku ${ShizukuStarter.state().name.lowercase().replace('_', ' ')}, posted a Start notification")
+        scheduleRetry(ctx)
         // No Shizuku: ask. A tap on the notification's action is a user start, so the mic works.
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("sched", "Scheduled recaps", NotificationManager.IMPORTANCE_HIGH))
@@ -121,6 +123,15 @@ object Scheduler {
             .setAutoCancel(true)
             .addAction(Notification.Action.Builder(null, "Start", go).build())
             .build())
+    }
+
+    /** A start that failed (Shizuku not ready yet) is tried again in 3 minutes while the window lasts. */
+    private fun scheduleRetry(ctx: Context) {
+        if (!RecapSchedule.inside(windows(ctx), LocalDateTime.now())) return
+        val retry = PendingIntent.getBroadcast(ctx, 1,
+            Intent(ctx, AlarmReceiver::class.java).setAction(ACTION_ALARM).putExtra("start", true),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        ctx.getSystemService(AlarmManager::class.java).setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 180_000, retry)
     }
 
     fun end(ctx: Context) {
