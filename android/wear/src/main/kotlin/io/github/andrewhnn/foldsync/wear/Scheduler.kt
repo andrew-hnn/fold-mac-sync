@@ -67,10 +67,10 @@ object Scheduler {
     fun status(ctx: Context): List<String> {
         val out = mutableListOf<String>()
         val spec = prefs(ctx).getString("spec", "").orEmpty()
-        if (spec.isBlank()) out += "No schedule on this watch yet. Set one in Recap on your Fold: Settings."
+        if (spec.isBlank()) out += "Automatic listening is off. Turn on Listen for conversations in Recap on your Fold: Settings."
         else {
-            out += "Schedule: $spec"
-            RecapSchedule.next(windows(ctx), LocalDateTime.now())?.let { (at, isStart) ->
+            out += if (spec == "daily 00:00-23:59") "Listening all day (set on your Fold)" else "Schedule: $spec"
+            if (spec != "daily 00:00-23:59") RecapSchedule.next(windows(ctx), LocalDateTime.now())?.let { (at, isStart) ->
                 out += "Next ${if (isStart) "start" else "end"}: ${at.dayOfWeek.name.take(3)} ${at.toLocalTime().toString().take(5)}"
             }
         }
