@@ -66,6 +66,11 @@ class RecapActivity : ComponentActivity() {
                                     status.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 }
                             }
+                            if (ShizukuStarter.state() == ShizukuStarter.State.NO_PERMISSION) item {
+                                Button(onClick = { runCatching { rikka.shizuku.Shizuku.requestPermission(7) } }, modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("Allow Shizuku", fontWeight = FontWeight.SemiBold) },
+                                    secondaryLabel = { Text("Needed to start scheduled recaps", style = MaterialTheme.typography.bodySmall) })
+                            }
                             if (!Scheduler.ignoresBattery(this@RecapActivity)) item {
                                 Button(onClick = { Scheduler.requestBatteryExemption(this@RecapActivity) }, modifier = Modifier.fillMaxWidth(),
                                     label = { Text("Allow background running", fontWeight = FontWeight.SemiBold) },

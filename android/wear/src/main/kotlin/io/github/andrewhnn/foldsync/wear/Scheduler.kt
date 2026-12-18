@@ -75,7 +75,11 @@ object Scheduler {
             }
         }
         out += if (ignoresBattery(ctx)) "Battery: unrestricted" else "Battery: OPTIMISED. Windows can be skipped. Tap Allow background running."
-        out += if (ShizukuStarter.available()) "Shizuku: running" else "Shizuku: NOT running. Scheduled starts only post a Start notification."
+        out += when (ShizukuStarter.state()) {
+            ShizukuStarter.State.READY -> "Shizuku: ready"
+            ShizukuStarter.State.NO_PERMISSION -> "Shizuku is running but Recap isn't allowed in it. Tap Allow Shizuku."
+            ShizukuStarter.State.NOT_RUNNING -> "Shizuku: Recap can't reach it. Start Shizuku, then reopen Recap."
+        }
         QuietModes.active(ctx)?.let { out += "Paused now by: $it" }
         prefs(ctx).getString("lastEvent", null)?.let { out += "Last: $it" }
         return out
@@ -102,7 +106,7 @@ object Scheduler {
 
     fun start(ctx: Context) {
         if (ShizukuStarter.startRecording(ctx)) { note(ctx, "window started"); return }
-        note(ctx, "window start: Shizuku off, posted a Start notification")
+        note(ctx, "window start: Shizuku ${ShizukuStarter.state().name.lowercase().replace('_', ' ')}, posted a Start notification")
         // No Shizuku: ask. A tap on the notification's action is a user start, so the mic works.
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("sched", "Scheduled recaps", NotificationManager.IMPORTANCE_HIGH))
@@ -129,10 +133,16 @@ object Scheduler {
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        when (intent.action) {
-            Scheduler.ACTION_ALARM -> if (intent.getBooleanExtra("start", false)) Scheduler.start(ctx) else Scheduler.end(ctx)
-        }
-        // Boot, app update, time or zone change, or an alarm: re-arm (and catch up if inside a window).
-        Scheduler.reschedule(ctx, catchUp = intent.action != Scheduler.ACTION_ALARM)
+        // Starting waits for Shizuku's binder after a cold start, so work off the main thread.
+        val result = goAsync()
+        Thread {
+            try {
+                when (intent.action) {
+                    Scheduler.ACTION_ALARM -> if (intent.getBooleanExtra("start", false)) Scheduler.start(ctx) else Scheduler.end(ctx)
+                }
+                // Boot, app update, time or zone change, or an alarm: re-arm (and catch up if inside a window).
+                Scheduler.reschedule(ctx, catchUp = intent.action != Scheduler.ACTION_ALARM)
+            } finally { result.finish() }
+        }.start()
     }
 }
