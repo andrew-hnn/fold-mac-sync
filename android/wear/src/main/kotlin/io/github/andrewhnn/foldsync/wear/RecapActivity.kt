@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.AppScaffold
+import androidx.compose.foundation.clickable
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.ColorScheme
@@ -61,7 +62,7 @@ class RecapActivity : ComponentActivity() {
                                     secondaryLabel = { Text(getString(if (running) R.string.recording_short else R.string.idle_short), style = MaterialTheme.typography.bodySmall) })
                             }
                             item {
-                                androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                androidx.compose.foundation.layout.Column(Modifier.clickable { Scheduler.resetStats(this@RecapActivity) }.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text("Scheduled recording", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     status.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 }

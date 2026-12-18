@@ -144,6 +144,7 @@ class RecordService : Service() {
             }
         } finally {
             keep = keepIf()
+            Scheduler.addMic(this@RecordService, System.currentTimeMillis() - t0, keep)
             runCatching { recorder.stop() }.onFailure { file.delete() }
             recorder.release()
             if (!keep) file.delete()

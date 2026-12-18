@@ -36,6 +36,8 @@ object Scheduler {
         val w = windows(ctx)
         val now = LocalDateTime.now()
         if (catchUp && RecapSchedule.inside(w, now) && !RecordService.running) start(ctx)
+        // Listen turned off (or outside every window) while a scheduled session runs: stop it now, not at the next alarm.
+        if (!RecapSchedule.inside(w, now) && RecordService.running && RecordService.scheduled) end(ctx)
         val am = ctx.getSystemService(AlarmManager::class.java)
         val (at, isStart) = RecapSchedule.next(w, now) ?: return am.cancel(pending(ctx, false))
         val ms = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -63,6 +65,23 @@ object Scheduler {
         prefs(ctx).edit().putString("lastEvent", "${java.time.LocalTime.now().withNano(0).toString().take(5)} $text").apply()
     }
 
+    /** Mic time since the stats were last reset, so battery cost can be judged from the watch itself. */
+    fun addMic(ctx: Context, ms: Long, kept: Boolean) {
+        val p = prefs(ctx)
+        if (p.getLong("statsSince", 0) == 0L) p.edit().putLong("statsSince", System.currentTimeMillis()).apply()
+        p.edit().putLong("micMs", p.getLong("micMs", 0) + ms).putInt("recs", p.getInt("recs", 0) + 1)
+            .putInt("kept", p.getInt("kept", 0) + if (kept) 1 else 0).apply()
+    }
+
+    fun statsLine(ctx: Context): String? {
+        val p = prefs(ctx); val since = p.getLong("statsSince", 0); if (since == 0L) return null
+        val hrs = (System.currentTimeMillis() - since) / 3_600_000.0
+        val min = p.getLong("micMs", 0) / 60_000.0
+        return "Mic on %.1f min in %.1f h (%d listens, %d kept). Tap here to reset.".format(min, hrs, p.getInt("recs", 0), p.getInt("kept", 0))
+    }
+
+    fun resetStats(ctx: Context) { prefs(ctx).edit().remove("statsSince").remove("micMs").remove("recs").remove("kept").apply() }
+
     /** The schedule's state in plain lines for the watch home screen. */
     fun status(ctx: Context): List<String> {
         val out = mutableListOf<String>()
@@ -81,6 +100,7 @@ object Scheduler {
             ShizukuStarter.State.NOT_RUNNING -> "Shizuku: Recap can't reach it. Start Shizuku, then reopen Recap."
         }
         QuietModes.active(ctx)?.let { out += "Paused now by: $it" }
+        statsLine(ctx)?.let { out += it }
         prefs(ctx).getString("lastEvent", null)?.let { out += "Last: $it" }
         return out
     }
