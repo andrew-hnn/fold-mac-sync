@@ -235,7 +235,7 @@ class RecordService : Service() {
                     withContext(Dispatchers.Main) { stop("window ended") }
                     return
                 }
-                val probeMs = Scheduler.prefs(this).getInt("probeSec", 10).coerceIn(3, 60) * 1000L
+                val probeMs = Scheduler.prefs(this).getInt("probeSec", 8).coerceIn(3, 60) * 1000L
                 gapMs = Scheduler.gapMs(this)
                 try {
                     Scheduler.armProbe(this, probeMs + gapMs + ALARM_GRACE_MS)
@@ -315,20 +315,25 @@ class RecordService : Service() {
             var speech: SpeechProbe.Result? = null
             val job = currentCoroutineContext()
             val captureDiagnostics = Scheduler.diagnosticsEnabled(this)
-            repeat((probeMs / SpeechProbe.FRAME_MS).toInt()) {
-                if (!job.isActive) return
-                if (pausedNow()) {
-                    EventLog.add(this, "probe interrupted")
-                    return
-                }
-                readFrame(input, pcm)
-                detector.add(pcm, capture = captureDiagnostics)?.let {
-                    result = it
-                    if (it.speech) speech = it
-                    if (captureDiagnostics && Scheduler.diagnosticsEnabled(this)) {
-                        saveSnippet(it, detector.snapshotPcm())
+            val probeStarted = SystemClock.elapsedRealtime()
+            try {
+                repeat((probeMs / SpeechProbe.FRAME_MS).toInt()) {
+                    if (!job.isActive) return
+                    if (pausedNow()) {
+                        EventLog.add(this, "probe interrupted")
+                        return
+                    }
+                    readFrame(input, pcm)
+                    detector.add(pcm, capture = captureDiagnostics)?.let {
+                        result = it
+                        if (it.speech) speech = it
+                        if (captureDiagnostics && Scheduler.diagnosticsEnabled(this)) {
+                            saveSnippet(it, detector.snapshotPcm())
+                        }
                     }
                 }
+            } finally {
+                Scheduler.addProbeMic(this, SystemClock.elapsedRealtime() - probeStarted)
             }
             if (!job.isActive) return
             if (pausedNow()) {
@@ -345,21 +350,35 @@ class RecordService : Service() {
 
             val began = SystemClock.elapsedRealtime()
             var lastSpeech = began
+            var confirmed = false
             fun shouldStop(): Boolean {
                 val now = SystemClock.elapsedRealtime()
-                return !job.isActive || pausedNow() || now - lastSpeech >= SILENCE_MS ||
+                return !job.isActive || pausedNow() ||
+                    (!confirmed && now - began >= CONFIRMATION_MS) ||
+                    (confirmed && now - lastSpeech >= SILENCE_MS) ||
                     now - began >= MAX_CONVERSATION_MS
             }
             EventLog.add(this, "probe: speech (${detected.frameStatus()})")
             Scheduler.note(this, "recording a conversation (${detected.frameStatus()})")
             while (!shouldStop()) {
                 Scheduler.armProbe(this, CHUNK_MS + gapMs + ALARM_GRACE_MS)
-                recordPcmChunk {
+                recordPcmChunk(publish = { confirmed }) {
                     if (shouldStop()) return@recordPcmChunk null
                     readFrame(input, pcm)
-                    if (detector.add(pcm)?.speech == true) lastSpeech = SystemClock.elapsedRealtime()
+                    if (detector.add(pcm)?.speech == true) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - began >= CONFIRMATION_DELAY_MS) confirmed = true
+                        lastSpeech = now
+                    }
                     pcm
                 }
+            }
+            if (!confirmed) {
+                File(filesDir, "pending").listFiles().orEmpty()
+                    .filter { it.name.startsWith("$session-") }.forEach { it.delete() }
+                chunks = 0
+                EventLog.add(this, "capture discarded: speech not confirmed")
+                return
             }
             val reason = when {
                 !job.isActive -> "loop stopped"
@@ -413,7 +432,7 @@ class RecordService : Service() {
         }
     }
 
-    private fun recordPcmChunk(nextFrame: () -> ShortArray?) {
+    private fun recordPcmChunk(publish: () -> Boolean = { true }, nextFrame: () -> ShortArray?) {
         val file = nextFile()
         val staging = File(filesDir, ".recording-$session.ogg")
         val start = SystemClock.elapsedRealtime()
@@ -430,7 +449,7 @@ class RecordService : Service() {
                 if (!staging.renameTo(file)) throw IOException("Could not publish ${file.name}")
                 kept = true
                 chunks++
-                scope.launch { flush() }
+                if (publish()) scope.launch { flush() }
             }
         } finally {
             staging.delete()
@@ -633,6 +652,8 @@ class RecordService : Service() {
         private const val MANUAL_MAX_MS = 2 * 60 * 60_000L
         private const val MANUAL_WAKE_MARGIN_MS = 60_000L
         /** A conversation ends after this long without speech. */
+        private const val CONFIRMATION_DELAY_MS = 5_000L
+        private const val CONFIRMATION_MS = 15_000L
         private const val SILENCE_MS = 60_000L
         /** Longest single conversation before a forced pause and a fresh probe. */
         private const val MAX_CONVERSATION_MS = 30 * 60_000L

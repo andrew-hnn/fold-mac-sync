@@ -20,7 +20,7 @@ import java.time.ZoneId
 object Scheduler {
     private const val TAG = "RecapSchedule"
     internal const val ACTION_PROBE = "io.github.andrewhnn.foldsync.recap.PROBE"
-    private const val DEFAULT_GAP_SEC = 180
+    private const val DEFAULT_GAP_SEC = 240
     internal const val DEFAULT_GAP_MS = DEFAULT_GAP_SEC * 1000L
     private const val RETRY_MS = 180_000L
     private const val STOP_RETRY_MS = 5_000L
@@ -137,14 +137,24 @@ object Scheduler {
             .putInt("kept", p.getInt("kept", 0) + if (kept) 1 else 0).apply()
     }
 
+    fun addProbeMic(ctx: Context, ms: Long) {
+        val p = prefs(ctx)
+        val since = p.getLong("statsSince", 0L).takeIf { it > 0L } ?: System.currentTimeMillis()
+        p.edit().putLong("statsSince", since)
+            .putLong("probeMicMs", p.getLong("probeMicMs", 0L) + ms)
+            .putInt("probes", p.getInt("probes", 0) + 1).apply()
+    }
+
     fun statsLine(ctx: Context): String? {
         val p = prefs(ctx); val since = p.getLong("statsSince", 0); if (since == 0L) return null
         val hrs = (System.currentTimeMillis() - since) / 3_600_000.0
         val min = p.getLong("micMs", 0) / 60_000.0
-        return "Mic on %.1f min in %.1f h (%d listens, %d kept). Tap here to reset.".format(min, hrs, p.getInt("recs", 0), p.getInt("kept", 0))
+        val probeMin = p.getLong("probeMicMs", 0L) / 60_000.0
+        return "Mic %.1f min probing (%d checks), %.1f min recording in %.1f h. Tap to reset."
+            .format(probeMin, p.getInt("probes", 0), min, hrs)
     }
 
-    fun resetStats(ctx: Context) { prefs(ctx).edit().remove("statsSince").remove("micMs").remove("recs").remove("kept").apply() }
+    fun resetStats(ctx: Context) { prefs(ctx).edit().remove("statsSince").remove("micMs").remove("probeMicMs").remove("probes").remove("recs").remove("kept").apply() }
 
     /** The schedule's state in plain lines for the watch home screen. */
     fun status(ctx: Context): List<String> {
@@ -189,10 +199,10 @@ object Scheduler {
     internal fun applyPhoneSchedule(ctx: Context, map: com.google.android.gms.wearable.DataMap) {
         val prefs = prefs(ctx)
         val spec = map.getString("spec").orEmpty()
-        val probeSec = map.getInt("probeSec", 10).coerceIn(3, 60)
-        val gapSec = map.getInt("gapSec", 180).coerceIn(30, 1800)
+        val probeSec = map.getInt("probeSec", 8).coerceIn(3, 60)
+        val gapSec = map.getInt("gapSec", 240).coerceIn(30, 1800)
         val scheduleChanged = spec != prefs.getString("spec", "").orEmpty() ||
-            probeSec != prefs.getInt("probeSec", 10) || gapSec != prefs.getInt("gapSec", DEFAULT_GAP_SEC)
+            probeSec != prefs.getInt("probeSec", 8) || gapSec != prefs.getInt("gapSec", DEFAULT_GAP_SEC)
         prefs.edit().putInt("probeSec", probeSec).putInt("gapSec", gapSec)
             .putLong("diagnosticsUntil", map.getLong("diagnosticsUntil", 0L)).apply()
         if (scheduleChanged) setSpec(ctx, spec)

@@ -32,13 +32,13 @@ object WatchSync {
         return (if (lines.firstOrNull()?.trim()?.startsWith("Topic:", ignoreCase = true) == true) lines.drop(1) else lines).joinToString("\n").trim()
     }
 
-    fun push(ctx: Context, r: Recap) {
+    fun push(ctx: Context, r: Recap, includeAudio: Boolean = false) {
         val app = ctx.applicationContext
         scope.launch { sendLock.withLock {
             val fds = mutableListOf<ParcelFileDescriptor>()
             try {
                 val latest = RecapStore.get(app, r.id) ?: return@withLock
-                val files = RecapStore.audio(app, latest.id)
+                val files = if (includeAudio) RecapStore.audio(app, latest.id) else emptyList()
                 val parts = latest.allParts()
                 val req = PutDataMapRequest.create("$ITEM/${r.id}").apply {
                     dataMap.putString("title", title(latest))
@@ -48,7 +48,7 @@ object WatchSync {
                     dataMap.putLong("endedAt", latest.endedAt)
                     dataMap.putInt("minutes", latest.minutes)
                     dataMap.putInt("chunks", files.size)
-                    dataMap.putIntegerArrayList("partChunks", ArrayList(parts.map { RecapStore.audioPart(app, it.id).size }))
+                    dataMap.putIntegerArrayList("partChunks", ArrayList(parts.map { if (includeAudio) RecapStore.audioPart(app, it.id).size else 0 }))
                     dataMap.putLongArray("partTimes", parts.map { it.endedAt }.toLongArray())
                     files.forEachIndexed { i, f ->
                         val fd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).also(fds::add)
@@ -92,8 +92,8 @@ object WatchSync {
     fun syncSchedule(ctx: Context) {
         val prefs = RecapProcessor.prefs(ctx)
         val spec = if (prefs.getBoolean("autoListen", true)) ALL_DAY else ""
-        val probeSec = prefs.getInt("probeSec", 10).coerceIn(3, 60)
-        val gapSec = prefs.getInt("gapSec", 180).coerceIn(60, 1800)
+        val probeSec = prefs.getInt("probeSec", 8).coerceIn(3, 60)
+        val gapSec = prefs.getInt("gapSec", 240).coerceIn(60, 1800)
         val diagnosticsUntil = prefs.getLong("diagnosticsUntil", 0L).takeIf { it > System.currentTimeMillis() } ?: 0L
         if (spec != prefs.getString("schedule", null) || prefs.getInt("sentProbe", -1) != probeSec ||
             prefs.getInt("sentGap", -1) != gapSec || prefs.getLong("sentDiagnosticsUntil", -1L) != diagnosticsUntil) {

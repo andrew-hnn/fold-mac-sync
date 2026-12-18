@@ -19,6 +19,7 @@ import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.dynamicColorScheme
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
@@ -34,12 +35,13 @@ class RecapDetailActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val id = intent.getStringExtra("id").orEmpty()
-        val recap = WatchStore.get(this, id)
-        val chunks = WatchStore.audio(this, id)
-        WatchPlayer.load(chunks, recap?.partChunks.orEmpty())
         setContent {
             MaterialTheme(colorScheme = dynamicColorScheme(this@RecapDetailActivity) ?: ColorScheme()) {
                 AppScaffold {
+                    val tick by WatchStore.changes.collectAsState()
+                    val recap = remember(tick) { WatchStore.get(this@RecapDetailActivity, id) }
+                    val chunks = remember(tick) { WatchStore.audio(this@RecapDetailActivity, id) }
+                    LaunchedEffect(tick) { WatchPlayer.load(chunks, recap?.partChunks.orEmpty()) }
                     val st by WatchPlayer.state.collectAsState()
                     val list = rememberScalingLazyListState()
                     val scope = rememberCoroutineScope()
@@ -49,6 +51,15 @@ class RecapDetailActivity : ComponentActivity() {
                         ScalingLazyColumn(state = list, contentPadding = pad, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (recap == null) { item { Text("This recap was removed.") }; return@ScalingLazyColumn }
                             item { ListHeader { Text(recap.title.ifBlank { "Recap" }, maxLines = 3, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) } }
+                            if (chunks.isEmpty() && recap != null) item {
+                                Button(onClick = {
+                                    regen = "Loading audio…"
+                                    scope.launch {
+                                        regen = if (RecapRegen.requestAudio(applicationContext, id))
+                                            "Loading from your Fold" else "Fold not reachable"
+                                    }
+                                }, modifier = Modifier.fillMaxWidth(), label = { Text("Load audio from Fold") })
+                            }
                             if (chunks.isNotEmpty()) {
                                 item {
                                     Button(onClick = WatchPlayer::toggle, modifier = Modifier.fillMaxWidth(),

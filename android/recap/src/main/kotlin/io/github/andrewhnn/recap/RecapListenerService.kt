@@ -53,6 +53,11 @@ class RecapListenerService : WearableListenerService() {
     }
 
     override fun onMessageReceived(event: MessageEvent) {
+        if (event.path.startsWith("$AUDIO_REQUEST/")) {
+            val id = event.path.removePrefix("$AUDIO_REQUEST/")
+            RecapStore.get(applicationContext, id)?.let { WatchSync.push(applicationContext, it, includeAudio = true) }
+            return
+        }
         if (!event.path.startsWith("$END/")) return
         val session = event.path.removePrefix("$END/")
         val count = String(event.data).toIntOrNull() ?: 0
@@ -63,6 +68,7 @@ class RecapListenerService : WearableListenerService() {
         // Keep Data Layer paths in step with the watch's RecapPaths.
         const val AUDIO = "/recap/audio"
         const val END = "/recap/end"
+        const val AUDIO_REQUEST = "/recap/request-audio"
         const val SNIPPET_PREFIX = "/recap/snippet/"
         private const val TAG = "RecapListener"
     }

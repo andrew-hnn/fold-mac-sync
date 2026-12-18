@@ -106,6 +106,11 @@ class RecapsActivity : ComponentActivity() {
         // The on-device recogniser checks the caller's RECORD_AUDIO even when audio comes from a file.
         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1)
         Background.ensure(this)
+        val recapPrefs = RecapProcessor.prefs(this)
+        if (!recapPrefs.getBoolean("batteryTimingApplied", false)) {
+            recapPrefs.edit().putInt("probeSec", 8).putInt("gapSec", 240)
+                .putBoolean("batteryTimingApplied", true).apply()
+        }
         WatchSync.syncSchedule(this)
         lifecycle.addObserver(androidx.lifecycle.LifecycleEventObserver { _, e ->
             if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) Player.stop()
@@ -414,8 +419,8 @@ private fun SettingsScreen(onBack: () -> Unit) {
     var key by remember { mutableStateOf(prefs.getString("anthropic_key", "").orEmpty()) }
     var lang by remember { mutableStateOf(prefs.getString("language", "").orEmpty()) }
     var auto by remember { mutableStateOf(prefs.getBoolean("autoListen", true)) }
-    var probe by remember { mutableStateOf(prefs.getInt("probeSec", 10).toString()) }
-    var gap by remember { mutableStateOf((prefs.getInt("gapSec", 180) / 60).toString()) }
+    var probe by remember { mutableStateOf(prefs.getInt("probeSec", 8).toString()) }
+    var gap by remember { mutableStateOf((prefs.getInt("gapSec", 240) / 60).toString()) }
     var diagnosticsUntil by remember { mutableStateOf(prefs.getLong("diagnosticsUntil", 0L)) }
     val diagnosticsOn = diagnosticsUntil > System.currentTimeMillis()
     LaunchedEffect(diagnosticsUntil) {
@@ -430,8 +435,8 @@ private fun SettingsScreen(onBack: () -> Unit) {
     LaunchedEffect(auto, probe, gap) {
         delay(800)
         prefs.edit().putBoolean("autoListen", auto)
-            .putInt("probeSec", (probe.toIntOrNull() ?: 10).coerceIn(3, 60))
-            .putInt("gapSec", ((gap.toIntOrNull() ?: 3) * 60).coerceIn(60, 1800)).apply()
+            .putInt("probeSec", (probe.toIntOrNull() ?: 8).coerceIn(3, 60))
+            .putInt("gapSec", ((gap.toIntOrNull() ?: 4) * 60).coerceIn(60, 1800)).apply()
         WatchSync.syncSchedule(ctx)
     }
     Scaffold(topBar = {

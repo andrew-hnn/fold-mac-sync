@@ -46,12 +46,24 @@ object RecapProcessor {
             val prefs = prefs(ctx)
             val language = prefs.getString("language", null) ?: Locale.getDefault().toLanguageTag()
             var transcript = ""
+            var gemmaDecision: String? = null
             val recap = try {
                 Gemma.finishDownload(ctx)
                 // Gemma first: it listens to the audio itself and, unlike Nano, also runs in the background.
-                val gemma = if (Gemma.available(ctx)) runCatching { Gemma.process(ctx, chunks, language, Summariser.SYSTEM) }
+                val zone = ZoneId.systemDefault()
+                val day = Instant.ofEpochMilli(System.currentTimeMillis()).atZone(zone).toLocalDate()
+                val mergeChoices = RecapStore.all(ctx).asSequence()
+                    .filter { it.id != session && it.error == null && !Summariser.rejected(it.summary) }
+                    .filter { Instant.ofEpochMilli(it.endedAt).atZone(zone).toLocalDate() == day }
+                    .take(20).map { MergeDecision.Candidate(it.id, it.endedAt, it.summary) }.toList()
+                val gemma = if (Gemma.available(ctx)) runCatching {
+                    Gemma.process(ctx, chunks, language, Summariser.SYSTEM) { summary ->
+                        mergeChoices.takeIf { it.isNotEmpty() }?.let { MergeDecision.prompt(summary, it, zone) }
+                    }
+                }
                     .onFailure { Log.w("Recap", "Gemma failed", it) }.getOrNull()?.also { Log.i("Recap", "transcribed and summarised with Gemma") }
                     ?.takeIf { it.summary.isNotBlank() } else null
+                gemmaDecision = gemma?.continuation
                 transcript = gemma?.transcript
                     ?: runCatching { OnDevice.transcribe(chunks, language) }
                         .onFailure { Log.w("Recap", "ML Kit speech failed", it) }.getOrNull()
@@ -81,14 +93,14 @@ object RecapProcessor {
                 Recap(session, System.currentTimeMillis(), chunks.size, "", transcript, e.message ?: e.toString())
             }
             val target = if (recap.error == null && !Summariser.rejected(recap.summary)) try {
-                continuation(ctx, recap)
+                continuation(ctx, recap, gemmaDecision)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { Log.w("Recap", "continuation decision failed; keeping new recap", e); null } else null
             finish(ctx, if (target == null) recap else merge(target, recap))
         }
     }
 
-    private suspend fun continuation(ctx: Context, incoming: Recap): Recap? {
+    private suspend fun continuation(ctx: Context, incoming: Recap, gemmaDecision: String?): Recap? {
         val zone = ZoneId.systemDefault()
         val day = Instant.ofEpochMilli(incoming.endedAt).atZone(zone).toLocalDate()
         val candidates = RecapStore.all(ctx).asSequence()
@@ -99,7 +111,7 @@ object RecapProcessor {
         val choices = candidates.map { MergeDecision.Candidate(it.id, it.endedAt, it.summary) }
         val prompt = MergeDecision.prompt(incoming.summary, choices, zone)
         val key = prefs(ctx).getString("anthropic_key", null).orEmpty()
-        val answer = (if (runCatching { Gemma.available(ctx) }.getOrDefault(false)) runCatching { Gemma.decide(ctx, prompt) }
+        val answer = gemmaDecision ?: (if (runCatching { Gemma.available(ctx) }.getOrDefault(false)) runCatching { Gemma.decide(ctx, prompt) }
             .onFailure { Log.w("Recap", "Gemma continuation decision failed", it) }.getOrNull() else null)
             ?: (if (Background.inForeground() && runCatching { OnDevice.nanoAvailable() }.getOrDefault(false)) runCatching { OnDevice.decide(prompt) }
                 .onFailure { Log.w("Recap", "Nano continuation decision failed", it) }.getOrNull() else null)

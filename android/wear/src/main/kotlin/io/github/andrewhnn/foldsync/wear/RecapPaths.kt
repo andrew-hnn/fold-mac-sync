@@ -7,6 +7,7 @@ object RecapPaths {
     const val SNIPPET_PREFIX = "/recap/snippet/"
     /** Message when a session ends: /recap/end/<sessionId>, payload = chunk count as UTF-8 decimal. */
     const val END = "/recap/end"
+    const val AUDIO_REQUEST = "/recap/request-audio"
     /** Data item with the recap schedule spec (string "spec"), written by the phone. */
     const val SCHEDULE = "/recap/schedule"
     /** Data item with which modes pause automatic recording: booleans "enabled", "dnd", string array "ignore". */

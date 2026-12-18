@@ -82,7 +82,7 @@ object Gemma {
             .getOrElse { Log.w(TAG, "GPU engine failed, using CPU", it); make(gpu = false) }
     }
 
-    class Result(val transcript: String, val summary: String)
+    class Result(val transcript: String, val summary: String, val continuation: String? = null)
 
     /** One text-only decision; does not load or send any audio or transcript. */
     suspend fun decide(ctx: Context, prompt: String): String = withEngine(ctx) { engine ->
@@ -90,13 +90,18 @@ object Gemma {
     }
 
     /** Both steps with one model load: listen to the audio, then write the recap from that transcript. */
-    suspend fun process(ctx: Context, chunks: List<File>, language: String, system: String): Result = withEngine(ctx) { engine ->
+    suspend fun process(ctx: Context, chunks: List<File>, language: String, system: String,
+        decisionPrompt: ((String) -> String?)? = null): Result = withEngine(ctx) { engine ->
         val transcript = transcribe(engine, chunks, language)
         val t = System.currentTimeMillis()
         val summary = if (transcript.isBlank()) "No speech recognised." else
             engine.createConversation().use { it.sendMessage("$system\n\nTranscript:\n$transcript").toString().trim() }
         Log.i(TAG, "summary in ${System.currentTimeMillis() - t} ms")
-        Result(transcript, summary)
+        val continuation = if (summary.isBlank() || Summariser.rejected(summary)) null else
+            decisionPrompt?.invoke(summary)?.let { prompt ->
+                engine.createConversation().use { it.sendMessage(prompt).toString().trim() }
+            }
+        Result(transcript, summary, continuation)
     }
 
     /** Listens to the chunks (audio in) and writes what was said, 30 s at a time. */
