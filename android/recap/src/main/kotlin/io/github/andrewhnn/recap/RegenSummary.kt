@@ -29,7 +29,9 @@ object RegenSummary {
                     .onFailure { Log.w("RegenSummary", "Nano failed", it) }.getOrNull()?.takeIf { it.isNotBlank() } else null)
                     ?: if (key.isNotBlank()) Summariser.summarise(key, r.transcript)
                     else error("No model available to summarise. Keep Recap open for Gemini Nano, or add a Claude API key in Settings")
-                RecapStore.save(app, r.copy(summary = summary, error = null))
+                val cleanSummary = if (summary.lineSequence().firstOrNull()?.startsWith("Conversation:", ignoreCase = true) == true)
+                    summary.lineSequence().drop(1).joinToString("\n").trim() else summary
+                RecapStore.save(app, r.copy(summary = cleanSummary, error = null))
             } catch (e: Exception) {
                 Log.w("RegenSummary", "failed", e)
                 RecapStore.save(app, r.copy(error = e.message ?: e.toString()))

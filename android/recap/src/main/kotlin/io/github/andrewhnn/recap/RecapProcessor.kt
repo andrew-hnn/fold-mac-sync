@@ -61,8 +61,26 @@ object RecapProcessor {
                         ?.takeIf { it.isNotBlank() }?.also { Log.i("Recap", "summarised with Gemini Nano") } else null)
                     ?: if (key.isNotBlank()) Summariser.summarise(key, transcript)
                     else error("No on-device model could summarise this in the background. Open Recap and tap Redo, download Gemma 4, or add a Claude API key")
+                val verdict = summary.lineSequence().firstOrNull()?.trim()?.uppercase(Locale.ROOT)
+                if (verdict != "CONVERSATION: YES") {
+                    Log.i("Recap", "discarded $session: no confirmed two-sided conversation")
+                    RecapStore.delete(ctx, session)
+                    changes.value++
+                    return@withLock
+                }
+                val cleanSummary = summary.lineSequence().drop(1).joinToString("\n").trim()
+                val topics = prefs.getString("topics", "").orEmpty().lineSequence().map { it.trim() }
+                    .filter { it.isNotEmpty() }.toList()
+                if (topics.isNotEmpty() && topics.none { topic ->
+                        transcript.contains(topic, ignoreCase = true) || cleanSummary.contains(topic, ignoreCase = true)
+                    }) {
+                    Log.i("Recap", "discarded $session: no requested topic")
+                    RecapStore.delete(ctx, session)
+                    changes.value++
+                    return@withLock
+                }
                 val missing = expectedChunks - chunks.size
-                Recap(session, System.currentTimeMillis(), chunks.size, summary, transcript,
+                Recap(session, System.currentTimeMillis(), chunks.size, cleanSummary, transcript,
                     if (missing > 0) "$missing minute(s) of audio didn't arrive from the watch" else null)
             } catch (e: Exception) {
                 Log.w("Recap", "session $session failed", e)

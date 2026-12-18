@@ -402,6 +402,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
     var auto by remember { mutableStateOf(prefs.getBoolean("autoListen", true)) }
     var probe by remember { mutableStateOf(prefs.getInt("probeSec", 10).toString()) }
     var gap by remember { mutableStateOf((prefs.getInt("gapSec", 180) / 60).toString()) }
+    var topics by remember { mutableStateOf(prefs.getString("topics", "").orEmpty()) }
     // Automatic listening and its timing sync to the watch by themselves shortly after they change.
     LaunchedEffect(auto, probe, gap) {
         delay(800)
@@ -440,6 +441,14 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall)
             }
             item { ModesSection() }
+            item {
+                OutlinedTextField(topics, {
+                    topics = it
+                    prefs.edit().putString("topics", it).apply()
+                }, label = { Text("Topics or keywords (one per line)") },
+                    supportingText = { Text("When filled in, Recap keeps only conversations matching these words or phrases.") },
+                    modifier = Modifier.fillMaxWidth(), minLines = 3)
+            }
             item {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Text("Snippets: $snippetCount")

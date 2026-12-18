@@ -142,8 +142,10 @@ class RecordService : Service() {
                     speechProbe().use { listen(probeMs, it) }
                 }
             } catch (e: CancellationException) {
+                discardUnaccepted()
                 throw e
             } catch (e: Exception) {
+                discardUnaccepted()
                 Log.w(TAG, "scheduled recording failed", e)
                 Scheduler.note(this, "error: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(60)}")
             }
@@ -206,6 +208,10 @@ class RecordService : Service() {
                 return
             }
 
+            session = UUID.randomUUID().toString()
+            chunks = 0
+            val conversationId = session
+            val turns = TurnTaking()
             val began = SystemClock.elapsedRealtime()
             var lastSpeech = began
             fun shouldStop(): Boolean {
@@ -216,19 +222,37 @@ class RecordService : Service() {
             Scheduler.probe(this, "speech (${detected.frameStatus()})")
             Scheduler.note(this, "recording a conversation")
             while (!shouldStop()) {
-                recordPcmChunk {
+                recordPcmChunk(publish = false) {
                     if (shouldStop()) return@recordPcmChunk null
                     readFrame(input, pcm)
-                    if (detector.add(pcm, ongoing = true)?.speech == true) lastSpeech = SystemClock.elapsedRealtime()
+                    detector.add(pcm, ongoing = true)?.let {
+                        if (it.speech) lastSpeech = SystemClock.elapsedRealtime()
+                        turns.add(it.speech, it.level)
+                    }
                     pcm
                 }
+                if (!turns.accepted && SystemClock.elapsedRealtime() - began >= 2 * 60_000L) break
             }
-            Log.i(TAG, if (quietNow()) "stopped: ${quietReason} came on" else "probe: conversation ended")
-            Scheduler.note(this, "recorded a conversation (${detected.frameStatus()})")
+            val count = chunks
+            chunks = 0
+            if (turns.accepted && count > 0) {
+                Scheduler.note(this, "kept two-sided conversation ($count chunks)")
+                scope.launch { flush(conversationId); sendEnd(conversationId, count) }
+            } else {
+                File(filesDir, "pending").listFiles().orEmpty().filter { it.name.startsWith("$conversationId-") }.forEach { it.delete() }
+                Scheduler.note(this, "dropped one-sided or unclear conversation")
+            }
         }
     }
 
     private fun SpeechProbe.Result.frameStatus() = "$speechFrames/$frames frames, RMS $level"
+
+    private fun discardUnaccepted() {
+        if (chunks == 0) return
+        val id = session
+        File(filesDir, "pending").listFiles().orEmpty().filter { it.name.startsWith("$id-") }.forEach { it.delete() }
+        chunks = 0
+    }
 
     private fun saveSnippet(result: SpeechProbe.Result, pcm: ShortArray) {
         val capturedAt = System.currentTimeMillis()
@@ -266,7 +290,7 @@ class RecordService : Service() {
         }
     }
 
-    private fun recordPcmChunk(nextFrame: () -> ShortArray?) {
+    private fun recordPcmChunk(publish: Boolean = true, nextFrame: () -> ShortArray?) {
         val file = nextFile()
         val staging = File(filesDir, ".recording-$session.ogg")
         val start = SystemClock.elapsedRealtime()
@@ -283,7 +307,7 @@ class RecordService : Service() {
                 if (!staging.renameTo(file)) throw IOException("Could not publish ${file.name}")
                 kept = true
                 chunks++
-                scope.launch { flush() }
+                if (publish) scope.launch { flush() }
             }
         } finally {
             staging.delete()
@@ -345,10 +369,11 @@ class RecordService : Service() {
     }
 
     /** Sends every pending chunk, oldest first. A chunk is deleted only after its stream closed cleanly. */
-    private suspend fun flush() = sendLock.withLock {
+    private suspend fun flush(onlySession: String? = null) = sendLock.withLock {
         val node = phoneNode() ?: return@withLock
         val channels = Wearable.getChannelClient(this)
-        val files = File(filesDir, "pending").listFiles().orEmpty().sortedBy { it.name }
+        val files = File(filesDir, "pending").listFiles().orEmpty()
+            .filter { onlySession == null || it.name.startsWith("$onlySession-") }.sortedBy { it.name }
         for (f in files) {
             val (sid, index) = f.nameWithoutExtension.split("-").let { it.dropLast(1).joinToString("-") to it.last() }
             try {

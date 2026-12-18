@@ -15,6 +15,9 @@ object Summariser {
     val SYSTEM = """
         You write recaps of conversations from an automatic speech transcript recorded on a watch.
         The transcript has no speaker names and may contain recognition errors; don't guess who said what.
+        First line must be exactly "Conversation: YES" or "Conversation: NO". Choose YES only when
+        the transcript clearly contains a real back-and-forth between at least two people.
+        Choose NO for a monologue, dictation, TV, or a phone call with only one audible side.
         Reply in the transcript's language with:
         - a one-line title,
         - a second line "Topic: " plus a 1 to 3 word category for the conversation (e.g. Work, Family, Shopping, Health, Planning, Study),
