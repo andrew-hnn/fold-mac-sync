@@ -26,15 +26,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
+import java.time.LocalTime
 import java.util.UUID
 
 /**
@@ -64,18 +65,53 @@ class RecordService : Service() {
 
     private fun start() {
         startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        wakeLock.acquire(CHUNK_MS * 3)
+        wakeLock.acquire(if (scheduled) CHUNK_MS * 3 else MANUAL_MAX_MS + MANUAL_WAKE_MARGIN_MS)
         running = true
         session = UUID.randomUUID().toString()
         chunks = 0
-        loop = scope.launch { if (scheduled) adaptive() else continuous() }
+        val began = SystemClock.elapsedRealtime()
+        if (!scheduled) Scheduler.note(this, "manual recording since ${LocalTime.now().toString().take(5)}")
+        loop = if (scheduled) scope.launch { adaptive() } else scope.launch {
+            val reason = try {
+                continuous(began)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "manual recording failed", e)
+                "error"
+            }
+            if (reason != null) withContext(Dispatchers.Main) { stop(reason) }
+        }
     }
 
     private fun nextFile() = File(File(filesDir, "pending").apply { mkdirs() }, "$session-${"%04d".format(chunks)}.ogg")
 
-    /** Manual session: the user said a conversation is happening, so record it all in 60 s chunks. */
-    private suspend fun continuous() {
-        while (currentCoroutineContext().isActive) recordManualChunk()
+    private suspend fun continuous(began: Long): String? = speechProbe().use { detector ->
+        withMicrophone { input ->
+            val job = currentCoroutineContext()
+            val pcm = ShortArray(SpeechProbe.FRAME_SAMPLES)
+            var lastSpeech = began
+            var reason: String? = null
+            fun shouldStop(): Boolean {
+                if (reason != null || !job.isActive) return true
+                val now = SystemClock.elapsedRealtime()
+                reason = when {
+                    now - began >= MANUAL_MAX_MS -> "2 h limit"
+                    now - lastSpeech >= MANUAL_SILENCE_MS -> "silence"
+                    else -> null
+                }
+                return reason != null
+            }
+            while (!shouldStop()) {
+                recordPcmChunk {
+                    if (shouldStop()) return@recordPcmChunk null
+                    readFrame(input, pcm)
+                    if (detector.add(pcm)?.speech == true) lastSpeech = SystemClock.elapsedRealtime()
+                    pcm
+                }
+            }
+            reason
+        }
     }
 
     /**
@@ -95,7 +131,7 @@ class RecordService : Service() {
                 continue
             }
             try {
-                SpeechProbe(webRtcAvailable, ::onVadFailure).use { listen(probeMs, it) }
+                speechProbe().use { listen(probeMs, it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -106,6 +142,8 @@ class RecordService : Service() {
         }
     }
 
+    private fun speechProbe() = SpeechProbe(webRtcAvailable, ::onVadFailure)
+
     private fun onVadFailure(error: Throwable) {
         if (!webRtcAvailable) return
         webRtcAvailable = false
@@ -113,7 +151,7 @@ class RecordService : Service() {
     }
 
     @SuppressLint("MissingPermission")
-    private suspend fun listen(probeMs: Long, detector: SpeechProbe) {
+    private inline fun <T> withMicrophone(block: (AudioRecord) -> T): T {
         val min = AudioRecord.getMinBufferSize(SpeechProbe.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT)
         check(min > 0) { "16 kHz mono PCM is unavailable" }
@@ -124,6 +162,18 @@ class RecordService : Service() {
             check(input.state == AudioRecord.STATE_INITIALIZED) { "Microphone initialization failed" }
             input.startRecording()
             check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone did not start" }
+            return block(input)
+        } finally {
+            try {
+                if (input.recordingState == AudioRecord.RECORDSTATE_RECORDING) input.stop()
+            } finally {
+                input.release()
+            }
+        }
+    }
+
+    private suspend fun listen(probeMs: Long, detector: SpeechProbe) {
+        withMicrophone { input ->
             val pcm = ShortArray(SpeechProbe.FRAME_SAMPLES)
             var result = SpeechProbe.Result(false, 0, 0, 0)
             var speech: SpeechProbe.Result? = null
@@ -163,12 +213,6 @@ class RecordService : Service() {
             }
             Log.i(TAG, if (quietNow()) "stopped: ${quietReason} came on" else "probe: conversation ended")
             Scheduler.note(this, "recorded a conversation (${detected.frameStatus()})")
-        } finally {
-            try {
-                if (input.recordingState == AudioRecord.RECORDSTATE_RECORDING) input.stop()
-            } finally {
-                input.release()
-            }
         }
     }
 
@@ -245,20 +289,6 @@ class RecordService : Service() {
         return quietReason != null
     }
 
-    private suspend fun recordManualChunk() {
-        val file = nextFile()
-        val recorder = recorder(file)
-        val start = SystemClock.elapsedRealtime()
-        try {
-            delay(CHUNK_MS)
-        } finally {
-            Scheduler.addMic(this, SystemClock.elapsedRealtime() - start, true)
-            runCatching { recorder.stop() }.onFailure { file.delete() }
-            recorder.release()
-            if (file.exists()) { chunks++; scope.launch { flush() } }
-        }
-    }
-
     @Volatile private var wake: CompletableDeferred<Unit>? = null
 
     /** Waits [ms] with the CPU allowed to sleep: an exact allow-while-idle alarm wakes the watch for the next probe. */
@@ -280,9 +310,18 @@ class RecordService : Service() {
         try { block() } finally { wakeLock.acquire(CHUNK_MS * 3) }
     }
 
-    private fun stop() {
-        val job = loop ?: run { stopSelf(); return }
+    private fun stop(reason: String? = null) {
+        val job = loop
+        if (job == null) {
+            if (!running) stopSelf()
+            return
+        }
         loop = null
+        if (!scheduled) {
+            val status = if (reason == null) "manual recording stopped" else "manual recording stopped: $reason"
+            Scheduler.note(this, status)
+            Log.i(TAG, status)
+        }
         scope.launch {
             job.cancel()
             job.join()
@@ -293,18 +332,6 @@ class RecordService : Service() {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
-    }
-
-    private fun recorder(file: File) = MediaRecorder(this).apply {
-        setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
-        setOutputFormat(MediaRecorder.OutputFormat.OGG)
-        setAudioEncoder(MediaRecorder.AudioEncoder.OPUS)
-        setAudioChannels(1)
-        setAudioSamplingRate(16_000)
-        setAudioEncodingBitRate(16_000)
-        setOutputFile(file)
-        prepare()
-        start()
     }
 
     /** Sends every pending chunk, oldest first. A chunk is deleted only after its stream closed cleanly. */
@@ -368,6 +395,9 @@ class RecordService : Service() {
         /** Started by the schedule (stops at the window's end) rather than by hand. */
         @Volatile var scheduled = false
         private const val CHUNK_MS = 60_000L
+        private const val MANUAL_SILENCE_MS = 10 * 60_000L
+        private const val MANUAL_MAX_MS = 2 * 60 * 60_000L
+        private const val MANUAL_WAKE_MARGIN_MS = 60_000L
         /** A conversation ends after this long without speech. */
         private const val SILENCE_MS = 60_000L
         /** Longest single conversation before a forced pause and a fresh probe. */
