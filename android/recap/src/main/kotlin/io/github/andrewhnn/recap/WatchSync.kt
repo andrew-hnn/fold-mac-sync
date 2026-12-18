@@ -76,6 +76,21 @@ object WatchSync {
         Wearable.getDataClient(ctx.applicationContext).putDataItem(req)
     }
 
+    /** The "schedule" the watch runs when automatic listening is on: the whole day, every day. There are no windows to set. */
+    const val ALL_DAY = "daily 00:00-23:59"
+
+    /** Pushes the automatic-listening state and timing to the watch if it differs from what was last sent. */
+    fun syncSchedule(ctx: Context) {
+        val prefs = RecapProcessor.prefs(ctx)
+        val spec = if (prefs.getBoolean("autoListen", true)) ALL_DAY else ""
+        val probeSec = prefs.getInt("probeSec", 10).coerceIn(3, 60)
+        val gapSec = prefs.getInt("gapSec", 180).coerceIn(60, 1800)
+        if (spec != prefs.getString("schedule", null) || prefs.getInt("sentProbe", -1) != probeSec || prefs.getInt("sentGap", -1) != gapSec) {
+            prefs.edit().putString("schedule", spec).putInt("sentProbe", probeSec).putInt("sentGap", gapSec).apply()
+            pushSchedule(ctx, spec, probeSec, gapSec)
+        }
+    }
+
     /** Re-sends everything, e.g. from Settings after pairing a new watch. */
     fun pushAll(ctx: Context) = RecapStore.all(ctx).forEach { push(ctx, it) }
 }

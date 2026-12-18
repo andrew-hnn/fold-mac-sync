@@ -104,6 +104,7 @@ class RecapsActivity : ComponentActivity() {
         // The on-device recogniser checks the caller's RECORD_AUDIO even when audio comes from a file.
         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1)
         Background.ensure(this)
+        WatchSync.syncSchedule(this)
         lifecycle.addObserver(androidx.lifecycle.LifecycleEventObserver { _, e ->
             if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) Player.stop()
         })
@@ -393,20 +394,16 @@ private fun SettingsScreen(onBack: () -> Unit) {
     val prefs = RecapProcessor.prefs(ctx)
     var key by remember { mutableStateOf(prefs.getString("anthropic_key", "").orEmpty()) }
     var lang by remember { mutableStateOf(prefs.getString("language", "").orEmpty()) }
-    var schedule by remember { mutableStateOf(prefs.getString("schedule", "").orEmpty()) }
+    var auto by remember { mutableStateOf(prefs.getBoolean("autoListen", true)) }
     var probe by remember { mutableStateOf(prefs.getInt("probeSec", 10).toString()) }
     var gap by remember { mutableStateOf((prefs.getInt("gapSec", 180) / 60).toString()) }
-    // The schedule syncs to the watch by itself shortly after it changes.
-    LaunchedEffect(schedule, probe, gap) {
+    // Automatic listening and its timing sync to the watch by themselves shortly after they change.
+    LaunchedEffect(auto, probe, gap) {
         delay(800)
-        val probeSec = (probe.toIntOrNull() ?: 10).coerceIn(3, 60)
-        val gapSec = ((gap.toIntOrNull() ?: 3) * 60).coerceIn(60, 1800)
-        val changed = schedule.trim() != prefs.getString("schedule", "").orEmpty() ||
-            probeSec != prefs.getInt("probeSec", 10) || gapSec != prefs.getInt("gapSec", 180)
-        if (changed) {
-            prefs.edit().putString("schedule", schedule.trim()).putInt("probeSec", probeSec).putInt("gapSec", gapSec).apply()
-            WatchSync.pushSchedule(ctx, schedule.trim(), probeSec, gapSec)
-        }
+        prefs.edit().putBoolean("autoListen", auto)
+            .putInt("probeSec", (probe.toIntOrNull() ?: 10).coerceIn(3, 60))
+            .putInt("gapSec", ((gap.toIntOrNull() ?: 3) * 60).coerceIn(60, 1800)).apply()
+        WatchSync.syncSchedule(ctx)
     }
     Scaffold(topBar = {
         TopAppBar(title = { Text("Settings") }, navigationIcon = {
@@ -420,15 +417,21 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     modifier = Modifier.fillMaxWidth())
             }
             item {
-                OutlinedTextField(schedule, { schedule = it },
-                    label = { Text("Schedule (e.g. Mon-Fri 09:00-10:00; Sat 20:00-21:30)") }, modifier = Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Listen for conversations", style = MaterialTheme.typography.titleMediumEmphasized)
+                        Text("The watch checks the mic briefly all day and keeps recording only while people talk.",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    androidx.compose.material3.Switch(auto, { auto = it })
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(probe, { probe = it.filter(Char::isDigit) }, label = { Text("Listen (s)") },
                         singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(gap, { gap = it.filter(Char::isDigit) }, label = { Text("Every (min)") },
                         singleLine = true, modifier = Modifier.weight(1f))
                 }
-                Text("In a window the watch listens briefly at each check and keeps recording only while people talk. Changes sync to the watch automatically.",
+                Text("Listen = seconds per check, Every = minutes between checks. Changes sync to the watch automatically.",
                     style = MaterialTheme.typography.bodySmall)
             }
             item { ModesSection() }
