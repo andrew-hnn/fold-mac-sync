@@ -165,7 +165,8 @@ class RecordService : Service() {
 
     /** Holds a partial wake lock while recording so chunk timing holds with the screen off; lets the CPU sleep in gaps. */
     private val wakeLock by lazy {
-        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "foldsync:recap")
+        // Not reference-counted: acquire() twice and release() once used to leave it held, so the CPU never slept between probes.
+        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "foldsync:recap").apply { setReferenceCounted(false) }
     }
     private suspend fun withWakeLockReleased(block: suspend () -> Unit) {
         if (wakeLock.isHeld) wakeLock.release()
