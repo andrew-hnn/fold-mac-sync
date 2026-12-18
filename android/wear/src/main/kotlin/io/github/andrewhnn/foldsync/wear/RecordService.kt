@@ -87,23 +87,11 @@ class RecordService : Service() {
                 withWakeLockReleased { sleepUntilAlarm(gapMs) }
                 continue
             }
-            var voiced = 0
-            var polls = 0
-            val amps = ArrayList<Int>()
-            // Adaptive threshold: speech must stand out from the room's own noise floor (learnt from quiet probes).
-            val floor = prefs.getInt("floor", 0)
-            val thr = maxOf(SPEECH_AMP, floor * 3)
-            var decided: Boolean? = null
-            // The probe is the start of a chunk: if it's speech, this file becomes the first minute of the conversation.
-            val talking = recordChunk(keepIf = { !quietNow() && (decided ?: (voiced * 100 >= polls * SPEECH_PERCENT)) }) { amp, t ->
-                if (decided == null) {
-                    polls++; amps += amp
-                    if (amp > thr) voiced++
-                    // Speech has pauses between words; a steady hum or fan is loud in nearly every poll.
-                    if (t >= probeMs) decided = voiced * 100 >= polls * SPEECH_PERCENT && voiced * 100 <= polls * 90
-                }
-                decided == false || quietNow() // stop early: nobody talking, or a quiet mode just came on
-            }
+            // Probe on raw PCM with a small voice detector (see SpeechProbe), not the recorder's peak level.
+            val probe = SpeechProbe.run(probeMs) { quietNow() }
+            val thr = SPEECH_AMP
+            val voiced = probe.speechFrames; val polls = probe.frames
+            val talking = probe.speech && !quietNow()
             if (talking) {
                 var lastSpeech = System.currentTimeMillis()
                 val began = lastSpeech
@@ -121,9 +109,8 @@ class RecordService : Service() {
                 }
                 if (quietNow()) Log.i(TAG, "stopped: ${quietReason} came on")
             }
-            if (!talking && amps.isNotEmpty()) prefs.edit().putInt("floor", ((floor * 7 + amps.sorted()[amps.size / 2] * 3) / 10).coerceAtMost(6000)).apply()
             Log.i(TAG, "probe: ${if (talking) "conversation ended" else "quiet ($voiced/$polls voiced)"}; next check in ${gapMs / 1000} s")
-            Scheduler.note(this, if (talking) "recorded a conversation" else "listened, no speech ($voiced/$polls loud, bar $thr)")
+            Scheduler.note(this, if (talking) "recorded a conversation" else "listened, no speech ($voiced/$polls frames, mod ${"%.2f".format(probe.modulation)})")
             withWakeLockReleased { sleepUntilAlarm(gapMs) }
         }
     }
