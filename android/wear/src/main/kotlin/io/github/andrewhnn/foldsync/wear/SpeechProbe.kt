@@ -94,7 +94,9 @@ internal class SpeechProbe(
         frame.energy = sqrt(power / FRAME_SAMPLES)
         frame.rms = sqrt(pcmPower / FRAME_SAMPLES)
         frame.crossings = crossings.toDouble() / FRAME_SAMPLES
-        frame.pitchPeriod = if (frame.energy > 60 && frame.crossings in 0.02..0.30) pitchPeriod(pcm) else 0
+        // Pitch is only used by the fallback detector. WebRTC already decides
+        // whether a frame is voiced, and this correlation search is expensive.
+        frame.pitchPeriod = if (vad == null && frame.energy > 60 && frame.crossings in 0.02..0.30) pitchPeriod(pcm) else 0
     }
 
     private fun evaluate(): Result {
