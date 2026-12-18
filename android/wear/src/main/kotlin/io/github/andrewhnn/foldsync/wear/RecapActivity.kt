@@ -39,6 +39,7 @@ import java.util.Date
  */
 class RecapActivity : ComponentActivity() {
     private var running by mutableStateOf(false)
+    private var status by mutableStateOf(emptyList<String>())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,7 +50,7 @@ class RecapActivity : ComponentActivity() {
                     val tick by WatchStore.changes.collectAsState()
                     var recaps by remember { mutableStateOf(WatchStore.all(this@RecapActivity)) }
                     LaunchedEffect(tick) { recaps = WatchStore.all(this@RecapActivity) }
-                    LaunchedEffect(Unit) { while (true) { running = RecordService.running; delay(1000) } }
+                    LaunchedEffect(Unit) { while (true) { running = RecordService.running; status = Scheduler.status(this@RecapActivity); delay(1000) } }
                     val list = rememberScalingLazyListState()
                     ScreenScaffold(scrollState = list) { pad ->
                         ScalingLazyColumn(state = list, contentPadding = pad, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -58,6 +59,12 @@ class RecapActivity : ComponentActivity() {
                                 Button(onClick = ::toggle, modifier = Modifier.fillMaxWidth(),
                                     label = { Text(getString(if (running) R.string.stop else R.string.start), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
                                     secondaryLabel = { Text(getString(if (running) R.string.recording_short else R.string.idle_short), style = MaterialTheme.typography.bodySmall) })
+                            }
+                            item {
+                                androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("Scheduled recording", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    status.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                }
                             }
                             for (r in recaps) item(key = r.id) {
                                 TitleCard(onClick = { startActivity(Intent(this@RecapActivity, RecapDetailActivity::class.java).putExtra("id", r.id)) },
@@ -76,6 +83,7 @@ class RecapActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        Scheduler.syncFromPhone(this)
         // Scheduled starts go through Shizuku; ask for its permission once while the app is on screen.
         runCatching {
             if (rikka.shizuku.Shizuku.pingBinder() && rikka.shizuku.Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED)

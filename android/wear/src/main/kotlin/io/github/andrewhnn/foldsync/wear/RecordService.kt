@@ -83,6 +83,7 @@ class RecordService : Service() {
             quietCheckedAt = 0L
             if (quietNow()) {
                 Log.i(TAG, "paused: ${quietReason} is on; next check in ${gapMs / 1000} s")
+                Scheduler.note(this, "paused by $quietReason")
                 withWakeLockReleased { sleepUntilAlarm(gapMs) }
                 continue
             }
@@ -110,6 +111,7 @@ class RecordService : Service() {
                 if (quietNow()) Log.i(TAG, "stopped: ${quietReason} came on")
             }
             Log.i(TAG, "probe: ${if (talking) "conversation ended" else "quiet ($voiced/$polls voiced)"}; next check in ${gapMs / 1000} s")
+            Scheduler.note(this, if (talking) "recorded a conversation" else "listened, no speech ($voiced/$polls loud)")
             withWakeLockReleased { sleepUntilAlarm(gapMs) }
         }
     }

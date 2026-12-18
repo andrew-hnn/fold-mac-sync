@@ -48,8 +48,50 @@ object Scheduler {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
+    /** One line about what the schedule did last, shown on the watch home screen (no adb needed to see it). */
+    fun note(ctx: Context, text: String) {
+        prefs(ctx).edit().putString("lastEvent", "${java.time.LocalTime.now().withNano(0).toString().take(5)} $text").apply()
+    }
+
+    /** The schedule's state in plain lines for the watch home screen. */
+    fun status(ctx: Context): List<String> {
+        val out = mutableListOf<String>()
+        val spec = prefs(ctx).getString("spec", "").orEmpty()
+        if (spec.isBlank()) out += "No schedule on this watch yet. Set one in Recap on your Fold: Settings."
+        else {
+            out += "Schedule: $spec"
+            RecapSchedule.next(windows(ctx), LocalDateTime.now())?.let { (at, isStart) ->
+                out += "Next ${if (isStart) "start" else "end"}: ${at.dayOfWeek.name.take(3)} ${at.toLocalTime().toString().take(5)}"
+            }
+        }
+        out += if (ShizukuStarter.available()) "Shizuku: running" else "Shizuku: NOT running. Scheduled starts only post a Start notification."
+        QuietModes.active(ctx)?.let { out += "Paused now by: $it" }
+        prefs(ctx).getString("lastEvent", null)?.let { out += "Last: $it" }
+        return out
+    }
+
+    /** Reads the schedule the Fold published, in case the change event was missed (reinstall, cleared data). */
+    fun syncFromPhone(ctx: Context) {
+        val uri = android.net.Uri.Builder().scheme("wear").authority("*").path(RecapPaths.SCHEDULE).build()
+        com.google.android.gms.wearable.Wearable.getDataClient(ctx).getDataItems(uri).addOnSuccessListener { buf ->
+            try {
+                val item = buf.firstOrNull() ?: return@addOnSuccessListener
+                val map = com.google.android.gms.wearable.DataMapItem.fromDataItem(item).dataMap
+                val spec = map.getString("spec").orEmpty()
+                if (spec != prefs(ctx).getString("spec", "").orEmpty()) {
+                    prefs(ctx).edit()
+                        .putInt("probeSec", map.getInt("probeSec", 10).coerceIn(3, 60))
+                        .putInt("gapSec", map.getInt("gapSec", 180).coerceIn(30, 1800)).apply()
+                    setSpec(ctx, spec)
+                    note(ctx, "schedule received from the Fold")
+                }
+            } finally { buf.release() }
+        }
+    }
+
     fun start(ctx: Context) {
-        if (ShizukuStarter.startRecording(ctx)) return
+        if (ShizukuStarter.startRecording(ctx)) { note(ctx, "window started"); return }
+        note(ctx, "window start: Shizuku off, posted a Start notification")
         // No Shizuku: ask. A tap on the notification's action is a user start, so the mic works.
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("sched", "Scheduled recaps", NotificationManager.IMPORTANCE_HIGH))
