@@ -30,7 +30,11 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TitleCard
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
@@ -40,6 +44,8 @@ import java.util.Date
  */
 class RecapActivity : ComponentActivity() {
     private var running by mutableStateOf(false)
+    private var showRestart by mutableStateOf(false)
+    private var events by mutableStateOf(emptyList<String>())
     private var status by mutableStateOf(emptyList<String>())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,7 +57,15 @@ class RecapActivity : ComponentActivity() {
                     val tick by WatchStore.changes.collectAsState()
                     var recaps by remember { mutableStateOf(WatchStore.all(this@RecapActivity)) }
                     LaunchedEffect(tick) { recaps = WatchStore.all(this@RecapActivity) }
-                    LaunchedEffect(Unit) { while (true) { running = RecordService.running; status = Scheduler.status(this@RecapActivity); delay(1000) } }
+                    LaunchedEffect(Unit) {
+                        while (true) {
+                            running = RecordService.running
+                            status = Scheduler.status(this@RecapActivity)
+                            showRestart = Scheduler.needsRestart(this@RecapActivity)
+                            events = EventLog.latest(this@RecapActivity)
+                            delay(1000)
+                        }
+                    }
                     val list = rememberScalingLazyListState()
                     ScreenScaffold(scrollState = list) { pad ->
                         ScalingLazyColumn(state = list, contentPadding = pad, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -65,6 +79,17 @@ class RecapActivity : ComponentActivity() {
                                 androidx.compose.foundation.layout.Column(Modifier.clickable { Scheduler.resetStats(this@RecapActivity) }.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text("Scheduled recording", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     status.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                }
+                            }
+                            if (showRestart) item {
+                                Button(onClick = ::restartListening, modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("Restart listening") })
+                            }
+                            if (events.isNotEmpty()) {
+                                item { ListHeader { Text("Listening events") } }
+                                for (event in events) item {
+                                    Text(event, modifier = Modifier.padding(horizontal = 8.dp),
+                                        style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                             if (ShizukuStarter.state() == ShizukuStarter.State.NO_PERMISSION) item {
@@ -95,10 +120,21 @@ class RecapActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         Scheduler.syncFromPhone(this)
+        lifecycleScope.launch { withContext(Dispatchers.IO) { Scheduler.reschedule(applicationContext, catchUp = true) } }
         // Scheduled starts go through Shizuku; ask for its permission once while the app is on screen.
         runCatching {
             if (rikka.shizuku.Shizuku.pingBinder() && rikka.shizuku.Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED)
                 rikka.shizuku.Shizuku.requestPermission(7)
+        }
+    }
+
+    private fun restartListening() {
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                EventLog.add(applicationContext, "manual restart")
+                LoopRestarts.reset(applicationContext)
+                Scheduler.reschedule(applicationContext, catchUp = true)
+            }
         }
     }
 

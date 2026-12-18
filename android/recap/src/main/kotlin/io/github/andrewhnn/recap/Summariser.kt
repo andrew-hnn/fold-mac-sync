@@ -12,10 +12,20 @@ import kotlinx.coroutines.withContext
 object Summariser {
     private const val MODEL = "claude-opus-5-5"
 
+    private const val NOT_A_CONVERSATION = "NOT_A_CONVERSATION"
+
+    internal fun rejected(summary: String): Boolean =
+        summary.trimStart().lineSequence().firstOrNull()?.trim() == NOT_A_CONVERSATION
+
     val SYSTEM = """
         You write recaps of conversations from an automatic speech transcript recorded on a watch.
         The transcript has no speaker names and may contain recognition errors; don't guess who said what.
-        Reply in the transcript's language with:
+        Write a recap only if the wearer appears to participate in a real two-way conversation.
+        Look for clear reciprocal turns that include the wearer. Multiple voices alone are insufficient.
+        Reject single-speaker audio, calls with just one audible side, TV or other media, and overheard
+        conversations or passers-by the wearer does not engage with. If participation is unclear or
+        no qualifying exchange is present, output only $NOT_A_CONVERSATION on the first line.
+        Otherwise, reply in the transcript's language with:
         - a one-line title,
         - a second line "Topic: " plus a 1 to 3 word category for the conversation (e.g. Work, Family, Shopping, Health, Planning, Study),
         - 3 to 6 short bullet points on what was discussed or decided,

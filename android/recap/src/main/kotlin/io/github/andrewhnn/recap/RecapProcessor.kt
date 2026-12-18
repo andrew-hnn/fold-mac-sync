@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,7 +17,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.Locale
 
-/** Transcribe on the phone, summarise the text with Claude, save the recap, delete the audio. */
+/** Transcribes on the phone and saves recaps of qualifying conversations. */
 object RecapProcessor {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lock = Mutex() // one recogniser session at a time
@@ -61,9 +62,17 @@ object RecapProcessor {
                         ?.takeIf { it.isNotBlank() }?.also { Log.i("Recap", "summarised with Gemini Nano") } else null)
                     ?: if (key.isNotBlank()) Summariser.summarise(key, transcript)
                     else error("No on-device model could summarise this in the background. Open Recap and tap Redo, download Gemma 4, or add a Claude API key")
+                if (transcript.isBlank() || Summariser.rejected(summary)) {
+                    RecapStore.delete(ctx, session)
+                    changes.value++
+                    Log.i("Recap", "session $session did not qualify for a recap")
+                    return@withLock
+                }
                 val missing = expectedChunks - chunks.size
                 Recap(session, System.currentTimeMillis(), chunks.size, summary, transcript,
                     if (missing > 0) "$missing minute(s) of audio didn't arrive from the watch" else null)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w("Recap", "session $session failed", e)
                 Recap(session, System.currentTimeMillis(), chunks.size, "", transcript, e.message ?: e.toString())

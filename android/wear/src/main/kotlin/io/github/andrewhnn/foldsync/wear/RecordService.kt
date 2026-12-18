@@ -1,12 +1,13 @@
 package io.github.andrewhnn.foldsync.wear
 
 import android.annotation.SuppressLint
-import android.app.AlarmManager
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
@@ -20,12 +21,16 @@ import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.Wearable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -37,6 +42,7 @@ import java.io.File
 import java.io.IOException
 import java.time.LocalTime
 import java.util.UUID
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Records the conversation in 60-second Ogg/Opus chunks (16 kHz mono, ~16 kbit/s, about 120 KB a minute),
@@ -44,44 +50,151 @@ import java.util.UUID
  * Chunks the Fold can't take yet stay in filesDir/pending and go with the next send.
  */
 class RecordService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler(::onLoopFailure))
+
     private val sendLock = Mutex()
     private val snippets = ProbeSnippets()
-    private var loop: Job? = null
+    @Volatile private var loop: Job? = null
+    @Volatile private var scheduledRun = false
+    @Volatile private var stopping = false
+    @Volatile private var destroyed = false
     private var session = ""
     private var chunks = 0
     private var webRtcAvailable = true
 
+    private fun onLoopFailure(context: CoroutineContext, error: Throwable) {
+        reportError("uncaught recording error", error)
+        scope.launch(Dispatchers.Main) {
+            if (context[Job] === loop && !stopping) recoverLoop()
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> if (!running) { scheduled = intent.getBooleanExtra(EXTRA_SCHEDULED, false); start() }
-            ACTION_STOP -> stop()
-            ACTION_WAKE -> { if (!wakeLock.isHeld) wakeLock.acquire(CHUNK_MS * 3); wake?.complete(Unit) }
+            ACTION_START -> if (!running && !stopping) {
+                start(intent.getBooleanExtra(EXTRA_SCHEDULED, false), startId)
+            }
+            ACTION_STOP -> stop(intent.getStringExtra(EXTRA_STOP_REASON) ?: "requested")
+            ACTION_WAKE -> {
+                if (running) {
+                    signalWake()
+                } else {
+                    wakeDeadService(startId)
+                }
+            }
         }
         return START_NOT_STICKY
     }
 
-    private fun start() {
-        startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        wakeLock.acquire(if (scheduled) CHUNK_MS * 3 else MANUAL_MAX_MS + MANUAL_WAKE_MARGIN_MS)
-        running = true
-        session = UUID.randomUUID().toString()
-        chunks = 0
-        val began = SystemClock.elapsedRealtime()
-        if (!scheduled) Scheduler.note(this, "manual recording since ${LocalTime.now().toString().take(5)}")
-        loop = if (scheduled) scope.launch { adaptive() } else scope.launch {
-            val reason = try {
-                continuous(began)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "manual recording failed", e)
-                "error"
-            }
-            if (reason != null) withContext(Dispatchers.Main) { stop(reason) }
+    private fun wakeDeadService(startId: Int) {
+        Log.w(TAG, "alarm woke a dead service")
+        EventLog.add(this, "alarm woke a dead service")
+        if (stopping) return
+        if (!Scheduler.insideWindow(this) || LoopRestarts.cooldown(this) > 0) {
+            stopSelfResult(startId)
+            return
         }
+        start(true, startId, useShizukuOnFailure = true)
+    }
+
+    private fun start(scheduled: Boolean, startId: Int, useShizukuOnFailure: Boolean = false) {
+        try {
+            startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } catch (e: ForegroundServiceStartNotAllowedException) {
+            startFailed(e, scheduled, startId, useShizukuOnFailure)
+            return
+        } catch (e: SecurityException) {
+            startFailed(e, scheduled, startId, useShizukuOnFailure)
+            return
+        }
+        scheduledRun = scheduled
+        if (loop == null || session.isEmpty() || !scheduled) {
+            session = UUID.randomUUID().toString()
+            chunks = 0
+        }
+        EventLog.add(this, "service start (${if (scheduled) "scheduled" else "manual"})")
+        if (scheduled) {
+            Scheduler.note(this, "window started")
+            Scheduler.armProbe(this, Scheduler.gapMs(this))
+        } else {
+            Scheduler.note(this, "manual recording since ${LocalTime.now().toString().take(5)}")
+        }
+        launchLoop()
+    }
+
+    private fun startFailed(error: Exception, scheduled: Boolean, startId: Int, fallback: Boolean) {
+        reportError("service start failed (Shizuku ${ShizukuStarter.state()})", error)
+        if (scheduled && Scheduler.insideWindow(this)) Scheduler.armProbe(this, Scheduler.gapMs(this))
+        if (fallback) {
+            scope.launch {
+                val started = Scheduler.start(applicationContext)
+                if (!started) withContext(Dispatchers.Main) { stopSelfResult(startId) }
+            }
+        } else {
+            stopSelfResult(startId)
+        }
+    }
+
+    private fun launchLoop(backoff: Long = 0) {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            if (scheduledRun) {
+                try {
+                    if (backoff > 0) {
+                        sleepUntilAlarm(backoff)
+                        EventLog.add(this@RecordService, "loop restart after ${backoff / 1000} s")
+                    }
+                    adaptive()
+                } finally {
+                    releaseWakeLock()
+                }
+            } else {
+                val reason = try {
+                    val began = SystemClock.elapsedRealtime()
+                    acquireWakeLock(MANUAL_MAX_MS + MANUAL_WAKE_MARGIN_MS)
+                    continuous(began)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    reportError("manual recording failed", e)
+                    "error"
+                } finally {
+                    releaseWakeLock()
+                }
+                if (reason != null) withContext(Dispatchers.Main) { stop(reason) }
+            }
+        }
+        loop = job
+        job.start()
+    }
+
+    private fun recoverLoop() {
+        if (!scheduledRun || !Scheduler.insideWindow(this)) {
+            stop("loop failed")
+            return
+        }
+        val backoff = LoopRestarts.reserve(this)
+        if (backoff == null) {
+            EventLog.add(this, "loop restart limit reached")
+            Scheduler.note(this, "loop restart limit reached")
+            stop("loop restart limit reached", keepProbeAlarm = true)
+            Scheduler.reschedule(this)
+            Scheduler.armProbe(this, maxOf(ALARM_GRACE_MS, LoopRestarts.cooldown(this)))
+            return
+        }
+        launchLoop(backoff)
+    }
+
+    private fun reportError(message: String, error: Throwable) {
+        Log.w(TAG, message, error)
+        Scheduler.note(this, message)
+        EventLog.add(this, "error: $message (${error.javaClass.simpleName})")
     }
 
     private fun nextFile() = File(File(filesDir, "pending").apply { mkdirs() }, "$session-${"%04d".format(chunks)}.ogg")
@@ -114,31 +227,53 @@ class RecordService : Service() {
         }
     }
 
-    /**
-     * Probes at the configured interval and records detected speech in 60 s chunks.
-     * Stops recording after [SILENCE_MS] without speech or when the conversation reaches the cap.
-     */
     private suspend fun adaptive() {
-        val prefs = Scheduler.prefs(this)
-        val probeMs = prefs.getInt("probeSec", 10).coerceIn(3, 60) * 1000L
-        val gapMs = prefs.getInt("gapSec", 180) * 1000L
         while (currentCoroutineContext().isActive) {
-            quietCheckedAt = 0L
-            if (quietNow()) {
-                Log.i(TAG, "paused: ${quietReason} is on; next check in ${gapMs / 1000} s")
-                Scheduler.note(this, "paused by $quietReason")
-                withWakeLockReleased { sleepUntilAlarm(gapMs) }
-                continue
-            }
+            var gapMs = Scheduler.DEFAULT_GAP_MS
             try {
-                speechProbe().use { listen(probeMs, it) }
+                if (!Scheduler.insideWindow(this)) {
+                    withContext(Dispatchers.Main) { stop("window ended") }
+                    return
+                }
+                val probeMs = Scheduler.prefs(this).getInt("probeSec", 10).coerceIn(3, 60) * 1000L
+                gapMs = Scheduler.gapMs(this)
+                try {
+                    Scheduler.armProbe(this, probeMs + gapMs + ALARM_GRACE_MS)
+                    acquireWakeLock(CHUNK_MS * 3)
+                    pauseCheckedAt = null
+                    if (!pausedNow()) speechProbe().use { listen(probeMs, gapMs, it) }
+                    else if (!callPaused) Scheduler.note(this, "paused by $quietReason")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    reportError("scheduled recording failed", e)
+                } finally {
+                    releaseWakeLock()
+                }
+                currentCoroutineContext().ensureActive()
+                if (chunks > 0) {
+                    Scheduler.armProbe(this, DELIVERY_TIMEOUT_MS + gapMs + ALARM_GRACE_MS)
+                    withTimeoutOrNull(DELIVERY_TIMEOUT_MS) {
+                        flush()
+                        sendEnd(session, chunks)
+                    } ?: EventLog.add(this, "error: capture delivery timed out")
+                    session = UUID.randomUUID().toString()
+                    chunks = 0
+                }
+                sleepUntilAlarm(gapMs)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "scheduled recording failed", e)
-                Scheduler.note(this, "scheduled recording failed")
+                reportError("scheduled cycle failed", e)
+                try {
+                    sleepUntilAlarm(gapMs)
+                } catch (retry: CancellationException) {
+                    throw retry
+                } catch (retry: Exception) {
+                    reportError("scheduled cycle could not re-arm", retry)
+                    delay(gapMs)
+                }
             }
-            withWakeLockReleased { sleepUntilAlarm(gapMs) }
         }
     }
 
@@ -147,7 +282,7 @@ class RecordService : Service() {
     private fun onVadFailure(error: Throwable) {
         if (!webRtcAvailable) return
         webRtcAvailable = false
-        Log.w(TAG, "WebRTC VAD failed, using the speech heuristic", error)
+        reportError("WebRTC VAD failed, using the speech heuristic", error)
     }
 
     @SuppressLint("MissingPermission")
@@ -172,14 +307,19 @@ class RecordService : Service() {
         }
     }
 
-    private suspend fun listen(probeMs: Long, detector: SpeechProbe) {
+    private suspend fun listen(probeMs: Long, gapMs: Long, detector: SpeechProbe) {
         withMicrophone { input ->
+            Scheduler.prefs(this).edit().putLong("lastProbe", System.currentTimeMillis()).apply()
             val pcm = ShortArray(SpeechProbe.FRAME_SAMPLES)
             var result = SpeechProbe.Result(false, 0, 0, 0)
             var speech: SpeechProbe.Result? = null
             val job = currentCoroutineContext()
             repeat((probeMs / SpeechProbe.FRAME_MS).toInt()) {
-                if (!job.isActive || quietNow()) return
+                if (!job.isActive) return
+                if (pausedNow()) {
+                    EventLog.add(this, "probe interrupted")
+                    return
+                }
                 readFrame(input, pcm)
                 detector.add(pcm, capture = true)?.let {
                     result = it
@@ -187,10 +327,15 @@ class RecordService : Service() {
                     saveSnippet(it, detector.snapshotPcm())
                 }
             }
-            if (!job.isActive || quietNow()) return
+            if (!job.isActive) return
+            if (pausedNow()) {
+                EventLog.add(this, "probe interrupted")
+                return
+            }
             val detected = speech
             if (detected == null) {
                 Log.i(TAG, "probe: quiet (${result.speechFrames}/${result.frames} voiced)")
+                EventLog.add(this, "probe: no speech (${result.frameStatus()})")
                 Scheduler.note(this, "listened, no speech (${result.frameStatus()})")
                 return
             }
@@ -199,11 +344,13 @@ class RecordService : Service() {
             var lastSpeech = began
             fun shouldStop(): Boolean {
                 val now = SystemClock.elapsedRealtime()
-                return !job.isActive || quietNow() || now - lastSpeech >= SILENCE_MS ||
+                return !job.isActive || pausedNow() || now - lastSpeech >= SILENCE_MS ||
                     now - began >= MAX_CONVERSATION_MS
             }
+            EventLog.add(this, "probe: speech (${detected.frameStatus()})")
             Scheduler.note(this, "recording a conversation (${detected.frameStatus()})")
             while (!shouldStop()) {
+                Scheduler.armProbe(this, CHUNK_MS + gapMs + ALARM_GRACE_MS)
                 recordPcmChunk {
                     if (shouldStop()) return@recordPcmChunk null
                     readFrame(input, pcm)
@@ -211,8 +358,17 @@ class RecordService : Service() {
                     pcm
                 }
             }
-            Log.i(TAG, if (quietNow()) "stopped: ${quietReason} came on" else "probe: conversation ended")
-            Scheduler.note(this, "recorded a conversation (${detected.frameStatus()})")
+            val reason = when {
+                !job.isActive -> "loop stopped"
+                callPaused -> "call"
+                quietReason != null -> quietReason
+                SystemClock.elapsedRealtime() - began >= MAX_CONVERSATION_MS -> "30 min limit"
+                else -> "silence"
+            }
+            EventLog.add(this, "capture stopped: $reason")
+            if (!callPaused && job.isActive) {
+                Scheduler.note(this, "recorded a conversation (${detected.frameStatus()})")
+            }
         }
     }
 
@@ -279,58 +435,90 @@ class RecordService : Service() {
         }
     }
 
-    private var quietCheckedAt = 0L
+    private var pauseCheckedAt: Long? = null
     private var quietReason: String? = null
+    private var callPaused = false
 
-    /** Whether a quiet mode (Sleep, Theater, Do Not Disturb) is on; re-read at most every 2 s. */
-    private fun quietNow(): Boolean {
+    private fun pausedNow(): Boolean {
         val now = SystemClock.elapsedRealtime()
-        if (now - quietCheckedAt > 2_000) { quietReason = QuietModes.active(this); quietCheckedAt = now }
-        return quietReason != null
+        if (now - (pauseCheckedAt ?: -PAUSE_CHECK_MS) >= PAUSE_CHECK_MS) {
+            pauseCheckedAt = now
+            quietReason = QuietModes.active(this)
+            val route = CallState.route(this)
+            val pause = route == CallState.Route.PRIVATE
+            if (pause != callPaused) {
+                callPaused = pause
+                val message = when (route) {
+                    CallState.Route.PRIVATE -> "paused: call"
+                    CallState.Route.IDLE -> "resumed: call ended"
+                    CallState.Route.SPEAKER -> "resumed: call on speaker"
+                }
+                EventLog.add(this, message)
+                Scheduler.note(this, message)
+            }
+        }
+        return callPaused || quietReason != null
     }
 
     @Volatile private var wake: CompletableDeferred<Unit>? = null
 
-    /** Waits [ms] with the CPU allowed to sleep: an exact allow-while-idle alarm wakes the watch for the next probe. */
+    @Synchronized
+    private fun signalWake(): Boolean {
+        val signal = wake ?: return false
+        acquireWakeLock(CHUNK_MS * 3)
+        return signal.complete(Unit)
+    }
+
     private suspend fun sleepUntilAlarm(ms: Long) {
-        val d = CompletableDeferred<Unit>().also { wake = it }
-        val pi = PendingIntent.getService(this, 3, Intent(this, RecordService::class.java).setAction(ACTION_WAKE), PendingIntent.FLAG_IMMUTABLE)
-        val am = getSystemService(AlarmManager::class.java)
-        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + ms, pi)
-        try { withTimeoutOrNull(ms + 5_000) { d.await() } } finally { am.cancel(pi); wake = null }
+        val signal = CompletableDeferred<Unit>().also { wake = it }
+        try {
+            val armed = Scheduler.armProbe(this, ms)
+            withTimeoutOrNull(ms + if (armed) ALARM_GRACE_MS else 0L) { signal.await() }
+        } finally {
+            synchronized(this) { wake = null }
+        }
     }
 
-    /** Holds a partial wake lock while recording so chunk timing holds with the screen off; lets the CPU sleep in gaps. */
     private val wakeLock by lazy {
-        // Not reference-counted: acquire() twice and release() once used to leave it held, so the CPU never slept between probes.
-        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "foldsync:recap").apply { setReferenceCounted(false) }
-    }
-    private suspend fun withWakeLockReleased(block: suspend () -> Unit) {
-        if (wakeLock.isHeld) wakeLock.release()
-        try { block() } finally { wakeLock.acquire(CHUNK_MS * 3) }
+        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "foldsync:recap").apply {
+            setReferenceCounted(false)
+        }
     }
 
-    private fun stop(reason: String? = null) {
+    @Synchronized
+    private fun acquireWakeLock(ms: Long) {
+        if (!destroyed) wakeLock.acquire(ms)
+    }
+
+    @Synchronized
+    private fun releaseWakeLock() {
+        if (wakeLock.isHeld) wakeLock.release()
+    }
+
+    private fun stop(reason: String, keepProbeAlarm: Boolean = false) {
+        if (stopping) return
+        stopping = true
         val job = loop
-        if (job == null) {
-            if (!running) stopSelf()
-            return
-        }
-        loop = null
-        if (!scheduled) {
-            val status = if (reason == null) "manual recording stopped" else "manual recording stopped: $reason"
-            Scheduler.note(this, status)
-            Log.i(TAG, status)
-        }
+        job?.cancel()
+        if (scheduledRun && !keepProbeAlarm) Scheduler.cancelProbe(this)
+        val message = "${if (scheduledRun) "scheduled" else "manual"} recording stopped: $reason"
+        EventLog.add(this, message)
+        Scheduler.note(this, message)
         scope.launch {
-            job.cancel()
-            job.join()
-            flush()
-            if (chunks > 0) sendEnd(session, chunks) // a quiet window makes no recap
-            running = false
-            if (wakeLock.isHeld) wakeLock.release()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            try {
+                job?.join()
+                releaseWakeLock()
+                if (scheduledRun && !keepProbeAlarm) Scheduler.cancelProbe(this@RecordService)
+                withTimeoutOrNull(DELIVERY_TIMEOUT_MS) {
+                    flush()
+                    if (chunks > 0) sendEnd(session, chunks)
+                } ?: EventLog.add(this@RecordService, "error: stop delivery timed out")
+            } finally {
+                withContext(Dispatchers.Main) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
         }
     }
 
@@ -346,6 +534,8 @@ class RecordService : Service() {
                 channels.getOutputStream(ch).await().use { out -> f.inputStream().use { it.copyTo(out) } }
                 channels.close(ch).await()
                 f.delete()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "send ${f.name} failed, will retry", e)
                 return@withLock
@@ -357,14 +547,17 @@ class RecordService : Service() {
         val node = phoneNode() ?: run { Log.w(TAG, "phone not reachable; end of $sid not sent"); return }
         runCatching {
             Wearable.getMessageClient(this).sendMessage(node, "${RecapPaths.END}/$sid", count.toString().toByteArray()).await()
-        }.onFailure { Log.w(TAG, "end message failed", it) }
+        }.onFailure {
+            if (it is CancellationException) throw it
+            Log.w(TAG, "end message failed", it)
+        }
     }
 
     private suspend fun phoneNode(): String? = runCatching {
         Wearable.getCapabilityClient(this)
             .getCapability(RecapPaths.PHONE_CAPABILITY, CapabilityClient.FILTER_REACHABLE).await()
             .nodes.firstOrNull { it.isNearby }?.id
-    }.getOrNull()
+    }.onFailure { if (it is CancellationException) throw it }.getOrNull()
 
     private fun notification(): Notification {
         val nm = getSystemService(NotificationManager::class.java)
@@ -381,9 +574,11 @@ class RecordService : Service() {
     }
 
     override fun onDestroy() {
-        running = false
-        if (wakeLock.isHeld) wakeLock.release()
+        destroyed = true
         scope.cancel()
+        releaseWakeLock()
+        if (!stopping) EventLog.add(this, "service destroyed")
+        if (instance === this) instance = null
         super.onDestroy()
     }
 
@@ -392,8 +587,44 @@ class RecordService : Service() {
         const val ACTION_STOP = "stop"
         private const val ACTION_WAKE = "wake"
         const val EXTRA_SCHEDULED = "scheduled"
-        /** Started by the schedule (stops at the window's end) rather than by hand. */
-        @Volatile var scheduled = false
+        internal const val EXTRA_STOP_REASON = "stopReason"
+        @Volatile private var instance: RecordService? = null
+        val running: Boolean get() = instance?.loop?.isActive == true
+        val scheduled: Boolean get() = instance?.scheduledRun == true
+        internal val isStopping: Boolean get() = instance?.stopping == true
+
+        internal fun deliverWake(ctx: Context) {
+            val service = instance
+            if (service?.loop?.isActive == true && service.scheduledRun) {
+                if (!service.signalWake()) Scheduler.armProbe(ctx, Scheduler.gapMs(ctx))
+                return
+            }
+            if (!Scheduler.insideWindow(ctx)) return
+            val cooldown = LoopRestarts.cooldown(ctx)
+            if (cooldown > 0 || service?.loop?.isActive == true || service?.stopping == true) {
+                Scheduler.armProbe(ctx, maxOf(cooldown, Scheduler.gapMs(ctx)))
+                return
+            }
+            Scheduler.armProbe(ctx, Scheduler.gapMs(ctx))
+            try {
+                ctx.startForegroundService(Intent(ctx, RecordService::class.java).setAction(ACTION_WAKE))
+            } catch (e: ForegroundServiceStartNotAllowedException) {
+                wakeDeliveryFailed(ctx, e)
+            } catch (e: SecurityException) {
+                wakeDeliveryFailed(ctx, e)
+            }
+        }
+
+        private fun wakeDeliveryFailed(ctx: Context, error: Exception) {
+            Log.w(TAG, "alarm woke a dead service; foreground start denied", error)
+            EventLog.add(ctx, "alarm woke a dead service; foreground start denied")
+            Scheduler.note(ctx, "alarm foreground start denied")
+            Scheduler.start(ctx.applicationContext)
+        }
+
+        private const val DELIVERY_TIMEOUT_MS = 30_000L
+        private const val ALARM_GRACE_MS = 5_000L
+        private const val PAUSE_CHECK_MS = 2_000L
         private const val CHUNK_MS = 60_000L
         private const val MANUAL_SILENCE_MS = 10 * 60_000L
         private const val MANUAL_MAX_MS = 2 * 60 * 60_000L
@@ -403,6 +634,5 @@ class RecordService : Service() {
         /** Longest single conversation before a forced pause and a fresh probe. */
         private const val MAX_CONVERSATION_MS = 30 * 60_000L
         private const val TAG = "RecapRecord"
-        @Volatile var running = false
     }
 }

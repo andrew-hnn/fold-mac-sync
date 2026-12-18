@@ -19,12 +19,22 @@ import java.time.ZoneId
  */
 object Scheduler {
     private const val TAG = "RecapSchedule"
+    internal const val ACTION_PROBE = "io.github.andrewhnn.foldsync.recap.PROBE"
+    private const val DEFAULT_GAP_SEC = 180
+    internal const val DEFAULT_GAP_MS = DEFAULT_GAP_SEC * 1000L
+    private const val RETRY_MS = 180_000L
+    private const val STOP_RETRY_MS = 5_000L
     const val ACTION_ALARM = "io.github.andrewhnn.foldsync.recap.ALARM"
 
     fun prefs(ctx: Context) = ctx.getSharedPreferences("schedule", Context.MODE_PRIVATE)
 
     fun setSpec(ctx: Context, spec: String) {
-        prefs(ctx).edit().putString("spec", spec).apply()
+        val prefs = prefs(ctx)
+        val edit = prefs.edit().putString("spec", spec)
+        if (prefs.getString("spec", "").isNullOrBlank() && spec.isNotBlank()) {
+            edit.putLong("enabledAt", System.currentTimeMillis())
+        }
+        edit.apply()
         reschedule(ctx, catchUp = true)
     }
 
@@ -35,14 +45,68 @@ object Scheduler {
     fun reschedule(ctx: Context, catchUp: Boolean = false) {
         val w = windows(ctx)
         val now = LocalDateTime.now()
-        if (catchUp && RecapSchedule.inside(w, now) && !RecordService.running) start(ctx)
-        // Listen turned off (or outside every window) while a scheduled session runs: stop it now, not at the next alarm.
-        if (!RecapSchedule.inside(w, now) && RecordService.running && RecordService.scheduled) end(ctx)
+        val inside = RecapSchedule.inside(w, now)
         val am = ctx.getSystemService(AlarmManager::class.java)
-        val (at, isStart) = RecapSchedule.next(w, now) ?: return am.cancel(pending(ctx, false))
-        val ms = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pending(ctx, isStart))
-        Log.i(TAG, "next ${if (isStart) "start" else "end"} at $at")
+        val next = RecapSchedule.next(w, now)
+        if (next == null) am.cancel(pending(ctx, false))
+        else {
+            val (at, isStart) = next
+            val ms = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            arm(ctx, AlarmManager.RTC_WAKEUP, ms, pending(ctx, isStart), "window ${if (isStart) "start" else "end"}")
+        }
+        if (!inside) {
+            cancelProbe(ctx)
+            am.cancel(retry(ctx))
+            if (RecordService.scheduled) end(ctx)
+        } else if (catchUp && !RecordService.running) {
+            start(ctx)
+        }
+    }
+
+    internal fun insideWindow(ctx: Context) = RecapSchedule.inside(windows(ctx), LocalDateTime.now())
+
+    internal fun gapMs(ctx: Context) = prefs(ctx).getInt("gapSec", DEFAULT_GAP_SEC).coerceAtLeast(1) * 1000L
+
+    internal fun needsRestart(ctx: Context): Boolean {
+        val prefs = prefs(ctx)
+        if (prefs.getString("spec", "").isNullOrBlank()) return false
+        val since = maxOf(prefs.getLong("lastProbe", 0), prefs.getLong("enabledAt", 0))
+        return System.currentTimeMillis() - since >= 2 * gapMs(ctx)
+    }
+
+    private fun probe(ctx: Context) = PendingIntent.getBroadcast(
+        ctx, 3, Intent(ctx, AlarmReceiver::class.java).setAction(ACTION_PROBE), PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    internal fun armProbe(ctx: Context, delayMs: Long): Boolean =
+        arm(ctx, AlarmManager.ELAPSED_REALTIME_WAKEUP, android.os.SystemClock.elapsedRealtime() + delayMs, probe(ctx), "probe")
+
+    internal fun cancelProbe(ctx: Context) {
+        ctx.getSystemService(AlarmManager::class.java).cancel(probe(ctx))
+    }
+
+    private fun arm(ctx: Context, type: Int, at: Long, pending: PendingIntent, name: String): Boolean {
+        val am = ctx.getSystemService(AlarmManager::class.java)
+        try {
+            if (am.canScheduleExactAlarms()) {
+                am.setExactAndAllowWhileIdle(type, at, pending)
+                EventLog.add(ctx, "alarm armed ($name, exact)")
+                return true
+            }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "exact $name alarm denied", e)
+            EventLog.add(ctx, "error: exact $name alarm denied")
+        }
+        return try {
+            am.setAndAllowWhileIdle(type, at, pending)
+            EventLog.add(ctx, "alarm armed ($name, inexact)")
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "$name alarm denied", e)
+            note(ctx, "$name alarm denied")
+            EventLog.add(ctx, "error: $name alarm denied")
+            false
+        }
     }
 
     private fun pending(ctx: Context, isStart: Boolean) = PendingIntent.getBroadcast(
@@ -99,6 +163,11 @@ object Scheduler {
             ShizukuStarter.State.NO_PERMISSION -> "Shizuku is running but Recap isn't allowed in it. Tap Allow Shizuku."
             ShizukuStarter.State.NOT_RUNNING -> "Shizuku: Recap can't reach it. Start Shizuku, then reopen Recap."
         }
+        val lastProbe = prefs(ctx).getLong("lastProbe", 0)
+        out += "Last probe ${if (lastProbe > 0) EventLog.time(lastProbe) else "—"}"
+        out += "Alarms fired: ${prefs(ctx).getLong("alarmsFired", 0)}"
+        out += "Loop: ${if (RecordService.running) "running" else "dead"}"
+        if (CallState.route(ctx) == CallState.Route.PRIVATE) out += "Paused: call"
         QuietModes.active(ctx)?.let { out += "Paused now by: $it" }
         statsLine(ctx)?.let { out += it }
         prefs(ctx).getString("lastEvent", null)?.let { out += "Last: $it" }
@@ -124,12 +193,27 @@ object Scheduler {
         }
     }
 
-    fun start(ctx: Context) {
-        if (RecordService.running) return
-        if (ShizukuStarter.startRecording(ctx)) { note(ctx, "window started"); return }
-        note(ctx, "window start: Shizuku ${ShizukuStarter.state().name.lowercase().replace('_', ' ')}, posted a Start notification")
+    @Synchronized
+    fun start(ctx: Context): Boolean {
+        if (RecordService.running) return true
+        if (!insideWindow(ctx)) return false
+        val cooldown = LoopRestarts.cooldown(ctx)
+        if (cooldown > 0) {
+            armProbe(ctx, cooldown)
+            return false
+        }
+        if (RecordService.isStopping) {
+            scheduleRetry(ctx, STOP_RETRY_MS)
+            return false
+        }
+        if (ShizukuStarter.startRecording(ctx)) {
+            ctx.getSystemService(AlarmManager::class.java).cancel(retry(ctx))
+            return true
+        }
+        val status = "window start failed: Shizuku ${ShizukuStarter.state().name.lowercase().replace('_', ' ')}"
+        note(ctx, status)
+        EventLog.add(ctx, status)
         scheduleRetry(ctx)
-        // No Shizuku: ask. A tap on the notification's action is a user start, so the mic works.
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("sched", "Scheduled recaps", NotificationManager.IMPORTANCE_HIGH))
         val go = PendingIntent.getForegroundService(ctx, 2,
@@ -143,37 +227,51 @@ object Scheduler {
             .setAutoCancel(true)
             .addAction(Notification.Action.Builder(null, "Start", go).build())
             .build())
+        return false
     }
 
-    /** A start that failed (Shizuku not ready yet) is tried again in 3 minutes while the window lasts. */
-    private fun scheduleRetry(ctx: Context) {
-        if (!RecapSchedule.inside(windows(ctx), LocalDateTime.now())) return
-        val retry = PendingIntent.getBroadcast(ctx, 1,
-            Intent(ctx, AlarmReceiver::class.java).setAction(ACTION_ALARM).putExtra("start", true),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        ctx.getSystemService(AlarmManager::class.java).setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 180_000, retry)
+    private fun retry(ctx: Context) = PendingIntent.getBroadcast(ctx, 1,
+        Intent(ctx, AlarmReceiver::class.java).setAction(ACTION_ALARM).putExtra("start", true),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    private fun scheduleRetry(ctx: Context, delayMs: Long = RETRY_MS) {
+        if (insideWindow(ctx)) {
+            arm(ctx, AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + delayMs, retry(ctx), "window retry")
+        }
     }
 
     fun end(ctx: Context) {
+        cancelProbe(ctx)
         ctx.getSystemService(NotificationManager::class.java).cancel(2)
-        if (RecordService.running && RecordService.scheduled) {
-            ctx.startService(Intent(ctx, RecordService::class.java).setAction(RecordService.ACTION_STOP))
+        if (RecordService.scheduled) {
+            ctx.startService(Intent(ctx, RecordService::class.java).setAction(RecordService.ACTION_STOP)
+                .putExtra(RecordService.EXTRA_STOP_REASON, "window ended"))
         }
     }
 }
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        // Starting waits for Shizuku's binder after a cold start, so work off the main thread.
         val result = goAsync()
         Thread {
             try {
                 when (intent.action) {
-                    Scheduler.ACTION_ALARM -> if (intent.getBooleanExtra("start", false)) Scheduler.start(ctx) else Scheduler.end(ctx)
+                    Scheduler.ACTION_PROBE -> {
+                        EventLog.alarmFired(ctx, "probe")
+                        RecordService.deliverWake(ctx)
+                    }
+                    Scheduler.ACTION_ALARM -> {
+                        val isStart = intent.getBooleanExtra("start", false)
+                        EventLog.alarmFired(ctx, if (isStart) "window start" else "window end")
+                        EventLog.add(ctx, if (isStart) "window start" else "window end")
+                        if (Scheduler.insideWindow(ctx)) Scheduler.start(ctx) else Scheduler.end(ctx)
+                    }
                 }
-                // Boot, app update, time or zone change, or an alarm: re-arm (and catch up if inside a window).
-                Scheduler.reschedule(ctx, catchUp = intent.action != Scheduler.ACTION_ALARM)
-            } finally { result.finish() }
+                Scheduler.reschedule(ctx, catchUp = intent.action != Scheduler.ACTION_ALARM &&
+                    intent.action != Scheduler.ACTION_PROBE)
+            } finally {
+                result.finish()
+            }
         }.start()
     }
 }
