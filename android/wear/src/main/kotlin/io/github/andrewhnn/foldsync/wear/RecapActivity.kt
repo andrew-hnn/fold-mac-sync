@@ -40,6 +40,7 @@ import java.util.Date
  */
 class RecapActivity : ComponentActivity() {
     private var running by mutableStateOf(false)
+    private var phase by mutableStateOf<RecordService.Phase?>(null)
     private var status by mutableStateOf(emptyList<String>())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,19 +52,32 @@ class RecapActivity : ComponentActivity() {
                     val tick by WatchStore.changes.collectAsState()
                     var recaps by remember { mutableStateOf(WatchStore.all(this@RecapActivity)) }
                     LaunchedEffect(tick) { recaps = WatchStore.all(this@RecapActivity) }
-                    LaunchedEffect(Unit) { while (true) { running = RecordService.running; status = Scheduler.status(this@RecapActivity); delay(1000) } }
+                    LaunchedEffect(Unit) { while (true) {
+                        running = RecordService.running
+                        phase = RecordService.currentPhase
+                        status = Scheduler.status(this@RecapActivity)
+                        delay(1000)
+                    } }
                     val list = rememberScalingLazyListState()
                     ScreenScaffold(scrollState = list) { pad ->
                         ScalingLazyColumn(state = list, contentPadding = pad, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             item { ListHeader { Text(getString(R.string.app_name)) } }
                             item {
                                 Button(onClick = ::toggle, modifier = Modifier.fillMaxWidth(),
-                                    label = { Text(getString(if (running) R.string.stop else R.string.start), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
-                                    secondaryLabel = { Text(getString(if (running) R.string.recording_short else R.string.idle_short), style = MaterialTheme.typography.bodySmall) })
+                                    label = { Text(if (running && RecordService.scheduled) "Stop listening" else getString(if (running) R.string.stop else R.string.start),
+                                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
+                                    secondaryLabel = { Text(when (phase) {
+                                        RecordService.Phase.WAITING -> "Waiting for next mic check · mic off"
+                                        RecordService.Phase.PROBING -> "Checking for speech · mic on"
+                                        RecordService.Phase.CONVERSATION -> "Recording conversation · mic on"
+                                        RecordService.Phase.PAUSED -> "Paused by quiet mode · mic off"
+                                        RecordService.Phase.MANUAL -> "Manual recording · mic on"
+                                        null -> getString(R.string.idle_short)
+                                    }, style = MaterialTheme.typography.bodySmall) })
                             }
                             item {
                                 androidx.compose.foundation.layout.Column(Modifier.clickable { Scheduler.resetStats(this@RecapActivity) }.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("Scheduled recording", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text("Automatic listening", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     status.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 }
                             }

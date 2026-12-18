@@ -45,6 +45,8 @@ import java.util.UUID
  * Chunks the Fold can't take yet stay in filesDir/pending and go with the next send.
  */
 class RecordService : Service() {
+    enum class Phase { WAITING, PROBING, CONVERSATION, PAUSED, MANUAL }
+    @Volatile private var phase = Phase.WAITING
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
         Log.e(TAG, "recording loop crashed", error)
         Scheduler.note(this, "error: loop crashed: ${error.javaClass.simpleName}")
@@ -90,6 +92,7 @@ class RecordService : Service() {
         session = UUID.randomUUID().toString()
         chunks = 0
         val began = SystemClock.elapsedRealtime()
+        phase = if (scheduled) Phase.WAITING else Phase.MANUAL
         if (!scheduled) Scheduler.note(this, "manual recording since ${LocalTime.now().toString().take(5)}")
         loop = if (scheduled) scope.launch { adaptive() } else scope.launch {
             val reason = try {
@@ -146,8 +149,10 @@ class RecordService : Service() {
             try {
                 quietCheckedAt = 0L
                 if (quietNow()) {
+                    phase = Phase.PAUSED
                     Scheduler.note(this, "paused by $quietReason")
                 } else {
+                    phase = Phase.PROBING
                     speechProbe().use { listen(probeMs, it) }
                 }
             } catch (e: CancellationException) {
@@ -157,6 +162,8 @@ class RecordService : Service() {
                 discardUnaccepted()
                 Log.w(TAG, "scheduled recording failed", e)
                 Scheduler.note(this, "error: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(60)}")
+            } finally {
+                if (phase != Phase.PAUSED) phase = Phase.WAITING
             }
             try { withWakeLockReleased { sleepUntilAlarm(gapMs) } }
             catch (e: CancellationException) { throw e }
@@ -229,6 +236,7 @@ class RecordService : Service() {
                     now - began >= MAX_CONVERSATION_MS
             }
             Scheduler.probe(this, "speech (${detected.frameStatus()})")
+            phase = Phase.CONVERSATION
             Scheduler.note(this, "recording a conversation")
             while (!shouldStop()) {
                 recordPcmChunk(publish = false) {
@@ -417,7 +425,8 @@ class RecordService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, RecapActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, "rec")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle(getString(R.string.notif_title))
+            .setContentTitle(if (scheduled) "Automatic listening is on" else "Manual recap recording")
+            .setContentText(if (scheduled) "Mic opens for brief checks and conversations" else "Recording until stopped")
             .setContentIntent(open)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, getString(R.string.stop), stop).build())
@@ -450,5 +459,6 @@ class RecordService : Service() {
         private const val TAG = "RecapRecord"
         @Volatile private var activeService: RecordService? = null
         val running: Boolean get() = activeService?.loop?.isActive == true
+        val currentPhase: Phase? get() = activeService?.takeIf { it.loop?.isActive == true }?.phase
     }
 }
