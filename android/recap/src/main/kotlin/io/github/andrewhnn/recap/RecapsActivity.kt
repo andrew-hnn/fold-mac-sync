@@ -487,6 +487,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
             item { TextButton({ WatchSync.pushAll(ctx) }) { Text("Resend all recaps to the watch") } }
+            item { TextButton({ ctx.startActivity(android.content.Intent(ctx, ProbeActivity::class.java)) }) { Text("Local agent probe (test)") } }
         }
     }
 }

@@ -27,6 +27,8 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".ProbeActivity" android:exported="false" />
+
         <service
             android:name=".RecapListenerService"
             android:exported="true">
