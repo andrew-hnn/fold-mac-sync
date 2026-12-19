@@ -84,6 +84,9 @@ object Gemma {
         } finally { engine.close() }
     }
 
+    /** A loaded engine (GPU, else CPU) for callers that keep it warm. The caller closes it. */
+    fun open(ctx: Context): Engine = runCatching { make(ctx, gpu = true) }.getOrElse { Log.w(TAG, "GPU engine failed", it); make(ctx, gpu = false) }
+
     private fun make(ctx: Context, gpu: Boolean) = Engine(EngineConfig(
         modelPath = model(ctx).path,
         backend = if (gpu) Backend.GPU() else Backend.CPU(),
