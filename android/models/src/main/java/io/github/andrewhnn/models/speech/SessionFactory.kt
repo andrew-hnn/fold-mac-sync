@@ -2,7 +2,9 @@ package io.github.andrewhnn.models.speech
 
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import android.app.ActivityManager
 import android.os.Build
+import android.os.Debug
 import android.system.Os
 import android.util.Log
 import java.io.File
@@ -14,6 +16,8 @@ internal class Sessions(val encoder: OrtSession, val decoder: OrtSession, val ba
 }
 
 internal object SessionFactory {
+    private const val MIN_FREE_MB = 3072L
+
     private fun threads(): Int {
         val cores = Runtime.getRuntime().availableProcessors()
         val speeds = (0 until cores).mapNotNull {
@@ -54,17 +58,25 @@ internal object SessionFactory {
     /** AI Hub context binaries need libQnnHtp.so, its V75 stub and the unsigned V75 skel (from the qnn-runtime AAR) in nativeLibraryDir. */
     private fun openQnn(store: ModelStore, env: OrtEnvironment): Sessions {
         require(Build.SOC_MODEL.startsWith("SM8650", true)) { "QNN assets are built for SM8650 only (this is ${Build.SOC_MODEL})" }
+        // The 1.75 GB encoder context is mapped by both the app and the DSP; low-memory kills hit other apps too, so refuse early.
+        val am = store.appContext.getSystemService(ActivityManager::class.java)
+        fun availMb() = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem shr 20
+        fun log(stage: String) = Log.i("Whisper", "QNN memory $stage: avail ${availMb()} MB, app PSS ${Debug.getPss() / 1024} MB")
+        log("before load")
+        check(availMb() >= MIN_FREE_MB) { "Only ${availMb()} MB free; QNN Whisper needs $MIN_FREE_MB MB" }
         Os.setenv("ADSP_LIBRARY_PATH", "${store.libDir};/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp", true)
         System.loadLibrary("QnnHtp")
         fun session(file: File) = OrtSession.SessionOptions().use { options ->
             options.addConfigEntry("session.disable_cpu_ep_fallback", "1")
-            options.addQnn(mapOf("backend_path" to "libQnnHtp.so"))
+            options.addQnn(mapOf("backend_path" to "libQnnHtp.so", "htp_performance_mode" to "burst"))
             env.createSession(file.path, options)
         }
         val encoder = session(File(store.dir, store.encoder))
+        log("after encoder")
         try {
             require("input_features" in encoder.inputNames && "k_cache_cross_0" in encoder.outputNames)
             val decoder = session(File(store.dir, store.decoder))
+            log("after decoder")
             require("attention_mask" in decoder.inputNames && "logits" in decoder.outputNames)
             return Sessions(encoder, decoder, Backend.QNN_HTP)
         } catch (e: Throwable) {

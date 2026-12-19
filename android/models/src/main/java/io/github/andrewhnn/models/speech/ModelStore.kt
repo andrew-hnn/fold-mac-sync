@@ -10,6 +10,7 @@ import java.net.URL
 
 class ModelStore(ctx: Context, val variant: Variant = Variant.INT8) {
     internal val libDir: String = ctx.applicationInfo.nativeLibraryDir
+    internal val appContext: Context = ctx.applicationContext
     enum class Variant(val suffix: String, val encoderMB: Int, val decoderMB: Int) {
         INT8("int8", 615, 420), Q4("q4", 405, 319),
         /** Qualcomm AI Hub QNN context binaries for SM8650, installed manually (adb push); never downloaded. */
