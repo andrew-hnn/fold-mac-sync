@@ -28,4 +28,4 @@ rootProject.name = "FoldSync"
 include(":app")
 include(":airplay", ":capture")
 // Conversation recaps (docs/recap.md): :wear on the Galaxy Watch, :recap on the phone (same applicationId).
-include(":wear", ":recap")
+include(":wear", ":recap", ":models")

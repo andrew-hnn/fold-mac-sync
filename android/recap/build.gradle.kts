@@ -47,6 +47,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":models"))
     testImplementation("junit:junit:4.13.2")
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.play.services)
