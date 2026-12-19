@@ -89,10 +89,11 @@ object Gemma {
         engine.createConversation().use { it.sendMessage(prompt).toString().trim() }
     }
 
-    /** Both steps with one model load: listen to the audio, then write the recap from that transcript. */
+    /** Summarises supplied text, falling back to audio only when no transcript was supplied. */
     suspend fun process(ctx: Context, chunks: List<File>, language: String, system: String,
+        supplied: String? = null,
         decisionPrompt: ((String) -> String?)? = null): Result = withEngine(ctx) { engine ->
-        val transcript = transcribe(engine, chunks, language)
+        val transcript = supplied ?: Speech.checked(transcribe(engine, chunks, language))
         val t = System.currentTimeMillis()
         val summary = if (transcript.isBlank()) "No speech recognised." else
             engine.createConversation().use { it.sendMessage("$system\n\nTranscript:\n$transcript").toString().trim() }
@@ -141,7 +142,7 @@ object Gemma {
     }
 
     /** Decodes the Ogg chunks to 16 kHz mono PCM and cuts it into WAV segments of [SEGMENT_SEC]. */
-    private fun segments(chunks: List<File>): List<ByteArray> {
+    internal fun segments(chunks: List<File>): List<ByteArray> {
         val pcm = ByteArrayOutputStream()
         for (f in chunks) runCatching { OpusDecoder.decodeTo(f, pcm) }.onFailure { Log.w(TAG, "decode ${f.name}", it) }
         val all = pcm.toByteArray()

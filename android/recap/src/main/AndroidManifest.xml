@@ -9,6 +9,7 @@
     <!-- Recaps are transcribed and summarised in a foreground service so they finish with the screen off. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
@@ -57,5 +58,6 @@
                 <action android:name="io.github.andrewhnn.recap.PROCESS" />
             </intent-filter>
         </receiver>
+        <service android:name=".SpeechDownloadService" android:exported="false" android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

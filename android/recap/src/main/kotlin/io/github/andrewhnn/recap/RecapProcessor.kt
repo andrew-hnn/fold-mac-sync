@@ -49,26 +49,26 @@ object RecapProcessor {
             var gemmaDecision: String? = null
             val recap = try {
                 Gemma.finishDownload(ctx)
-                // Gemma first: it listens to the audio itself and, unlike Nano, also runs in the background.
+                val whisper = Speech.transcript(ctx, chunks)
                 val zone = ZoneId.systemDefault()
                 val day = Instant.ofEpochMilli(System.currentTimeMillis()).atZone(zone).toLocalDate()
                 val mergeChoices = RecapStore.all(ctx).asSequence()
                     .filter { it.id != session && it.error == null && !Summariser.rejected(it.summary) }
                     .filter { Instant.ofEpochMilli(it.endedAt).atZone(zone).toLocalDate() == day }
                     .take(20).map { MergeDecision.Candidate(it.id, it.endedAt, it.summary) }.toList()
-                val gemma = if (Gemma.available(ctx)) runCatching {
-                    Gemma.process(ctx, chunks, language, Summariser.SYSTEM) { summary ->
+                val gemma = if (whisper != "" && Gemma.available(ctx)) runCatching {
+                    Gemma.process(ctx, chunks, language, Summariser.SYSTEM, whisper) { summary ->
                         mergeChoices.takeIf { it.isNotEmpty() }?.let { MergeDecision.prompt(summary, it, zone) }
                     }
                 }
-                    .onFailure { Log.w("Recap", "Gemma failed", it) }.getOrNull()?.also { Log.i("Recap", "transcribed and summarised with Gemma") }
+                    .onFailure { Log.w("Recap", "Gemma failed", it) }.getOrNull()?.also { Log.i("Recap", "summarised with Gemma") }
                     ?.takeIf { it.summary.isNotBlank() } else null
                 gemmaDecision = gemma?.continuation
-                transcript = gemma?.transcript
-                    ?: runCatching { OnDevice.transcribe(chunks, language) }
+                transcript = whisper ?: gemma?.transcript
+                    ?: Speech.checked(runCatching { OnDevice.transcribe(chunks, language) }
                         .onFailure { Log.w("Recap", "ML Kit speech failed", it) }.getOrNull()
                         ?.also { Log.i("Recap", "transcribed with ML Kit") }
-                    ?: Transcriber.transcribe(ctx, chunks, language)
+                    ?: Transcriber.transcribe(ctx, chunks, language))
                 val key = prefs.getString("anthropic_key", null).orEmpty()
                 // Without Gemma: Nano (AICore only allows it while Recap is on screen), then Claude.
                 val summary = gemma?.summary ?: if (transcript.isBlank()) "No speech recognised." else

@@ -1,5 +1,10 @@
 package io.github.andrewhnn.recap
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import io.github.andrewhnn.models.speech.EngineStatus
+import io.github.andrewhnn.models.speech.ModelStore
+
 import android.Manifest
 import android.os.Bundle
 import android.util.Log
@@ -450,7 +455,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
         LazyColumn(Modifier.fillMaxSize().padding(pad).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 OutlinedTextField(lang, { lang = it; prefs.edit().putString("language", it.trim().ifEmpty { null }).apply() },
-                    label = { Text("Transcription language (blank = phone's, e.g. en-US, vi-VN)") }, singleLine = true,
+                    label = { Text("Fallback transcription language (blank = phone's, e.g. en-US, vi-VN)") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth())
             }
             item {
@@ -499,6 +504,9 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
             }
             item {
+                SpeechSettings()
+            }
+            item {
                 var ai by remember { mutableStateOf("Checking on-device AI…") }
                 val scope = rememberCoroutineScope()
                 LaunchedEffect(lang) {
@@ -545,6 +553,80 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
             item { TextButton({ WatchSync.pushAll(ctx) }) { Text("Resend all recaps to the watch") } }
+        }
+    }
+}
+
+@Composable
+private fun SpeechSettings() {
+    val ctx = LocalContext.current
+    val prefs = RecapProcessor.prefs(ctx)
+    val scope = rememberCoroutineScope()
+    var variant by remember { mutableStateOf(prefs.getString(Speech.VARIANT, null) ?: "int8") }
+    var language by remember { mutableStateOf(prefs.getString(Speech.LANGUAGE, null) ?: "auto") }
+    var store by remember(variant) { mutableStateOf<ModelStore?>(null) }
+    var status by remember(variant) { mutableStateOf<EngineStatus?>(null) }
+    var size by remember(variant) { mutableStateOf(0L) }
+    var timing by remember { mutableStateOf("") }
+    LaunchedEffect(variant) {
+        val model = try {
+            withContext(Dispatchers.IO) { Speech.store(ctx, variant) }
+        } catch (e: IllegalStateException) {
+            status = EngineStatus.Failed(e.message ?: "Storage unavailable")
+            return@LaunchedEffect
+        }
+        store = model
+        while (true) {
+            val snapshot = withContext(Dispatchers.IO) { model.status to model.sizeBytes() }
+            status = snapshot.first
+            size = snapshot.second
+            timing = prefs.getString(Speech.TIMING, "").orEmpty()
+            delay(750)
+        }
+    }
+    val downloading = status is EngineStatus.Downloading
+    val description = when (val s = status) {
+        is EngineStatus.Ready -> "Ready ${s.backend.name.replace('_', ' ')}"
+        is EngineStatus.Downloading -> "Downloading ${s.progress}%"
+        is EngineStatus.Failed -> "Failed · ${s.message}"
+        EngineStatus.NotDownloaded -> "Not downloaded"
+        null -> "Checking…"
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Speech engine", style = MaterialTheme.typography.titleSmall)
+            Text("Whisper · $description · ${size / 1000000} MB on disk", style = MaterialTheme.typography.bodySmall)
+            Row {
+                for ((id, label) in listOf("int8" to "Int8", "q4" to "Compact (q4)")) {
+                    TextButton({
+                        variant = id
+                        prefs.edit().putString(Speech.VARIANT, id).apply()
+                    }, enabled = !downloading) { Text(if (variant == id) "✓ $label" else label) }
+                }
+            }
+            Row {
+                TextButton({
+                    if (downloading) store?.cancel() else ctx.startForegroundService(
+                        android.content.Intent(ctx, SpeechDownloadService::class.java).putExtra(Speech.VARIANT, variant))
+                }, enabled = store != null && status != null && status !is EngineStatus.Ready) {
+                    Text(if (downloading) "Cancel" else "Download")
+                }
+                TextButton({
+                    val selected = store
+                    scope.launch { selected?.delete() }
+                }, enabled = !downloading && size > 0) { Text("Delete") }
+            }
+            Text("Speech language", style = MaterialTheme.typography.labelLarge)
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                for ((id, label) in listOf("auto" to "Auto", "vi" to "Vietnamese", "en" to "English")) {
+                    TextButton({
+                        language = id
+                        prefs.edit().putString(Speech.LANGUAGE, id).apply()
+                    }) { Text(if (language == id) "✓ $label" else label) }
+                }
+            }
+            if (timing.isNotEmpty()) Text(timing, Modifier.horizontalScroll(rememberScrollState()),
+                maxLines = 1, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
