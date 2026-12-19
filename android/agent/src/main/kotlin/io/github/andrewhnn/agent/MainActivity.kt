@@ -30,6 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import io.github.andrewhnn.models.speech.EngineStatus
+import io.github.andrewhnn.models.speech.ModelStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,7 +59,9 @@ private fun ProbeScreen() {
     var log by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
-    fun refresh() { Gemma.finishDownload(ctx); status = Gemma.status(ctx) }
+    val whisperStore = remember { ModelStore(ctx) }
+    var whisperLine by remember { mutableStateOf("") }
+    fun refresh() { Gemma.finishDownload(ctx); status = Gemma.status(ctx) + "\nWhisper large-v3-turbo: " + whisperStore.status.toString() + whisperLine }
     androidx.compose.runtime.LaunchedEffect(Unit) { refresh() }
 
     val startRun = {
@@ -84,6 +88,13 @@ private fun ProbeScreen() {
             Text("Local agent probe", style = MaterialTheme.typography.headlineMedium)
             Text(status, style = MaterialTheme.typography.bodyMedium)
             Button(onClick = { Gemma.download(ctx); refresh() }, enabled = !Gemma.available(ctx)) { Text("Download Gemma 4 E2B (~2.6 GB)") }
+            Button(onClick = {
+                scope.launch {
+                    try { whisperStore.download { whisperLine = " ($it%)"; status = Gemma.status(ctx) + "\nWhisper: downloading $it%" }; whisperLine = "" }
+                    catch (e: Throwable) { whisperLine = " failed: ${e.message}" }
+                    refresh()
+                }
+            }, enabled = whisperStore.status !is EngineStatus.Ready) { Text("Download Whisper (~1 GB, keep this screen open)") }
             Button(onClick = {
                 refresh()
                 if (!Gemma.available(ctx)) log = "Download Gemma first."

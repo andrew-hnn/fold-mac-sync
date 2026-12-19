@@ -40,6 +40,7 @@ android {
 
 dependencies {
     implementation(project(":model-api"))
+    implementation(project(":models"))
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
