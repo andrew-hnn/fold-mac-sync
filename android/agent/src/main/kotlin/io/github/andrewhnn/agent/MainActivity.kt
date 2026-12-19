@@ -37,8 +37,8 @@ import java.util.Locale
 
 /**
  * Local-agent probe : records a short spoken command, then times
- * speech-to-text (ML Kit basic speech) and Gemini Nano turning the text into a JSON action.
- * Nothing is saved as a recap. Nano only works while this screen is open (AICore blocks background use).
+ * speech-to-text (ML Kit basic speech) (Gemma comes next; Nano was dropped).
+ * Nothing is saved as a recap.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,10 +46,6 @@ class MainActivity : ComponentActivity() {
         setContent { MaterialTheme { ProbeScreen() } }
     }
 }
-
-private const val AGENT_SYSTEM = """You are a phone assistant. Turn the user's spoken command into one JSON object and reply with ONLY that JSON, no other text.
-Schema: {"action": one of ["set_timer","set_alarm","send_message","call","open_app","search","note","unknown"], "args": {...}}
-Example: "set a timer for ten minutes" -> {"action":"set_timer","args":{"minutes":10}}"""
 
 @Composable
 private fun ProbeScreen() {
@@ -105,9 +101,5 @@ private suspend fun run(ctx: android.content.Context, say: suspend (String) -> U
     val (mlkit, msMl) = timed { OnDevice.transcribe(listOf(file), lang) }
     say("ML Kit basic speech: ${msMl} ms\n\"${mlkit.orEmpty()}\"")
     val text = mlkit.orEmpty()
-    if (text.isBlank()) { say("No speech recognised, so nothing for Nano to act on."); return }
-    val (nano, msN) = timed { if (OnDevice.nanoAvailable()) OnDevice.summarise(AGENT_SYSTEM, text) else null }
-    say(if (nano == null) "Gemini Nano: not available right now (open this screen in the foreground; check Settings > On-device AI)."
-        else "Gemini Nano (text to JSON action): ${msN} ms\n$nano")
-    say("Backend: AICore doesn't report whether Nano runs on the NPU, GPU or CPU. Gemma 4 via LiteRT-LM comes next for comparison.")
+    say(if (text.isBlank()) "No speech recognised." else "Heard: \"$text\". Next step: Gemma 4 (LiteRT-LM) turns this into an action.")
 }
