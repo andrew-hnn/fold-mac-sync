@@ -77,8 +77,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalConfiguration
@@ -250,39 +248,45 @@ private fun RecapList(tab: Int, items: List<Recap>, selected: String?, onOpen: (
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, letterSpacing = 0.8.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    itemsIndexed(rs, key = { _, r -> "s${r.id}" }) { i, r -> SummaryRow(r, i, rs.size, r.id == selected, onOpen) }
+                    itemsIndexed(rs, key = { _, r -> "s${r.id}" }) { i, r -> SummaryRow(r, i, r.id == selected, onOpen) }
                 }
-            } else itemsIndexed(ofDay, key = { _, r -> "r${r.id}" }) { i, r -> RecordingRow(r, i, ofDay.size, r.id == selected, onOpen) }
+            } else itemsIndexed(ofDay, key = { _, r -> "r${r.id}" }) { i, r -> RecordingRow(r, i, r.id == selected, onOpen) }
         }
     }
 }
 
-/** One row of a segmented group (Material 3 Expressive SegmentedListItem): the group's first and last rows get the big corners. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/** A distinct, colored surface for each recap; selected items use the strongest accent. */
 @Composable
-private fun SegmentRow(index: Int, count: Int, selected: Boolean, onClick: () -> Unit, overline: String? = null,
+private fun RecapCard(index: Int, selected: Boolean, onClick: () -> Unit, overline: String? = null,
                        supporting: (@Composable () -> Unit)? = null, content: @Composable () -> Unit) {
-    SegmentedListItem(
-        selected = selected, onClick = onClick,
-        shapes = ListItemDefaults.segmentedShapes(index, count),
-        colors = ListItemDefaults.segmentedColors(),
-        modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 2.dp),
-        overlineContent = overline?.let { { Text(it) } },
-        supportingContent = supporting,
-        content = content,
-    )
+    val scheme = MaterialTheme.colorScheme
+    val (container, foreground) = when {
+        selected -> scheme.primary to scheme.onPrimary
+        index % 3 == 0 -> scheme.primaryContainer to scheme.onPrimaryContainer
+        index % 3 == 1 -> scheme.secondaryContainer to scheme.onSecondaryContainer
+        else -> scheme.tertiaryContainer to scheme.onTertiaryContainer
+    }
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = container, contentColor = foreground)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            overline?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = foreground.copy(alpha = 0.8f)) }
+            content()
+            supporting?.invoke()
+        }
+    }
 }
 
 @Composable
-private fun SummaryRow(r: Recap, index: Int, count: Int, selected: Boolean, onOpen: (Recap) -> Unit) =
-    SegmentRow(index, count, selected, { onOpen(r) }, overline = "${timeText(r)} · ${r.minutes} min", supporting = {
+private fun SummaryRow(r: Recap, index: Int, selected: Boolean, onOpen: (Recap) -> Unit) =
+    RecapCard(index, selected, { onOpen(r) }, overline = "${timeText(r)} · ${r.minutes} min", supporting = {
         val preview = WatchSync.body(r).ifBlank { r.error.orEmpty() }.replace('\n', ' ')
         if (preview.isNotBlank()) Text(preview, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }) { Text(titleOf(r), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMediumEmphasized) }
 
 @Composable
-private fun RecordingRow(r: Recap, index: Int, count: Int, selected: Boolean, onOpen: (Recap) -> Unit) =
-    SegmentRow(index, count, selected, { onOpen(r) }, supporting = {
+private fun RecordingRow(r: Recap, index: Int, selected: Boolean, onOpen: (Recap) -> Unit) =
+    RecapCard(index, selected, { onOpen(r) }, supporting = {
         Text(listOf(WatchSync.title(r).ifBlank { null }, if (r.transcript.isNotBlank()) "Transcript attached" else "No transcript")
             .filterNotNull().joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }) { Text("${timeText(r)} · ${r.minutes} min", style = MaterialTheme.typography.titleMediumEmphasized) }

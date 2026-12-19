@@ -150,7 +150,7 @@ object Scheduler {
         val hrs = (System.currentTimeMillis() - since) / 3_600_000.0
         val min = p.getLong("micMs", 0) / 60_000.0
         val probeMin = p.getLong("probeMicMs", 0L) / 60_000.0
-        return "Mic %.1f min probing (%d checks), %.1f min recording in %.1f h. Tap to reset."
+        return "Mic %.1f min probing (%d checks), %.1f min recording in %.1f h."
             .format(probeMin, p.getInt("probes", 0), min, hrs)
     }
 
