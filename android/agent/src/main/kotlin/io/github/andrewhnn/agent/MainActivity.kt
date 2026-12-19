@@ -3,7 +3,12 @@ package io.github.andrewhnn.agent
 import android.media.MediaRecorder
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -52,17 +57,25 @@ private fun ProbeScreen() {
     val scope = rememberCoroutineScope()
     var log by remember { mutableStateOf("Tap the button, wait for the cue, then say a short command such as 'set a timer for ten minutes'. Keep the phone close, as you would for a voice assistant.") }
     var busy by remember { mutableStateOf(false) }
+    val startRun = {
+        scope.launch {
+            busy = true
+            val lines = mutableListOf<String>()
+            suspend fun say(s: String) { lines += s; log = lines.joinToString("\n\n") }
+            try { run(ctx, ::say) } catch (e: Exception) { say("Failed: ${e.message ?: e}") }
+            busy = false
+        }
+        Unit
+    }
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) startRun() else log = "Microphone permission denied: the probe can't record without it."
+    }
     Scaffold { pad ->
         Column(Modifier.padding(pad).padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Local agent probe", style = MaterialTheme.typography.headlineMedium)
             Button(onClick = {
-                scope.launch {
-                    busy = true
-                    val lines = mutableListOf<String>()
-                    suspend fun say(s: String) { lines += s; log = lines.joinToString("\n\n") }
-                    try { run(ctx, ::say) } catch (e: Exception) { say("Failed: ${e.message ?: e}") }
-                    busy = false
-                }
+                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startRun()
+                else askMic.launch(Manifest.permission.RECORD_AUDIO)
             }, enabled = !busy) { Text(if (busy) "Working…" else "Record 4 s and run") }
             SelectionContainer { Text(log, style = MaterialTheme.typography.bodyMedium) }
         }
