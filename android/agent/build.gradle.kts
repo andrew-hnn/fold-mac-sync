@@ -45,9 +45,6 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
-    // On-device Gemini Nano (AICore, Prompt API) and ML Kit speech recognition.
-    implementation(libs.mlkit.genai.prompt)
-    implementation(libs.mlkit.genai.speech)
     // Gemma 4 E2B through LiteRT-LM: the background/offline fallback.
     implementation(libs.litertlm.android)
 }
