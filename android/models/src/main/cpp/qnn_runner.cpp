@@ -81,6 +81,29 @@ void setClientBuf(Qnn_Tensor_t& t, void* data, uint32_t size) {
   }
 }
 
+const char* tensorTypeName(const Qnn_Tensor_t& t) {
+  switch (t.version == QNN_TENSOR_VERSION_2 ? t.v2.type : t.v1.type) {
+    case QNN_TENSOR_TYPE_APP_WRITE: return "APP_WRITE";
+    case QNN_TENSOR_TYPE_APP_READ: return "APP_READ";
+    case QNN_TENSOR_TYPE_APP_READWRITE: return "APP_READWRITE";
+    case QNN_TENSOR_TYPE_NATIVE: return "NATIVE";
+    case QNN_TENSOR_TYPE_STATIC: return "STATIC";
+    default: return "OTHER";
+  }
+}
+
+void dump(const char* label, const std::vector<Spec>& v) {
+  for (size_t i = 0; i < v.size(); i++) {
+    const Qnn_Tensor_t& t = v[i].tensor;
+    std::string dims;
+    for (uint32_t d = 0; d < tensorRank(t); d++) dims += (d ? "x" : "") + std::to_string(tensorDims(t)[d]);
+    uint64_t id = t.version == QNN_TENSOR_VERSION_2 ? t.v2.id : t.v1.id;
+    uint32_t enc = t.version == QNN_TENSOR_VERSION_2 ? (uint32_t)t.v2.quantizeParams.quantizationEncoding : (uint32_t)t.v1.quantizeParams.quantizationEncoding;
+    LOGI("%s[%zu] %s v%d id=%llu %s dtype=0x%x dims=%s bytes=%u quantEnc=%u", label, i, v[i].name.c_str(), (int)t.version,
+         (unsigned long long)id, tensorTypeName(t), (unsigned)tensorType(t), dims.c_str(), v[i].bytes, enc);
+  }
+}
+
 void* openLib(const std::string& dir, const char* name) {
   std::string path = dir + "/" + name;
   void* h = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
@@ -206,6 +229,8 @@ JNIEXPORT jlong JNICALL Java_io_github_andrewhnn_models_speech_QnnNative_load(JN
     munmap(map, size);
     g->map = nullptr;
   }
+  dump("in", g->in);
+  dump("out", g->out);
   LOGI("loaded %s: %zu inputs, %zu outputs, %zu MB binary (%s)", path.c_str(), g->in.size(), g->out.size(), size >> 20, keepMapped ? "kept mapped" : "unmapped");
   return (jlong)g;
 }
@@ -246,7 +271,12 @@ JNIEXPORT void JNICALL Java_io_github_andrewhnn_models_speech_QnnNative_execute(
     out.push_back(t);
   }
   Qnn_ErrorHandle_t e = g_qnn.graphExecute(g->graph, in.data(), (uint32_t)in.size(), out.data(), (uint32_t)out.size(), nullptr, nullptr);
-  if (e != QNN_SUCCESS) throwJava(env, "graphExecute failed: " + std::to_string((long)e));
+  if (e != QNN_SUCCESS) {
+    dump("exec-in", g->in);
+    dump("exec-out", g->out);
+    throwJava(env, "graphExecute failed: " + std::to_string((long)e) + " (" + std::to_string(g->in.size()) + " inputs, " +
+              std::to_string(g->out.size()) + " outputs, first input " + (g->in.empty() ? "-" : g->in[0].name) + ")");
+  }
 }
 
 JNIEXPORT void JNICALL Java_io_github_andrewhnn_models_speech_QnnNative_free(JNIEnv*, jclass, jlong h) {
