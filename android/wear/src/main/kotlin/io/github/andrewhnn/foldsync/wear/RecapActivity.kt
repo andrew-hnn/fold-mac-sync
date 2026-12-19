@@ -82,6 +82,7 @@ class RecapActivity : ComponentActivity() {
                         }
                     }
                     val list = rememberScalingLazyListState()
+                    LaunchedEffect(diagnostics) { list.scrollToItem(0) }
                     ScreenScaffold(scrollState = list) { pad ->
                         ScalingLazyColumn(state = list, contentPadding = pad, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (diagnostics) {
