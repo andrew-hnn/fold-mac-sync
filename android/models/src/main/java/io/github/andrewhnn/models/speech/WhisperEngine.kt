@@ -25,8 +25,9 @@ class WhisperEngine(private val store: ModelStore, private val listener: TimingL
         val config = json("generation_config.json")
         return SessionFactory.open(store).also {
             sessions = it
-            if (it.backend == Backend.QNN_HTP) qnn = QnnDecoder(config, tokenizer)
-            else decoder = WhisperDecoder(it.decoder, config, tokenizer)
+            if (it.native != null) Unit
+            else if (it.backend == Backend.QNN_HTP) qnn = QnnDecoder(config, tokenizer)
+            else decoder = WhisperDecoder(it.decoder!!, config, tokenizer)
             store.state = EngineStatus.Ready(it.backend)
         }
     }
@@ -61,14 +62,14 @@ class WhisperEngine(private val store: ModelStore, private val listener: TimingL
             suspend fun window(start: Int, length: Int, retry: Boolean) {
                 currentCoroutineContext().ensureActive()
                 mel.compute(pcm, start, length, features)
-                val output = qnn?.run(sessions.encoder, sessions.decoder, features, lang)?.let {
+                val output = (sessions.native?.run(features, lang) ?: qnn?.run(sessions.encoder!!, sessions.decoder!!, features, lang))?.let {
                     listener?.onWindow(it.encoderMs, it.decodeMs, it.output.count, it.output.lang, it.output.probability)
                     it.output
                 } ?: run {
                 val t = System.nanoTime()
                 OnnxTensor.createTensor(OrtEnvironment.getEnvironment(), features,
                     longArrayOf(1, LogMel.BINS.toLong(), LogMel.FRAMES.toLong())).use { tensor ->
-                    sessions.encoder.run(mapOf("input_features" to tensor)).use { result ->
+                    sessions.encoder!!.run(mapOf("input_features" to tensor)).use { result ->
                         val encoded = System.nanoTime()
                         decoder.decode(result.get("last_hidden_state").get() as OnnxTensor, lang).also {
                             listener?.onWindow((encoded - t) / 1000000, (System.nanoTime() - encoded) / 1000000,

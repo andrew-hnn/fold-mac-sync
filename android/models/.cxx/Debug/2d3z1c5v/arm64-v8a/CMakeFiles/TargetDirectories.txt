@@ -1,0 +1,3 @@
+/Users/droo/springboard.vn/recap-npu/android/models/.cxx/Debug/2d3z1c5v/arm64-v8a/CMakeFiles/qnnwhisper.dir
+/Users/droo/springboard.vn/recap-npu/android/models/.cxx/Debug/2d3z1c5v/arm64-v8a/CMakeFiles/edit_cache.dir
+/Users/droo/springboard.vn/recap-npu/android/models/.cxx/Debug/2d3z1c5v/arm64-v8a/CMakeFiles/rebuild_cache.dir

@@ -1,0 +1,7 @@
+[
+{
+  "directory": "/Users/droo/springboard.vn/recap-npu/android/models/.cxx/Debug/2d3z1c5v/arm64-v8a",
+  "command": "/Users/droo/Library/Android/sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang++ --target=aarch64-none-linux-android33 --sysroot=/Users/droo/Library/Android/sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/sysroot -Dqnnwhisper_EXPORTS -I/Users/droo/springboard.vn/qairt/include/QNN -I/Users/droo/springboard.vn/qairt/include/QNN/System -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -fno-limit-debug-info  -fPIC -O2 -fno-exceptions -fno-rtti -Wall -o CMakeFiles/qnnwhisper.dir/qnn_runner.cpp.o -c /Users/droo/springboard.vn/recap-npu/android/models/src/main/cpp/qnn_runner.cpp",
+  "file": "/Users/droo/springboard.vn/recap-npu/android/models/src/main/cpp/qnn_runner.cpp"
+}
+]

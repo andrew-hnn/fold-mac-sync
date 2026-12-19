@@ -9,9 +9,10 @@ import android.system.Os
 import android.util.Log
 import java.io.File
 
-internal class Sessions(val encoder: OrtSession, val decoder: OrtSession, val backend: Backend) : AutoCloseable {
+internal class Sessions(val encoder: OrtSession?, val decoder: OrtSession?, val backend: Backend,
+                        val native: NativeQnn? = null) : AutoCloseable {
     override fun close() {
-        try { decoder.close() } finally { encoder.close() }
+        try { native?.close() } finally { try { decoder?.close() } finally { encoder?.close() } }
     }
 }
 
@@ -66,6 +67,13 @@ internal object SessionFactory {
         check(availMb() >= MIN_FREE_MB) { "Only ${availMb()} MB free; QNN Whisper needs $MIN_FREE_MB MB" }
         Os.setenv("ADSP_LIBRARY_PATH", "${store.libDir};/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp", true)
         System.loadLibrary("QnnHtp")
+        if (QnnNative.available) {
+            // Direct QNN C API: context binaries are mmap'd, not read into anonymous memory like ORT's provider does.
+            fun json(name: String) = org.json.JSONObject(File(store.dir, name).readText())
+            val native = NativeQnn(store.libDir, store.dir, json("generation_config.json"), WhisperTokenizer(json("tokenizer.json")))
+            log("after native load")
+            return Sessions(null, null, Backend.QNN_HTP, native)
+        }
         fun session(file: File) = OrtSession.SessionOptions().use { options ->
             options.addConfigEntry("session.disable_cpu_ep_fallback", "1")
             options.addQnn(mapOf("backend_path" to "libQnnHtp.so", "htp_performance_mode" to "burst"))
