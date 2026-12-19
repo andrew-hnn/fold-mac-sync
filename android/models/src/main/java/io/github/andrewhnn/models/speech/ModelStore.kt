@@ -9,15 +9,21 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 class ModelStore(ctx: Context, val variant: Variant = Variant.INT8) {
+    internal val libDir: String = ctx.applicationInfo.nativeLibraryDir
     enum class Variant(val suffix: String, val encoderMB: Int, val decoderMB: Int) {
-        INT8("int8", 615, 420), Q4("q4", 405, 319)
+        INT8("int8", 615, 420), Q4("q4", 405, 319),
+        /** Qualcomm AI Hub QNN context binaries for SM8650, installed manually (adb push); never downloaded. */
+        QNN("qnn", 1672, 431)
     }
 
     val dir = File(checkNotNull(ctx.getExternalFilesDir(null)) { "External storage unavailable" }, "Recap/models/whisper-large-v3-turbo-${variant.suffix}")
-    internal val encoder = "onnx/encoder_model_${variant.suffix}.onnx"
-    internal val decoder = "onnx/decoder_model_merged_${variant.suffix}.onnx"
+    private val qnn = variant == Variant.QNN
+    internal val encoder = if (qnn) "qnn/encoder_onnx/encoder.onnx" else "onnx/encoder_model_${variant.suffix}.onnx"
+    internal val decoder = if (qnn) "qnn/decoder_onnx/decoder.onnx" else "onnx/decoder_model_merged_${variant.suffix}.onnx"
     private val files = linkedMapOf(encoder to variant.encoderMB, decoder to variant.decoderMB,
-        "tokenizer.json" to 1, "generation_config.json" to 1, "preprocessor_config.json" to 1)
+        "tokenizer.json" to 1, "generation_config.json" to 1, "preprocessor_config.json" to 1).also {
+        if (qnn) { it["qnn/encoder_onnx/encoder.bin"] = 1; it["qnn/decoder_onnx/decoder.bin"] = 1 }
+    }
     internal val lock = Mutex()
     @Volatile internal var state: EngineStatus? = null
     @Volatile private var transfer: Job? = null
@@ -36,6 +42,7 @@ class ModelStore(ctx: Context, val variant: Variant = Variant.INT8) {
     }
 
     suspend fun download(progress: (Int) -> Unit = {}) = withContext(Dispatchers.IO) {
+        check(!qnn) { "QNN files are installed manually into $dir" }
         lock.withLock {
             transfer = coroutineContext.job
             try {

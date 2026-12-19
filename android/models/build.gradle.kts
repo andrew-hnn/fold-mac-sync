@@ -21,5 +21,6 @@ android {
 
 dependencies {
     api(libs.onnxruntime.android.qnn)
+    api(libs.qnn.runtime)
     implementation(libs.kotlinx.coroutines.android)
 }

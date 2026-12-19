@@ -11,6 +11,7 @@ class WhisperEngine(private val store: ModelStore, private val listener: TimingL
     override val status get() = store.status
     private var sessions: Sessions? = null
     private lateinit var decoder: WhisperDecoder
+    private var qnn: QnnDecoder? = null
     private val mel by lazy { LogMel() }
     private val features by lazy {
         ByteBuffer.allocateDirect(LogMel.BINS * LogMel.FRAMES * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
@@ -24,7 +25,8 @@ class WhisperEngine(private val store: ModelStore, private val listener: TimingL
         val config = json("generation_config.json")
         return SessionFactory.open(store).also {
             sessions = it
-            decoder = WhisperDecoder(it.decoder, config, tokenizer)
+            if (it.backend == Backend.QNN_HTP) qnn = QnnDecoder(config, tokenizer)
+            else decoder = WhisperDecoder(it.decoder, config, tokenizer)
             store.state = EngineStatus.Ready(it.backend)
         }
     }
@@ -59,8 +61,12 @@ class WhisperEngine(private val store: ModelStore, private val listener: TimingL
             suspend fun window(start: Int, length: Int, retry: Boolean) {
                 currentCoroutineContext().ensureActive()
                 mel.compute(pcm, start, length, features)
+                val output = qnn?.run(sessions.encoder, sessions.decoder, features, lang)?.let {
+                    listener?.onWindow(it.encoderMs, it.decodeMs, it.output.count, it.output.lang, it.output.probability)
+                    it.output
+                } ?: run {
                 val t = System.nanoTime()
-                val output = OnnxTensor.createTensor(OrtEnvironment.getEnvironment(), features,
+                OnnxTensor.createTensor(OrtEnvironment.getEnvironment(), features,
                     longArrayOf(1, LogMel.BINS.toLong(), LogMel.FRAMES.toLong())).use { tensor ->
                     sessions.encoder.run(mapOf("input_features" to tensor)).use { result ->
                         val encoded = System.nanoTime()
@@ -69,6 +75,7 @@ class WhisperEngine(private val store: ModelStore, private val listener: TimingL
                                 it.count, it.lang, it.probability)
                         }
                     }
+                }
                 }
                 if (retry && length > 1 && !output.suspect && output.count == WhisperDecoder.LIMIT) {
                     window(start, length / 2, false)
@@ -87,5 +94,6 @@ class WhisperEngine(private val store: ModelStore, private val listener: TimingL
     override fun close() {
         sessions?.close()
         sessions = null
+        qnn = null
     }
 }

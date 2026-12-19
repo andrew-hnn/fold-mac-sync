@@ -24,7 +24,11 @@ internal object Speech {
     private val stores = mutableMapOf<ModelStore.Variant, ModelStore>()
 
     @Synchronized fun store(ctx: Context, name: String?): ModelStore {
-        val variant = if (name == "q4") ModelStore.Variant.Q4 else ModelStore.Variant.INT8
+        val variant = when (name) {
+            "q4" -> ModelStore.Variant.Q4
+            "qnn" -> ModelStore.Variant.QNN
+            else -> ModelStore.Variant.INT8
+        }
         return stores.getOrPut(variant) { ModelStore(ctx, variant) }
     }
 
@@ -35,9 +39,21 @@ internal object Speech {
     }
 
     /** Null allows fallback. An empty result is a final no-speech verdict. */
-    suspend fun transcript(ctx: Context, chunks: List<File>): String? = try {
+    suspend fun transcript(ctx: Context, chunks: List<File>): String? {
+        val chosen = store(ctx, RecapProcessor.prefs(ctx).getString(VARIANT, null))
+        // QNN (NPU) assets, when pushed to the phone, are tried first; the chosen CPU variant is the fallback.
+        val npu = store(ctx, "qnn")
+        val order = if (npu !== chosen && npu.sizeBytes() > 0) listOf(npu, chosen) else listOf(chosen)
+        for (store in order) {
+            val text = transcript(ctx, chunks, store)
+            if (text != null || store === order.last()) return text
+            Log.w("Recap", "Whisper ${store.variant} unavailable, trying next")
+        }
+        return null
+    }
+
+    private suspend fun transcript(ctx: Context, chunks: List<File>, store: ModelStore): String? = try {
         val prefs = RecapProcessor.prefs(ctx)
-        val store = store(ctx, prefs.getString(VARIANT, null))
         val timings = mutableListOf<String>()
         WhisperEngine(store) { enc, dec, tokens, lang, p ->
             val line = "$lang${p?.let { " ${(it * 100).toInt()}%" }.orEmpty()} · encoder $enc ms · decode $dec ms · $tokens tokens"

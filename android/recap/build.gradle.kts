@@ -18,6 +18,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     signingConfigs {
@@ -39,6 +40,13 @@ android {
     buildFeatures { compose = true }
 
     packaging {
+        // The Hexagon skel has to be a real file in nativeLibraryDir for the DSP to load it.
+        jniLibs {
+            useLegacyPackaging = true
+            // Only HTP v75 (SM8650) at run time. Context binaries are precompiled, so no graph preparation library either.
+            excludes += setOf("**/libQnnHtpPrepare.so", "**/libQnnDsp*.so", "**/libQnnGpu.so",
+                "**/libQnnHtpV68*.so", "**/libQnnHtpV69*.so", "**/libQnnHtpV73*.so", "**/libQnnHtpV79*.so", "**/libQnnHtpV81*.so")
+        }
         resources {
             // Duplicate metadata from the Anthropic SDK's Jackson/OkHttp/Kotlin dependencies.
             excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES", "META-INF/INDEX.LIST")

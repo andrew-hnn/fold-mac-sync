@@ -3,6 +3,7 @@ package io.github.andrewhnn.models.speech
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.os.Build
+import android.system.Os
 import android.util.Log
 import java.io.File
 
@@ -45,14 +46,30 @@ internal object SessionFactory {
             }
         }
 
-        // Reserved for a matched SM8650 EPContext pair and its QAIRT runtime.
-        val enc = File(store.dir, "qnn/encoder.epcontext.onnx")
-        val dec = File(store.dir, "qnn/decoder.epcontext.onnx")
-        val htp = if (enc.isFile && dec.isFile && Build.SOC_MODEL.startsWith("SM8650", true)) runCatching {
-            System.loadLibrary("QnnHtp")
-            pair(enc, dec, Backend.QNN_HTP)
-        }.getOrNull() else null
-        return (htp ?: pair(File(store.dir, store.encoder), File(store.dir, store.decoder), Backend.CPU))
+        if (store.variant == ModelStore.Variant.QNN) return openQnn(store, env).also { Log.i("Whisper", "Using ${it.backend}") }
+        return pair(File(store.dir, store.encoder), File(store.dir, store.decoder), Backend.CPU)
             .also { Log.i("Whisper", "Using ${it.backend}") }
+    }
+
+    /** AI Hub context binaries need libQnnHtp.so, its V75 stub and the unsigned V75 skel (from the qnn-runtime AAR) in nativeLibraryDir. */
+    private fun openQnn(store: ModelStore, env: OrtEnvironment): Sessions {
+        require(Build.SOC_MODEL.startsWith("SM8650", true)) { "QNN assets are built for SM8650 only (this is ${Build.SOC_MODEL})" }
+        Os.setenv("ADSP_LIBRARY_PATH", "${store.libDir};/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp", true)
+        System.loadLibrary("QnnHtp")
+        fun session(file: File) = OrtSession.SessionOptions().use { options ->
+            options.addConfigEntry("session.disable_cpu_ep_fallback", "1")
+            options.addQnn(mapOf("backend_path" to "libQnnHtp.so"))
+            env.createSession(file.path, options)
+        }
+        val encoder = session(File(store.dir, store.encoder))
+        try {
+            require("input_features" in encoder.inputNames && "k_cache_cross_0" in encoder.outputNames)
+            val decoder = session(File(store.dir, store.decoder))
+            require("attention_mask" in decoder.inputNames && "logits" in decoder.outputNames)
+            return Sessions(encoder, decoder, Backend.QNN_HTP)
+        } catch (e: Throwable) {
+            encoder.close()
+            throw e
+        }
     }
 }
