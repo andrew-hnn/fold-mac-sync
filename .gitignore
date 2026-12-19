@@ -7,3 +7,4 @@ local.properties
 .swiftpm/
 *.app
 .DS_Store
+.cxx/
