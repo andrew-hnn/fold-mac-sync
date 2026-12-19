@@ -99,7 +99,7 @@ class RecapDetailActivity : ComponentActivity() {
                                     secondaryLabel = regen?.let { { Text(it, style = MaterialTheme.typography.labelSmall) } })
                             }
                             item { ListHeader { Text("Transcript", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold) } }
-                            item { Text("For reading only. If Gemma made the summary, it came from the audio, not from this text.", side, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            item { Text("Transcript errors can carry into the summary.", side, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             item { Text(recap.transcript.ifBlank { "No transcript." }, side, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
                     }

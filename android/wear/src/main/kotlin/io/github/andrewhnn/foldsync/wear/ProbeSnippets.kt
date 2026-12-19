@@ -13,7 +13,11 @@ internal class ProbeSnippets {
     @Synchronized
     fun save(dir: File, capturedAt: Long, result: SpeechProbe.Result, pcm: ShortArray): File {
         val timestamp = TIMESTAMP.format(Instant.ofEpochMilli(capturedAt))
-        val decision = if (result.speech) "accepted" else "rejected"
+        val decision = when {
+            result.speech -> "accepted"
+            result.rejectedMusic -> "rejected-music"
+            else -> "rejected"
+        }
         val dest = File(dir, "${timestamp}_${decision}_f${result.speechFrames}of${result.frames}_rms${result.level}.wav")
         dir.mkdirs()
         val temp = File.createTempFile("snippet-", ".part", dir)

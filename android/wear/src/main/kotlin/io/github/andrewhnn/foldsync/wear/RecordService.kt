@@ -325,7 +325,7 @@ class RecordService : Service() {
                     }
                     readFrame(input, pcm)
                     detector.add(pcm, capture = captureDiagnostics)?.let {
-                        result = it
+                        if (!result.rejectedMusic || it.rejectedMusic) result = it
                         if (it.speech) speech = it
                         if (captureDiagnostics && Scheduler.diagnosticsEnabled(this)) {
                             saveSnippet(it, detector.snapshotPcm())
@@ -342,9 +342,11 @@ class RecordService : Service() {
             }
             val detected = speech
             if (detected == null) {
-                Log.i(TAG, "probe: quiet (${result.speechFrames}/${result.frames} voiced)")
-                EventLog.add(this, "probe: no speech (${result.frameStatus()})")
-                Scheduler.note(this, "listened, no speech (${result.frameStatus()})")
+                val decision = if (result.rejectedMusic) "rejected: music-like" else "no speech"
+                val status = "$decision (${result.frameStatus()})"
+                Log.i(TAG, "probe: $status")
+                EventLog.add(this, "probe: $status")
+                Scheduler.note(this, "listened, $status")
                 return
             }
 

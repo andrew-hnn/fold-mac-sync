@@ -400,8 +400,7 @@ private fun RecordingDetail(r: Recap, onDelete: () -> Unit) {
         item {
             Text("Transcript", style = MaterialTheme.typography.titleMediumEmphasized)
             Spacer(Modifier.height(4.dp))
-            Text("Note: when Gemma 4 made this recap, the summary was written from the audio itself, not from this transcript, so the two can differ. " +
-                "Summaries from Gemini Nano or Claude are written from this transcript.",
+            Text("The summary is written from this transcript, so recognition errors here can carry into the recap.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         item { androidx.compose.foundation.text.selection.SelectionContainer {
