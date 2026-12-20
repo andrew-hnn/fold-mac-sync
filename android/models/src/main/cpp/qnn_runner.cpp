@@ -99,8 +99,11 @@ void dump(const char* label, const std::vector<Spec>& v) {
     for (uint32_t d = 0; d < tensorRank(t); d++) dims += (d ? "x" : "") + std::to_string(tensorDims(t)[d]);
     uint64_t id = t.version == QNN_TENSOR_VERSION_2 ? t.v2.id : t.v1.id;
     uint32_t enc = t.version == QNN_TENSOR_VERSION_2 ? (uint32_t)t.v2.quantizeParams.quantizationEncoding : (uint32_t)t.v1.quantizeParams.quantizationEncoding;
-    LOGI("%s[%zu] %s v%d id=%llu %s dtype=0x%x dims=%s bytes=%u quantEnc=%u", label, i, v[i].name.c_str(), (int)t.version,
-         (unsigned long long)id, tensorTypeName(t), (unsigned)tensorType(t), dims.c_str(), v[i].bytes, enc);
+    const Qnn_QuantizeParams_t& q = t.version == QNN_TENSOR_VERSION_2 ? t.v2.quantizeParams : t.v1.quantizeParams;
+    float scale = enc == QNN_QUANTIZATION_ENCODING_SCALE_OFFSET ? q.scaleOffsetEncoding.scale : 0.f;
+    int offset = enc == QNN_QUANTIZATION_ENCODING_SCALE_OFFSET ? q.scaleOffsetEncoding.offset : 0;
+    LOGI("%s[%zu] %s v%d id=%llu %s dtype=0x%x dims=%s bytes=%u quantEnc=%u scale=%g offset=%d", label, i, v[i].name.c_str(), (int)t.version,
+         (unsigned long long)id, tensorTypeName(t), (unsigned)tensorType(t), dims.c_str(), v[i].bytes, enc, scale, offset);
   }
 }
 
@@ -234,6 +237,23 @@ JNIEXPORT jlong JNICALL Java_io_github_andrewhnn_models_speech_QnnNative_load(JN
   LOGI("loaded %s: %zu inputs, %zu outputs, %zu MB binary (%s)", path.c_str(), g->in.size(), g->out.size(), size >> 20, keepMapped ? "kept mapped" : "unmapped");
   return (jlong)g;
 }
+
+// Per-tensor {scale, offset} from the context (real = (q + offset) * scale; offset is minus the zero point). {1, 0} if unquantized.
+static jdoubleArray quant(JNIEnv* env, const std::vector<Spec>& v) {
+  std::vector<jdouble> t;
+  for (auto& s : v) {
+    const Qnn_QuantizeParams_t& q = s.tensor.version == QNN_TENSOR_VERSION_2 ? s.tensor.v2.quantizeParams : s.tensor.v1.quantizeParams;
+    if (q.quantizationEncoding == QNN_QUANTIZATION_ENCODING_SCALE_OFFSET) {
+      t.push_back(q.scaleOffsetEncoding.scale);
+      t.push_back(q.scaleOffsetEncoding.offset);
+    } else { t.push_back(1.0); t.push_back(0.0); }
+  }
+  jdoubleArray a = env->NewDoubleArray((jsize)t.size());
+  env->SetDoubleArrayRegion(a, 0, (jsize)t.size(), t.data());
+  return a;
+}
+JNIEXPORT jdoubleArray JNICALL Java_io_github_andrewhnn_models_speech_QnnNative_inputQuant(JNIEnv* env, jclass, jlong h) { return quant(env, ((Graph*)h)->in); }
+JNIEXPORT jdoubleArray JNICALL Java_io_github_andrewhnn_models_speech_QnnNative_outputQuant(JNIEnv* env, jclass, jlong h) { return quant(env, ((Graph*)h)->out); }
 
 static jobjectArray names(JNIEnv* env, const std::vector<Spec>& v) {
   jclass sc = env->FindClass("java/lang/String");

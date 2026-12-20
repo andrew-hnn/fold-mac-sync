@@ -27,6 +27,7 @@ internal object Speech {
         val variant = when (name) {
             "q4" -> ModelStore.Variant.Q4
             "qnn" -> ModelStore.Variant.QNN
+            "qnn-w8a16" -> ModelStore.Variant.QNN_W8A16
             else -> ModelStore.Variant.INT8
         }
         return stores.getOrPut(variant) { ModelStore(ctx, variant) }
@@ -42,8 +43,9 @@ internal object Speech {
     suspend fun transcript(ctx: Context, chunks: List<File>): String? {
         val chosen = store(ctx, RecapProcessor.prefs(ctx).getString(VARIANT, null))
         // QNN (NPU) assets, when pushed to the phone, are tried first; the chosen CPU variant is the fallback.
-        val npu = store(ctx, "qnn")
-        val order = if (npu !== chosen && npu.sizeBytes() > 0) listOf(npu, chosen) else listOf(chosen)
+        // The quantized graphs come first when both are installed.
+        val npus = listOf("qnn-w8a16", "qnn").map { store(ctx, it) }.filter { it !== chosen && it.sizeBytes() > 0 }
+        val order = npus + chosen
         for (store in order) {
             val text = transcript(ctx, chunks, store)
             if (text != null || store === order.last()) return text

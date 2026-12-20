@@ -51,7 +51,7 @@ internal object SessionFactory {
             }
         }
 
-        if (store.variant == ModelStore.Variant.QNN) return openQnn(store, env).also { Log.i("Whisper", "Using ${it.backend}") }
+        if (store.variant == ModelStore.Variant.QNN || store.variant == ModelStore.Variant.QNN_W8A16) return openQnn(store, env).also { Log.i("Whisper", "Using ${it.backend}") }
         return pair(File(store.dir, store.encoder), File(store.dir, store.decoder), Backend.CPU)
             .also { Log.i("Whisper", "Using ${it.backend}") }
     }
@@ -67,10 +67,12 @@ internal object SessionFactory {
         check(availMb() >= MIN_FREE_MB) { "Only ${availMb()} MB free; QNN Whisper needs $MIN_FREE_MB MB" }
         Os.setenv("ADSP_LIBRARY_PATH", "${store.libDir};/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp", true)
         System.loadLibrary("QnnHtp")
+        val quantized = store.variant == ModelStore.Variant.QNN_W8A16
+        check(QnnNative.available || !quantized) { "w8a16 needs libqnnwhisper.so (build with -PqnnInclude)" }
         if (QnnNative.available) {
             // Direct QNN C API: context binaries are mmap'd, not read into anonymous memory like ORT's provider does.
             fun json(name: String) = org.json.JSONObject(File(store.dir, name).readText())
-            val native = NativeQnn(store.libDir, store.dir, json("generation_config.json"), WhisperTokenizer(json("tokenizer.json")))
+            val native = NativeQnn(store.libDir, store.dir, json("generation_config.json"), WhisperTokenizer(json("tokenizer.json")), quantized = quantized)
             log("after native load")
             return Sessions(null, null, Backend.QNN_HTP, native)
         }
