@@ -18,6 +18,8 @@ internal class Sessions(val encoder: OrtSession?, val decoder: OrtSession?, val 
 
 internal object SessionFactory {
     private const val MIN_FREE_MB = 3072L
+    /** w8a16 maps ~1 GB of context binaries (AI Hub peak ~140 MB per graph), so it needs less headroom than fp16. */
+    private const val MIN_FREE_MB_W8A16 = 2048L
 
     private fun threads(): Int {
         val cores = Runtime.getRuntime().availableProcessors()
@@ -64,7 +66,8 @@ internal object SessionFactory {
         fun availMb() = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem shr 20
         fun log(stage: String) = Log.i("Whisper", "QNN memory $stage: avail ${availMb()} MB, app PSS ${Debug.getPss() / 1024} MB")
         log("before load")
-        check(availMb() >= MIN_FREE_MB) { "Only ${availMb()} MB free; QNN Whisper needs $MIN_FREE_MB MB" }
+        val minFree = if (store.variant == ModelStore.Variant.QNN_W8A16) MIN_FREE_MB_W8A16 else MIN_FREE_MB
+        check(availMb() >= minFree) { "Only ${availMb()} MB free; QNN Whisper needs $minFree MB" }
         Os.setenv("ADSP_LIBRARY_PATH", "${store.libDir};/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp", true)
         System.loadLibrary("QnnHtp")
         val quantized = store.variant == ModelStore.Variant.QNN_W8A16
