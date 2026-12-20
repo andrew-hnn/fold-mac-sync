@@ -59,10 +59,14 @@ uint32_t elementBytes(Qnn_DataType_t t) {
   }
 }
 
+// Dimension arrays handed out by the system context die with it, so copy them while it is still alive.
 Spec makeSpec(const Qnn_Tensor_t& t) {
   Spec s;
   s.name = tensorName(t);
   s.tensor = t;
+  auto* d = new std::vector<uint32_t>(tensorDims(t), tensorDims(t) + tensorRank(t));  // intentionally kept for the process lifetime
+  if (s.tensor.version == QNN_TENSOR_VERSION_2) { s.tensor.v2.dimensions = d->data(); s.tensor.v2.name = nullptr; s.tensor.v2.isDynamicDimensions = nullptr; }
+  else { s.tensor.v1.dimensions = d->data(); s.tensor.v1.name = nullptr; }
   uint64_t n = elementBytes(tensorType(t));
   for (uint32_t i = 0; i < tensorRank(t); i++) n *= tensorDims(t)[i];
   s.bytes = (uint32_t)n;
@@ -207,15 +211,9 @@ JNIEXPORT jlong JNICALL Java_io_github_andrewhnn_models_speech_QnnNative_load(JN
   }
   // Copy names (the system context owns the originals).
   g_sys.systemContextFree(sctx);
-  // Spec.tensor still points into freed memory for name/dims; keep our own copies.
-  // (names are copied to std::string; dims are re-read below from fresh pointers, so store them now.)
-  // To stay safe, the tensors' dimension arrays are replaced with static copies.
-  static std::vector<std::vector<uint32_t>*> keep;
-  for (auto* list : {&g->in, &g->out}) for (auto& s : *list) {
-    auto* d = new std::vector<uint32_t>(tensorDims(s.tensor), tensorDims(s.tensor) + tensorRank(s.tensor));
-    keep.push_back(d);
-    if (s.tensor.version == QNN_TENSOR_VERSION_2) { s.tensor.v2.dimensions = d->data(); s.tensor.v2.name = s.name.c_str(); }
-    else { s.tensor.v1.dimensions = d->data(); s.tensor.v1.name = s.name.c_str(); }
+  // Names live in Spec::name; point the tensor copies at them.
+  for (auto* list : {&g->in, &g->out}) for (auto& x : *list) {
+    if (x.tensor.version == QNN_TENSOR_VERSION_2) x.tensor.v2.name = x.name.c_str(); else x.tensor.v1.name = x.name.c_str();
   }
   const QnnContext_Config_t persistent = {QNN_CONTEXT_CONFIG_PERSISTENT_BINARY, {nullptr}};
   QnnContext_Config_t cfg = QNN_CONTEXT_CONFIG_INIT;
