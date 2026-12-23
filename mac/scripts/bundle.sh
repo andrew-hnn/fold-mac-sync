@@ -116,14 +116,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
-    <key>NSLocalNetworkUsageDescription</key>
-    <string>Bridge streams screen sharing sessions with your paired phone over the local network.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>Bridge uses Bluetooth to sync your clipboard with your paired phone.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Bridge sends your voice into phone calls when you turn on Use Mac mic in calls.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Bridge receives your phone's call audio over your local network when you turn on Hear calls on Mac.</string>
+    <string>Bridge uses your local network to share screens with your paired phone and to receive its call audio when you turn on Hear calls on Mac.</string>
     <key>NSLocationUsageDescription</key>
     <string>Bridge needs Location to see Wi-Fi network names, so it can join your phone's hotspot when you turn on Hotspot.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
