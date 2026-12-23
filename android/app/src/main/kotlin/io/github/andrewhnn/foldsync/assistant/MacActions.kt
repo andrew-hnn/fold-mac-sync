@@ -33,7 +33,7 @@ object MacActions {
     /** Asks the Mac to start or stop screen sharing. Null if done, else why not (to show the user). */
     fun askScreen(context: Context, mode: String): String? {
         val sync = SyncService.running
-            ?: return if (PairingStore.get(context).isPaired) "FoldSync isn't running" else "FoldSync isn't paired with a Mac"
+            ?: return if (PairingStore.get(context).isPaired) "Bridge isn't running" else "Bridge isn't paired with a Mac"
         return if (sync.askMacScreen(mode)) null else "${sync.macName ?: "The Mac"} isn't connected"
     }
 

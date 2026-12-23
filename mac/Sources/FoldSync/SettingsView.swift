@@ -323,7 +323,7 @@ private struct HandoffSettings: View {
             } header: {
                 Text("Handoff")
             } footer: {
-                Text("“Show Fold apps in the Dock”: while an app is open on the Fold, its icon appears in the Dock; click it to continue on the Mac. “Offer Mac apps on the Fold”: continue from Mac opens supported apps and browser pages (browser pages use Fold Sync's Accessibility permission).")
+                Text("“Show Fold apps in the Dock”: while an app is open on the Fold, its icon appears in the Dock; click it to continue on the Mac. “Offer Mac apps on the Fold”: continue from Mac opens supported apps and browser pages (browser pages use Bridge's Accessibility permission).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -363,7 +363,7 @@ final class SettingsWindowController {
             let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
-            w.title = "FoldSync Settings"
+            w.title = "Bridge Settings"
             w.isReleasedWhenClosed = false
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true

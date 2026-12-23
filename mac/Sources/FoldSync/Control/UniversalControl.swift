@@ -122,7 +122,7 @@ final class UniversalControl: ObservableObject {
     var statusText: String {
         switch status {
         case .off: return "Off"
-        case .needsPermission: return "Allow FoldSync in Accessibility"
+        case .needsPermission: return "Allow Bridge in Accessibility"
         case .paused: return "Paused while screen sharing is on"
         case .ready: return lastError.map { "Ready (last: \($0))" } ?? edgeHint
         case .connecting: return "Connecting to \(peerName)…"
