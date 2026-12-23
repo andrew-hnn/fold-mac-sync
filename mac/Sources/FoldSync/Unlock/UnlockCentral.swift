@@ -1,0 +1,329 @@
+import CoreBluetooth
+import CryptoKit
+import FoldSyncCore
+import Foundation
+
+/// BLE central for the watch's unlock service. Separate from BleCentral: it only runs while this Mac is
+/// locked and in use, while pairing, while the settings show the signal, or while a relock session is open. Main queue throughout.
+final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+    struct Pairing {
+        let macKey: P256.Signing.PrivateKey
+        let watchKey: Data
+    }
+
+    enum Job {
+        /// Report signal strength only.
+        case measure
+        /// Ask the wearer of a watch at `minRSSI` or stronger to confirm an unlock. Becomes `attach` on success.
+        case challenge(Pairing, minRSSI: Int)
+        case pair(P256.Signing.PrivateKey)
+        /// Keep a session open, so the watch can lock this Mac and its signal can be followed.
+        case attach(Pairing)
+
+        var kind: Int {
+            switch self {
+            case .measure: 0
+            case .challenge: 1
+            case .pair: 2
+            case .attach: 3
+            }
+        }
+    }
+
+    var onSignal: ((Int) -> Void)?
+    /// The wearer of the paired, unlocked watch confirmed the unlock.
+    var onProof: (() -> Void)?
+    /// The question is over without an unlock and without a refusal: nobody answered, or the link dropped.
+    var onUnanswered: (() -> Void)?
+    var onAttached: (() -> Void)?
+    var onLockRequested: (() -> Void)?
+    var onRefused: ((WatchUnlock.Refusal) -> Void)?
+    /// Pairing: the watch's key and the code to compare.
+    var onPairCode: ((_ watchKey: Data, _ code: String) -> Void)?
+    var onPairConfirmed: (() -> Void)?
+    var onPairLost: (() -> Void)?
+
+    private static let service = CBUUID(string: WatchUnlock.serviceUUID)
+    private static let request = CBUUID(string: WatchUnlock.requestUUID)
+    private static let reply = CBUUID(string: WatchUnlock.replyUUID)
+    /// Connecting, discovery and subscribing.
+    private static let connectTimeout: TimeInterval = 6
+    /// For the wearer to look and tap.
+    private static let answerTimeout: TimeInterval = 25
+    private static let retryAfter: TimeInterval = 3
+    /// A watch that is off the wrist would otherwise be woken again and again.
+    private static let attachRetryAfter: TimeInterval = 60
+    private static let signalInterval: TimeInterval = 3
+
+    private var manager: CBCentralManager?
+    private var job: Job?
+    private var peripheral: CBPeripheral?
+    private var requestChar: CBCharacteristic?
+    private var timeout: DispatchWorkItem?
+    private var notBefore: [UUID: Date] = [:]
+
+    private var nonce: Data?
+    private var watchKey: Data?
+    private var commitment: Data?
+    private var codeShown = false
+    /// The watch is asking its wearer.
+    private(set) var isAsking = false
+    /// The watch proved itself on this connection; `nonce` stays valid for its lock request.
+    private(set) var isAttached = false
+
+    /// Same kind of job again: keeps the running connection.
+    func start(_ new: Job) {
+        let same = job?.kind == new.kind
+        if same, isAsking { return } // the nonce belongs to the pairing that asked
+        job = new
+        if same { return }
+        drop()
+        notBefore = [:]
+        guard manager != nil else {
+            manager = CBCentralManager(delegate: self, queue: nil)
+            return // centralManagerDidUpdateState starts the scan
+        }
+        scan()
+    }
+
+    func stop() {
+        guard job != nil else { return }
+        job = nil
+        manager?.stopScan()
+        drop()
+    }
+
+    private func scan() {
+        guard job != nil, peripheral == nil, let manager, manager.state == .poweredOn else { return }
+        manager.scanForPeripherals(withServices: [Self.service],
+                                   options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+    }
+
+    private func drop() {
+        timeout?.cancel()
+        timeout = nil
+        if let p = peripheral, manager?.state == .poweredOn { manager?.cancelPeripheralConnection(p) }
+        peripheral = nil
+        requestChar = nil
+        nonce = nil
+        watchKey = nil
+        commitment = nil
+        codeShown = false
+        isAsking = false
+        isAttached = false
+    }
+
+    /// Ends this connection and looks again after a pause.
+    private func giveUp(_ reason: String) {
+        appLog.info("Watch unlock: \(reason, privacy: .public)")
+        let wasPairing = codeShown, wasAsking = isAsking
+        var pause = Self.retryAfter
+        if case .attach = job, !isAttached { pause = Self.attachRetryAfter }
+        if let p = peripheral { notBefore[p.identifier] = Date().addingTimeInterval(pause) }
+        drop()
+        if wasPairing { onPairLost?() }
+        if wasAsking { onUnanswered?() }
+        scan()
+    }
+
+    private func arm(_ seconds: TimeInterval, _ reason: String) {
+        timeout?.cancel()
+        let item = DispatchWorkItem { [weak self] in self?.giveUp(reason) }
+        timeout = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
+    }
+
+    private func send(_ message: WatchUnlock.Request) {
+        guard let p = peripheral, let requestChar else { return }
+        p.writeValue(message.encoded, for: requestChar, type: .withResponse)
+    }
+
+    private static func random() -> Data {
+        SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+    }
+
+    // MARK: Conversation
+
+    private func ready() {
+        switch job {
+        case .challenge(let pairing, _):
+            let nonce = Self.random()
+            guard let message = try? WatchUnlock.challenge(nonce: nonce, key: pairing.macKey) else {
+                return giveUp("signing failed")
+            }
+            self.nonce = nonce
+            isAsking = true
+            arm(Self.answerTimeout, "nobody answered")
+            send(message)
+        case .attach(let pairing):
+            let nonce = Self.random()
+            guard let message = try? WatchUnlock.attach(nonce: nonce, key: pairing.macKey) else {
+                return giveUp("signing failed")
+            }
+            self.nonce = nonce
+            arm(Self.connectTimeout, "no attach answer")
+            send(message)
+        case .pair(let key):
+            arm(Self.connectTimeout, "no pairing answer")
+            send(.pairHello(macKey: key.publicKey.x963Representation))
+        case .measure, nil:
+            drop()
+        }
+    }
+
+    private func received(_ reply: WatchUnlock.Reply) {
+        switch (job, reply) {
+        case (_, .refused(let why)):
+            isAsking = false
+            giveUp("refused (\(why))")
+            onRefused?(why)
+
+        case (.challenge(let pairing, _), .proof(let signature)):
+            guard isAsking, verify(.unlock, signature, pairing) else { return giveUp("bad proof") }
+            isAsking = false
+            job = .attach(pairing)
+            attached()
+            onProof?()
+
+        case (.attach(let pairing), .attached(let signature)):
+            guard !isAttached, verify(.attached, signature, pairing) else { return giveUp("bad attach answer") }
+            attached()
+
+        case (.attach(let pairing), .lock(let signature)):
+            guard isAttached, verify(.lock, signature, pairing) else { return giveUp("bad lock request") }
+            onLockRequested?()
+
+        case (.pair, .pairCommit(let key, let commitment)):
+            guard self.commitment == nil else { return giveUp("second commitment") }
+            let nonce = Self.random()
+            watchKey = key
+            self.commitment = commitment
+            self.nonce = nonce
+            send(.pairNonce(nonce))
+
+        case (.pair(let macKey), .pairReveal(let watchNonce)):
+            let mac = macKey.publicKey.x963Representation
+            guard !codeShown, let watchKey, let nonce,
+                  WatchUnlock.commitment(watchKey: watchKey, macKey: mac, watchNonce: watchNonce) == commitment else {
+                return giveUp("commitment mismatch")
+            }
+            codeShown = true
+            arm(60, "pairing timed out")
+            onPairCode?(watchKey, WatchUnlock.code(watchKey: watchKey, macKey: mac, macNonce: nonce, watchNonce: watchNonce))
+
+        case (.pair, .pairConfirmed):
+            guard codeShown else { return }
+            onPairConfirmed?()
+
+        default:
+            giveUp("unexpected answer")
+        }
+    }
+
+    private func verify(_ statement: WatchUnlock.Statement, _ signature: Data, _ pairing: Pairing) -> Bool {
+        guard let nonce else { return false }
+        return WatchUnlock.verify(statement, signature: signature, nonce: nonce,
+                                  macKey: pairing.macKey.publicKey.x963Representation, watchKey: pairing.watchKey)
+    }
+
+    private func attached() {
+        timeout?.cancel()
+        isAttached = true
+        onAttached?()
+        readSignal()
+    }
+
+    private func readSignal() {
+        guard isAttached, let p = peripheral else { return }
+        p.readRSSI()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.signalInterval) { [weak self, weak p] in
+            guard let self, let p, p === self.peripheral else { return }
+            self.readSignal()
+        }
+    }
+
+    // MARK: CBCentralManagerDelegate
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        if central.state != .poweredOn {
+            let wasPairing = codeShown, wasAsking = isAsking
+            drop()
+            if wasPairing { onPairLost?() }
+            if wasAsking { onUnanswered?() }
+        }
+        scan()
+    }
+
+    func centralManager(_ central: CBCentralManager, didDiscover p: CBPeripheral,
+                        advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        let rssi = RSSI.intValue
+        guard rssi < 0, let job else { return } // 127: not available
+        onSignal?(rssi)
+        guard peripheral == nil else { return }
+        switch job {
+        case .measure: return
+        case .challenge(_, let minRSSI): guard rssi >= minRSSI else { return }
+        case .pair, .attach: break
+        }
+        if let date = notBefore[p.identifier], date > Date() { return }
+        central.stopScan()
+        peripheral = p
+        p.delegate = self
+        arm(Self.connectTimeout, "connection timed out")
+        central.connect(p, options: nil)
+    }
+
+    func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {
+        guard p === peripheral else { return }
+        p.discoverServices([Self.service])
+    }
+
+    func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
+        guard p === peripheral else { return }
+        giveUp("connect failed")
+    }
+
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
+        guard p === peripheral else { return }
+        giveUp("disconnected")
+    }
+
+    // MARK: CBPeripheralDelegate
+
+    func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
+        guard p === peripheral else { return }
+        guard let service = p.services?.first(where: { $0.uuid == Self.service }) else { return giveUp("no service") }
+        p.discoverCharacteristics([Self.request, Self.reply], for: service)
+    }
+
+    func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard p === peripheral else { return }
+        requestChar = service.characteristics?.first { $0.uuid == Self.request }
+        guard requestChar != nil, let reply = service.characteristics?.first(where: { $0.uuid == Self.reply }) else {
+            return giveUp("no characteristics")
+        }
+        p.setNotifyValue(true, for: reply)
+    }
+
+    func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor c: CBCharacteristic, error: Error?) {
+        guard p === peripheral, c.uuid == Self.reply else { return }
+        guard error == nil, c.isNotifying else { return giveUp("subscribe failed") }
+        ready()
+    }
+
+    func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
+        guard p === peripheral, c.uuid == Self.reply, error == nil, let value = c.value else { return }
+        guard let reply = WatchUnlock.Reply(value) else { return giveUp("malformed answer") }
+        received(reply)
+    }
+
+    func peripheral(_ p: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
+        guard p === peripheral, error == nil, RSSI.intValue < 0 else { return }
+        onSignal?(RSSI.intValue)
+    }
+
+    func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
+        guard p === peripheral, error != nil else { return }
+        giveUp("write failed")
+    }
+}

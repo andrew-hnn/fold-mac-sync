@@ -1,0 +1,57 @@
+# Unlocking the Mac from the watch
+
+A Galaxy Watch app (`android/unlock`, "Mac Unlock") and FoldSync on the Mac. Nothing goes through the Fold.
+Coming back to the locked Mac and waking or touching it makes the watch ask "Unlock your Mac?"; the Mac unlocks
+after a tap. The watch can lock the Mac again, and optionally the Mac locks when the watch leaves.
+
+## How the Mac unlocks
+
+macOS has no API for unlocking a session. FoldSync keeps the login password in the keychain (this device only) and
+types it into the lock screen, which needs the Accessibility permission. Consequences:
+
+- Software running as the user may be able to read the password from the keychain. The Mac's own Apple Watch unlock doesn't have this weakness.
+- It can't unlock FileVault at startup, or a session that was locked before FoldSync started.
+- The password is typed only while the session is locked and a password field has the keyboard, both checked
+  before every character, and once per lock, so a wrong password can't cause a lockout.
+
+Locking uses `SACLockScreenImmediate` from the private login.framework, else Control-Command-Q.
+
+## When the watch is asked
+
+Only when someone is at the Mac: within 10 s of the display waking, or of key or pointer input at least 3 s after
+locking. The watch must be at the chosen signal strength. No answer: ask again after 30 s at the earliest. "No":
+not again until the next wake or lock. After 12 hours locked the password has to be typed.
+
+## Security
+
+- The watch's P-256 key is in the Android Keystore with `setUnlockedDeviceRequired`, so it signs only while the
+  watch is unlocked. The watch must have a PIN or pattern; it then locks when it comes off the wrist.
+- The unlock proof is signed only after the tap, over a fresh 32-byte nonce and the Mac's key.
+- Signal strength is not a distance measurement, and a relay between Mac and watch can defeat it. The tap is
+  what stops that: a relayed question still has to be accepted by the wearer.
+- "Attached" and "lock" signatures have their own prefixes and can't unlock.
+
+## Protocol
+
+GATT service `6b0f0101-5f2e-4d4c-9a51-46d0c0a51a00` on the watch. The Mac writes requests to `6b0f0102-…`; the
+watch notifies replies on `6b0f0103-…`. One message per value: a type byte, then the fields. Keys are uncompressed
+P-256 points (65 bytes), nonces 32 bytes, signatures ECDSA-SHA256 in DER. `||` is concatenation.
+
+| Type | From | Fields | |
+| --- | --- | --- | --- |
+| `0x01` | Mac | version `0x01`, Mac key | Start pairing (only while the watch's pairing screen is open) |
+| `0x02` | Watch | watch key, commitment | SHA256(`foldsync-unlock-commit-v1` \|\| watch key \|\| Mac key \|\| watch nonce) |
+| `0x03` | Mac | Mac nonce | |
+| `0x04` | Watch | watch nonce | The Mac checks the commitment; both show the code |
+| `0x05` | Watch | | The wearer confirmed the code |
+| `0x10` | Mac | nonce, signature of `foldsync-unlock-challenge-v1` \|\| nonce | Ask the wearer to unlock |
+| `0x11` | Watch | signature of `foldsync-unlock-proof-v1` \|\| nonce \|\| Mac key | Unlock |
+| `0x20` | Mac | nonce, signature of `foldsync-unlock-attach-v1` \|\| nonce | Open a relock session without asking |
+| `0x21` | Watch | signature of `foldsync-unlock-attached-v1` \|\| nonce \|\| Mac key | |
+| `0x22` | Watch | signature of `foldsync-unlock-lock-v1` \|\| nonce \|\| Mac key | Lock now; nonce of the open session |
+| `0x1F` | Watch | reason byte | 1 not paired, 2 watch locked, 3 bad signature, 4 no screen lock, 5 not pairing, 6 failed, 7 declined |
+
+The code is the first 4 bytes (big-endian) of SHA256(`foldsync-unlock-code-v1` || watch key || Mac key || Mac nonce
+|| watch nonce), modulo 1,000,000. An unlock leaves the session open: for a minute, or as long as the Mac is
+unlocked with "Lock when the watch leaves" on. The Mac then reads the signal every 3 s and locks after 10 s without
+the watch, 12 dB below the chosen strength, unless someone used the Mac in the last 10 s.

@@ -1,0 +1,91 @@
+package io.github.andrewhnn.macunlock
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.material3.AppScaffold
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.FilledTonalButton
+import androidx.wear.compose.material3.ListHeader
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.Text
+
+/** One screen: the Mac's question when there is one, the pairing code while pairing, otherwise Lock Mac. */
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setTurnScreenOn(true) // opened by the Mac's question
+        if (!UnlockService.start(this)) askPermissions.launch(UnlockService.PERMISSIONS)
+        setContent { MaterialTheme { AppScaffold { Home() } } }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) UnlockService.instance?.setPairing(false)
+    }
+
+    private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { UnlockService.start(this) }
+
+    @Composable
+    private fun Home() {
+        val state by UnlockService.current.collectAsState()
+        val service = UnlockService.instance
+        val list = rememberScalingLazyListState()
+        ScreenScaffold(scrollState = list) { padding ->
+            ScalingLazyColumn(state = list, contentPadding = padding) {
+                when {
+                    !state.running -> {
+                        title("Mac Unlock")
+                        text("Allow Nearby devices so your Mac can reach the watch.")
+                        main("Allow") { askPermissions.launch(UnlockService.PERMISSIONS) }
+                    }
+                    state.asking -> {
+                        title("Unlock your Mac?")
+                        main("Unlock") { service?.answer(true) }
+                        other("No") { service?.answer(false); finish() }
+                    }
+                    state.codeConfirmed -> {
+                        title("Watch confirmed")
+                        text("Now confirm on the Mac.")
+                        main("Done") { service?.setPairing(false) }
+                    }
+                    state.code != null -> {
+                        title(state.code!!.chunked(3).joinToString(" "))
+                        text("Same code on the Mac?")
+                        main("Codes match") { service?.confirmCode() }
+                        other("Cancel") { service?.setPairing(false) }
+                    }
+                    state.pairing -> {
+                        title("Pairing")
+                        text("On the Mac, open FoldSync Settings, Watch Unlock, and choose Pair.")
+                        other("Cancel") { service?.setPairing(false) }
+                    }
+                    else -> {
+                        title("Mac Unlock")
+                        if (state.canLock) main("Lock Mac") { service?.lockMac() }
+                        else text(if (state.paired) "Wake your Mac to unlock it from here." else "Pair with FoldSync on your Mac to start.")
+                        other(if (state.paired) "Pair again" else "Pair") { service?.setPairing(true) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun ScalingLazyListScope.title(text: String) = item { ListHeader { Text(text, textAlign = TextAlign.Center) } }
+    private fun ScalingLazyListScope.text(text: String) = item { Text(text, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
+    private fun ScalingLazyListScope.main(label: String, onClick: () -> Unit) =
+        item { Button(onClick = onClick, modifier = Modifier.fillMaxWidth(), label = { Text(label) }) }
+    private fun ScalingLazyListScope.other(label: String, onClick: () -> Unit) =
+        item { FilledTonalButton(onClick = onClick, modifier = Modifier.fillMaxWidth(), label = { Text(label) }) }
+}

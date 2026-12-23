@@ -1,0 +1,419 @@
+package io.github.andrewhnn.macunlock
+
+import android.annotation.SuppressLint
+import android.app.KeyguardManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothGattServer
+import android.bluetooth.BluetoothGattServerCallback
+import android.bluetooth.BluetoothGattService
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.AdvertiseCallback
+import android.bluetooth.le.AdvertiseData
+import android.bluetooth.le.AdvertiseSettings
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.ParcelUuid
+import android.os.PowerManager
+import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.security.SecureRandom
+import java.util.UUID
+
+/** What the app shows. */
+data class UnlockState(
+    val running: Boolean = false,
+    val paired: Boolean = false,
+    /** The Mac asks to be unlocked. */
+    val asking: Boolean = false,
+    /** Lock Mac works right now. */
+    val canLock: Boolean = false,
+    val pairing: Boolean = false,
+    val code: String? = null,
+    val codeConfirmed: Boolean = false,
+)
+
+/**
+ * GATT server the Mac connects to. It advertises slowly in the background and does nothing else until the Mac
+ * connects. All state lives on the main thread; Bluetooth callbacks are posted there.
+ */
+@SuppressLint("MissingPermission") // started only once the Bluetooth permissions are granted
+class UnlockService : Service() {
+    private val main = Handler(Looper.getMainLooper())
+    private val mac by lazy { PairedMac(this) }
+    private val bluetooth by lazy { getSystemService(BluetoothManager::class.java) }
+    private val notifications by lazy { getSystemService(NotificationManager::class.java) }
+    private val wakeLock by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "macunlock:answer") }
+
+    private var server: BluetoothGattServer? = null
+    private var reply: BluetoothGattCharacteristic? = null
+    private var advertising = false
+
+    /** The one conversation at a time. */
+    private var peer: BluetoothDevice? = null
+    private var subscribed: BluetoothDevice? = null
+    private var question: Wire.Request.Challenge? = null
+    private var sessionNonce: ByteArray? = null
+    private var pairKey: ByteArray? = null
+    private var pairNonce: ByteArray? = null
+
+    private val endPairing = Runnable { setPairing(false) }
+    private val endQuestion = Runnable { question?.let { answer(false) } }
+
+    private val adapterState = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, 0)) {
+                BluetoothAdapter.STATE_ON -> open()
+                BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> close()
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        notifications.createNotificationChannel(NotificationChannel(QUIET, "Running", NotificationManager.IMPORTANCE_MIN))
+        notifications.createNotificationChannel(
+            NotificationChannel(ASK, "Unlock requests", NotificationManager.IMPORTANCE_HIGH).apply {
+                enableVibration(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            },
+        )
+        registerReceiver(adapterState, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
+        update { it.copy(running = true, paired = mac.key != null) }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val notification = Notification.Builder(this, QUIET)
+            .setSmallIcon(R.drawable.ic_unlock)
+            .setContentTitle("Ready to unlock your Mac")
+            .setContentIntent(openApp())
+            .setOngoing(true)
+            .build()
+        startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        open()
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        instance = null
+        unregisterReceiver(adapterState)
+        main.removeCallbacksAndMessages(null)
+        close()
+        state.value = UnlockState(paired = mac.key != null)
+        super.onDestroy()
+    }
+
+    // region Bluetooth
+
+    private fun open() {
+        val adapter = bluetooth.adapter ?: return
+        if (!adapter.isEnabled) return
+        if (server == null) {
+            val opened = bluetooth.openGattServer(this, callback) ?: return
+            val replyCharacteristic = BluetoothGattCharacteristic(
+                UUID.fromString(Wire.REPLY), BluetoothGattCharacteristic.PROPERTY_NOTIFY, 0,
+            ).apply { addDescriptor(BluetoothGattDescriptor(CCCD, BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE)) }
+            val service = BluetoothGattService(UUID.fromString(Wire.SERVICE), BluetoothGattService.SERVICE_TYPE_PRIMARY)
+            service.addCharacteristic(
+                BluetoothGattCharacteristic(
+                    UUID.fromString(Wire.REQUEST), BluetoothGattCharacteristic.PROPERTY_WRITE, BluetoothGattCharacteristic.PERMISSION_WRITE,
+                ),
+            )
+            service.addCharacteristic(replyCharacteristic)
+            server = opened
+            reply = replyCharacteristic
+            opened.addService(service) // advertising starts once it is there
+        } else {
+            advertise()
+        }
+    }
+
+    private fun close() {
+        if (advertising) runCatching { bluetooth.adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiser) }
+        advertising = false
+        runCatching { server?.close() }
+        server = null
+        reply = null
+        disconnected()
+    }
+
+    /** About one packet a second, and quicker while the pairing screen is open. */
+    private fun advertise() {
+        val advertiserService = bluetooth.adapter?.bluetoothLeAdvertiser ?: return
+        if (advertising) advertiserService.stopAdvertising(advertiser)
+        advertising = true
+        advertiserService.startAdvertising(
+            AdvertiseSettings.Builder()
+                .setAdvertiseMode(if (state.value.pairing) AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY else AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
+                .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
+                .setConnectable(true)
+                .build(),
+            AdvertiseData.Builder().addServiceUuid(ParcelUuid.fromString(Wire.SERVICE)).build(),
+            advertiser,
+        )
+    }
+
+    private val advertiser = object : AdvertiseCallback() {
+        override fun onStartFailure(errorCode: Int) {
+            Log.w(TAG, "advertising failed: $errorCode")
+        }
+    }
+
+    private val callback = object : BluetoothGattServerCallback() {
+        override fun onServiceAdded(status: Int, service: BluetoothGattService) {
+            main.post { if (server != null) advertise() }
+        }
+
+        override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
+            main.post {
+                if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    if (device == subscribed) subscribed = null
+                    if (device == peer) disconnected()
+                }
+            }
+        }
+
+        override fun onCharacteristicWriteRequest(
+            device: BluetoothDevice, requestId: Int, characteristic: BluetoothGattCharacteristic,
+            preparedWrite: Boolean, responseNeeded: Boolean, offset: Int, value: ByteArray,
+        ) {
+            val ok = !preparedWrite && offset == 0 // every message fits one write
+            if (responseNeeded) {
+                server?.sendResponse(device, requestId, if (ok) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)
+            }
+            if (!ok) return
+            wakeLock.acquire(5_000)
+            main.post { received(device, value) }
+        }
+
+        override fun onDescriptorReadRequest(device: BluetoothDevice, requestId: Int, offset: Int, descriptor: BluetoothGattDescriptor) {
+            server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)
+        }
+
+        override fun onDescriptorWriteRequest(
+            device: BluetoothDevice, requestId: Int, descriptor: BluetoothGattDescriptor,
+            preparedWrite: Boolean, responseNeeded: Boolean, offset: Int, value: ByteArray,
+        ) {
+            main.post { subscribed = if (value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) device else null }
+            if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null)
+        }
+    }
+
+    private fun send(data: ByteArray) {
+        val device = peer ?: return
+        val characteristic = reply ?: return
+        if (device == subscribed) server?.notifyCharacteristicChanged(device, characteristic, false, data)
+    }
+
+    private fun disconnected() {
+        peer = null
+        sessionNonce = null
+        dismissQuestion()
+        update { it.copy(canLock = false) }
+        if (state.value.code != null) setPairing(false)
+        pairKey = null
+        pairNonce = null
+    }
+
+    // endregion
+    // region Conversation
+
+    private fun received(device: BluetoothDevice, data: ByteArray) {
+        // A stranger must not be able to take over a question or a session that is under way.
+        if (peer != null && peer != device && (question != null || sessionNonce != null || state.value.code != null)) return
+        peer = device
+        when (val request = Wire.parse(data)) {
+            is Wire.Request.PairHello -> pairHello(request)
+            is Wire.Request.PairNonce -> pairNonce(request)
+            is Wire.Request.Challenge -> {
+                val refusal = refusal { Wire.verifyChallenge(request, it) }
+                if (refusal != null) send(Wire.refused(refusal)) else ask(request)
+            }
+            is Wire.Request.Attach -> {
+                val refusal = refusal { Wire.verifyAttach(request, it) }
+                if (refusal != null) send(Wire.refused(refusal)) else if (say(Wire.Statement.ATTACHED, request.nonce)) attached(request.nonce)
+            }
+            null -> send(Wire.refused(Wire.Refusal.FAILED))
+        }
+    }
+
+    private fun refusal(verified: (ByteArray) -> Boolean): Wire.Refusal? {
+        val key = mac.key ?: return Wire.Refusal.NOT_PAIRED
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        return when {
+            !verified(key) -> Wire.Refusal.BAD_SIGNATURE
+            !keyguard.isDeviceSecure -> Wire.Refusal.NO_SCREEN_LOCK
+            keyguard.isDeviceLocked -> Wire.Refusal.WATCH_LOCKED
+            else -> null
+        }
+    }
+
+    /** Signs and sends. The Keystore has the last word on whether the watch is unlocked. */
+    private fun say(statement: Wire.Statement, nonce: ByteArray): Boolean {
+        val signature = mac.key?.let { WatchKey.sign(statement.bytes(nonce, it)) }
+        send(if (signature == null) Wire.refused(Wire.Refusal.WATCH_LOCKED) else statement.reply(signature))
+        return signature != null
+    }
+
+    private fun attached(nonce: ByteArray) {
+        sessionNonce = nonce
+        update { it.copy(canLock = true) }
+    }
+
+    private fun ask(challenge: Wire.Request.Challenge) {
+        question = challenge
+        sessionNonce = null
+        update { it.copy(asking = true, canLock = false) }
+        main.removeCallbacks(endQuestion)
+        main.postDelayed(endQuestion, QUESTION_MS)
+
+        val builder = Notification.Builder(this, ASK)
+            .setSmallIcon(R.drawable.ic_unlock)
+            .setContentTitle("Unlock your Mac?")
+            .setCategory(Notification.CATEGORY_CALL)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setContentIntent(openApp())
+            .setTimeoutAfter(QUESTION_MS)
+            .addAction(action("Unlock", true))
+            .addAction(action("No", false))
+        if (notifications.canUseFullScreen()) builder.setFullScreenIntent(openApp(), true)
+        notifications.notify(ASK_ID, builder.build())
+    }
+
+    fun answer(yes: Boolean) {
+        val challenge = question ?: return
+        dismissQuestion()
+        if (!yes) return send(Wire.refused(Wire.Refusal.DECLINED))
+        if (say(Wire.Statement.UNLOCK, challenge.nonce)) attached(challenge.nonce)
+    }
+
+    private fun dismissQuestion() {
+        question = null
+        main.removeCallbacks(endQuestion)
+        notifications.cancel(ASK_ID)
+        update { it.copy(asking = false) }
+    }
+
+    fun lockMac() {
+        sessionNonce?.let { say(Wire.Statement.LOCK, it) }
+    }
+
+    // endregion
+    // region Pairing
+
+    fun setPairing(on: Boolean) {
+        if (state.value.pairing == on) return
+        pairKey = null
+        pairNonce = null
+        update { it.copy(pairing = on, code = null, codeConfirmed = false) }
+        main.removeCallbacks(endPairing)
+        if (on) main.postDelayed(endPairing, PAIRING_MS)
+        if (server != null) advertise()
+    }
+
+    private fun pairHello(request: Wire.Request.PairHello) {
+        if (!state.value.pairing || pairKey != null) return send(Wire.refused(Wire.Refusal.PAIRING_CLOSED))
+        if (!getSystemService(KeyguardManager::class.java).isDeviceSecure) return send(Wire.refused(Wire.Refusal.NO_SCREEN_LOCK))
+        val valid = runCatching { Wire.decodeKey(request.macKey) }.isSuccess
+        val watchKey = runCatching { WatchKey.publicKey() }.onFailure { Log.w(TAG, "no key", it) }.getOrNull()
+        if (!valid || watchKey == null) return send(Wire.refused(Wire.Refusal.FAILED))
+        val nonce = ByteArray(Wire.NONCE).also(SecureRandom()::nextBytes)
+        pairKey = request.macKey
+        pairNonce = nonce
+        send(Wire.pairCommit(watchKey, Wire.commitment(watchKey, request.macKey, nonce)))
+    }
+
+    private fun pairNonce(request: Wire.Request.PairNonce) {
+        val key = pairKey
+        val nonce = pairNonce
+        if (key == null || nonce == null || state.value.code != null) return send(Wire.refused(Wire.Refusal.PAIRING_CLOSED))
+        send(Wire.pairReveal(nonce))
+        update { it.copy(code = Wire.code(WatchKey.publicKey(), key, request.nonce, nonce)) }
+    }
+
+    /** The wearer says the codes match. */
+    fun confirmCode() {
+        val key = pairKey ?: return
+        if (state.value.code == null) return
+        mac.key = key
+        send(Wire.pairConfirmed())
+        update { it.copy(paired = true, codeConfirmed = true) }
+    }
+
+    // endregion
+
+    private fun action(title: String, yes: Boolean): Notification.Action {
+        val intent = Intent(this, AnswerReceiver::class.java).putExtra("yes", yes)
+        val pending = PendingIntent.getBroadcast(this, if (yes) 1 else 2, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return Notification.Action.Builder(null, title, pending).setAuthenticationRequired(yes).build()
+    }
+
+    private fun openApp(): PendingIntent =
+        PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+
+    private fun NotificationManager.canUseFullScreen() =
+        android.os.Build.VERSION.SDK_INT < 34 || canUseFullScreenIntent()
+
+    companion object {
+        private const val TAG = "MacUnlock"
+        private const val QUIET = "running"
+        private const val ASK = "ask"
+        private const val ASK_ID = 2
+        /** A little less than the Mac waits. */
+        private const val QUESTION_MS = 23_000L
+        private const val PAIRING_MS = 120_000L
+        private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+        val PERMISSIONS = arrayOf(
+            android.Manifest.permission.BLUETOOTH_ADVERTISE,
+            android.Manifest.permission.BLUETOOTH_CONNECT,
+            android.Manifest.permission.POST_NOTIFICATIONS,
+        )
+
+        private val state = MutableStateFlow(UnlockState())
+        val current: StateFlow<UnlockState> get() = state
+        private fun update(change: (UnlockState) -> UnlockState) { state.value = change(state.value) }
+
+        var instance: UnlockService? = null
+            private set
+
+        /** False if a Bluetooth permission is missing. */
+        fun start(context: Context): Boolean {
+            if (PERMISSIONS.take(2).any { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) return false
+            context.startForegroundService(Intent(context, UnlockService::class.java))
+            return true
+        }
+    }
+}
+
+class AnswerReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        UnlockService.instance?.answer(intent.getBooleanExtra("yes", false))
+    }
+}
+
+/** Starts again after a restart or an update, once a Mac is paired. */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (PairedMac(context).key != null) UnlockService.start(context)
+    }
+}

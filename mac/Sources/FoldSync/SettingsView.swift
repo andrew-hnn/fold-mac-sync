@@ -3,7 +3,7 @@ import FoldSyncCore
 import SwiftUI
 
 private enum SettingsSection: CaseIterable {
-    case general, screen, calls, handoff
+    case general, screen, calls, handoff, watch
 
     var title: String {
         switch self {
@@ -11,6 +11,7 @@ private enum SettingsSection: CaseIterable {
         case .screen: "Screen"
         case .calls: "Calls"
         case .handoff: "Handoff & Notifications"
+        case .watch: "Watch Unlock"
         }
     }
 
@@ -20,6 +21,7 @@ private enum SettingsSection: CaseIterable {
         case .screen: "display"
         case .calls: "phone.fill"
         case .handoff: "bell.fill"
+        case .watch: "lock.open.fill"
         }
     }
 
@@ -29,6 +31,7 @@ private enum SettingsSection: CaseIterable {
         case .screen: .blue
         case .calls: .green
         case .handoff: .red
+        case .watch: .indigo
         }
     }
 }
@@ -65,6 +68,7 @@ private struct SettingsSidebar: View {
 
 private struct SettingsView: View {
     @ObservedObject var navigation: SettingsNavigation
+    @EnvironmentObject private var state: AppState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -84,6 +88,7 @@ private struct SettingsView: View {
         case .screen: ScreenSettings()
         case .calls: CallsSettings()
         case .handoff: HandoffSettings()
+        case .watch: WatchUnlockSettings(unlocker: state.watchUnlock)
         }
     }
 }
