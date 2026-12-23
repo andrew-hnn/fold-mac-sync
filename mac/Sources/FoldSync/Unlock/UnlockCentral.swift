@@ -61,6 +61,10 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var requestChar: CBCharacteristic?
     private var timeout: DispatchWorkItem?
     private var notBefore: [UUID: Date] = [:]
+    /// When each watch was first heard at `minRSSI` or stronger without a weaker reading since.
+    private var nearSince: [UUID: Date] = [:]
+    /// One strong reading can be a reflection; signal strength has to hold for this long.
+    private static let nearFor: TimeInterval = 0.6
 
     private var nonce: Data?
     private var watchKey: Data?
@@ -79,6 +83,7 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         if same { return }
         drop()
         notBefore = [:]
+        nearSince = [:]
         guard manager != nil else {
             manager = CBCentralManager(delegate: self, queue: nil)
             return // centralManagerDidUpdateState starts the scan
@@ -262,7 +267,14 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         guard peripheral == nil else { return }
         switch job {
         case .measure: return
-        case .challenge(_, let minRSSI): guard rssi >= minRSSI else { return }
+        case .challenge(_, let minRSSI):
+            guard rssi >= minRSSI else {
+                nearSince[p.identifier] = nil
+                return
+            }
+            let since = nearSince[p.identifier] ?? Date()
+            nearSince[p.identifier] = since
+            guard Date().timeIntervalSince(since) >= Self.nearFor else { return }
         case .pair, .attach: break
         }
         if let date = notBefore[p.identifier], date > Date() { return }

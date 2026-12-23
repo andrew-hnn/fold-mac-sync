@@ -19,7 +19,7 @@ Locking uses `SACLockScreenImmediate` from the private login.framework, else Con
 ## When the watch is asked
 
 Only when someone is at the Mac: within 10 s of the display waking, or of key or pointer input at least 3 s after
-locking. The watch must be at the chosen signal strength. No answer: ask again after 30 s at the earliest. "No":
+locking. The watch must be at the chosen signal strength for 0.6 s. No answer: ask again after 30 s at the earliest. "No":
 not again until the next wake or lock. After 12 hours locked the password has to be typed.
 
 ## Security
