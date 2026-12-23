@@ -22,7 +22,7 @@ import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import io.github.andrewhnn.foldsync.watch.unlock.UnlockService
 
-/** FoldSync on the watch. Its one feature so far is unlocking the Mac: the Mac's question when there is one, the pairing code while pairing, otherwise Lock Mac. */
+/** Bridge (FoldSync in the code) on the watch. Its one feature so far is unlocking the Mac: the Mac's question when there is one, the pairing code while pairing, otherwise Lock Mac. */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
             ScalingLazyColumn(state = list, contentPadding = padding) {
                 when {
                     !state.running -> {
-                        title("FoldSync")
+                        title("Bridge")
                         text("Allow Nearby devices so your Mac can reach the watch.")
                         main("Allow") { askPermissions.launch(UnlockService.PERMISSIONS) }
                     }
@@ -69,13 +69,13 @@ class MainActivity : ComponentActivity() {
                     }
                     state.pairing -> {
                         title("Pairing")
-                        text("On the Mac, open FoldSync Settings, Watch Unlock, and choose Pair.")
+                        text("On the Mac, open Bridge Settings, Watch Unlock, and choose Pair.")
                         other("Cancel") { service?.setPairing(false) }
                     }
                     else -> {
-                        title("FoldSync")
+                        title("Bridge")
                         if (state.canLock) main("Lock Mac") { service?.lockMac() }
-                        else text(if (state.paired) "Wake your Mac to unlock it from here." else "Pair with FoldSync on your Mac to start.")
+                        else text(if (state.paired) "Wake your Mac to unlock it from here." else "Pair with Bridge on your Mac to start.")
                         other(if (state.paired) "Pair again" else "Pair") { service?.setPairing(true) }
                     }
                 }

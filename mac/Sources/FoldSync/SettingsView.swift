@@ -344,6 +344,8 @@ private struct HandoffSettings: View {
 /// accessory app's settings window can open behind other apps.
 @MainActor
 final class SettingsWindowController {
+    static let identifier = NSUserInterfaceItemIdentifier("settings")
+
     private var window: NSWindow?
 
     func show(state: AppState) {
@@ -368,6 +370,7 @@ final class SettingsWindowController {
             let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
+            w.identifier = Self.identifier
             w.title = "FoldSync Settings"
             w.isReleasedWhenClosed = false
             w.titleVisibility = .hidden

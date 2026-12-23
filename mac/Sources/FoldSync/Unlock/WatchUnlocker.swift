@@ -245,7 +245,7 @@ final class WatchUnlocker: ObservableObject {
     private func proved() {
         guard locked, isReady, !typed, !unlocking else { return }
         guard AXIsProcessTrusted() else {
-            lastResult = "FoldSync needs the Accessibility permission"
+            lastResult = "Bridge needs the Accessibility permission"
             quietUntil = .distantFuture
             return
         }
@@ -384,7 +384,7 @@ struct WatchUnlockSettings: View {
             } header: {
                 Text("Password")
             } footer: {
-                caption("macOS lets no app unlock it directly, so FoldSync types your password on the lock screen. It is kept in this Mac's keychain and never sent to the watch. Software running as you could try to read it.")
+                caption("macOS lets no app unlock it directly, so Bridge types your password on the lock screen. It is kept in this Mac's keychain and never sent to the watch. Software running as you could try to read it.")
             }
 
             Section {
@@ -437,7 +437,7 @@ struct WatchUnlockSettings: View {
                 Button(unlocker.isPaired ? "Pair Again…" : "Pair Watch…") { unlocker.startPairing() }
             }
         case .searching:
-            LabeledContent("Open FoldSync on the watch and tap Pair") {
+            LabeledContent("Open Bridge on the watch and tap Pair") {
                 Button("Cancel") { unlocker.cancelPairing() }
             }
         case .compare(let code, let mac, let watch):
@@ -454,7 +454,7 @@ struct WatchUnlockSettings: View {
     }
 
     private func isSettings(_ note: Notification) -> Bool {
-        (note.object as? NSWindow)?.title == "FoldSync Settings"
+        (note.object as? NSWindow)?.identifier == SettingsWindowController.identifier
     }
 
     private func save() {
