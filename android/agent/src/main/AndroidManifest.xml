@@ -7,7 +7,7 @@
     <permission android:name="io.github.andrewhnn.agent.permission.USE_MODELS" android:protectionLevel="signature" />
     <application
         android:allowBackup="false"
-        android:icon="@android:drawable/ic_btn_speak_now"
+        android:icon="@mipmap/ic_launcher"
         android:label="Agent"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true">
