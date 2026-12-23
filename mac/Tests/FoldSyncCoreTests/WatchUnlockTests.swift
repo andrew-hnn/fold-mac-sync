@@ -57,6 +57,22 @@ final class WatchUnlockTests: XCTestCase {
         XCTAssertFalse(p.mayLook(lockedFor: 600, sinceWake: 1, sinceInput: 1, alreadyTyped: true))
     }
 
+    func testSignalFilter() {
+        let t = Date(timeIntervalSince1970: 0)
+        var f = SignalFilter()
+        XCTAssertNil(f.level(at: t))
+        f.add(-50, at: t)
+        XCTAssertFalse(f.isNear(-70, at: t), "one strong reading isn't enough")
+        f.add(-52, at: t + 1)
+        XCTAssertTrue(f.isNear(-70, at: t + 1))
+
+        var far = SignalFilter()
+        for (i, rssi) in [-88, -86, -55, -87].enumerated() { far.add(rssi, at: t + Double(i)) }
+        XCTAssertEqual(far.level(at: t + 3), -87, "a spike doesn't move the level")
+        XCTAssertFalse(far.isNear(-70, at: t + 3))
+        XCTAssertNil(far.level(at: t + 20), "old readings don't count")
+    }
+
     func testLeaveDetector() {
         var d = LeaveDetector()
         let t = Date(timeIntervalSince1970: 0)

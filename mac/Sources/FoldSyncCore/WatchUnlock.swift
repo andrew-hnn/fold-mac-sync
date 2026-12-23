@@ -144,6 +144,41 @@ public struct UnlockPolicy {
     }
 }
 
+/// Evens out signal strength, which jumps by 10 dB and more from one reading to the next.
+public struct SignalFilter {
+    private static let size = 5
+    /// Older readings say nothing about where the watch is now.
+    private static let maxAge: TimeInterval = 8
+    private static let nearFor: TimeInterval = 0.6
+
+    private var readings: [(rssi: Int, at: Date)] = []
+
+    public init() {}
+
+    public mutating func add(_ rssi: Int, at now: Date) {
+        readings.append((rssi, now))
+        readings = Array(recent(now).suffix(Self.size))
+    }
+
+    private func recent(_ now: Date) -> [(rssi: Int, at: Date)] {
+        readings.filter { now.timeIntervalSince($0.at) < Self.maxAge }
+    }
+
+    /// The middle reading (the weaker of the two middle ones), or nil when nothing was heard lately.
+    public func level(at now: Date) -> Int? {
+        let sorted = recent(now).map(\.rssi).sorted()
+        return sorted.isEmpty ? nil : sorted[(sorted.count - 1) / 2]
+    }
+
+    /// Strong enough, and over a moment rather than in one lucky reading.
+    public func isNear(_ minRSSI: Int, at now: Date) -> Bool {
+        let recent = recent(now)
+        guard let first = recent.first, let last = recent.last, last.at.timeIntervalSince(first.at) >= Self.nearFor,
+              let level = level(at: now) else { return false }
+        return level >= minRSSI && last.rssi >= minRSSI
+    }
+}
+
 /// Decides when the watch has left. Counts only once the watch has been near, so a Mac used without it
 /// never locks by itself.
 public struct LeaveDetector {

@@ -12,14 +12,14 @@ types it into the lock screen, which needs the Accessibility permission. Consequ
 - Software running as the user may be able to read the password from the keychain. The Mac's own Apple Watch unlock doesn't have this weakness.
 - It can't unlock FileVault at startup, or a session that was locked before FoldSync started.
 - The password is typed only while the session is locked and a password field has the keyboard, both checked
-  before every character, and once per lock, so a wrong password can't cause a lockout.
+  before every character. It is submitted once per lock, so a wrong password can't cause a lockout.
 
 Locking uses `SACLockScreenImmediate` from the private login.framework, else Control-Command-Q.
 
 ## When the watch is asked
 
 Only when someone is at the Mac: within 10 s of the display waking, or of key or pointer input at least 3 s after
-locking. The watch must be at the chosen signal strength for 0.6 s. No answer: ask again after 30 s at the earliest. "No":
+locking. The watch must be at the chosen signal strength: the median of the last 5 readings, over at least 0.6 s. No answer: ask again after 30 s at the earliest. "No":
 not again until the next wake or lock. After 12 hours locked the password has to be typed.
 
 ## Security

@@ -61,6 +61,8 @@ final class WatchUnlocker: ObservableObject {
     private var wokeAt: Date?
     /// One try per lock: a wrong stored password must not run into macOS's retry delay.
     private var typed = false
+    /// Between the tap on the watch and the password going in.
+    private var unlocking = false
     private var timer: Timer?
     /// No new question on the watch before this.
     private var quietUntil = Date.distantPast
@@ -70,7 +72,7 @@ final class WatchUnlocker: ObservableObject {
 
     private var leave = LeaveDetector()
     private var wasAttached = false
-    private var heard: (rssi: Int, at: Date)?
+    private var signalFilter = SignalFilter()
 
     init() {
         let defaults = UserDefaults.standard
@@ -81,7 +83,7 @@ final class WatchUnlocker: ObservableObject {
 
         central.onSignal = { [weak self] rssi in
             guard let self else { return }
-            self.heard = (rssi, Date())
+            self.signalFilter.add(rssi, at: Date())
             if self.showingSettings { self.signal = rssi }
         }
         central.onUnanswered = { [weak self] in self?.quietUntil = Date().addingTimeInterval(30) }
@@ -157,6 +159,7 @@ final class WatchUnlocker: ObservableObject {
             lingerUntil = Date().addingTimeInterval(Self.linger)
         }
         leave = LeaveDetector()
+        signalFilter = SignalFilter()
         wasAttached = central.isAttached
         locked = false
         lockedAt = nil
@@ -195,9 +198,8 @@ final class WatchUnlocker: ObservableObject {
         // Only a watch that proved itself since the last unlock counts.
         guard wasAttached else { return }
         let now = Date()
-        let rssi = heard.flatMap { now.timeIntervalSince($0.at) < 8 ? $0.rssi : nil }
         // Someone using the Mac keeps it open: the watch's battery may just have run out.
-        guard leave.sample(rssi: rssi, near: Int(minRSSI), at: now), LockScreen.sinceInput > 10 else { return }
+        guard leave.sample(rssi: signalFilter.level(at: now), near: Int(minRSSI), at: now), LockScreen.sinceInput > 10 else { return }
         lastResult = "Locked because the watch left"
         LockScreen.lock()
     }
@@ -205,7 +207,7 @@ final class WatchUnlocker: ObservableObject {
     private func refreshScan() {
         if pairState != .idle { return } // pairing owns the radio
         if locked {
-            if typed || central.isAsking { return } // unlocking, or waiting for the tap
+            if typed || unlocking || central.isAsking { return } // unlocking, or waiting for the tap
             let now = Date()
             if isReady, let pairing, now >= quietUntil, !LockScreen.isDisplayAsleep,
                policy.mayLook(lockedFor: lockedAt.map { now.timeIntervalSince($0) },
@@ -241,27 +243,35 @@ final class WatchUnlocker: ObservableObject {
     }
 
     private func proved() {
-        guard locked, isReady, !typed else { return }
-        typed = true
+        guard locked, isReady, !typed, !unlocking else { return }
         guard AXIsProcessTrusted() else {
             lastResult = "FoldSync needs the Accessibility permission"
+            quietUntil = .distantFuture
             return
         }
+        unlocking = true
         Task {
+            defer { unlocking = false }
             let password = await Task.detached { Keychain.load(account: Keys.password).flatMap { String(data: $0, encoding: .utf8) } }.value
-            guard let password else { return lastResult = "The password is missing from the keychain" }
+            guard let password else {
+                quietUntil = .distantFuture
+                return lastResult = "The password is missing from the keychain"
+            }
             // Wait for the password field, and for a pause if someone is typing.
-            for attempt in 0..<20 {
+            for attempt in 0..<50 { // after a long sleep the lock screen can take seconds
                 guard locked, LockScreen.isLocked else { return }
                 if LockScreen.passwordFieldFocused, LockScreen.sinceKey > 0.7 { break }
                 if !LockScreen.passwordFieldFocused, attempt % 5 == 0 { LockScreen.nudge() }
                 try? await Task.sleep(nanoseconds: 200_000_000)
             }
             guard locked, LockScreen.sinceKey > 0.7, LockScreen.type(password) else {
+                // Nothing was submitted, so the watch may ask again once someone touches the Mac.
                 appLog.info("Watch unlock: no password field, or it was in use")
                 lastResult = "The lock screen wasn't ready for the password"
+                quietUntil = Date().addingTimeInterval(3)
                 return
             }
+            typed = true
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             if locked { lastResult = "macOS didn't accept the password" }
         }
