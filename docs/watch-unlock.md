@@ -1,6 +1,6 @@
 # Unlocking the Mac from the watch
 
-A Galaxy Watch app (`android/unlock`, "Mac Unlock") and FoldSync on the Mac. Nothing goes through the Fold.
+A feature of FoldSync: its Galaxy Watch app (`android/watch`) and its Mac app. Nothing goes through the Fold.
 Coming back to the locked Mac and waking or touching it makes the watch ask "Unlock your Mac?"; the Mac unlocks
 after a tap. The watch can lock the Mac again, and optionally the Mac locks when the watch leaves.
 

@@ -437,7 +437,7 @@ struct WatchUnlockSettings: View {
                 Button(unlocker.isPaired ? "Pair Again…" : "Pair Watch…") { unlocker.startPairing() }
             }
         case .searching:
-            LabeledContent("Open Mac Unlock on the watch and tap Pair") {
+            LabeledContent("Open FoldSync on the watch and tap Pair") {
                 Button("Cancel") { unlocker.cancelPairing() }
             }
         case .compare(let code, let mac, let watch):

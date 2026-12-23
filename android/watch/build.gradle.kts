@@ -6,11 +6,11 @@ plugins {
 val sharedDebugKeystore = rootProject.file("debug.keystore")
 
 android {
-    namespace = "io.github.andrewhnn.macunlock"
+    namespace = "io.github.andrewhnn.foldsync.watch"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "io.github.andrewhnn.macunlock"
+        applicationId = "io.github.andrewhnn.foldsync" // the same app as on the Fold
         minSdk = 33 // Wear OS 4+; the Galaxy Watch8 runs Wear OS 7 (Android 17, API 37)
         targetSdk = 35
         versionCode = 1

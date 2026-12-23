@@ -1,4 +1,4 @@
-package io.github.andrewhnn.macunlock
+package io.github.andrewhnn.foldsync.watch.unlock
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals

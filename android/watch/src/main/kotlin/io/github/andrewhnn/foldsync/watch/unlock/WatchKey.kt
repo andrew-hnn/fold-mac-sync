@@ -1,4 +1,4 @@
-package io.github.andrewhnn.macunlock
+package io.github.andrewhnn.foldsync.watch.unlock
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec

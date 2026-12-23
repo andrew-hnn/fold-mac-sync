@@ -1,4 +1,4 @@
-package io.github.andrewhnn.macunlock
+package io.github.andrewhnn.foldsync.watch.unlock
 
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
@@ -32,6 +32,8 @@ import android.os.Looper
 import android.os.ParcelUuid
 import android.os.PowerManager
 import android.util.Log
+import io.github.andrewhnn.foldsync.watch.MainActivity
+import io.github.andrewhnn.foldsync.watch.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.security.SecureRandom
@@ -60,7 +62,7 @@ class UnlockService : Service() {
     private val mac by lazy { PairedMac(this) }
     private val bluetooth by lazy { getSystemService(BluetoothManager::class.java) }
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
-    private val wakeLock by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "macunlock:answer") }
+    private val wakeLock by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "foldsync:unlock-answer") }
 
     private var server: BluetoothGattServer? = null
     private var reply: BluetoothGattCharacteristic? = null
@@ -91,9 +93,9 @@ class UnlockService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
-        notifications.createNotificationChannel(NotificationChannel(QUIET, "Running", NotificationManager.IMPORTANCE_MIN))
+        notifications.createNotificationChannel(NotificationChannel(QUIET, "Mac unlock running", NotificationManager.IMPORTANCE_MIN))
         notifications.createNotificationChannel(
-            NotificationChannel(ASK, "Unlock requests", NotificationManager.IMPORTANCE_HIGH).apply {
+            NotificationChannel(ASK, "Mac unlock requests", NotificationManager.IMPORTANCE_HIGH).apply {
                 enableVibration(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             },
@@ -375,7 +377,7 @@ class UnlockService : Service() {
         android.os.Build.VERSION.SDK_INT < 34 || canUseFullScreenIntent()
 
     companion object {
-        private const val TAG = "MacUnlock"
+        private const val TAG = "FoldSyncUnlock"
         private const val QUIET = "running"
         private const val ASK = "ask"
         private const val ASK_ID = 2

@@ -1,4 +1,4 @@
-package io.github.andrewhnn.macunlock
+package io.github.andrewhnn.foldsync.watch
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -20,8 +20,9 @@ import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
+import io.github.andrewhnn.foldsync.watch.unlock.UnlockService
 
-/** One screen: the Mac's question when there is one, the pairing code while pairing, otherwise Lock Mac. */
+/** FoldSync on the watch. Its one feature so far is unlocking the Mac: the Mac's question when there is one, the pairing code while pairing, otherwise Lock Mac. */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,7 +47,7 @@ class MainActivity : ComponentActivity() {
             ScalingLazyColumn(state = list, contentPadding = padding) {
                 when {
                     !state.running -> {
-                        title("Mac Unlock")
+                        title("FoldSync")
                         text("Allow Nearby devices so your Mac can reach the watch.")
                         main("Allow") { askPermissions.launch(UnlockService.PERMISSIONS) }
                     }
@@ -72,7 +73,7 @@ class MainActivity : ComponentActivity() {
                         other("Cancel") { service?.setPairing(false) }
                     }
                     else -> {
-                        title("Mac Unlock")
+                        title("FoldSync")
                         if (state.canLock) main("Lock Mac") { service?.lockMac() }
                         else text(if (state.paired) "Wake your Mac to unlock it from here." else "Pair with FoldSync on your Mac to start.")
                         other(if (state.paired) "Pair again" else "Pair") { service?.setPairing(true) }

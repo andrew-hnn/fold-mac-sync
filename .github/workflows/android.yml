@@ -83,8 +83,8 @@ jobs:
 
       - uses: actions/upload-artifact@v5
         with:
-          name: mac-unlock-wear-debug-apk
-          path: android/unlock/build/outputs/apk/debug/*.apk
+          name: foldsync-watch-debug-apk
+          path: android/watch/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
       - name: Stop Gradle
