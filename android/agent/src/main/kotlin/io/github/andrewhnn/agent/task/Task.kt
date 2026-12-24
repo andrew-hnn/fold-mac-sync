@@ -73,7 +73,7 @@ class Task(
                 "tap" -> done += when {
                     target == null -> "tried to tap [${choice.id}], which isn't on the screen"
                     Guard.last(target, screen) -> "tried to tap \"${target.label}\". That tap is the user's. Use finish with status ready"
-                    Guard.never(target, screen) -> "tried to tap \"${target.label}\", which isn't allowed"
+                    Guard.never(target, screen) || plan.kind == Plan.Kind.LOOKUP && Guard.changes(target) -> "tried to tap \"${target.label}\", which isn't allowed"
                     target.label in dead -> "tried \"${target.label}\" again, which does nothing here"
                     taps.getOrDefault(target.label, 0) >= 2 -> "tried \"${target.label}\" a third time, which isn't allowed. Choose something else"
                     else -> {
@@ -85,7 +85,7 @@ class Task(
                 }
                 "type" -> done += when {
                     target?.field != true -> "tried to type, but [${choice.id}] isn't a text field"
-                    Guard.usersOwn(target) -> "tried to type into \"${target.label}\", which isn't allowed"
+                    Guard.usersOwn(target) || plan.kind == Plan.Kind.LOOKUP && Guard.changes(target) -> "tried to type into \"${target.label}\", which isn't allowed"
                     phone.type(target.x, target.y, choice.text) -> "typed \"${choice.text}\" and pressed Enter"
                     else -> "tried to type \"${choice.text}\", but the app didn't take it. Tap the field first"
                 }

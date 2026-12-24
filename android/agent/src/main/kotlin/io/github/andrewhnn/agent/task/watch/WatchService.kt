@@ -148,7 +148,7 @@ class WatchService : Service() {
         }
         // Stop can have been tapped while this waited.
         if (watches[w.id] !== w) return
-        val screen = runCatching { DisplayHands(phone, w.display).read() }.getOrNull()?.takeIf { it.app == w.watch.app && it.items.isNotEmpty() }
+        val screen = runCatching { DisplayHands(phone, w.display, Actions.web(this, w.watch.app)).read() }.getOrNull()?.takeIf { it.app == w.watch.app && it.items.isNotEmpty() }
         if (screen == null) {
             if (++w.misses == REOPEN_AFTER) launch(phone, w)
             if (w.misses >= GIVE_UP_AFTER) end(phone, w, "I can't read ${w.label} any more.")

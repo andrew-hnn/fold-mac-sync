@@ -119,6 +119,36 @@ class WalkTest {
         assertEquals("electric", tier("an electric bike", "electric"))
     }
 
+    @Test fun answersFromTheWholePage() {
+        var next = "1"
+        var lines = ""
+        val walk = Walk(plan(Plan.Kind.LOOKUP, "lịch hôm nay", """{"question":"today's classes","steps":["Open the schedule"]}"""), { rules, situation ->
+            when {
+                "comes next" in rules -> "{\"next\":\"$next\"}"
+                "answer a question" in rules -> { lines = situation.substringAfter("Lines:\n"); "{\"answer\":\"07:30 Class A, 15:45 Class B\"}" }
+                else -> model({ "" }, "for this step" to "Schedule")(rules, situation)
+            }
+        }, {})
+        assertEquals("tap \"Schedule\"", walk.name(walk.choose(screen("Home", "Schedule"))))
+        assertEquals(Walk.Move.Scroll, walk.choose(screen("Today", "07:30", "Class A", bottom = "Menu")))
+        repeat(4) { assertEquals(Walk.Move.Scroll, walk.choose(screen("Today", "Class A", "15:4$it", "Class B", bottom = "Menu"))) }
+        assertEquals(Walk.Move.End("Answer: 07:30 Class A, 15:45 Class B"), walk.choose(screen("Today", "15:45", "Class B", bottom = "Menu")))
+        assertEquals(true, lines.startsWith("Today\n07:30\nClass A\nMenu\n15:40"))
+    }
+
+    @Test fun joinsPages() = assertEquals(listOf("Head", "1", "a", "2", "a", "Menu", "3", "a"),
+        Walk.joined(listOf(listOf("Head", "1", "a", "2", "a", "Menu"), listOf("Head", "2", "a", "3", "a", "Menu"))))
+
+    @Test fun onlyLooks() {
+        val rows = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(Node("app", "Wi-Fi", "", 0, 0, 1000, 100, tappable = true, children = listOf(Node("app", "", "", 800, 0, 900, 100, switch = true))),
+            Node("app", "Battery", "", 0, 100, 1000, 200, tappable = true), Node("app", "Message", "", 0, 200, 1000, 300, field = true), Node("app", "Search", "", 0, 300, 1000, 400, field = true))))
+        assertEquals(listOf(true, false, true, false), rows.items.map(Guard::changes))
+        val lookup = plan(Plan.Kind.LOOKUP, "x", """{"question":"x","steps":["Wi-Fi"]}""")
+        assertEquals(true, Walk(lookup, { r, _ -> if ("comes next" in r) "{\"next\":1}" else "{\"id\":1}" }, {}).choose(rows) !is Walk.Move.Tap)
+        assertEquals("Give the answer.", lookup.problem(JSONObject("""{"status":"done"}"""), rows))
+        assertEquals("Answer: 80%", lookup.summary(JSONObject("""{"status":"done","answer":"80%"}"""), rows))
+    }
+
     @Test fun opensTheRideForNow() {
         fun first(vararg lines: String) = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","vehicle":"bike"}"""), model({ "home" }, "opens the service" to "Ride later|Moto"), {}).let { it.name(it.choose(screen(*lines))) }
         assertEquals("tap \"Bike\"", first("Ride later", "Food", "Bike"))

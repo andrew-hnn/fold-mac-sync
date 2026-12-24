@@ -7,12 +7,12 @@ import org.json.JSONObject
 data class Node(
     val app: String = "", val text: String = "", val name: String = "",
     val left: Int = 0, val top: Int = 0, val right: Int = 0, val bottom: Int = 0,
-    val tappable: Boolean = false, val field: Boolean = false, val on: Boolean = false, val secret: Boolean = false,
+    val tappable: Boolean = false, val field: Boolean = false, val on: Boolean = false, val secret: Boolean = false, val switch: Boolean = false,
     val children: List<Node> = emptyList(),
 ) {
     fun json(): JSONObject = JSONObject().put("a", app).put("t", if (secret) "" else text).put("n", name)
         .put("b", "$left $top $right $bottom")
-        .put("f", (if (tappable) "t" else "") + (if (field) "f" else "") + (if (on) "o" else "") + (if (secret) "s" else ""))
+        .put("f", (if (tappable) "t" else "") + (if (field) "f" else "") + (if (on) "o" else "") + (if (secret) "s" else "") + (if (switch) "w" else ""))
         .put("c", JSONArray().also { a -> children.forEach { a.put(it.json()) } })
 
     companion object {
@@ -20,7 +20,7 @@ data class Node(
             val (l, t, r, b) = o.getString("b").split(" ").map { it.toInt() }
             val f = o.getString("f")
             val c = o.getJSONArray("c")
-            return Node(o.getString("a"), o.getString("t"), o.getString("n"), l, t, r, b, 't' in f, 'f' in f, 'o' in f, 's' in f,
+            return Node(o.getString("a"), o.getString("t"), o.getString("n"), l, t, r, b, 't' in f, 'f' in f, 'o' in f, 's' in f, 'w' in f,
                 (0 until c.length()).map { parse(c.getJSONObject(it)) })
         }
     }
@@ -28,7 +28,7 @@ data class Node(
 
 /** One screen as a short numbered list that a small model can read. */
 class Screen private constructor(val app: String, val width: Int, val height: Int) {
-    data class Item(val id: Int, val label: String, val x: Int, val y: Int, val field: Boolean, val on: Boolean, val icon: Boolean)
+    data class Item(val id: Int, val label: String, val x: Int, val y: Int, val field: Boolean, val on: Boolean, val icon: Boolean, val switch: Boolean = false)
 
     val items = mutableListOf<Item>()
     /** The app asks for a password. */
@@ -67,7 +67,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         val said = if (row) words(n).distinct().joinToString(", ") else clean(n.text)
         val icon = row && !n.field && said.isEmpty()
         val label = if (icon) n.name.replace('_', ' ') else said
-        if (label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), x, y, n.field, if (row) on(n) else n.on, icon)
+        if (label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), x, y, n.field, if (row) on(n) else n.on, icon, switch(n))
         if (row) buttons(n).forEach(::walk) else shown(n).forEach(::walk)
     }
 
@@ -87,6 +87,9 @@ class Screen private constructor(val app: String, val width: Int, val height: In
 
     /** A filter is often drawn as switched on by something inside it. */
     private fun on(n: Node): Boolean = n.on || n.children.any { !it.tappable && !it.field && on(it) }
+
+    /** A row with a switch or a tick box in it: tapping it can change a setting. */
+    private fun switch(n: Node): Boolean = n.switch || n.children.any { !it.tappable && !it.field && switch(it) }
 
     private fun buttons(n: Node): List<Node> = n.children.flatMap { if (it.tappable || it.field) listOf(it) else buttons(it) }
 

@@ -47,6 +47,11 @@ object Guard {
         return NEVER.containsMatchIn(item.label) || START.containsMatchIn(item.label) || RIDE.containsMatchIn(item.label) || SAVE.containsMatchIn(item.label) || NOTE.containsMatchIn(item.label) || item.icon && ICON.containsMatchIn(item.label)
     }
 
+    private val SEARCHES = Regex("search|find|tìm", RegexOption.IGNORE_CASE)
+    private val WRITES = Regex("message|chat|comment|nhắn|bình luận", RegexOption.IGNORE_CASE)
+    /** What could change something while the user only wants to know something. Typing presses Enter, which sends a message. */
+    fun changes(item: Screen.Item) = item.switch || item.field && (!SEARCHES.containsMatchIn(item.label) || WRITES.containsMatchIn(item.label))
+
     /** Text fields that stay the user's own. */
     fun usersOwn(field: Screen.Item) = NOTE.containsMatchIn(field.label)
 

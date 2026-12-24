@@ -29,6 +29,7 @@ sealed interface Outcome {
             text.startsWith("Ready: ") -> HandOff(text, BUTTON.find(text)?.groupValues?.get(1).orEmpty())
             text.startsWith("Done") -> HandOff(text)
             text.startsWith("I need you: ") -> Question(text)
+            text.startsWith("Answer: ") -> Answer(text.removePrefix("Answer: "))
             text.startsWith("Watching ") -> Answer(text)
             else -> Failed(text)
         }

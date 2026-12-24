@@ -62,7 +62,7 @@ screen then goes to Google, and Agent says so next to the button.
 `Profile` is what the user wrote about themselves (which school, which kind of bike). Both models get it with the goal, so "đến trường"
 means something. Only the user writes it; suggesting additions after a question is a later step.
 
-Each task goes through `Plan` in the same order: classify the goal (ride, order or other), fill in that kind's form, work by that kind's
+Each task goes through `Plan` in the same order: classify the goal (ride, order, lookup or other), fill in that kind's form, work by that kind's
 rules, and end with a result. The model sees no rules for a kind before it has chosen one. Code checks the result: the button must be the
 last one, the price must be on the screen, and price and time must fit the goal. Gemini does all of it in one run, through the tools
 `classify`, `fill_in` and `finish`.
@@ -71,7 +71,13 @@ Gemma without thinking doesn't plan at all. `Walk` knows the steps of a ride and
 at a time: which kind of page is this, and which line is the one for the next step. Code compares prices, checks limits and stops loops.
 For any other
 goal Gemma first writes 2 to 6 steps itself, and is then walked through them the same way, so it isn't limited to known kinds of tasks.
-Installing an app is a last tap for the user, like booking. Every question is a fresh conversation. The probes `screen` and `walk` save screens and try the questions on them without touching an app.
+Installing an app is a last tap for the user, like booking.
+
+A lookup asks something an app can show, such as today's schedule. Gemma walks its own steps to the page, code reads the page down to its end
+and joins the parts, and Gemma answers from all of it at once. A lookup only looks: rows with a switch, buttons that end a task and text fields
+that aren't a search are blocked for both models. An installed web app (WebAPK) shows its pages in a browser's window, so that browser's window counts as the app's.
+
+Every question is a fresh conversation. The probes `screen` and `walk` save screens and try the questions on them without touching an app.
 
 ## Running agy
 Agent downloads agy from Google when it is first needed, checks the sha512 from Google's manifest, and never ships it in the

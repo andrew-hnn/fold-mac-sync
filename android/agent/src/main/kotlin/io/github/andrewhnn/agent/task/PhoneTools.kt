@@ -79,17 +79,19 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         }
         val target = args.optString("id").toIntOrNull()?.let(now::item)
         tapped = target?.label.orEmpty()
+        val looking = plan.kind == Plan.Kind.LOOKUP
         return when (name) {
             "read_screen" -> look("")
             "tap" -> when {
                 target == null -> "That line isn't on the screen."
+                looking && (Guard.changes(target) || Guard.last(target, now)) -> "\"${target.label}\" can change something, and this goal only looks. Find another way."
                 Guard.last(target, now) -> "\"${target.label}\" is the user's tap. Call finish with status ready and that button."
                 Guard.never(target, now) -> "Tapping \"${target.label}\" isn't allowed."
                 else -> { acts += Act.Tap(target.label); phone.tap(target.x, target.y); look("Tapped \"${target.label}\".") }
             }
             "type" -> when {
                 target?.field != true -> "That line isn't a text field."
-                Guard.usersOwn(target) -> "Typing into \"${target.label}\" isn't allowed."
+                Guard.usersOwn(target) || looking && Guard.changes(target) -> "Typing into \"${target.label}\" isn't allowed."
                 phone.type(target.x, target.y, args.optString("text")) -> { acts += Act.Type(target.label, args.optString("text")); look("Typed.") }
                 else -> "The app didn't take the text. Tap the field first."
             }
