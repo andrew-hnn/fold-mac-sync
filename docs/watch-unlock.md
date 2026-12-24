@@ -28,8 +28,8 @@ password has to be typed.
 ## Security
 
 - The watch's P-256 key is in the Android Keystore with `setUnlockedDeviceRequired`, so it signs only while the
-  watch is unlocked. The watch must have a PIN or pattern. Off the wrist it stays unlocked until
-  its screen turns off, so it also checks its off-body sensor before it asks and takes the question back when it comes off.
+  watch is unlocked. The watch must have a PIN or pattern. Off the wrist it locks once
+  its screen turns off, and unlocking it on the charger counts as unlocked, so it can also answer from there.
 - The unlock proof is signed only after the tap, over a fresh 32-byte nonce and the Mac's key.
 - Signal strength is not a distance measurement, and a relay between Mac and watch can defeat it. The tap is
   what stops that: a relayed question still has to be accepted by the wearer.

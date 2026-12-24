@@ -72,9 +72,6 @@ class UnlockService : Service() {
     private var peer: BluetoothDevice? = null
     private var subscribed: BluetoothDevice? = null
     private var question: Wire.Request.Challenge? = null
-    /** Waits for the wrist sensor before it becomes the [question]. */
-    private var unchecked: Wire.Request.Challenge? = null
-    private val wrist by lazy { Wrist(this, ::wristChanged) }
     private var sessionNonce: ByteArray? = null
     private var pairKey: ByteArray? = null
     private var pairNonce: ByteArray? = null
@@ -251,13 +248,7 @@ class UnlockService : Service() {
             is Wire.Request.PairNonce -> pairNonce(request)
             is Wire.Request.Challenge -> {
                 val refusal = refusal { Wire.verifyChallenge(request, it) }
-                if (refusal != null) {
-                    send(Wire.refused(refusal))
-                } else {
-                    dismissQuestion()
-                    unchecked = request
-                    wrist.start()
-                }
+                if (refusal != null) send(Wire.refused(refusal)) else ask(request)
             }
             is Wire.Request.Attach -> {
                 val refusal = refusal { Wire.verifyAttach(request, it) }
@@ -290,20 +281,6 @@ class UnlockService : Service() {
         update { it.copy(canLock = true) }
     }
 
-    private fun wristChanged(worn: Boolean) {
-        val challenge = unchecked
-        when {
-            !worn && (challenge != null || question != null) -> {
-                dismissQuestion()
-                send(Wire.refused(Wire.Refusal.WATCH_LOCKED))
-            }
-            worn && challenge != null -> {
-                unchecked = null
-                ask(challenge)
-            }
-        }
-    }
-
     /** A notification that stays until it is answered or the Mac takes the question back by disconnecting. */
     private fun ask(challenge: Wire.Request.Challenge) {
         question = challenge
@@ -331,8 +308,6 @@ class UnlockService : Service() {
 
     private fun dismissQuestion() {
         question = null
-        unchecked = null
-        wrist.stop()
         notifications.cancel(ASK_ID)
         update { it.copy(asking = false) }
     }
