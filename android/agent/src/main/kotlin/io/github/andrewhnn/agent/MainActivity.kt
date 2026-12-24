@@ -1,11 +1,16 @@
 package io.github.andrewhnn.agent
 
 import android.Manifest
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Bundle
+import android.os.Debug
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -21,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,18 +36,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import io.github.andrewhnn.models.speech.EngineStatus
-import io.github.andrewhnn.models.speech.ModelStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class MainActivity : ComponentActivity() {
+    private val latest by lazy { mutableStateOf(intent) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { ProbeScreen() } }
+        setContent { MaterialTheme { ProbeScreen(latest.value) } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        latest.value = intent
     }
 }
 
@@ -51,59 +63,104 @@ private const val AGENT_PROMPT = """You are a phone assistant. Listen to the use
 Schema: {"heard": "<what was said>", "action": one of ["set_timer","set_alarm","send_message","call","open_app","search","note","unknown"], "args": {...}}
 Example: "set a timer for ten minutes" -> {"heard":"set a timer for ten minutes","action":"set_timer","args":{"minutes":10}}"""
 
-/** Local agent probe: downloads Gemma 4 E2B, records 4 s, hands the audio straight to Gemma and times it. */
+private const val AUDIO_PROMPT = "This is audio in consecutive clips of up to 30 seconds, in order. In 3 to 5 bullets, say what is being said and which languages are spoken. Do not invent anything you did not hear."
+
+/** Test screen: Gemma 4 E4B on a spoken command or on saved clips, and agy started from inside Agent. */
 @Composable
-private fun ProbeScreen() {
+private fun ProbeScreen(intent: Intent) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var log by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
-    val whisperStore = remember { ModelStore(ctx) }
-    var whisperLine by remember { mutableStateOf("") }
-    fun refresh() { Gemma.finishDownload(ctx); status = Gemma.status(ctx) + "\nWhisper large-v3-turbo: " + whisperStore.status.toString() + whisperLine }
-    androidx.compose.runtime.LaunchedEffect(Unit) { refresh() }
+    fun refresh() {
+        Gemma.finishDownload(ctx)
+        status = Gemma.status(ctx) + "\nagy: " + (if (Agy.installed(ctx)) "downloaded" else "not downloaded")
+    }
 
-    val startRun = {
+    /** Runs one probe off the main thread and shows and logs each line it reports. */
+    fun start(probe: (say: (String) -> Unit) -> Unit) {
+        if (busy) return
+        busy = true
+        log = ""
         scope.launch {
-            busy = true
-            val lines = mutableListOf("Say a short command such as 'set a timer for ten minutes' (recording 4 s)…")
-            fun say(s: String) { lines += s; log = lines.joinToString("\n\n") }
-            say("")
-            try {
-                val wav = withContext(Dispatchers.IO) { record(4) }
-                say("Recorded ${wav.size / 1000} kB. Loading Gemma and answering (first run is slow)…")
-                val r = Gemma.ask(ctx, wav, AGENT_PROMPT)
-                say("Backend ${r.backend}. Load ${r.loadMs} ms, answer ${r.answerMs} ms.\n${r.text}")
-            } catch (e: Throwable) { say("Failed: ${e.message ?: e}") }
+            val say = { line: String ->
+                Log.i("AgentProbe", line)
+                scope.launch { log = if (log.isEmpty()) line else log + "\n\n" + line }
+                Unit
+            }
+            withContext(Dispatchers.IO) {
+                try { probe(say) } catch (e: Throwable) { say("Failed: ${e.message ?: e}") }
+            }
+            say("Done.")
             busy = false
+            refresh()
         }
-        Unit
+    }
+
+    val command = { start { say -> say("Say a short command (recording 4 s)"); gemma(ctx, Gemma.DEFAULT_TOKENS, say, AGENT_PROMPT) { listOf(record(4)) } } }
+    LaunchedEffect(intent) {
+        refresh()
+        // Lets adb start a fixed test: am start -n <package>/.MainActivity --es probe agy|audio [--ei tokens 8192]
+        val tokens = intent.getIntExtra("tokens", Gemma.DEFAULT_TOKENS)
+        val probe = intent.getStringExtra("probe")
+        intent.removeExtra("probe") // so a restarted screen doesn't run it twice
+        when (probe) {
+            "agy" -> start { agy(ctx, it) }
+            "audio" -> start { say -> gemma(ctx, tokens, say, AUDIO_PROMPT) { savedClips(ctx) } }
+        }
     }
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) startRun() else log = "Microphone permission denied: the probe can't record without it."
+        if (ok) command() else log = "Microphone permission denied, so the test can't record."
     }
     Scaffold { pad ->
         Column(Modifier.padding(pad).padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("Local agent probe", style = MaterialTheme.typography.headlineMedium)
+            Text("Agent tests", style = MaterialTheme.typography.headlineMedium)
             Text(status, style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = { Gemma.download(ctx); refresh() }, enabled = !Gemma.available(ctx)) { Text("Download Gemma 4 E2B (~2.6 GB)") }
+            Button(onClick = { Gemma.download(ctx); refresh() }, enabled = !Gemma.available(ctx)) { Text("Download Gemma 4 E4B (~3.5 GB)") }
             Button(onClick = {
-                scope.launch {
-                    try { whisperStore.download { whisperLine = " ($it%)"; status = Gemma.status(ctx) + "\nWhisper: downloading $it%" }; whisperLine = "" }
-                    catch (e: Throwable) { whisperLine = " failed: ${e.message}" }
-                    refresh()
-                }
-            }, enabled = whisperStore.status !is EngineStatus.Ready) { Text("Download Whisper (~1 GB, keep this screen open)") }
-            Button(onClick = {
-                refresh()
-                if (!Gemma.available(ctx)) log = "Download Gemma first."
-                else if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startRun()
+                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) command()
                 else askMic.launch(Manifest.permission.RECORD_AUDIO)
-            }, enabled = !busy) { Text(if (busy) "Working…" else "Record 4 s and run") }
+            }, enabled = !busy && Gemma.available(ctx)) { Text("Say a command (4 s)") }
+            Button(onClick = { start { agy(ctx, it) } }, enabled = !busy) { Text("Test agy (downloads ~90 MB once)") }
+            if (busy) Text("Working…", style = MaterialTheme.typography.bodyMedium)
             SelectionContainer { Text(log, style = MaterialTheme.typography.bodyMedium) }
         }
     }
+}
+
+/** Loads Gemma, asks once, and reports time and free memory at each step. */
+private fun gemma(ctx: Context, tokens: Int, say: (String) -> Unit, prompt: String, clips: () -> List<ByteArray>) {
+    check(Gemma.available(ctx)) { "Gemma isn't downloaded" }
+    val audio = clips()
+    say("${audio.size} clip(s). Before loading: ${memory(ctx)}")
+    val loaded = Gemma.open(ctx, tokens)
+    try {
+        say("Loaded on ${loaded.backend} in ${loaded.loadMs} ms with $tokens tokens. ${memory(ctx)}")
+        val t0 = System.currentTimeMillis()
+        val text = Gemma.answer(loaded.engine, audio, prompt)
+        say("Answered in ${System.currentTimeMillis() - t0} ms. ${memory(ctx)}")
+        say(text)
+    } finally { loaded.engine.close() }
+}
+
+/** Checks that agy starts from inside Agent, and what it does while signed out. Doesn't sign in. */
+private fun agy(ctx: Context, say: (String) -> Unit) {
+    if (!Agy.installed(ctx)) { say("Downloading agy from Google"); say("Installed agy ${Agy.install(ctx)}") }
+    for (args in listOf(arrayOf("--version"), arrayOf("login", "--status"), arrayOf("-p", "Say hi", "--output-format", "json"))) {
+        val r = Agy.run(ctx, 120, *args)
+        say("agy ${args.joinToString(" ")}: exit ${r.code} in ${r.ms} ms\n${r.out.take(2000)}\n${r.err.take(2000)}".trim())
+    }
+}
+
+/** WAV clips pushed to the app's files/test folder, in name order. */
+private fun savedClips(ctx: Context): List<ByteArray> =
+    File(ctx.getExternalFilesDir(null), "test").listFiles { f -> f.name.endsWith(".wav") }.orEmpty()
+        .sortedBy { it.name }.map { it.readBytes() }.ifEmpty { error("No WAV files in the test folder") }
+
+private fun memory(ctx: Context): String {
+    val info = ActivityManager.MemoryInfo().also { ctx.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
+    return "Agent uses ${Debug.getPss() / 1024} MB, ${info.availMem / 1_048_576} MB free" + if (info.lowMemory) " (low)" else ""
 }
 
 /** Records [seconds] of 16 kHz mono PCM and wraps it as a WAV file. */

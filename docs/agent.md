@@ -29,6 +29,7 @@ the whole task to Google's `agy` CLI on the user's personal plan. It also hosts 
 | Route | Status |
 | --- | --- |
 | Default assistant role | Android 16 source grants `EXECUTE_APP_FUNCTIONS` only to preinstalled assistants. The Fold's Android 17 rules are not checked yet. |
+| Declared permission on 37.2 | The 37.2 SDK lists it as a normal permission, so declaring it may be enough. The Fold's version is not checked, and an agent allowlist may still apply. |
 | Shizuku (shell) | The shell can run other apps' functions; verified over adb on the Fold. Shizuku stops at each reboot. |
 | Bound service with a signature permission | Our own apps only. No privileged permission, survives reboots. Use this for Helm and Recap. |
 
@@ -43,7 +44,7 @@ binaries, which agy is. termux-exec documents the same method.
 
 First test, from inside Agent: `linker64 agy --version`, then `login --status`, then one `-p` run. Watch for:
 - agy restarting itself or updating itself: its own path will look like `linker64`, and a direct restart is blocked.
-  Agent does the updates, so agy's updater should be off;
+  Agent does the updates, so agy sits in a read-only folder that its updater can't replace;
 - helper programs agy unpacks and runs: those are blocked too, because Go normally bypasses the hook Termux relies on;
 - commands in `/system/bin` are not affected.
 

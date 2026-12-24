@@ -13,7 +13,7 @@ android {
 
     defaultConfig {
         applicationId = "io.github.andrewhnn.agent"
-        minSdk = 33 // EXTRA_AUDIO_SOURCE for the on-device recogniser
+        minSdk = 33
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
@@ -41,13 +41,12 @@ android {
 
 dependencies {
     implementation(project(":model-api"))
-    implementation(project(":models"))
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
-    // Gemma 4 E2B through LiteRT-LM: the background/offline fallback.
+    // Gemma 4 E4B through LiteRT-LM: the on-device model Agent shares with Recap.
     implementation(libs.litertlm.android)
 }

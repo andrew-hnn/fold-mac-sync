@@ -9,20 +9,21 @@ import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Gemma 4 E2B through LiteRT-LM: an open, audio-native model that runs on any phone (no AICore), so the
- * Fold6 can listen to the watch's audio and write the recap with nothing leaving the phone.
- * The model (~2.6 GB) is downloaded on demand into the app's external files dir.
+ * Gemma 4 E4B through LiteRT-LM: takes audio directly and runs without AICore, so nothing leaves the phone.
+ * The model (~3.5 GB) is downloaded on demand into the app's external files dir.
  */
 object Gemma {
     private const val TAG = "AgentGemma"
-    const val FILE = "gemma-4-E2B-it.litertlm"
-    private const val URL = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/$FILE"
-    private const val MIN_BYTES = 2_000_000_000L
+    const val FILE = "gemma-4-E4B-it.litertlm"
+    private const val URL = "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/$FILE"
+    private const val MIN_BYTES = 3_400_000_000L
+
+    /** Audio costs about 26 tokens per second, so 4096 holds about 2.5 minutes. 16384 crashed the Fold. */
+    const val DEFAULT_TOKENS = 4096
+    const val MAX_TOKENS = 8192
 
     fun model(ctx: Context) = File(ctx.getExternalFilesDir(null), FILE)
     fun available(ctx: Context) = model(ctx).length() >= MIN_BYTES
@@ -31,9 +32,9 @@ object Gemma {
         val f = model(ctx)
         val partial = File(f.path + ".part")
         return when {
-            available(ctx) -> "Gemma 4 E2B: ready (${f.length() / 1_000_000} MB)"
-            partial.exists() -> "Gemma 4 E2B: downloading (${partial.length() / 1_000_000} MB so far)"
-            else -> "Gemma 4 E2B: not downloaded (~2.6 GB)"
+            available(ctx) -> "Gemma 4 E4B: ready (${f.length() / 1_000_000} MB)"
+            partial.exists() -> "Gemma 4 E4B: downloading (${partial.length() / 1_000_000} MB so far)"
+            else -> "Gemma 4 E4B: not downloaded (~3.5 GB)"
         }
     }
 
@@ -67,30 +68,30 @@ object Gemma {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("agent", Context.MODE_PRIVATE)
 
-    /** One audio clip in, one answer out; reports load and answer times so the probe can show them. */
-    class Timed(val text: String, val loadMs: Long, val answerMs: Long, val backend: String)
+    class Loaded(val engine: Engine, val backend: String, val loadMs: Long)
 
-    suspend fun ask(ctx: Context, wav: ByteArray, system: String): Timed = withContext(Dispatchers.Default) {
+    /** Loads the model: text on the GPU, else the CPU; audio always on the CPU. The caller closes the engine. */
+    fun open(ctx: Context, tokens: Int = DEFAULT_TOKENS): Loaded {
         val t0 = System.currentTimeMillis()
+        fun make(gpu: Boolean) = Engine(EngineConfig(
+            modelPath = model(ctx).path,
+            backend = if (gpu) Backend.GPU() else Backend.CPU(),
+            audioBackend = Backend.CPU(),
+            maxNumTokens = tokens.coerceIn(512, MAX_TOKENS),
+            cacheDir = ctx.cacheDir.path,
+        )).also { it.initialize() }
         var backend = "GPU"
-        val engine = runCatching { make(ctx, gpu = true) }.getOrElse { Log.w(TAG, "GPU engine failed", it); backend = "CPU"; make(ctx, gpu = false) }
-        val loadMs = System.currentTimeMillis() - t0
-        try {
-            val t1 = System.currentTimeMillis()
-            val text = engine.createConversation().use { conv ->
-                conv.sendMessage(Contents.of(Content.AudioBytes(wav), Content.Text(system))).toString().trim()
-            }
-            Timed(text, loadMs, System.currentTimeMillis() - t1, backend)
-        } finally { engine.close() }
+        val engine = runCatching { make(gpu = true) }.getOrElse {
+            Log.w(TAG, "GPU engine failed, using CPU", it)
+            backend = "CPU"
+            make(gpu = false)
+        }
+        return Loaded(engine, backend, System.currentTimeMillis() - t0)
     }
 
-    /** A loaded engine (GPU, else CPU) for callers that keep it warm. The caller closes it. */
-    fun open(ctx: Context): Engine = runCatching { make(ctx, gpu = true) }.getOrElse { Log.w(TAG, "GPU engine failed", it); make(ctx, gpu = false) }
-
-    private fun make(ctx: Context, gpu: Boolean) = Engine(EngineConfig(
-        modelPath = model(ctx).path,
-        backend = if (gpu) Backend.GPU() else Backend.CPU(),
-        audioBackend = Backend.CPU(),
-        cacheDir = ctx.cacheDir.path,
-    )).also { it.initialize() }
+    /** One answer in a fresh conversation, from WAV clips (may be empty) followed by the prompt. */
+    fun answer(engine: Engine, clips: List<ByteArray>, prompt: String): String {
+        val parts: List<Content> = clips.map { Content.AudioBytes(it) } + Content.Text(prompt)
+        return engine.createConversation().use { it.sendMessage(Contents.of(*parts.toTypedArray())).toString().trim() }
+    }
 }
