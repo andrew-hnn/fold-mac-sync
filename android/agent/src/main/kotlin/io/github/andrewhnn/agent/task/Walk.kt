@@ -481,7 +481,8 @@ Answer the question with one JSON object and nothing else: {"ids": [<the numbers
         private val TO = Regex("where to|destination|drop-?off|going|điểm đến|đi đâu|đến đâu", RegexOption.IGNORE_CASE)
         private val SERVICES = mapOf("motorbike" to setOf("bike", "xe máy", "motorbike"), "car" to setOf("car", "ô tô", "xe hơi"))
         private val LATER = Regex("(?<![\\p{L}])(?:later|schedule|advance|đặt trước|hẹn giờ)(?![\\p{L}])", RegexOption.IGNORE_CASE)
-        private val PICKUP = Regex("^(?:choose|confirm|chọn|xác nhận).*(?:pick-?up|điểm đón)", RegexOption.IGNORE_CASE)
+        /** The page that asks where the driver picks the user up. */
+        val PICKUP = Regex("^(?:choose|confirm|chọn|xác nhận).*(?:pick-?up|điểm đón)", RegexOption.IGNORE_CASE)
         private val BIKE = Regex("bike|(?<![\\p{L}])(?:xe máy|xe ôm|moto)", RegexOption.IGNORE_CASE)
         private val CAR = Regex("(?<![\\p{L}])(?:car|taxi|ô tô|xe hơi|suv|ev|electric vehicle|xe điện)(?![\\p{L}])|grabcar|\\d[ -]?(?:seater|chỗ)", RegexOption.IGNORE_CASE)
         private val BETTER = Regex("(?<![\\p{L}])(?:plus|premium|cao cấp)(?![\\p{L}])", RegexOption.IGNORE_CASE)

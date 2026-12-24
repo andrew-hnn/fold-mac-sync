@@ -137,7 +137,7 @@ class Plan(val kind: Kind, val goal: String) {
 
     /** What the user reads at the end. */
     fun summary(r: JSONObject, screen: Screen): String {
-        val note = text(r, "note").let { if (it.isEmpty()) "" else " ($it)" }
+        val note = text(r, "note").trimEnd('.').let { if (it.isEmpty()) "" else " ($it)" }
         return when (r.optString("status")) {
             "ask" -> "I need you: ${text(r, "question")}$note"
             "failed" -> "That didn't work: ${text(r, "question")}$note"

@@ -144,7 +144,10 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         if (now.app != app) return end("Stopped, because another app came to the front.")
         Guard.stop(now)?.let { return end(it) }
         // The model often names the step only at the end. A list of rides with the button to book is the comparing.
-        plan?.takeIf { it.kind == Plan.Kind.RIDE && now.items.any { i -> Guard.last(i, now) } && now.items.count { i -> Plan.price(i.label) != null } >= 2 }?.at = 3
+        plan?.takeIf { it.kind == Plan.Kind.RIDE }?.let { p ->
+            if (now.items.any { Guard.last(it, now) } && now.items.count { Plan.price(it.label) != null } >= 2) p.at = 3
+            else if (now.items.any { Walk.PICKUP.containsMatchIn(it.label) }) p.at = 2
+        }
         val changed = if (did.isNotEmpty() && now.outline() == before) " Nothing changed." else ""
         return "$did$changed The screen now:\n${now.text(limit = 8_000)}"
     }
