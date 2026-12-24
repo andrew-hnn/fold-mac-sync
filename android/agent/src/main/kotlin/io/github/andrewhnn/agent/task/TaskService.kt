@@ -74,7 +74,7 @@ class TaskService : Service() {
                 say("Loaded on ${loaded.backend} in ${loaded.loadMs} ms")
                 open(phone, label, packageName)
                 val about = Profile.with(this, goal)
-                val plan = Plan.make(goal, about) { rules, situation -> Gemma.decide(loaded.engine, rules, situation) }
+                val plan = Plan.make(goal, label, about) { rules, situation -> Gemma.decide(loaded.engine, rules, situation) }
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
                 val think = { rules: String, situation: String -> Gemma.decide(loaded.engine, rules, situation, thinking) }
                 // Without thinking, a small model loses its way when it has to plan and act at once.

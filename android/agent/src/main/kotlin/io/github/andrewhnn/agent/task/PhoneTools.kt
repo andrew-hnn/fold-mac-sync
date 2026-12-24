@@ -21,8 +21,8 @@ class PhoneTools(private val app: String, private val phone: IPhoneService, priv
 
     fun list(): JSONArray = JSONArray()
         .put(tool("classify", "Always first. Says what the goal is about, and answers with the rules and the forms for that kind of task. ${Plan.KINDS}", "kind" to "string"))
-        .put(tool("fill_in", "Always second. Takes the goal form that classify answered with, and answers with the first screen.", "form" to "object"))
-        .put(tool("finish", "Always last. Takes the result form that classify answered with.", "result" to "object"))
+        .put(tool("fill_in", "Always second. Takes the filled goal form from classify, as JSON text, and answers with the first screen.", "form" to "string"))
+        .put(tool("finish", "Always last. Takes the filled result form from classify, as JSON text.", "result" to "string"))
         .put(tool("read_screen", "Reads the screen as a numbered list."))
         .put(tool("tap", "Taps a line of the newest screen.", "id" to "integer"))
         .put(tool("type", "Replaces the text of a text field and presses Enter.", "id" to "integer", "text" to "string"))
@@ -39,6 +39,7 @@ class PhoneTools(private val app: String, private val phone: IPhoneService, priv
         last = System.currentTimeMillis()
         // The label only, never the whole screen: it can show the user's address.
         say("Action $calls: $name ${args.optString("text")} ${label(args)}, chosen in $waited ms, done in ${last - t0} ms")
+        if (name in listOf("classify", "fill_in", "finish")) say("Got ${args.toString().take(400)}, answered ${answer.lineSequence().first().take(200)}")
         return answer
     }
 
@@ -54,7 +55,7 @@ class PhoneTools(private val app: String, private val phone: IPhoneService, priv
         }
         val plan = plan ?: return "Call classify first."
         if (name == "fill_in") {
-            plan.filled = form(args, "form") ?: return "The form must be an object with the fields from classify."
+            plan.filled = form(args, "form") ?: return "The form must be a JSON object, as text, with the fields from classify."
             started = true
             say("Task: ${plan.kind}, at most ${plan.maxPrice()}")
             return look("")
@@ -62,7 +63,7 @@ class PhoneTools(private val app: String, private val phone: IPhoneService, priv
         if (!started) return "Call fill_in first."
         val now = screen ?: return look("")
         if (name == "finish") {
-            val r = form(args, "result") ?: return "The result must be an object with the fields from classify."
+            val r = form(args, "result") ?: return "The result must be a JSON object, as text, with the fields from classify."
             return plan.problem(r, now) ?: end(plan.summary(r, now))
         }
         val target = args.optString("id").toIntOrNull()?.let(now::item)
@@ -88,8 +89,8 @@ class PhoneTools(private val app: String, private val phone: IPhoneService, priv
         }
     }
 
-    /** agy may send an object as text. */
-    private fun form(args: JSONObject, name: String) = args.optJSONObject(name) ?: Plan.json(args.optString(name))
+    /** agy may send an object as text, or its fields without the object around them. */
+    private fun form(args: JSONObject, name: String) = args.optJSONObject(name) ?: Plan.json(args.optString(name)) ?: args.takeIf { !it.has(name) && it.length() > 0 }
 
     /** The screen once it has stopped changing, after at most 5 s. */
     fun look(did: String): String {

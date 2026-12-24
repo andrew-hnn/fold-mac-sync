@@ -66,7 +66,7 @@ class TaskTest {
 
     @Test fun showsOnlyTheRulesForTheKind() {
         val asked = mutableListOf<String>()
-        val plan = Plan.make("Đặt xe máy đến trường dưới 60k", "about") { rules, _ ->
+        val plan = Plan.make("Đặt xe máy đến trường dưới 60k", "Grab", "about") { rules, _ ->
             asked += rules
             if (asked.size == 1) "```json\n{\"kind\": \"ride\"}\n```" else "{\"destination\": \"trường\", \"max_minutes\": 5}"
         }
@@ -75,7 +75,7 @@ class TaskTest {
         assertEquals(60_000, plan.maxPrice())
         assertEquals(false, asked[0].contains("destination"))
         assertEquals(false, (plan.rules + plan.form + plan.result).contains("basket"))
-        assertEquals("OTHER", Plan.make("x", "x") { _, _ -> "a ride" }.kind.name)
+        assertEquals("OTHER", Plan.make("x", "x", "x") { _, _ -> "a ride" }.kind.name)
         for ((goal, limit) in listOf("cà phê dưới 40k" to 40_000, "coffee under 40.000đ" to 40_000, "không quá 40 nghìn" to 40_000,
             "coffee under 30 minutes" to null, "giao dưới 30 phút" to null, "max 35000" to 35_000)) assertEquals(goal, limit, Plan(Plan.Kind.ORDER, goal).maxPrice())
     }
@@ -95,6 +95,12 @@ class TaskTest {
         assertEquals(null, invented.problem(JSONObject("{\"status\":\"ready\",\"button\":3,\"price\":58000,\"minutes\":3}"), screen))
         val done = Plan(Plan.Kind.RIDE, "").summary(JSONObject("{\"status\":\"ready\",\"button\":3,\"price\":58000,\"choice\":\"Standard Bike\",\"destination\":\"Trường\"}"), screen)
         assertEquals("Ready: Standard Bike, to Trường, 58,000₫. Tap \"Book\" yourself.", done)
+    }
+
+    @Test fun readsPricesAndNames() {
+        for ((label, price) in listOf("592.000₫, 562.000₫" to 562_000, "562.000₫, 592.000₫" to 562_000, "58.000₫, giảm 5.000₫" to 58_000, "Bike" to null)) assertEquals(label, price, Plan.price(label))
+        val row = Screen.of(node(0, 2000, inside = arrayOf(node(0, 100, tappable = true, inside = arrayOf(node(0, 100, "CategoryIcon"), node(0, 100, "Saver Bike"))))))
+        assertEquals("Saver Bike", row.items.single().label)
     }
 
     @Test fun readsTheChoice() {

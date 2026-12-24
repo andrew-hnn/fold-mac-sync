@@ -1,5 +1,6 @@
 package io.github.andrewhnn.agent.task
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.Normalizer
 
@@ -8,7 +9,7 @@ import java.text.Normalizer
  * ends with [result]. It sees nothing about a kind before it has chosen one, because rules for other kinds leak into its choices.
  * Code compares the result with the form and the screen, see [problem].
  */
-class Plan(val kind: Kind, private val goal: String) {
+class Plan(val kind: Kind, val goal: String) {
     enum class Kind { ORDER, RIDE, OTHER }
 
     /** What the goal asks for, as the model understood it. */
@@ -21,18 +22,18 @@ class Plan(val kind: Kind, private val goal: String) {
 - max_price (number): the most it may cost, in whole đồng.
 - max_minutes (number): the longest wait for the driver, in minutes."""
         Kind.ORDER -> """- item (text): what to buy, without the shop and the limits.
-- options (list of texts): size, ice, sugar, toppings and the like.
+- options (list of texts): how it should be made, only in words from the goal.
 - quantity (number): 1 when not said.
-- shop (text): only when the user names one.
+- shop (text): only when the user names the shop that makes it. The app itself is not a shop.
 - max_price (number): the most it may cost, in whole đồng.
 - max_minutes (number): the longest delivery time, in minutes."""
         Kind.OTHER -> """- outcome (text): what the screen shows once the goal is reached.
-- steps (list of texts): 2 to 6 short steps inside the app, in order. Each is one thing to open, choose or type, named as an app would call it.
+- steps (list of texts): 2 to 6 short steps inside the app, in order. The app is open already. Each step is one thing to open, choose or type. Opening a list and choosing from it are two steps. For the most popular, the newest or the best, choose the first line of the right list.
 - conditions (list of texts): everything the user asked to respect."""
     }
 
     val rules = when (kind) {
-        Kind.RIDE -> """1. Set the destination first. Use what the user told you about themselves, then a place saved in the app under that name. Look at the saved places before you search. Without one, take a recent place only if it is the one that clearly fits. If several fit or none does, finish with a question.
+        Kind.RIDE -> """1. Set the destination first. Use what the user told you about themselves, then a place saved in the app under that name. Look at the saved places before you search. When the saved one is over 30 km away and a recent place fits too, take the recent one and say so in the note. Without a saved one, take a recent place only if it is the one that clearly fits. If several fit or none does, finish with a question.
 2. Keep the pickup point the app proposes, for a ride now. Never write to the driver.
 3. Read the whole list of rides before you choose, and stay with the vehicle in the form. Normal is the standard kind. Premium is a better version of the same vehicle, which can be an option inside the standard kind. Cheapest is the lowest price for that vehicle.
 4. Check the price and the wait against the form. If nothing fits, finish with a question.
@@ -84,8 +85,8 @@ class Plan(val kind: Kind, private val goal: String) {
         val price = number(r, "price") ?: return "Give the price that the screen shows."
         val shown = screen.items.flatMap { prices(it.label) }
         if (price !in shown) return "The screen doesn't show the price $price."
-        // The price on the button counts the options and the quantity. An old, crossed-out price comes second.
-        val real = prices(button.label).firstOrNull() ?: price
+        // The price on the button counts the options and the quantity.
+        val real = price(button.label) ?: price
         maxPrice()?.let { if (real > it) return "This costs $real, and the goal allows at most $it. Choose something else, or finish with a question." }
         val most = said("max_minutes")
         val minutes = number(r, "minutes")
@@ -114,14 +115,21 @@ class Plan(val kind: Kind, private val goal: String) {
         const val HOW_TO_FILL = "Fill it in from the goal and what the user told you about themselves. Leave out what neither of them says. Never guess."
 
         /** The two calls a small model gets before it sees the screen. A goal it can't classify is treated with the most care. */
-        fun make(goal: String, about: String, ask: (rules: String, situation: String) -> String): Plan {
+        fun make(goal: String, app: String, about: String, ask: (rules: String, situation: String) -> String): Plan {
             val answer = json(ask("Decide what a request to a phone assistant is about. Reply with one JSON object and nothing else: {\"kind\": \"ride\", \"order\" or \"other\"}\n$KINDS", "Request: $goal"))
             val plan = Plan(kind(answer?.optString("kind").orEmpty()) ?: Kind.OTHER, goal)
             json(ask("Turn a request into a form. $HOW_TO_FILL\nReply with one JSON object and nothing else. Its fields:\n${plan.form}", about))?.let { plan.filled = it }
+            // A small model takes the app for the shop.
+            if (plan.filled.optString("shop").trim().equals(app, ignoreCase = true)) plan.filled.put("shop", "")
+            // The app is open already, and a step for that would be looked for inside it.
+            plan.filled.optJSONArray("steps")?.let { all ->
+                val steps = (0 until all.length()).map { all.optString(it) }
+                plan.filled.put("steps", JSONArray().also { a -> steps.filterNot { OPENS.containsMatchIn(it) && it.contains(app, ignoreCase = true) && app.isNotEmpty() }.forEach { a.put(it) } })
+            }
             return plan
         }
 
-        fun kind(name: String) = Kind.entries.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+        fun kind(name: String) = Kind.entries.firstOrNull { it.name.equals(name.trim().takeWhile { c -> c.isLetter() }, ignoreCase = true) }
 
         fun json(answer: String): JSONObject? = runCatching { JSONObject(answer.substring(answer.indexOf('{'), answer.lastIndexOf('}') + 1)) }.getOrNull()
 
@@ -129,6 +137,9 @@ class Plan(val kind: Kind, private val goal: String) {
 
         /** A model writes 40000, "40.000₫" or "3 mins" for a number. Zero means that there is none. */
         private fun number(o: JSONObject, name: String): Int? = Regex("\\d{1,3}(?:[.,]\\d{3})+|\\d+").find(text(o, name))?.value?.filter { it.isDigit() }?.toIntOrNull()?.takeIf { it > 0 }
+
+        /** What a row costs now. An old, crossed-out price can stand before or after it, and a small discount is no price. */
+        fun price(label: String): Int? = prices(label).let { all -> all.filter { it * 2 >= all.max() }.minOrNull() }
 
         fun prices(label: String) = PRICE.findAll(label).mapNotNull { m -> m.value.filter { it.isDigit() }.toIntOrNull() }.toList()
 
@@ -139,6 +150,7 @@ class Plan(val kind: Kind, private val goal: String) {
             return if (m.groupValues[2].isNotEmpty()) number * 1_000 else number.takeIf { it >= 1_000 }
         }
 
+        private val OPENS = Regex("^(?:open|launch|start|go to|mở|vào)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private val LIMIT = Regex("(?:dưới|không quá|tối đa|under|below|at most|no more than|less than|max)\\s*(\\d{1,3}(?:[.,]\\d{3})+|\\d+)\\s*(k(?![\\p{L}])|nghìn|ngàn)?")
         private val PRICE = Regex("(?<!\\d)\\d{1,3}(?:[.,]\\d{3})+")
     }

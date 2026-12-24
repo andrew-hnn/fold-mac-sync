@@ -195,7 +195,7 @@ private fun walk(ctx: Context, open: () -> Gemma.Loaded, goal: String, say: (Str
     val loaded = open()
     try {
         val think = { rules: String, situation: String -> Gemma.decide(loaded.engine, rules, situation) }
-        val plan = Plan.make(goal, Profile.with(ctx, goal), think)
+        val plan = Plan.make(goal, Actions.appIn(ctx, goal)?.first.orEmpty(), Profile.with(ctx, goal), think)
         say("${plan.kind}: ${plan.filled}")
         val walk = Walk(plan, think, say)
         for (f in files) {
