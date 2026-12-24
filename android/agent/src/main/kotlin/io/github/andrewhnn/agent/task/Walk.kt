@@ -218,7 +218,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
     private fun choice(): Offer? = when (tier) {
         "", "normal" -> usual()
         "cheapest" -> list.values.filter { it.price != null }.minByOrNull { it.price!! }
-        else -> list.values.firstOrNull { tier == "premium" && BETTER.containsMatchIn(it.name) } ?: if (tier == "premium" && opening < 2 && usual() != null) null // It can still be hidden in the usual ride.
+        else -> list.values.firstOrNull { tier == "premium" && BETTER.containsMatchIn(it.name) } ?: if (tier == "premium") null // It can still be hidden in the usual ride. If not, the user chooses: a model would take a cheaper one.
             else ask("""You choose a ride from a list. Answer with one JSON object and nothing else: {"id": <its number>}
 Use 0 when none is clearly what the user wants. A wrong ride is worse than 0.""",
             "The user wants: $tier\n\n${list.values.mapIndexed { i, o -> "[${i + 1}] $o" }.joinToString("\n")}").let { answer ->

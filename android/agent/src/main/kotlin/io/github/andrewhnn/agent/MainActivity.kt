@@ -292,7 +292,7 @@ private fun Tasks() {
     val work by Work.now.collectAsState()
     var goal by rememberSaveable { mutableStateOf("") }
     Text("Tasks", style = MaterialTheme.typography.titleLarge)
-    Text("Gemma or Gemini works inside the app you name, for example \"đặt một ly cà phê sữa trên Grab\". You place the order yourself. With \"báo cho tôi khi…\" or \"tell me when…\", Agent keeps watching the app and tells you.", style = MaterialTheme.typography.bodyMedium)
+    Text("Gemma or Gemini works inside the app you name, for example \"đặt một ly cà phê sữa trên Grab\". You place the order yourself. With \"báo cho tôi khi…\" or \"tell me when…\", Agent keeps watching the app and tells you. It can only watch while the screen is on.", style = MaterialTheme.typography.bodyMedium)
     TextButton(onClick = { Phone.askPermission() }) { Text("Allow screen control") }
     var hidden by remember { mutableStateOf(TaskService.hidden(ctx)) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

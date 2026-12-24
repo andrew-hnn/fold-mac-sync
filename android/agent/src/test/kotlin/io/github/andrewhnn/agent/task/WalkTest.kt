@@ -77,7 +77,8 @@ class WalkTest {
     @Test fun looksInsideBeforeItGivesUpOnPremium() {
         // Asked too early, a model takes the nearest thing it sees.
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","vehicle":"bike","tier":"premium"}"""), model({ "" }, "The user wants" to "Saver"), {})
-        assertEquals("tap \"${list.items[1].label}\"", walk.name(walk.choose(list)))
+        repeat(2) { assertEquals("tap \"${list.items[1].label}\"", walk.name(walk.choose(list))) }
+        assertEquals(true, (walk.choose(list) as Walk.Move.End).message.startsWith("I need you: Which ride"))
     }
 
     @Test fun neverReordersAndLeavesAdverts() {
