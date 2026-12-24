@@ -148,7 +148,7 @@ private fun ProbeScreen(intent: Intent) {
             "screen" -> start { say ->
                 delay(intent.getIntExtra("wait", 8) * 1_000L)
                 val file = File(ctx.getExternalFilesDir("test/screens"), "${System.currentTimeMillis()}.json")
-                Phone.use(ctx) { file.writeText(it.screen()) }
+                Phone.use(ctx) { file.writeText(it.screen(0)) }
                 say("Saved ${file.name}")
             }
             // walk: what Gemma would do for --es goal "..." on the saved screens, in their order, without touching any app.

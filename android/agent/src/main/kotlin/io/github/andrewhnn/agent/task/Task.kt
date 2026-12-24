@@ -1,6 +1,5 @@
 package io.github.andrewhnn.agent.task
 
-import io.github.andrewhnn.agent.IPhoneService
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
@@ -11,7 +10,7 @@ import org.json.JSONObject
 class Task(
     private val goal: String,
     private val app: String,
-    private val phone: IPhoneService,
+    private val phone: Hands,
     private val plan: Plan,
     private val think: (rules: String, situation: String) -> String,
     private val say: (String) -> Unit,

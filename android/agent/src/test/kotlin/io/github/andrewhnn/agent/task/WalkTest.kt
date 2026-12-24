@@ -44,11 +44,17 @@ class WalkTest {
 
     @Test fun handsOverOnlyTheSelectedRide() {
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","tier":"cheapest"}"""), model({ "" }, "are motorbike rides" to "Bike"), {})
-        val other = screen("Saver Bike, 52.000₫", "on:Standard Bike, 58.000₫", bottom = "Book")
+        val other = screen("Saver Bike, 52.000₫", "on:Standard Bike, 58.000₫", "Saver Car, 104.000₫", bottom = "Book")
         assertEquals("tap \"Saver Bike, 52.000₫\"", walk.name(walk.choose(other)))
         assertEquals("tap \"Saver Bike, 52.000₫\"", walk.name(walk.choose(other)))
         assertEquals(true, (walk.choose(other) as? Walk.Move.End)?.message?.startsWith("I got stuck"))
         assertEquals(true, (walk.choose(screen("on:Saver Bike, 52.000₫", "Standard Bike, 58.000₫", bottom = "Book")) as? Walk.Move.End)?.message?.startsWith("Ready: Saver Bike"))
+    }
+
+    @Test fun readsTheWholeListFirst() {
+        val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","vehicle":"bike","tier":"cheapest"}"""), model({ "" }), {})
+        assertEquals(Walk.Move.Scroll, walk.choose(screen("Standard Bike, 58.000₫", bottom = "Book")))
+        assertEquals("tap \"Saver Bike, 52.000₫\"", walk.name(walk.choose(screen("Saver Bike, 52.000₫", "Saver Car, 104.000₫", bottom = "Book"))))
     }
 
     @Test fun leavesAFarSavedPlace() {
@@ -74,7 +80,7 @@ class WalkTest {
         assertEquals("tap \"${list.items[1].label}\"", walk.name(walk.choose(list)))
         assertEquals("tap \"Standard Bike, 3 mins, 58.000₫\"", walk.name(walk.choose(screen("Standard Bike, 3 mins, 58.000₫", "Saver Bike, 52.000₫", "EV (Electric Vehicle), 1.443.000₫, 3 mins away, •, 4, Plus", "Four wheels, 200.000₫, Plus", bottom = "Book"))))
         assertEquals("tap \"Plus\"", walk.name(walk.choose(screen("Standard Bike, 3 mins, 58.000₫", "Plus", "Premium Car, 194.000₫", bottom = "Book"))))
-        assertEquals(Walk.Move.End("Ready: Standard Bike plus, to x, 69,000₫, 3 min. Tap \"Book\" yourself."),
+        assertEquals(Walk.Move.End("Ready: Standard Bike Plus, to x, 69,000₫, 3 min. Tap \"Book\" yourself."),
             walk.choose(screen("Standard Bike, 3 mins, 69.000₫", "Plus", bottom = "Book")))
     }
 

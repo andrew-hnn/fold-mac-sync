@@ -1,0 +1,51 @@
+package io.github.andrewhnn.agent.task
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** Where a task runs. [FUNCTION] needs no screen, [HIDDEN] is a second screen the user doesn't see, [REAL] is the one in front of them. */
+enum class Route { FUNCTION, HIDDEN, REAL }
+
+/** One thing Agent found that the user could choose, such as a ride. [detail] is its price and time. */
+data class Option(val name: String, val detail: String = "", val chosen: Boolean = false)
+
+/** How a task ended, and what the user gets back. */
+sealed interface Outcome {
+    val text: String
+
+    /** Nothing is left to do. */
+    data class Answer(override val text: String) : Outcome
+    /** The app itself is the result, or the last tap in it is the user's: [button] is that tap, empty when there is none. */
+    data class HandOff(override val text: String, val button: String = "") : Outcome
+    data class Question(override val text: String) : Outcome
+    data class Failed(override val text: String) : Outcome
+}
+
+/** Everything the notification and Agent's own screen show about the running or last task. */
+data class Work(
+    val goal: String = "",
+    /** The app's name as the user knows it. */
+    val app: String = "",
+    val route: Route = Route.REAL,
+    /** Short and without private details such as addresses: the notification shows them. The last one is running until [outcome] is set. */
+    val steps: List<String> = emptyList(),
+    val options: List<Option> = emptyList(),
+    val outcome: Outcome? = null,
+) {
+    companion object {
+        private val mutable = MutableStateFlow(Work())
+        /** Only `TaskService` changes it. */
+        val now: StateFlow<Work> = mutable.asStateFlow()
+        fun update(change: (Work) -> Work) { mutable.value = change(mutable.value) }
+    }
+}
+
+/** One thing Agent did in an app, by the words on the screen, so it can be repeated on another screen. */
+sealed interface Act {
+    data class Tap(val label: String) : Act
+    data class Type(val field: String, val text: String) : Act
+    data object Down : Act
+    data object Up : Act
+    data object Back : Act
+}

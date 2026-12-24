@@ -15,7 +15,6 @@ import androidx.core.content.ContextCompat
 import io.github.andrewhnn.agent.Actions
 import io.github.andrewhnn.agent.Agy
 import io.github.andrewhnn.agent.Gemma
-import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.Profile
 import io.github.andrewhnn.agent.R
 import kotlinx.coroutines.CoroutineScope
@@ -65,7 +64,8 @@ class TaskService : Service() {
     private suspend fun work(goal: String, small: Boolean, thinking: Int, npu: Boolean): String {
         val (label, packageName) = Actions.appIn(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
         Phone.problem()?.let { return it }
-        return Phone.use(this) { phone ->
+        return Phone.use(this) { service ->
+            val phone = DisplayHands(service)
             // Before the model: loading it makes Android close other apps, so it must not be for nothing.
             phone.read()
             say("Loading Gemma")
@@ -89,7 +89,8 @@ class TaskService : Service() {
         val (label, packageName) = Actions.appIn(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
         Phone.problem()?.let { return it }
         if (!Agy.signedIn(this)) return "Sign in to Gemini in Agent first."
-        return Phone.use(this) { phone ->
+        return Phone.use(this) { service ->
+            val phone = DisplayHands(service)
             open(phone, label, packageName)
             val tools = PhoneTools(packageName, phone, goal, ::say)
             tools.look("")
@@ -108,7 +109,7 @@ class TaskService : Service() {
     }
 
     /** Opens the app where the user left it, so nothing of theirs is closed. Waits at most 20 s for its first screen. */
-    private suspend fun open(phone: IPhoneService, label: String, app: String) {
+    private suspend fun open(phone: Hands, label: String, app: String) {
         startActivity(packageManager.getLaunchIntentForPackage(app)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         say("Opened $label")
         repeat(10) {

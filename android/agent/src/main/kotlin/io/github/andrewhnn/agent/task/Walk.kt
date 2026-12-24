@@ -1,6 +1,5 @@
 package io.github.andrewhnn.agent.task
 
-import io.github.andrewhnn.agent.IPhoneService
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
@@ -32,7 +31,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
     private var atEnd = false
     private var note = ""
 
-    suspend fun run(app: String, phone: IPhoneService): String {
+    suspend fun run(app: String, phone: Hands): String {
         var before = ""
         var last: Move? = null
         var same = 0

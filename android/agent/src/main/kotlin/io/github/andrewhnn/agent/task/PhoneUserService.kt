@@ -53,7 +53,7 @@ class PhoneUserService : IPhoneService.Stub() {
     }
 
     // Only a few exception types cross to the app's process, IllegalStateException is one.
-    override fun screen(): String = try { read(root()).json().toString() } catch (e: Exception) { error("The screen can't be read: $e") }
+    override fun screen(display: Int): String = try { read(root()).json().toString() } catch (e: Exception) { error("The screen can't be read: $e") }
 
     private fun root(): AccessibilityNodeInfo = automation.rootInActiveWindow ?: error("no window")
 
@@ -76,7 +76,7 @@ class PhoneUserService : IPhoneService.Stub() {
 
     private fun children(n: AccessibilityNodeInfo) = (0 until n.childCount).mapNotNull { n.getChild(it) }
 
-    override fun type(x: Int, y: Int, text: String): Boolean = try {
+    override fun type(display: Int, x: Int, y: Int, text: String): Boolean = try {
         fun find(n: AccessibilityNodeInfo): AccessibilityNodeInfo? =
             children(n).firstNotNullOfOrNull(::find) ?: n.takeIf { it.isEditable && !it.isPassword && bounds(it).contains(x, y) }
         val field = find(root())
@@ -86,9 +86,17 @@ class PhoneUserService : IPhoneService.Stub() {
         }
     } catch (e: Exception) { error("Typing failed: $e") }
 
-    override fun tap(x: Int, y: Int) = input("tap", x, y)
-    override fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Int) = input("swipe", x1, y1, x2, y2, ms)
-    override fun key(code: Int) = input("keyevent", code)
+    override fun tap(display: Int, x: Int, y: Int) = input("tap", x, y)
+    override fun swipe(display: Int, x1: Int, y1: Int, x2: Int, y2: Int, ms: Int) = input("swipe", x1, y1, x2, y2, ms)
+    override fun key(display: Int, code: Int) = input("keyevent", code)
+
+    override fun hide() = -1
+    override fun launch(display: Int, component: String) = IPhoneService.REFUSED
+    override fun show(display: Int) = IPhoneService.NOT_MOVED
+    override fun leave(display: Int) {}
+    override fun changed(display: Int, ms: Int): Int { Thread.sleep(ms.toLong()); return IPhoneService.CHANGED }
+    override fun functions() = "[]"
+    override fun call(app: String, id: String, arguments: String): String = error("App functions aren't built yet.")
 
     override fun destroy() {
         runCatching { disconnect() }
