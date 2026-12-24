@@ -54,7 +54,7 @@ class TaskService : Service() {
         val npu = intent?.getBooleanExtra(NPU, false) ?: false
         val gemini = intent?.getStringExtra(GEMINI)
         job = scope.launch {
-            val result = try { if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu) } catch (e: Exception) { "Failed: ${e.message ?: e}" }
+            val result = try { if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu) } catch (e: Exception) { if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
             say(result)
             stopSelf()
         }
@@ -106,6 +106,7 @@ class TaskService : Service() {
         say("Opened $label")
         repeat(10) {
             delay(2_000)
+            check(phone.alive()) { LOST }
             val screen = runCatching { phone.read() }.getOrNull()
             if (screen?.app == app && screen.items.size >= 5) { delay(2_000); return }
         }

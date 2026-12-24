@@ -29,7 +29,7 @@ class Task(
         var failures = 0
         for (step in 1..MAX_STEPS) {
             val t0 = System.currentTimeMillis()
-            val screen = read() ?: return "I couldn't read the screen."
+            val screen = read() ?: return if (phone.alive()) "I couldn't read the screen." else LOST
             val t1 = System.currentTimeMillis()
             if (screen.app != app) return "Stopped, because another app came to the front."
             Guard.stop(screen)?.let { return it }
@@ -95,13 +95,16 @@ class Task(
 
     /** Between two screens there can be nothing to read, so it tries a few times. */
     private suspend fun read(): Screen? {
+        var other: Screen? = null
         repeat(3) {
+            if (!phone.alive()) return null
             runCatching { phone.read() }
-                .onSuccess { if (it.items.isNotEmpty()) return it }
+                // Some apps close and open again by themselves, so another app in front may only be passing.
+                .onSuccess { if (it.app != app) other = it else if (it.items.isNotEmpty()) return it }
                 .onFailure { e -> say("Reading the screen failed: ${e.message}") }
             delay(SETTLE_MS)
         }
-        return null
+        return other
     }
 
     class Choice(val action: String, val id: Int?, val text: String, val why: String, val expect: String) {
