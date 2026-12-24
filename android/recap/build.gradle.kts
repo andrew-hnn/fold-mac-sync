@@ -13,7 +13,7 @@ android {
 
     defaultConfig {
         applicationId = "io.github.andrewhnn.recap"
-        minSdk = 33 // EXTRA_AUDIO_SOURCE for the on-device recogniser
+        minSdk = 33
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
@@ -37,12 +37,6 @@ android {
 
     buildFeatures { compose = true }
 
-    packaging {
-        resources {
-            // Duplicate metadata from the Anthropic SDK's Jackson/OkHttp/Kotlin dependencies.
-            excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES", "META-INF/INDEX.LIST")
-        }
-    }
 }
 
 dependencies {
@@ -55,10 +49,6 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation("androidx.compose.material:material-icons-core")
     implementation(libs.play.services.wearable)
-    implementation(libs.anthropic.java)
-    // On-device Gemini Nano (AICore) for summaries and ML Kit speech recognition for transcripts.
-    implementation(libs.mlkit.genai.prompt)
-    implementation(libs.mlkit.genai.speech)
-    // Gemma 4 E2B (audio in) through LiteRT-LM, for phones without Nano.
-    implementation(libs.litertlm.android)
+    // The Agent app hosts the model (Gemma 4 E4B); Recap sends it audio through this shared AIDL.
+    implementation(project(":model-api"))
 }
