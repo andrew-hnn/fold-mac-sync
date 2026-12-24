@@ -33,12 +33,19 @@ the whole task to Google's `agy` CLI on the user's personal plan. It also hosts 
 | Bound service with a signature permission | Our own apps only. No privileged permission, survives reboots. Use this for Helm and Recap. |
 
 ## Running agy
-It is a native Android binary (about 221 MB, no Node). It ran in Termux on the Fold, which does not prove it runs from Agent:
-apps targeting Android 10 or later cannot directly execute a file they downloaded. Options, neither tested in Agent:
-- start the downloaded file through `/system/bin/linker64`; it is dynamically linked, so this may work, but anything in agy
-  that restarts itself could break;
-- pack it in the APK as a native library. Android allows that, but the APK gets big, each agy update needs a new build, and
-  a public CI artifact would redistribute Google's binary, whose terms we have not found.
+Agent downloads agy from Google when it is first needed, checks the sha512 from Google's manifest, and never ships it in the
+APK. It is a native Android binary (about 221 MB) and needs no Node. Node would only serve MCP plugins that use `npx`; if we
+want it, it goes in the APK as a native library.
+
+Android blocks apps targeting Android 10 or later from directly executing a file they downloaded, with or without Node as
+the parent. Agent therefore starts agy as `/system/bin/linker64 <path to agy> ...`. This works only for dynamically linked
+binaries, which agy is. termux-exec documents the same method.
+
+First test, from inside Agent: `linker64 agy --version`, then `login --status`, then one `-p` run. Watch for:
+- agy restarting itself or updating itself: its own path will look like `linker64`, and a direct restart is blocked.
+  Agent does the updates, so agy's updater should be off;
+- helper programs agy unpacks and runs: those are blocked too, because Go normally bypasses the hook Termux relies on;
+- commands in `/system/bin` are not affected.
 
 ## Known risks
 E4B loaded on the Fold in 23 s with a 4,096-token context. At 16,384 on the GPU Recap was killed and Play services
