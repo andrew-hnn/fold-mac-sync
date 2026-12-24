@@ -3,8 +3,10 @@ package io.github.andrewhnn.agent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioFormat
+import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.speech.ModelDownloadListener
 import android.speech.RecognitionListener
 import android.speech.RecognitionSupport
 import android.speech.RecognitionSupportCallback
@@ -64,10 +66,18 @@ object Speech {
         } finally { recognizer.destroy() }
     }
 
-    /** Asks Android to download [language] for on-device recognition. Android shows its own prompt or notification. */
-    fun download(ctx: Context, language: String) {
-        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)) return
-        SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx).apply { triggerModelDownload(request(language)); destroy() }
+    /** Downloads [language] for on-device recognition, and says how it goes. Call on the main thread. */
+    fun download(ctx: Context, language: String, say: (String) -> Unit) {
+        if (Build.VERSION.SDK_INT < 34 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)) return say("This phone can't download speech to text from here.")
+        // Stays open until the end: closing it right after the request stopped the download.
+        val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
+        say("Asking Android for the download…")
+        recognizer.triggerModelDownload(request(language), ctx.mainExecutor, object : ModelDownloadListener {
+            override fun onProgress(completedPercent: Int) = say("Downloading: $completedPercent%")
+            override fun onSuccess() { say("Vietnamese speech to text is ready."); recognizer.destroy() }
+            override fun onScheduled() { say("Android will download it later, usually on Wi-Fi."); recognizer.destroy() }
+            override fun onError(error: Int) { say("The download failed (error $error)."); recognizer.destroy() }
+        })
     }
 
     /** How a clip is handed over. The recogniser on the Fold hears clips but returned empty results with [WHOLE]. */

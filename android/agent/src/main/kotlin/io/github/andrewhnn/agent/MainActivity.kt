@@ -148,7 +148,9 @@ private fun ProbeScreen(intent: Intent) {
             Text("Commands", style = MaterialTheme.typography.titleLarge)
             Text("Opens apps, sets timers and alarms, turns the flashlight on, and finds a contact to call. In Vietnamese or English. Gemma only loads for commands this can't match.", style = MaterialTheme.typography.bodyMedium)
             Button(onClick = { askQuick.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS)) }, enabled = !busy) { Text("Speak (4 s)") }
-            TextButton(onClick = { Speech.download(ctx, Speech.VIETNAMESE) }) { Text("Download Vietnamese speech to text") }
+            var download by remember { mutableStateOf("") }
+            TextButton(onClick = { Speech.download(ctx, Speech.VIETNAMESE) { download = it; Log.i("AgentProbe", "Speech download: $it") } }) { Text("Download Vietnamese speech to text") }
+            if (download.isNotEmpty()) Text(download, style = MaterialTheme.typography.bodyMedium)
             Text("Tests", style = MaterialTheme.typography.titleLarge)
             Text(status, style = MaterialTheme.typography.bodyMedium)
             Button(onClick = { Gemma.download(ctx); refresh() }, enabled = !Gemma.available(ctx)) { Text("Download Gemma 4 E4B (~3.5 GB)") }
