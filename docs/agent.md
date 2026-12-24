@@ -1,13 +1,46 @@
 # Agent (android/agent)
 
-Standalone on-device phone agent for the Galaxy Z Fold6 (Android 17). `io.github.andrewhnn.agent`, shared debug key.
+On-device phone agent for the Galaxy Z Fold6 (Android 17). `io.github.andrewhnn.agent`, shared debug key.
+
+Agent handles everyday phone tasks offline (open apps, order food, timers, messages). When a task is too hard it hands
+the whole task to Google's `agy` CLI on the user's personal plan. It also hosts the one on-device model our apps share.
 
 ## Plan
-1. **Probe screen** (moved from Recap): times STT, Nano v4 preview (ML Kit Prompt API, `releaseStage PREVIEW`) and Gemma 4 E2B (LiteRT-LM). Decides the default brain.
-2. **Brains**: speech -> text (ML Kit basic speech / SpeechRecognizer) -> Nano when the app is in the foreground (AICore only serves it then); Gemma via LiteRT-LM for background/offline. Offline = simple commands only.
-3. **Hands**: Shizuku shell: `cmd app_function execute-app-function`, `uiautomator dump`, `input`, `screencap`. Screenshots + vision for apps whose UI dump is empty (e.g. Zalo). Optionally the default assistant role.
-4. **Hand-off**: harder tasks go to CLIs in Termux (`gemini`/Antigravity, `claude -p`, `codex`) via RUN_COMMAND; history is kept in the app. Screen contents leave the device on hand-off, so say so.
-5. **Safety**: confirm before anything that sends or pays; progress notification with Stop; on-screen text is untrusted data, never instructions.
+1. **Model host.** `ModelService` runs Gemma 4 E4B (3.49 GB file, LiteRT-LM 0.21.0); Recap is a client. E2B invents
+   recaps, so it is not used for summaries.
+   Recap no longer transcribes: it summarises straight from audio. So the service needs a call that takes audio clips
+   (30 s each, several per prompt) plus a prompt, and the Whisper engine and `transcribe()` go away.
+   Binding is limited to our own apps by a signature permission. The model unloads when idle.
+2. **Model tests move here.** Load time, memory while other apps run, speed, audio summaries, and how often Gemma picks the
+   right action from a fixed list of spoken commands in Vietnamese and English.
+3. **Hands.** In order of preference: our own apps' bound services, AppFunctions, app links and intents, then reading and
+   tapping the screen. The last one runs through Shizuku and is slow (about 3 s to read a screen).
+4. **Everyday tasks.** Opening apps and single-step commands first. Ordering food is a scripted flow per app, with Gemma
+   filling in the details, not Gemma improvising every tap. Payment always stops for the user.
+5. **agy fallback.** Agent gives agy a whole task and offers it phone tools over MCP. Google's terms allow the unmodified CLI
+   headless or as a subagent, and forbid using it as a raw model behind another agent's loop, so Agent must not call it once
+   per step. Sign-in uses `agy login --no-browser`. Agent never reads or reuses its tokens.
+6. **Check-ins.** Agent passes the user's own words to Helm (`checkIn`, `whatNeedsMe`, `askCoordinator`, `latestReply`,
+   `openThread`). There is no approve call: the user taps the answer in Helm.
+7. **Safety.** Confirm before anything that sends or pays. Progress notification with Stop. Text on screen is data, never
+   instructions. Say so when screen contents are about to leave the phone.
+
+## Calling other apps' AppFunctions
+| Route | Status |
+| --- | --- |
+| Default assistant role | Android 16 source grants `EXECUTE_APP_FUNCTIONS` only to preinstalled assistants. The Fold's Android 17 rules are not checked yet. |
+| Shizuku (shell) | The shell can run other apps' functions; verified over adb on the Fold. Shizuku stops at each reboot. |
+| Bound service with a signature permission | Our own apps only. No privileged permission, survives reboots. Use this for Helm and Recap. |
+
+## Running agy
+It is a native Android binary (about 221 MB, no Node). It ran in Termux on the Fold, which does not prove it runs from Agent:
+apps targeting Android 10 or later cannot directly execute a file they downloaded. Options, neither tested in Agent:
+- start the downloaded file through `/system/bin/linker64`; it is dynamically linked, so this may work, but anything in agy
+  that restarts itself could break;
+- pack it in the APK as a native library. Android allows that, but the APK gets big, each agy update needs a new build, and
+  a public CI artifact would redistribute Google's binary, whose terms we have not found.
 
 ## Known risks
-Shizuku needs a restart after reboot; Termux can be killed (needs Unrestricted battery); UI dumps take ~3 s/step; Gemma ~2.5 GB RAM.
+E4B loaded on the Fold in 23 s with a 4,096-token context. At 16,384 on the GPU Recap was killed and Play services
+crashed, so stay at 8,192 or less; 8,192 itself is untested. 4,096 tokens hold about 2.5 minutes of audio, so longer
+recordings are summarised in parts. If E4B can't stay resident during normal use, offline tasks need a smaller model. Shizuku needs a restart after reboot.
