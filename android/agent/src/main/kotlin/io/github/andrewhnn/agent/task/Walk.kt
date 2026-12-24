@@ -132,7 +132,8 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
         s.items.firstOrNull { PICKUP.containsMatchIn(it.label) && fresh(it) && !Guard.never(it, s) }?.let { return Move.Tap(it) }
         return when (page(s, RIDE_PAGES)) {
             "popup" -> tap(s, CLOSE) ?: Move.Back
-            "home" -> tap(s, "Which line opens the service for $vehicle rides?")
+            // A line that is just the vehicle's name needs no question, and a ride for later isn't what was asked.
+            "home" -> (s.items.firstOrNull { plain(it.label) in SERVICES.getValue(vehicle) && fresh(it) } ?: pick(s.items.filterNot { LATER.containsMatchIn(it.label) }, "Which line opens the service for $vehicle rides?", s))?.let { Move.Tap(it) }
             "start" -> tap(s, "Which line is where the user enters the place to go to?")
             "places" -> place(s)
             "pickup" -> { plan.at = 2; tap(s, "Which line keeps the pickup point shown here and goes on?") }
@@ -426,6 +427,8 @@ Answer the question with one JSON object and nothing else: {"ids": [<the numbers
         private val A_LIST = Regex("chart|list|categor|bảng|danh sách", RegexOption.IGNORE_CASE)
         private val WHERE = Regex("^(?:where to|where are you going|đi đâu|bạn muốn đi đâu|bạn đi đâu)", RegexOption.IGNORE_CASE)
         private val TO = Regex("where to|destination|drop-?off|going|điểm đến|đi đâu|đến đâu", RegexOption.IGNORE_CASE)
+        private val SERVICES = mapOf("motorbike" to setOf("bike", "xe máy", "motorbike"), "car" to setOf("car", "ô tô", "xe hơi"))
+        private val LATER = Regex("(?<![\\p{L}])(?:later|schedule|advance|đặt trước|hẹn giờ)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private val PICKUP = Regex("^(?:choose|confirm|chọn|xác nhận).*(?:pick-?up|điểm đón)", RegexOption.IGNORE_CASE)
         private val BIKE = Regex("bike|(?<![\\p{L}])(?:xe máy|xe ôm|moto)", RegexOption.IGNORE_CASE)
         private val CAR = Regex("(?<![\\p{L}])(?:car|taxi|ô tô|xe hơi|suv|ev|electric vehicle|xe điện)(?![\\p{L}])|grabcar|\\d[ -]?(?:seater|chỗ)", RegexOption.IGNORE_CASE)

@@ -119,6 +119,12 @@ class WalkTest {
         assertEquals("electric", tier("an electric bike", "electric"))
     }
 
+    @Test fun opensTheRideForNow() {
+        fun first(vararg lines: String) = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","vehicle":"bike"}"""), model({ "home" }, "opens the service" to "Ride later|Moto"), {}).let { it.name(it.choose(screen(*lines))) }
+        assertEquals("tap \"Bike\"", first("Ride later", "Food", "Bike"))
+        assertEquals("tap \"Moto taxi\"", first("Ride later", "Food", "Moto taxi"))
+    }
+
     @Test fun leavesAFarSavedPlace() {
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"trường"}"""), model({ "places" }, "saved places" to "Saved", "recently" to "Recent", "clearly that place" to "University"), {})
         assertEquals("tap \"Saved\"", walk.name(walk.choose(screen("field:Where to?", "Recent", "Saved"))))

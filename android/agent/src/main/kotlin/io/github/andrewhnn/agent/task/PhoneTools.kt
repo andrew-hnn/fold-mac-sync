@@ -141,6 +141,8 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         screen = now
         if (now.app != app) return end("Stopped, because another app came to the front.")
         Guard.stop(now)?.let { return end(it) }
+        // The model often names the step only at the end. A list of rides with the button to book is the comparing.
+        plan?.takeIf { it.kind == Plan.Kind.RIDE && now.items.any { i -> Guard.last(i, now) } && now.items.count { i -> Plan.price(i.label) != null } >= 2 }?.at = 3
         val changed = if (did.isNotEmpty() && now.outline() == before) " Nothing changed." else ""
         return "$did$changed The screen now:\n${now.text(limit = 8_000)}"
     }
