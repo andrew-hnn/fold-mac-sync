@@ -1,6 +1,12 @@
 package io.github.andrewhnn.foldsync.watch
 
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -8,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
@@ -28,6 +36,20 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (!UnlockService.start(this)) askPermissions.launch(UnlockService.PERMISSIONS)
         setContent { MaterialTheme { AppScaffold { Home() } } }
+    }
+
+    /** Whether the watch may freeze Bridge while the screen is off, which leaves the Mac without an answer. */
+    private var mayFreeze by mutableStateOf(false)
+
+    override fun onResume() {
+        super.onResume()
+        mayFreeze = !getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+    }
+
+    @SuppressLint("BatteryLife") // the Mac has to reach the watch while its screen is off
+    private fun askToKeepRunning() {
+        runCatching { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+            .onFailure { Log.w("FoldSyncUnlock", "no battery screen", it) }
     }
 
     override fun onStop() {
@@ -75,6 +97,10 @@ class MainActivity : ComponentActivity() {
                         title("Bridge")
                         if (state.canLock) main("Lock Mac") { service?.lockMac() }
                         else text(if (state.paired) "When your Mac is locked and near, a notification lets you unlock it." else "Pair with Bridge on your Mac to start.")
+                        if (state.paired && mayFreeze) {
+                            text("With its screen off, the watch pauses Bridge and your Mac can't reach it.")
+                            main("Keep running") { askToKeepRunning() }
+                        }
                         other(if (state.paired) "Pair again" else "Pair") { service?.setPairing(true) }
                     }
                 }
