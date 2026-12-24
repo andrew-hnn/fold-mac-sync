@@ -154,7 +154,7 @@ class TaskService : Service() {
         if (display == 0 && phone.launch(0, component) == IPhoneService.TAKEN) return@use watched(label)
         Work.update { it.copy(app = label, route = if (display == 0) Route.REAL else Route.HIDDEN) }
         step("Opened $label")
-        val hands = DisplayHands(phone, display)
+        val hands = DisplayHands(phone, display, Actions.web(this, app))
         try {
             // A screen that turns off also stops the hidden display.
             @Suppress("DEPRECATION")
@@ -195,7 +195,7 @@ class TaskService : Service() {
             // Nothing may be tapped in an app that the user is using.
             if (phone.changed(display, 0) == IPhoneService.GONE) return "Stopped, because you opened the app yourself. ${done.text}"
             when (phone.show(display)) {
-                IPhoneService.MOVED -> if (intact(DisplayHands(phone), app, done)) return done.text else break
+                IPhoneService.MOVED -> if (intact(DisplayHands(phone, web = Actions.web(this, app)), app, done)) return done.text else break
                 IPhoneService.LOCKED -> say("Unlock the phone, then tap Open again.")
                 IPhoneService.RESTARTED -> break
                 else -> { phone.leave(display); phone.launch(0, component); break }
@@ -203,7 +203,7 @@ class TaskService : Service() {
         }
         Work.update { it.copy(route = Route.REAL, outcome = null) }
         step("Doing the same steps again on your screen")
-        val hands = DisplayHands(phone)
+        val hands = DisplayHands(phone, web = Actions.web(this, app))
         waitFor(hands, app)
         Replay(done.acts, app, hands, ::say).run()?.let { return "I need you: $it" }
         return done.text + Replay.priceChange(Work.now.value.options.firstOrNull { it.chosen }, Screen.of(Node.parse(JSONObject(hands.screen()))))?.let { "\n$it" }.orEmpty()

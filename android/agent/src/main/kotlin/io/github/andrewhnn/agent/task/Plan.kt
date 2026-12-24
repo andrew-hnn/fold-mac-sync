@@ -3,6 +3,9 @@ package io.github.andrewhnn.agent.task
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.Normalizer
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * One task, in the order a model works on it: it names the [kind] of task, fills in [form] from the goal, works by [rules], and
@@ -10,7 +13,7 @@ import java.text.Normalizer
  * Code compares the result with the form and the screen, see [problem].
  */
 class Plan(val kind: Kind, val goal: String) {
-    enum class Kind { ORDER, RIDE, OTHER }
+    enum class Kind { ORDER, RIDE, LOOKUP, OTHER }
 
     /** What the goal asks for, as the model understood it. */
     var filled = JSONObject()
@@ -19,8 +22,10 @@ class Plan(val kind: Kind, val goal: String) {
     val steps: List<String> get() = when (kind) {
         Kind.RIDE -> listOf("Set the destination", "Keep the pickup point", "Compare the rides", "Check price and wait", "Select the ride")
         Kind.ORDER -> listOf("Search", "Choose the item", "Choose the options", "Check the whole price", "Ready to add")
-        Kind.OTHER -> filled.optJSONArray("steps")?.let { a -> (0 until minOf(a.length(), 6)).map { a.optString(it).trim().take(60) } }.orEmpty().filter { it.isNotEmpty() }
+        Kind.LOOKUP -> own() + "Read the answer"
+        Kind.OTHER -> own()
     }
+    private fun own() = filled.optJSONArray("steps")?.let { a -> (0 until minOf(a.length(), 6)).map { a.optString(it).trim().take(60) } }.orEmpty().filter { it.isNotEmpty() }
 
     /** The step being worked on, from 1. It never goes back, so that the bar doesn't either. */
     var at = 0
@@ -42,6 +47,8 @@ class Plan(val kind: Kind, val goal: String) {
 - shop (text): only when the user names the shop that makes it. The app itself is not a shop.
 - max_price (number): the most it may cost, in whole đồng.
 - max_minutes (number): the longest delivery time, in minutes."""
+        Kind.LOOKUP -> """- question (text): what the user wants to know. Write a day as its date. It is now ${now()}.
+- steps (list of texts): 1 to 4 short steps inside the app to the page that shows it, in order. The app is open already. Each step is one thing to open or choose. Leave out reading."""
         Kind.OTHER -> """- outcome (text): what the screen shows once the goal is reached.
 - steps (list of texts): 2 to 6 short steps inside the app, in order. The app is open already. Each step is one thing to open, choose or type. Opening a list and choosing from it are two steps. For the most popular, the newest or the best, choose the first line of the right list.
 - conditions (list of texts): everything the user asked to respect."""
@@ -58,6 +65,10 @@ class Plan(val kind: Kind, val goal: String) {
 3. Open the item and choose the options in the form. For a choice the app requires and the form leaves open, keep what is selected, or take the plainest, and say so in the note.
 4. Set the quantity. The price of the whole must still fit the form.
 5. When the button that adds it to the basket is on the screen, finish as ready with that button. Leave the baskets that are already there alone."""
+        Kind.LOOKUP -> """1. Go to the page that shows the answer. The steps in the form are your own guess at the way. When the app is different, follow the app.
+2. Only look. Change nothing, switch nothing on or off, send nothing, and type only to search.
+3. Check that the page is about the day and the things in the question. It is now ${now()}.
+4. Read the whole page, then finish as done with the answer. When the app doesn't show it, finish with a question."""
         Kind.OTHER -> """1. Do only what the goal says, and change nothing else.
 2. The steps in the form are your own guess at the way. When the app is different, follow the app.
 3. When the tap that is left installs an app, finish as ready with that button. Before anything else that sends, posts, buys, books, deletes or changes a setting, finish with a question.
@@ -81,6 +92,7 @@ class Plan(val kind: Kind, val goal: String) {
 - price (number): for the whole, in whole đồng, as shown now.
 - minutes (number): the delivery time, as shown.
 """
+        Kind.LOOKUP -> "- answer (text): everything the question asks for, in the language of the goal. Only what the app shows.\n"
         Kind.OTHER -> "- choice (text): what you chose, as the app shows it.\n"
     } + """- question (text): for ask, one question with the choices you found. For failed, the reason.
 - note (text): what you assumed, in a few words."""
@@ -101,6 +113,11 @@ class Plan(val kind: Kind, val goal: String) {
     fun problem(r: JSONObject, screen: Screen): String? {
         if (r.optString("status") !in listOf("ready", "done", "ask", "failed")) return "The status must be ready, done, ask or failed."
         if (r.optString("status") == "ask" && r.optString("question").isBlank()) return "Put your question in the result."
+        if (kind == Kind.LOOKUP) return when (r.optString("status")) {
+            "ready" -> "Nothing is tapped for this goal. Finish as done with the answer."
+            "done" -> "Give the answer.".takeIf { text(r, "answer").isEmpty() }
+            else -> null
+        }
         if (r.optString("status") != "ready") return null
         val button = number(r, "button")?.let(screen::item) ?: return "Give the id of the button for the last tap, from the newest screen."
         if (!Guard.last(button, screen)) return "\"${button.label}\" isn't the last tap. Go on until that button is on the screen."
@@ -120,11 +137,11 @@ class Plan(val kind: Kind, val goal: String) {
 
     /** What the user reads at the end. */
     fun summary(r: JSONObject, screen: Screen): String {
-        val note = text(r, "note").let { if (it.isEmpty()) "" else " ($it)" }
+        val note = text(r, "note").trimEnd('.').let { if (it.isEmpty()) "" else " ($it)" }
         return when (r.optString("status")) {
             "ask" -> "I need you: ${text(r, "question")}$note"
             "failed" -> "That didn't work: ${text(r, "question")}$note"
-            "done" -> "Done.$note"
+            "done" -> if (kind == Kind.LOOKUP) "Answer: ${text(r, "answer")}$note" else "Done.$note"
             else -> {
                 val found = listOf(text(r, "choice"), text(r, "destination").let { if (it.isEmpty()) "" else "to $it" }, text(r, "shop"), text(r, "options").trim('[', ']').replace("\"", ""),
                     number(r, "price")?.let { "%,d₫".format(java.util.Locale.ROOT, it) }.orEmpty(), number(r, "minutes")?.let { "$it min" }.orEmpty())
@@ -134,12 +151,12 @@ class Plan(val kind: Kind, val goal: String) {
     }
 
     companion object {
-        const val KINDS = "ride: a person is taken somewhere. order: food, drinks or goods are bought. other: anything else, or unclear."
+        const val KINDS = "ride: a person is taken somewhere. order: food, drinks or goods are bought. lookup: the user wants to know something that an app shows, such as a schedule, a balance or the weather, and nothing changes. other: anything else, or unclear."
         const val HOW_TO_FILL = "Fill it in from the goal and what the user told you about themselves. Leave out what neither of them says. Never guess."
 
         /** The two calls a small model gets before it sees the screen. A goal it can't classify is treated with the most care. */
         fun make(goal: String, app: String, about: String, ask: (rules: String, situation: String) -> String): Plan {
-            val answer = json(ask("Decide what a request to a phone assistant is about. Reply with one JSON object and nothing else: {\"kind\": \"ride\", \"order\" or \"other\"}\n$KINDS", "Request: $goal"))
+            val answer = json(ask("Decide what a request to a phone assistant is about. Reply with one JSON object and nothing else: {\"kind\": \"ride\", \"order\", \"lookup\" or \"other\"}\n$KINDS", "Request: $goal"))
             val plan = Plan(kind(answer?.optString("kind").orEmpty()) ?: Kind.OTHER, goal)
             json(ask("Turn a request into a form. $HOW_TO_FILL\nReply with one JSON object and nothing else. Its fields:\n${plan.form}", about))?.let { plan.filled = it }
             // A small model takes the app for the shop.
@@ -151,6 +168,9 @@ class Plan(val kind: Kind, val goal: String) {
             }
             return plan
         }
+
+        /** A model doesn't know the date. */
+        fun now(): String = LocalDateTime.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH))
 
         fun kind(name: String) = Kind.entries.firstOrNull { it.name.equals(name.trim().takeWhile { c -> c.isLetter() }, ignoreCase = true) }
 

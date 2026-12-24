@@ -7,12 +7,12 @@ import org.json.JSONObject
 data class Node(
     val app: String = "", val text: String = "", val name: String = "",
     val left: Int = 0, val top: Int = 0, val right: Int = 0, val bottom: Int = 0,
-    val tappable: Boolean = false, val field: Boolean = false, val on: Boolean = false, val secret: Boolean = false,
+    val tappable: Boolean = false, val field: Boolean = false, val on: Boolean = false, val secret: Boolean = false, val switch: Boolean = false,
     val children: List<Node> = emptyList(),
 ) {
     fun json(): JSONObject = JSONObject().put("a", app).put("t", if (secret) "" else text).put("n", name)
         .put("b", "$left $top $right $bottom")
-        .put("f", (if (tappable) "t" else "") + (if (field) "f" else "") + (if (on) "o" else "") + (if (secret) "s" else ""))
+        .put("f", (if (tappable) "t" else "") + (if (field) "f" else "") + (if (on) "o" else "") + (if (secret) "s" else "") + (if (switch) "w" else ""))
         .put("c", JSONArray().also { a -> children.forEach { a.put(it.json()) } })
 
     companion object {
@@ -20,7 +20,7 @@ data class Node(
             val (l, t, r, b) = o.getString("b").split(" ").map { it.toInt() }
             val f = o.getString("f")
             val c = o.getJSONArray("c")
-            return Node(o.getString("a"), o.getString("t"), o.getString("n"), l, t, r, b, 't' in f, 'f' in f, 'o' in f, 's' in f,
+            return Node(o.getString("a"), o.getString("t"), o.getString("n"), l, t, r, b, 't' in f, 'f' in f, 'o' in f, 's' in f, 'w' in f,
                 (0 until c.length()).map { parse(c.getJSONObject(it)) })
         }
     }
@@ -28,7 +28,9 @@ data class Node(
 
 /** One screen as a short numbered list that a small model can read. */
 class Screen private constructor(val app: String, val width: Int, val height: Int) {
-    data class Item(val id: Int, val label: String, val x: Int, val y: Int, val field: Boolean, val on: Boolean, val icon: Boolean)
+    data class Item(val id: Int, val label: String, val x: Int, val y: Int, val field: Boolean, val on: Boolean, val icon: Boolean, val switch: Boolean = false,
+        /** The whole line, where [label] is cut. */
+        val text: String = label)
 
     val items = mutableListOf<Item>()
     /** The app asks for a password. */
@@ -53,22 +55,23 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         return out.toString().trim()
     }
 
-    private fun walk(n: Node) {
+    /** [above] is the text of what holds [n]: web pages give a row once whole and once in parts. */
+    private fun walk(n: Node, above: String = "") {
         if (n.secret) secret = true
         val x = (n.left + n.right) / 2
         val y = (n.top + n.bottom) / 2
         if (n.right <= n.left || n.bottom <= n.top || x !in 0 until width || y !in 0 until height) {
             // Its centre can't be tapped, but something inside may be.
-            shown(n).forEach(::walk)
+            shown(n).forEach { walk(it, above) }
             return
         }
         // A tappable row is one item with all its words. A tappable page isn't.
         val row = n.field || n.tappable && n.bottom - n.top < height / 3
-        val said = if (row) words(n).distinct().joinToString(", ") else clean(n.text)
+        val said = if (row) words(n).distinct().joinToString(", ") else clean(n.text).takeIf { it !in above }.orEmpty()
         val icon = row && !n.field && said.isEmpty()
         val label = if (icon) n.name.replace('_', ' ') else said
-        if (label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), x, y, n.field, if (row) on(n) else n.on, icon)
-        if (row) buttons(n).forEach(::walk) else shown(n).forEach(::walk)
+        if (label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), x, y, n.field, if (row) on(n) else n.on, icon, switch(n), label.take(TEXT))
+        if (row) buttons(n).forEach { walk(it) } else shown(n).forEach { walk(it, said.ifEmpty { above }) }
     }
 
     /** What is inside [n], without what a page drawn on top of it hides. */
@@ -82,11 +85,16 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     private fun labels(n: Node): Int = (if (n.text.isBlank()) 0 else 1) + n.children.sumOf(::labels)
 
     /** The words in a row, stopping at anything that can be tapped by itself. */
-    private fun words(n: Node): List<String> =
-        listOf(clean(n.text)).filter { it.isNotEmpty() && !ICON_NAME.matches(it) } + n.children.filter { !it.tappable && !it.field }.flatMap(::words)
+    private fun words(n: Node): List<String> {
+        val own = clean(n.text).takeIf { !ICON_NAME.matches(it) }.orEmpty()
+        return listOf(own).filter { it.isNotEmpty() } + n.children.filter { !it.tappable && !it.field }.flatMap(::words).filter { it !in own }
+    }
 
     /** A filter is often drawn as switched on by something inside it. */
     private fun on(n: Node): Boolean = n.on || n.children.any { !it.tappable && !it.field && on(it) }
+
+    /** A row with a switch or a tick box in it: tapping it can change a setting. */
+    private fun switch(n: Node): Boolean = n.switch || n.children.any { !it.tappable && !it.field && switch(it) }
 
     private fun buttons(n: Node): List<Node> = n.children.flatMap { if (it.tappable || it.field) listOf(it) else buttons(it) }
 
@@ -94,6 +102,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
 
     companion object {
         private const val LABEL = 90
+        private const val TEXT = 400
         /** Some apps leave a picture's name from the code where its description belongs. It would come before the real name of a row. */
         private val ICON_NAME = Regex("[A-Za-z]*[a-z]Icon(?:Button)?|[a-z_]+_icon")
 

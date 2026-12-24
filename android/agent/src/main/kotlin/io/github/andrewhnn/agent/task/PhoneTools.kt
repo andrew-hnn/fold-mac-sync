@@ -79,17 +79,19 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         }
         val target = args.optString("id").toIntOrNull()?.let(now::item)
         tapped = target?.label.orEmpty()
+        val looking = plan.kind == Plan.Kind.LOOKUP
         return when (name) {
             "read_screen" -> look("")
             "tap" -> when {
                 target == null -> "That line isn't on the screen."
+                looking && (Guard.changes(target) || Guard.last(target, now)) -> "\"${target.label}\" can change something, and this goal only looks. Find another way."
                 Guard.last(target, now) -> "\"${target.label}\" is the user's tap. Call finish with status ready and that button."
                 Guard.never(target, now) -> "Tapping \"${target.label}\" isn't allowed."
                 else -> { acts += Act.Tap(target.label); phone.tap(target.x, target.y); look("Tapped \"${target.label}\".") }
             }
             "type" -> when {
                 target?.field != true -> "That line isn't a text field."
-                Guard.usersOwn(target) -> "Typing into \"${target.label}\" isn't allowed."
+                Guard.usersOwn(target) || looking && Guard.changes(target) -> "Typing into \"${target.label}\" isn't allowed."
                 phone.type(target.x, target.y, args.optString("text")) -> { acts += Act.Type(target.label, args.optString("text")); look("Typed.") }
                 else -> "The app didn't take the text. Tap the field first."
             }
@@ -106,7 +108,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         var now = first
         var down = 0
         while (true) {
-            val more = lines.addAll(now.items.map { it.label }.filter { it.isNotEmpty() })
+            val more = lines.addAll(now.items.map { it.text }.filter { it.isNotEmpty() })
             // The last scroll moved nothing, and one too many upwards can close a sheet.
             if (!more && down > 0) down--
             if (!more || down == 5) break
@@ -141,6 +143,11 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         screen = now
         if (now.app != app) return end("Stopped, because another app came to the front.")
         Guard.stop(now)?.let { return end(it) }
+        // The model often names the step only at the end. A list of rides with the button to book is the comparing.
+        plan?.takeIf { it.kind == Plan.Kind.RIDE }?.let { p ->
+            if (now.items.any { Guard.last(it, now) } && now.items.count { Plan.price(it.label) != null } >= 2) p.at = 3
+            else if (now.items.any { Walk.PICKUP.containsMatchIn(it.label) }) p.at = 2
+        }
         val changed = if (did.isNotEmpty() && now.outline() == before) " Nothing changed." else ""
         return "$did$changed The screen now:\n${now.text(limit = 8_000)}"
     }

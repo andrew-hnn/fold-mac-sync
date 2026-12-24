@@ -25,6 +25,12 @@ class HiddenScreenTest {
         assertEquals(Start.TAKEN, HiddenScreen.start(listOf(task(1, 8, true)), "test.food", 7, setOf(7, 8)))
     }
 
+    @Test fun aWebAppIsWhereTheBrowserShowsIt() {
+        val web = "org.chromium.webapk.a1_v2"
+        assertEquals(listOf(false, true), listOf(task(1, 7, true, web), task(2, 7, true, web, "com.chrome/.WebApkActivity")).map { HiddenScreen.shows(it, web) })
+        assertEquals(true, HiddenScreen.shows(task(1, 7, true), "test.food"))
+    }
+
     @Test fun onlyTheSameTaskAndActivityCountAsMoved() {
         val before = task(1, 7, true, activities = 3)
         assertEquals(IPhoneService.MOVED, HiddenScreen.arrival(before, listOf(before.copy(display = 0))))
