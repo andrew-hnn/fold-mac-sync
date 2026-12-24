@@ -1,0 +1,110 @@
+package io.github.andrewhnn.agent.task
+
+import io.github.andrewhnn.agent.IPhoneService
+
+/** One app task as the system lists it. [app] owns it, [top] is the component it shows, [root] is what gets moved between displays. */
+data class AppTask(val id: Int, val root: Int, val display: Int, val app: String, val top: String, val activities: Int, val visible: Boolean)
+
+/** What one window shows. [type] is one of AccessibilityWindowInfo's, a higher [layer] is on top. */
+data class Window(val type: Int, val layer: Int, val root: Node)
+
+/** The decisions about hidden displays, apart from Android so that they can be tested. [PhoneUserService] carries them out. */
+object HiddenScreen {
+    const val REAL = 0
+
+    enum class Start {
+        OPEN,
+        /** The user has it in front of them. */
+        IN_USE,
+        /** It is on another hidden display, which would lose it. */
+        TAKEN,
+    }
+
+    /** Whether [app] may be opened on [display]. [ours] are the hidden displays. */
+    fun start(tasks: List<AppTask>, app: String, display: Int, ours: Set<Int>): Start = when {
+        // A page of the app inside another app's task counts too.
+        tasks.any { it.visible && it.display !in ours && (it.app == app || it.top.substringBefore('/') == app) } -> Start.IN_USE
+        tasks.any { it.app == app && it.display in ours && it.display != display } -> Start.TAKEN
+        else -> Start.OPEN
+    }
+
+    /** What [IPhoneService.show] answers, [before] being the task as it was on the hidden display. */
+    fun arrival(before: AppTask, tasks: List<AppTask>): Int {
+        val front = tasks.filter { it.display == REAL && it.visible && it.app == before.app }
+        return when {
+            front.any { it.id == before.id && it.top == before.top && it.activities == before.activities } -> IPhoneService.MOVED
+            front.isNotEmpty() -> IPhoneService.RESTARTED
+            else -> IPhoneService.NOT_MOVED
+        }
+    }
+
+    // AccessibilityWindowInfo's types.
+    const val APPLICATION = 1
+    private const val KEYBOARD = 2
+    const val SYSTEM = 3
+    /** Another accessibility service's floating buttons, the split screen divider, magnification. */
+    private val NOT_THE_APP = setOf(KEYBOARD, 4, 5, 6)
+
+    /** All windows of a display as one tree, lowest first. Null when none of them is worth reading. */
+    fun compose(windows: List<Window>, width: Int, height: Int): Node? {
+        val kept = windows.filter { it.type !in NOT_THE_APP && !(it.type == SYSTEM && it.root.app == "com.android.systemui") }
+            .sortedBy { it.layer }
+        val top = kept.lastOrNull { it.type == APPLICATION } ?: kept.lastOrNull() ?: return null
+        return Node(app = top.root.app, right = width, bottom = height, children = kept.map { it.root })
+    }
+}
+
+/**
+ * Remembers which displays changed since they were last read. Events arrive on one thread, [await] waits on another.
+ * [clock] is in milliseconds.
+ */
+class Changes(private val clock: () -> Long, private val sleep: (Long) -> Unit = Thread::sleep) {
+    private class State { var count = 0L; var seen = 0L; var last = 0L; var first = 0L }
+
+    private val displays = HashMap<Int, State>()
+    private fun state(display: Int) = displays.getOrPut(display) { State() }
+
+    @Synchronized fun touched(display: Int) = state(display).run {
+        last = clock()
+        if (count == seen) first = last
+        count++
+    }
+
+    /** Call before reading the screen, so that what changes during the reading still counts. */
+    @Synchronized fun read(display: Int) = state(display).run { seen = count }
+
+    @Synchronized fun forget(display: Int) { displays.remove(display) }
+
+    /** A change counts when the display has been still for [SETTLE], or after [LONGEST] on a page that never is. */
+    @Synchronized private fun take(display: Int, last: Boolean): Boolean = state(display).run {
+        if (count == seen) return false
+        val now = clock()
+        if (!last && now - this.last < SETTLE && now - first < LONGEST) return false
+        seen = count
+        true
+    }
+
+    /** See [IPhoneService.changed]. */
+    fun await(display: Int, ms: Int, gone: () -> Boolean): Int {
+        val end = clock() + ms
+        // [gone] asks the system, so not at every step.
+        var ask = clock()
+        while (true) {
+            if (clock() >= ask) {
+                if (gone()) return IPhoneService.GONE
+                ask = clock() + ASK
+            }
+            val left = end - clock()
+            if (take(display, left <= 0)) return IPhoneService.CHANGED
+            if (left <= 0) return IPhoneService.SAME
+            sleep(minOf(left, STEP))
+        }
+    }
+
+    private companion object {
+        const val STEP = 100L
+        const val ASK = 500L
+        const val SETTLE = 400L
+        const val LONGEST = 2_000L
+    }
+}
