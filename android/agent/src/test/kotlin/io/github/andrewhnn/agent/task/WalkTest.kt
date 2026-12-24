@@ -136,6 +136,16 @@ class WalkTest {
         assertEquals(true, lines.startsWith("Today\n07:30\nClass A\nMenu\n15:40"))
     }
 
+    @Test fun readsAWebRowOnce() {
+        fun text(t: String, vararg inside: Node, tap: Boolean = false) = Node("app", t, "", 0, 100, 1000, 200, tappable = tap, children = inside.toList())
+        val whole = "A1 English 3 / 10 sessions " + "x".repeat(100)
+        val page = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(text(whole, text("A1"), text("English")), text("B2 Maths", text("B2"), text("Maths"), tap = true), text("A1"))))
+        assertEquals(listOf(whole, "B2 Maths", "A1"), page.items.map { it.text })
+        assertEquals(90, page.items[0].label.length)
+        assertEquals("""{"a":"web"}""", named("""{"a":"browser"}""", "web", "browser"))
+        assertEquals("""{"a":"other"}""", named("""{"a":"other"}""", "web", "browser"))
+    }
+
     @Test fun joinsPages() = assertEquals(listOf("Head", "1", "a", "2", "a", "Menu", "3", "a"),
         Walk.joined(listOf(listOf("Head", "1", "a", "2", "a", "Menu"), listOf("Head", "2", "a", "3", "a", "Menu"))))
 

@@ -367,7 +367,7 @@ done: the screen already shows this: $outcome""",
     /** Reads the page down to its end, then lets the model answer from all of it at once. */
     private fun read(s: Screen): Move {
         plan.at = plan.steps.size
-        val lines = s.items.map { it.label }.filter { l -> l.any(Char::isLetterOrDigit) }
+        val lines = s.items.map { it.text }.filter { l -> l.any(Char::isLetterOrDigit) }
         if (lines != pages.lastOrNull()) pages += lines
         if (!atEnd && pages.size < 6) return Move.Scroll
         val all = joined(pages).joinToString("\n").take(5_000)

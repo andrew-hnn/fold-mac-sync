@@ -236,11 +236,21 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         }
         val before = tasks.filter { it.app == app && it.display == HiddenScreen.REAL }
         h.borrowed += before.map { it.id }
-        fun there() = tasks().any { it.app == app && it.display == display }
-        if (!start(display, component)) return IPhoneService.REFUSED
-        var arrived = within(5_000, ::there)
+        fun there() = tasks().any { HiddenScreen.shows(it, app) && it.display == display }
+        val page = before.firstOrNull { HiddenScreen.web(app) && HiddenScreen.shows(it, app) }
+        var arrived = false
+        if (page != null) {
+            // The icon would bring an open web app to the front of the real screen, so its task is moved instead.
+            for (way in listOf<() -> Unit>({ fromRecents(page.id, display) }, { activityTasks("moveRootTaskToDisplay", page.root, display) })) {
+                if (!arrived) { runCatching(way).onFailure { Log.w("AgentProbe", "A way to move failed", it) }; arrived = within(2_000, ::there) }
+            }
+        } else {
+            if (!start(display, component)) return IPhoneService.REFUSED
+            // A web app starts its browser first.
+            arrived = within(if (HiddenScreen.web(app)) 10_000 else 5_000, ::there)
+        }
         // A task in the background can stay where it is when its app is started, so it is moved.
-        if (!arrived) before.firstOrNull()?.let {
+        if (!arrived && page == null) before.firstOrNull()?.let {
             runCatching { fromRecents(it.id, display) }
             arrived = within(2_000, ::there)
         }
@@ -257,7 +267,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     @Synchronized
     override fun show(display: Int): Int = try {
         val h = hidden[display]
-        val before = h?.let { tasks().firstOrNull { t -> t.display == display && t.app == it.app } }
+        val before = h?.let { tasks().firstOrNull { t -> t.display == display && HiddenScreen.shows(t, it.app) } }
         when {
             h == null || before == null -> IPhoneService.NOT_MOVED
             locked() -> IPhoneService.LOCKED
@@ -304,7 +314,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     override fun changed(display: Int, ms: Int): Int = changes.await(display, ms) {
         display != HiddenScreen.REAL && hidden[display].let { h ->
             // The app has left when the user opened it, for example. Before anything is opened, only the display counts.
-            h == null || h.app.isNotEmpty() && runCatching { tasks().none { it.display == display && it.app == h.app } }.getOrDefault(false)
+            h == null || h.app.isNotEmpty() && runCatching { tasks().none { it.display == display && HiddenScreen.shows(it, h.app) } }.getOrDefault(false)
         }
     }
 

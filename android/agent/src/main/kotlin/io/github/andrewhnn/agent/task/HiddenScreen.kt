@@ -20,6 +20,12 @@ object HiddenScreen {
         TAKEN,
     }
 
+    /** An installed web app: a browser shows its pages, in a task that the web app's own first activity began. */
+    fun web(app: String) = app.startsWith("org.chromium.webapk.")
+
+    /** Whether [task] is where [app] can be seen. The icon of a web app also leaves an empty task that only passes the start on. */
+    fun shows(task: AppTask, app: String) = task.app == app && (!web(app) || task.top.substringBefore('/') != app)
+
     /** Whether [app] may be opened on [display]. [ours] are the hidden displays. */
     fun start(tasks: List<AppTask>, app: String, display: Int, ours: Set<Int>): Start = when {
         // A page of the app inside another app's task counts too.

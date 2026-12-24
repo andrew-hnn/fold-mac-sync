@@ -108,7 +108,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         var now = first
         var down = 0
         while (true) {
-            val more = lines.addAll(now.items.map { it.label }.filter { it.isNotEmpty() })
+            val more = lines.addAll(now.items.map { it.text }.filter { it.isNotEmpty() })
             // The last scroll moved nothing, and one too many upwards can close a sheet.
             if (!more && down > 0) down--
             if (!more || down == 5) break
