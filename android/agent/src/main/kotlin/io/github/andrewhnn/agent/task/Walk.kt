@@ -125,9 +125,13 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
                 else -> standard(fit)
             } ?: return if (scrolls++ < 2) Move.Scroll else Move.End("I need you: I can't find a fitting $vehicle ride. Which one do you want?")
             chosen = head(row)
-            return Move.Tap(row)
+            // Tapping a ride that is selected already can open its details.
+            if (!row.on) return Move.Tap(row)
+            return rides(s)
         }
         val row = s.items.firstOrNull { head(it) == name && Plan.prices(it.label).isNotEmpty() }
+        // Some apps show which ride is selected. Then it has to be this one, or the last tap would book another.
+        if (row != null && !row.on && better.isNullOrEmpty() && s.items.any { it.on && it != row && Plan.prices(it.label).isNotEmpty() }) return if (fresh(row)) Move.Tap(row) else stuckAt("the list of rides")
         if (tier == "premium" && better == null) {
             // The better version can be a choice inside the standard ride.
             val option = pick(s.items.filter { it != row && !it.field && (Plan.prices(it.label).isEmpty() || plain(it.label).contains("plus")) && !Guard.last(it, s) },
@@ -180,7 +184,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
         plan.filled.optString("quantity").toIntOrNull()?.takeIf { it > 1 }?.let { note += (if (note.isEmpty()) "" else ", ") + "set the quantity to $it" }
         val button = button(s)
         return hand(s, JSONObject().put("choice", found?.let(::first) ?: want("item")).put("shop", want("shop"))
-            .put("price", Plan.prices(button.label).firstOrNull() ?: s.items.firstNotNullOfOrNull { Plan.prices(it.label).firstOrNull() } ?: 0)
+            .put("price", Plan.prices(button.label).firstOrNull() ?: found?.let { Plan.prices(it.label).firstOrNull() } ?: 0)
             .put("minutes", found?.let { minutes(it.label) } ?: 0))
     }
 

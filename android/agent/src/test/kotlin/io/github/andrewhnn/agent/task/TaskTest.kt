@@ -82,7 +82,7 @@ class TaskTest {
 
     @Test fun checksTheResult() {
         val screen = Screen.of(node(0, 2000, inside = arrayOf(node(100, 200, "Saver Bike, 52.000₫"), node(200, 300, "Standard Bike, 58.000₫", tappable = true), node(1800, 1900, "Book", tappable = true))))
-        fun check(goal: String, result: String) = Plan(Plan.Kind.RIDE, goal).also { it.filled = JSONObject("{\"max_minutes\": 5}") }.problem(JSONObject(result), screen)
+        fun check(goal: String, result: String) = Plan(Plan.Kind.RIDE, "$goal trong 5 phút").also { it.filled = JSONObject("{\"max_minutes\": 5}") }.problem(JSONObject(result), screen)
         assertEquals(null, check("đi học", "{\"status\":\"ready\",\"button\":3,\"price\":58000,\"minutes\":3}"))
         assertEquals(null, check("đi học", "{\"status\":\"ready\",\"button\":3,\"price\":\"58.000₫\",\"minutes\":\"3 mins\"}"))
         assertEquals(true, check("dưới 55k", "{\"status\":\"ready\",\"button\":3,\"price\":58000,\"minutes\":3}")?.contains("at most 55000"))
@@ -90,6 +90,9 @@ class TaskTest {
         assertEquals(true, check("đi học", "{\"status\":\"ready\",\"button\":3,\"price\":58000,\"minutes\":9}")?.contains("9 minutes"))
         assertEquals(true, check("đi học", "{\"status\":\"ready\",\"button\":2,\"price\":58000,\"minutes\":3}")?.contains("isn't the last tap"))
         assertEquals(true, check("đi học", "{\"status\":\"ask\"}") != null)
+        // A limit the user never gave.
+        val invented = Plan(Plan.Kind.RIDE, "đi học").also { it.filled = JSONObject("{\"max_price\": 50000, \"max_minutes\": 2}") }
+        assertEquals(null, invented.problem(JSONObject("{\"status\":\"ready\",\"button\":3,\"price\":58000,\"minutes\":3}"), screen))
         val done = Plan(Plan.Kind.RIDE, "").summary(JSONObject("{\"status\":\"ready\",\"button\":3,\"price\":58000,\"choice\":\"Standard Bike\",\"destination\":\"Trường\"}"), screen)
         assertEquals("Ready: Standard Bike, to Trường, 58,000₫. Tap \"Book\" yourself.", done)
     }

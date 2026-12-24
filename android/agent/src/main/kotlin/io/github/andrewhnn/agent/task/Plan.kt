@@ -8,7 +8,7 @@ import java.text.Normalizer
  * ends with [result]. It sees nothing about a kind before it has chosen one, because rules for other kinds leak into its choices.
  * Code compares the result with the form and the screen, see [problem].
  */
-class Plan(val kind: Kind, goal: String) {
+class Plan(val kind: Kind, private val goal: String) {
     enum class Kind { ORDER, RIDE, OTHER }
 
     /** What the goal asks for, as the model understood it. */
@@ -66,7 +66,10 @@ class Plan(val kind: Kind, goal: String) {
 - note (text): what you assumed, in a few words."""
 
     private val limit = limit(goal)
-    fun maxPrice(): Int? = limit ?: number(filled, "max_price")
+    fun maxPrice(): Int? = limit ?: said("max_price")
+
+    /** A limit from the form counts only if its number is in the goal, because a small model makes limits up. */
+    private fun said(name: String) = number(filled, name)?.takeIf { n -> Regex("\\d+(?:[.,]\\d{3})*").findAll(goal).any { m -> m.value.filter { it.isDigit() }.toIntOrNull().let { it == n || it?.times(1_000) == n } } }
 
     /** Why [r] can't stand, or null. A price limit in the goal is read by code, because a model can overlook it. */
     fun problem(r: JSONObject, screen: Screen): String? {
@@ -82,7 +85,7 @@ class Plan(val kind: Kind, goal: String) {
         // The price on the button counts the options and the quantity. An old, crossed-out price comes second.
         val real = prices(button.label).firstOrNull() ?: price
         maxPrice()?.let { if (real > it) return "This costs $real, and the goal allows at most $it. Choose something else, or finish with a question." }
-        val most = number(filled, "max_minutes")
+        val most = said("max_minutes")
         val minutes = number(r, "minutes")
         if (most != null && minutes == null) return "The goal has a time limit. Give the minutes that the screen shows."
         if (most != null && minutes!! > most) return "This takes $minutes minutes, and the goal allows at most $most. Choose something else, or finish with a question."

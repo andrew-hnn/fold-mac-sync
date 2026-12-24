@@ -6,7 +6,7 @@ import org.junit.Test
 
 class WalkTest {
     private fun screen(vararg lines: String, bottom: String = ""): Screen {
-        val nodes = lines.mapIndexed { i, t -> Node("app", t.removePrefix("field:"), "", 0, i * 100, 1000, i * 100 + 100, tappable = true, field = t.startsWith("field:")) }
+        val nodes = lines.mapIndexed { i, t -> Node("app", t.removePrefix("field:").removePrefix("on:"), "", 0, i * 100, 1000, i * 100 + 100, tappable = true, field = t.startsWith("field:"), on = t.startsWith("on:")) }
         return Screen.of(Node("app", right = 1000, bottom = 2000, children = nodes + Node("app", bottom, "", 0, 1850, 1000, 1950, tappable = true)))
     }
 
@@ -40,6 +40,15 @@ class WalkTest {
     @Test fun asksWhenThePlaceIsUnclear() {
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"trường"}"""), model({ "places" }), {})
         assertEquals(true, walk.name(walk.choose(screen("field:Where to?", "University A", "University B"))) == "end")
+    }
+
+    @Test fun handsOverOnlyTheSelectedRide() {
+        val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","tier":"cheapest"}"""), model({ "" }, "are motorbike rides" to "Bike"), {})
+        val other = screen("Saver Bike, 52.000₫", "on:Standard Bike, 58.000₫", bottom = "Book")
+        assertEquals("tap \"Saver Bike, 52.000₫\"", walk.name(walk.choose(other)))
+        assertEquals("tap \"Saver Bike, 52.000₫\"", walk.name(walk.choose(other)))
+        assertEquals(true, (walk.choose(other) as? Walk.Move.End)?.message?.startsWith("I got stuck"))
+        assertEquals(true, (walk.choose(screen("on:Saver Bike, 52.000₫", "Standard Bike, 58.000₫", bottom = "Book")) as? Walk.Move.End)?.message?.startsWith("Ready: Saver Bike"))
     }
 
     @Test fun findsPremiumInsideTheStandardRide() {
