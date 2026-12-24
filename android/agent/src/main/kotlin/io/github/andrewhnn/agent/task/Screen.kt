@@ -38,10 +38,11 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     fun item(id: Int) = items.firstOrNull { it.id == id }
     fun shows(words: String) = items.any { it.label.contains(words, ignoreCase = true) }
 
-    /** At most [limit] characters, so it fits the model. */
-    fun text(limit: Int = 4_500): String {
+    /** Leaves out the labels in [without]. At most [limit] characters, so it fits the model. */
+    fun text(without: Set<String> = emptySet(), limit: Int = 4_500): String {
         val out = StringBuilder()
         for (i in items) {
+            if (i.label in without) continue
             val line = "[${i.id}] " + (if (i.field) "text field: ${i.label.ifEmpty { "empty" }}" else i.label) + if (i.on) " (selected)" else ""
             if (out.length + line.length > limit) { out.append("(there is more, scroll down)"); break }
             out.append(line).append('\n')

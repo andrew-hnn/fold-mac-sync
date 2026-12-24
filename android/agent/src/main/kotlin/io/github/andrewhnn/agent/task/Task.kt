@@ -21,6 +21,9 @@ class Task(
         var before = ""
         var expected = ""
         var same = 0
+        /** What was tapped on this screen and did nothing. Offered again, a small model taps it again. */
+        val dead = mutableSetOf<String>()
+        var tapped = ""
         var failures = 0
         for (step in 1..MAX_STEPS) {
             val t0 = System.currentTimeMillis()
@@ -31,20 +34,23 @@ class Task(
             val now = screen.text()
             if (done.isNotEmpty()) {
                 if (now == before) {
+                    if (tapped.isNotEmpty()) dead += tapped
                     if (++same == 3) return "Stopped, because nothing changed three times."
                     done[done.lastIndex] += ". Nothing changed, try something else"
                 } else {
                     same = 0
+                    dead.clear()
                     if (expected.isNotEmpty() && !screen.shows(expected)) done[done.lastIndex] += ". The screen changed, but you expected \"$expected\" and it isn't there"
                 }
             }
             before = now
             expected = ""
+            tapped = ""
 
             val answer = think(RULES, buildString {
                 append("Goal: $goal\n\nWhat you did so far:\n")
                 append(done.takeLast(8).ifEmpty { listOf("nothing yet") }.joinToString("\n") { "- $it" })
-                append("\n\nThe screen now:\n$now")
+                append("\n\nThe screen now:\n${screen.text(dead)}")
             })
             val choice = Choice.parse(answer)
             say("Step $step: ${screen.items.size} items in ${now.length} characters, read in ${t1 - t0} ms, decided in ${System.currentTimeMillis() - t1} ms: ${answer.take(400)}")
@@ -61,7 +67,8 @@ class Task(
                     target == null -> "tried to tap [${choice.id}], which isn't on the screen"
                     Guard.last(target.label) -> return "Ready for you at \"${target.label}\". That tap is yours."
                     Guard.never(target) -> "tried to tap \"${target.label}\", which isn't allowed"
-                    else -> { phone.tap(target.x, target.y); "tapped \"${target.label}\"" }
+                    target.label in dead -> "tried \"${target.label}\" again, which does nothing here"
+                    else -> { phone.tap(target.x, target.y); tapped = target.label; "tapped \"${target.label}\"" }
                 }
                 "type" -> done += when {
                     target?.field != true -> "tried to type, but [${choice.id}] isn't a text field"
@@ -110,9 +117,9 @@ class Task(
 
         const val RULES = """You operate a phone app for the user, one action at a time, to reach their goal.
 You see the screen as a list. Each line has a number in brackets that you can use to tap it or type into it. Some lines are only information.
-Think about what this screen is, how far you are from the goal, and which single action brings you closer. Close popups and adverts that are in the way.
+Choose the single action that brings you closer to the goal. When several things fit, take the one whose name matches the goal most exactly. Close popups and adverts that are in the way.
 Reply with one JSON object and nothing else:
-{"why": <what this screen is and why you choose this action, in one sentence>, "action": <action>, "id": <number of the line>, "text": <only for type>, "expect": <a word that the next screen will show>}
+{"why": <what this screen is and why this action, in at most 15 words>, "action": <action>, "id": <number of the line>, "text": <only for type>, "expect": <a word that the next screen will show>}
 Actions:
 - tap: needs id.
 - type: needs id of a text field, and text. It also presses Enter.

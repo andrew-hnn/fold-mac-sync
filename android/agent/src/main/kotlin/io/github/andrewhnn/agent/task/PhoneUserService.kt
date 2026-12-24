@@ -60,14 +60,16 @@ class PhoneUserService : IPhoneService.Stub() {
 
     private fun read(n: AccessibilityNodeInfo): Node {
         val b = bounds(n)
+        // Some Compose holders call themselves invisible while the button inside is visible, such as Grab's "Add to Basket".
+        val seen = n.isVisibleToUser
         return Node(
             app = n.packageName?.toString().orEmpty(),
-            text = (n.text?.takeIf { it.isNotBlank() } ?: n.contentDescription ?: "").toString(),
+            text = if (seen) (n.text?.takeIf { it.isNotBlank() } ?: n.contentDescription ?: "").toString() else "",
             name = n.viewIdResourceName?.substringAfter('/').orEmpty(),
             left = b.left, top = b.top, right = b.right, bottom = b.bottom,
-            tappable = n.isClickable, field = n.isEditable, on = n.isChecked || n.isSelected, secret = n.isPassword,
+            tappable = seen && n.isClickable, field = seen && n.isEditable, on = n.isChecked || n.isSelected, secret = seen && n.isPassword,
             // In the order they are drawn, so the last one is on top.
-            children = children(n).filter { it.isVisibleToUser }.sortedBy { it.drawingOrder }.map(::read),
+            children = children(n).sortedBy { it.drawingOrder }.map(::read),
         )
     }
 

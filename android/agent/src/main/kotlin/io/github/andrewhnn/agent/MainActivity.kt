@@ -134,8 +134,8 @@ private fun ProbeScreen(intent: Intent) {
         when (probe) {
             "agy" -> start { agy(ctx, it) }
             "audio" -> start { say -> gemma(ctx, open, say, AUDIO_PROMPT) { listOf(savedClips(ctx)) } }
-            // task: --es goal "..." works inside the app named in the goal, with E4B or --es model e2b.
-            "task" -> TaskService.start(ctx, intent.getStringExtra("goal").orEmpty(), small)
+            // task: --es goal "..." works inside the app named in the goal, with E4B or --es model e2b, thinking up to --ei think N tokens per step.
+            "task" -> TaskService.start(ctx, intent.getStringExtra("goal").orEmpty(), small, intent.getIntExtra("think", 0))
             "speech" -> start { speech(ctx, it) }
             "commands" -> start { say -> gemma(ctx, open, say, "", COMMAND_RULES) { savedClips(ctx).map { listOf(it) } } }
         }
