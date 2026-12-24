@@ -50,7 +50,7 @@ class Functions(private val listed: String, private val call: (app: String, id: 
     fun run(function: Fn, arguments: String, confirmed: Confirmation? = null): FunctionResult {
         val level = level(function)
         if (level == Level.BLOCKED) return FunctionResult.Refused("Agent isn't allowed to run ${function.name}.")
-        val final = canonical(arguments) ?: return FunctionResult.Failed("The arguments must be one JSON object.")
+        val final = canonical(arguments)?.let { filled(function, it) } ?: return FunctionResult.Failed("The arguments must be one JSON object.")
         if (level == Level.CONFIRM) {
             // Removed on use, so one yes can't send a message twice.
             val yes = confirmed != null && confirmed.function == function && confirmed.arguments == final && pending.remove(confirmed)
@@ -101,6 +101,16 @@ class Functions(private val listed: String, private val call: (app: String, id: 
             return runCatching { sorted(JSONObject(text)) }.getOrNull()
         }
 
+        /** The find functions count from 0: without maxCount they return nothing at all, which reads like "there is none". */
+        private fun filled(function: Fn, arguments: String): String {
+            if (function.name !in setOf("findAlarms", "findTimers", "findFiles")) return arguments
+            val all = JSONObject(arguments)
+            val key = "${function.name}Params"
+            val inside = all.optJSONObject(key) ?: JSONObject()
+            if (!inside.has("maxCount")) inside.put("maxCount", if (function.name == "findFiles") 20 else 100)
+            return sorted(all.put(key, inside))
+        }
+
         private fun sorted(v: Any?): String = when (v) {
             is JSONObject -> v.keys().asSequence().toList().sorted()
                 .joinToString(",", "{", "}") { "${JSONObject.quote(it)}:${sorted(v.get(it))}" }
@@ -115,9 +125,10 @@ class Functions(private val listed: String, private val call: (app: String, id: 
          * named after the schema. What is inside is not checked on the phone: correct it from the errors of real calls.
          */
         private val ASSUMED = mapOf(
-            // These two ran on the phone with nothing filled in.
-            "findAlarms" to "findAlarmsParams: {}",
+            // Without maxCount the answer is empty, see [filled]. findAlarms and findFiles ran on the phone.
+            "findAlarms" to "findAlarmsParams: {alarmStatus?: SCHEDULED for the ones that are on}",
             "findTimers" to "findTimersParams: {}",
+            "findFiles" to "findFilesParams: {query: string}",
             "createAlarm" to "createAlarmParams: {hour: int, minute: int, label?: string}",
             "createTimer" to "createTimerParams: {durationMillis: long, label?: string}",
             "createNote" to "createNoteParams: {title: string, content: string}",
