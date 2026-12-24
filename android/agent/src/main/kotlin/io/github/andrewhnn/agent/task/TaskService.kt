@@ -13,6 +13,7 @@ import io.github.andrewhnn.agent.Actions
 import io.github.andrewhnn.agent.Agy
 import io.github.andrewhnn.agent.Gemma
 import io.github.andrewhnn.agent.IPhoneService
+import io.github.andrewhnn.agent.MainActivity
 import io.github.andrewhnn.agent.Profile
 import io.github.andrewhnn.agent.task.watch.Watch
 import io.github.andrewhnn.agent.task.watch.WatchService
@@ -40,6 +41,11 @@ class TaskService : Service() {
     @Volatile private var agy: Process? = null
 
     @Volatile private var ended = false
+    /** A finished app waits on the hidden display. */
+    @Volatile private var waiting = false
+    /** The user swiped the notification away. */
+    @Volatile private var dismissed = false
+    private val answers = Channel<Boolean>(Channel.CONFLATED)
     @Volatile private var app: String? = null
     /** Completed when the user taps Open. */
     private val opened = Channel<Unit>(Channel.CONFLATED)
@@ -50,6 +56,16 @@ class TaskService : Service() {
         if (intent?.action == STOP) {
             say("Stopped.")
             stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ANSWER) {
+            answers.trySend(intent.getBooleanExtra(YES, false))
+            if (job == null) stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == DISMISSED) {
+            dismissed = true
+            if (job == null) stopSelf()
             return START_NOT_STICKY
         }
         if (intent?.action == OPEN) {
@@ -66,16 +82,46 @@ class TaskService : Service() {
         val npu = intent?.getBooleanExtra(NPU, false) ?: false
         val gemini = intent?.getStringExtra(GEMINI)
         job = scope.launch {
-            val result = try { if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu) } catch (e: Exception) { if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
+            val result = try { byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu) } catch (e: Exception) { if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
             say(result)
             Work.update { it.copy(outcome = Outcome.of(result)) }
             ended = true
+            dismissed = false // The result is news, even after the steps were swiped away.
             // The result stays in the notification after the service has ended.
             stopForeground(STOP_FOREGROUND_DETACH)
             show()
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    /** Tries the functions other apps offer. Null when none fits. Only Gemma on the NPU chooses, because the GPU makes Android close other apps. */
+    private suspend fun byFunction(goal: String): String? {
+        if (Watch.asked(goal) || !Gemma.npuReady(this) || Phone.problem() != null) return null
+        val app = Actions.appIn(this, goal)?.second
+        return Phone.use(this) { phone ->
+            val functions = try { Functions(phone.functions(), phone::call) } catch (e: Exception) { say("${e.message}"); return@use null }
+            if (functions.offer().none { app == null || it.function.app == app }) return@use null
+            Work.update { it.copy(route = Route.FUNCTION) }
+            step("Looking for a way without the screen")
+            val loaded = Gemma.openNpu(this, small = true)
+            try {
+                FunctionRoute(functions, { rules, situation -> Gemma.decide(loaded.engine, rules, situation) }, ::confirm, ::say).run(goal, app, ::label)
+            } finally { loaded.engine.close() }
+        }
+    }
+
+    private fun label(app: String) = runCatching { packageManager.getApplicationInfo(app, 0).loadLabel(packageManager).toString() }.getOrDefault(app)
+
+    /** Shows the exact call on Agent's own screen. No answer in time is a no. */
+    private suspend fun confirm(call: Confirmation): Boolean {
+        while (answers.tryReceive().isSuccess) { /* An old tap must not count for this call. */ }
+        Work.update { it.copy(ask = "${label(call.function.app)}: ${call.function.name}\n${call.arguments}", outcome = Outcome.Question("I need you: May I do this? Open Agent to see it.")) }
+        show()
+        val yes = withTimeoutOrNull(KEEP_MS) { answers.receive() } ?: false
+        Work.update { it.copy(ask = null, outcome = null) }
+        show()
+        return yes
     }
 
     /** What a model did in the app, and what there was to choose from. */
@@ -99,7 +145,7 @@ class TaskService : Service() {
             val done = block(hands)
             Work.update { it.copy(options = done.options) }
             when {
-                Watch.asked(Work.now.value.goal) -> {
+                Watch.asked(Work.now.value.goal) && Outcome.of(done.text) !is Outcome.Failed -> {
                     if (display == 0) phone.key(0, KEY_HOME) // An app can't be on two displays, so the watch opens its own.
                     WatchService.start(this, Work.now.value.goal, if (display == 0) -1 else display)
                     display = 0
@@ -115,8 +161,14 @@ class TaskService : Service() {
     /** Waits for the user to tap Open, then brings the app to the real screen, at the same place. */
     private suspend fun giveBack(phone: IPhoneService, display: Int, component: String, app: String, done: Done): String {
         say(done.text)
+        waiting = true
+        dismissed = false
         Work.update { it.copy(outcome = Outcome.of(done.text)) }
         show()
+        try { return handOver(phone, display, component, app, done) } finally { waiting = false }
+    }
+
+    private suspend fun handOver(phone: IPhoneService, display: Int, component: String, app: String, done: Done): String {
         while (true) {
             withTimeoutOrNull(KEEP_MS) { opened.receive() } ?: return "${done.text}\nIt waited ${KEEP_MS / 60_000} minutes, so I closed the app again."
             when (phone.show(display)) {
@@ -203,12 +255,15 @@ class TaskService : Service() {
         show()
     }
 
-    private fun show() = getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
+    private fun show() { if (!dismissed) post() }
 
-    /** While the app waits on the hidden display, Open brings it over. After that it only opens the app. */
-    private fun notification() = LiveNotice.build(this, Work.now.value, button(STOP, 2), if (ended) launcher() ?: button(OPEN, 3) else button(OPEN, 3))
+    private fun post() = getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
 
-    private fun launcher() = app?.let { packageManager.getLaunchIntentForPackage(it) }?.let { PendingIntent.getActivity(this, 4, it, PendingIntent.FLAG_IMMUTABLE) }
+    /** While the app waits on the hidden display, Open brings it over. Otherwise it opens the app, or Agent when that has a question or no app is involved. */
+    private fun notification() = LiveNotice.build(this, Work.now.value, button(STOP, 2),
+        if (waiting) button(OPEN, 3) else opens(app?.takeIf { ended } ?: packageName), button(DISMISSED, 5))
+
+    private fun opens(app: String) = PendingIntent.getActivity(this, 4, packageManager.getLaunchIntentForPackage(app) ?: Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
     private fun button(action: String, code: Int) =
         PendingIntent.getService(this, code, Intent(this, TaskService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE)
@@ -216,6 +271,9 @@ class TaskService : Service() {
     companion object {
         private const val STOP = "stop"
         private const val OPEN = "open"
+        private const val DISMISSED = "dismissed"
+        private const val ANSWER = "answer"
+        private const val YES = "yes"
         private const val KEY_HOME = 3
         /** How long a finished app waits on the hidden display. */
         private const val KEEP_MS = 10 * 60_000L
@@ -229,6 +287,9 @@ class TaskService : Service() {
         private val mutable = MutableStateFlow("")
         /** The latest line about the running or last task. */
         val state: StateFlow<String> = mutable.asStateFlow()
+
+        /** The user's answer to [Work.ask]. */
+        fun answer(ctx: Context, yes: Boolean) { ctx.startService(Intent(ctx, TaskService::class.java).setAction(ANSWER).putExtra(YES, yes)) }
 
         /** Whether tasks run on a hidden display. */
         fun hidden(ctx: Context) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).getBoolean("hidden", true)

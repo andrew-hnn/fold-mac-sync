@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import io.github.andrewhnn.agent.task.Functions
 import io.github.andrewhnn.agent.task.Node
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.task.Plan
@@ -157,6 +158,8 @@ private fun ProbeScreen(intent: Intent) {
             }
             // walk: what Gemma would do for --es goal "..." on the saved screens, in their order, without touching any app.
             "walk" -> start { say -> walk(ctx, open, intent.getStringExtra("goal").orEmpty(), say) }
+            // functions: what other apps offer and Agent allows. Runs nothing.
+            "functions" -> start { say -> Phone.use(ctx) { p -> Functions(p.functions(), p::call).offer().forEach { say("${it.level} ${it.function.app} ${it.line}") } } }
             "models" -> start { say -> say(Agy.run(ctx, 60, "models").run { "$out $err" }) }
             "speech" -> start { speech(ctx, it) }
             "commands" -> start { say -> gemma(ctx, open, say, "", COMMAND_RULES) { savedClips(ctx).map { listOf(it) } } }
@@ -270,7 +273,7 @@ private fun Tasks() {
     val work by Work.now.collectAsState()
     var goal by rememberSaveable { mutableStateOf("") }
     Text("Tasks", style = MaterialTheme.typography.titleLarge)
-    Text("Gemma or Gemini works inside the app you name, for example \"đặt một ly cà phê sữa trên Grab\". You place the order yourself.", style = MaterialTheme.typography.bodyMedium)
+    Text("Gemma or Gemini works inside the app you name, for example \"đặt một ly cà phê sữa trên Grab\". You place the order yourself. With \"báo cho tôi khi…\" or \"tell me when…\", Agent keeps watching the app and tells you.", style = MaterialTheme.typography.bodyMedium)
     TextButton(onClick = { Phone.askPermission() }) { Text("Allow screen control") }
     var hidden by remember { mutableStateOf(TaskService.hidden(ctx)) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -281,6 +284,14 @@ private fun Tasks() {
     Button(onClick = { TaskService.start(ctx, goal.trim(), small = Gemma.npuReady(ctx) || Gemma.small(ctx).exists(), npu = Gemma.npuReady(ctx)) }, enabled = goal.isNotBlank()) { Text("Start with Gemma") }
     Button(onClick = { TaskService.startGemini(ctx, goal.trim()) }, enabled = goal.isNotBlank()) { Text("Start with Gemini") }
     Text("With Gemini, the text on each screen of that app goes to Google. That can include your address.", style = MaterialTheme.typography.bodySmall)
+    work.ask?.let {
+        Text("May I do this?", style = MaterialTheme.typography.titleMedium)
+        SelectionContainer { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = { TaskService.answer(ctx, true) }) { Text("Yes") }
+            TextButton(onClick = { TaskService.answer(ctx, false) }) { Text("No") }
+        }
+    }
     if (work.steps.isNotEmpty()) Text(work.steps.joinToString("\n") { "• $it" }, style = MaterialTheme.typography.bodyMedium)
     if (work.options.isNotEmpty()) Text(work.options.joinToString("\n") { "${if (it.chosen) "✓" else "–"} ${it.name}  ${it.detail}" }, style = MaterialTheme.typography.bodyMedium)
     if (state.isNotEmpty()) SelectionContainer { Text(state, style = MaterialTheme.typography.bodyMedium) }

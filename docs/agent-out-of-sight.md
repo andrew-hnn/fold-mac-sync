@@ -1,7 +1,7 @@
 # Agent: working out of sight
 
-The feature set for the next build. Agent does a task where the user doesn't have to watch it, and gives back only the result.
-Nothing here has run on the phone yet. The hidden screen is the least certain part, so everything must still work on the real one.
+Agent does a task where the user doesn't have to watch it, and gives back only the result.
+Built, but not yet run on the phone. The hidden screen is the least certain part, so everything must still work on the real one.
 
 ## Features
 1. **Routes.** For each task: an app function when an allowed one fits, else the app on a hidden screen, else the real screen.
@@ -26,15 +26,15 @@ Nothing here has run on the phone yet. The hidden screen is the least certain pa
    with one question. If it is what the user asked for, a notification opens the app.
    A watch only looks. It ends after a set time, at a login or security check, or when the phone is hot or low on battery.
 
-## Who owns what
-| Part | Files (in `task/` unless said) |
-| --- | --- |
-| Shared types | `Work.kt`, `Hands.kt`, `IPhoneService.aidl`: change them only in the build thread |
-| Hidden screen | `PhoneUserService.kt`, `HiddenScreen.kt` |
-| App functions and limits | `Functions.kt` (list, levels, confirmation), `ShellFunctions.kt` (runs in the shell process) |
-| Notification and handoff | `LiveNotice.kt`, `Replay.kt` |
-| Watching | `watch/Watch.kt` (rules, comparison), `watch/WatchService.kt` |
-| Bringing it together | build thread: `TaskService.kt`, `Walk.kt`, `Plan.kt`, `PhoneTools.kt`, `MainActivity.kt`, the manifest |
+## How it fits together
+- `TaskService` runs a task: `byFunction`, else `inApp` on a hidden display, else `inApp` on the real one. `Work` holds what
+  the notification (`LiveNotice`) and Agent's own screen show.
+- `Functions` is the only way to another app's function, and holds the levels. `FunctionRoute` lets Gemma on the NPU choose one and fill
+  it in. Gemini never sees the results. A function that needs a yes shows its exact arguments in Agent.
+- `PhoneUserService` makes the hidden display and works on it. `Hands` hides from the models which display they work on.
+- `giveBack` waits for Open, moves the app, and repeats the steps with `Replay` when the app started again.
+- A goal like "tell me when ..." first runs as a task, which opens the right page. `WatchService` then keeps that display.
+- A task and a watch share one shell service (`Phone.use`), because its end also ends the hidden displays.
 
 ## The hidden screen
 Checked in scrcpy's source, not yet on the phone:

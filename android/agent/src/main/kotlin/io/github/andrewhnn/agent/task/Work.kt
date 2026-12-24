@@ -44,6 +44,8 @@ data class Work(
     val steps: List<String> = emptyList(),
     val options: List<Option> = emptyList(),
     val outcome: Outcome? = null,
+    /** An app function that waits for the user's yes, with the arguments it would run with. */
+    val ask: String? = null,
 ) {
     companion object {
         private val mutable = MutableStateFlow(Work())

@@ -297,8 +297,9 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         }
     }
 
-    override fun functions() = "[]"
-    override fun call(app: String, id: String, arguments: String): String = error("App functions aren't built yet.")
+    private val shell = ShellFunctions()
+    override fun functions() = shell.list()
+    override fun call(app: String, id: String, arguments: String) = shell.call(app, id, arguments)
 
     /** Shizuku also calls this when Agent's process dies, because the service isn't a daemon. */
     override fun destroy() {
