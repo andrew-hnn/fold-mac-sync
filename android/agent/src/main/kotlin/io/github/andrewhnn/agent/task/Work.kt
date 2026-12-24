@@ -29,6 +29,7 @@ sealed interface Outcome {
             text.startsWith("Ready: ") -> HandOff(text, BUTTON.find(text)?.groupValues?.get(1).orEmpty())
             text.startsWith("Done") -> HandOff(text)
             text.startsWith("I need you: ") -> Question(text)
+            text.startsWith("Watching ") -> Answer(text)
             else -> Failed(text)
         }
     }
@@ -46,6 +47,8 @@ data class Work(
     val outcome: Outcome? = null,
     /** An app function that waits for the user's yes, with the arguments it would run with. */
     val ask: String? = null,
+    /** The finished app still waits on the hidden display, until the user opens it. */
+    val parked: Boolean = false,
 ) {
     companion object {
         private val mutable = MutableStateFlow(Work())

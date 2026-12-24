@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import io.github.andrewhnn.agent.Actions
 import io.github.andrewhnn.agent.Agy
 import io.github.andrewhnn.agent.Gemma
+import io.github.andrewhnn.agent.History
 import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.MainActivity
 import io.github.andrewhnn.agent.Profile
@@ -44,6 +45,8 @@ class TaskService : Service() {
     @Volatile private var ended = false
     /** A finished app waits on the hidden display. */
     @Volatile private var waiting = false
+    /** The user tapped Stop, and [Work] may belong to the next task. */
+    @Volatile private var stopped = false
     /** The user swiped the notification away. */
     @Volatile private var dismissed = false
     private val answers = Channel<Boolean>(Channel.CONFLATED)
@@ -56,6 +59,12 @@ class TaskService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
             say("Stopped.")
+            if (job != null && !ended && !stopped) {
+                stopped = true
+                // Stopping while the finished app waits doesn't undo its result.
+                Work.update { it.copy(outcome = it.outcome?.takeIf { _ -> it.parked } ?: Outcome.Failed("Stopped."), ask = null, parked = false) }
+                History.add(this, Work.now.value)
+            }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -84,8 +93,10 @@ class TaskService : Service() {
         val gemini = intent?.getStringExtra(GEMINI)
         job = scope.launch {
             val result = try { byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu) } catch (e: Exception) { if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
+            if (stopped) return@launch // Another task can be running by now.
             say(result)
-            Work.update { it.copy(outcome = Outcome.of(result)) }
+            Work.update { it.copy(outcome = Outcome.of(result), ask = null) }
+            History.add(this@TaskService, Work.now.value)
             ended = true
             dismissed = false // The result is news, even after the steps were swiped away.
             // The result stays in the notification after the service has ended.
@@ -120,6 +131,7 @@ class TaskService : Service() {
         Work.update { it.copy(ask = "${label(call.function.app)}: ${call.function.name}\n${call.arguments}", outcome = Outcome.Question("I need you: May I do this? Open Agent to see it.")) }
         show()
         val yes = withTimeoutOrNull(KEEP_MS) { answers.receive() } ?: false
+        check(!stopped)
         Work.update { it.copy(ask = null, outcome = null) }
         show()
         return yes
@@ -149,6 +161,7 @@ class TaskService : Service() {
             val awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "agent:task")
             if (display != 0) awake.acquire(AWAKE_MS)
             val done = try { waitFor(hands, app); block(hands) } finally { if (awake.isHeld) awake.release() }
+            check(!stopped)
             Work.update { it.copy(options = done.options) }
             when {
                 Watch.asked(Work.now.value.goal) && Outcome.of(done.text) !is Outcome.Failed -> {
@@ -171,9 +184,9 @@ class TaskService : Service() {
         say(done.text)
         waiting = true
         dismissed = false
-        Work.update { it.copy(outcome = Outcome.of(done.text)) }
+        Work.update { it.copy(outcome = Outcome.of(done.text), parked = true) }
         show()
-        try { return handOver(phone, display, component, app, done) } finally { waiting = false }
+        try { return handOver(phone, display, component, app, done) } finally { waiting = false; if (!stopped) Work.update { it.copy(parked = false) } }
     }
 
     private suspend fun handOver(phone: IPhoneService, display: Int, component: String, app: String, done: Done): String {
@@ -271,6 +284,7 @@ class TaskService : Service() {
 
     /** A step the notification shows, so nothing private. */
     private fun step(line: String) {
+        if (stopped) return
         say(line)
         Work.update { it.copy(steps = it.steps + line) }
         show()
@@ -313,6 +327,11 @@ class TaskService : Service() {
 
         /** The user's answer to [Work.ask]. */
         fun answer(ctx: Context, yes: Boolean) { ctx.startService(Intent(ctx, TaskService::class.java).setAction(ANSWER).putExtra(YES, yes)) }
+
+        fun stop(ctx: Context) { ctx.startService(Intent(ctx, TaskService::class.java).setAction(STOP)) }
+
+        /** Brings a [Work.parked] app to the real screen. */
+        fun open(ctx: Context) { ctx.startService(Intent(ctx, TaskService::class.java).setAction(OPEN)) }
 
         /** Whether tasks run on a hidden display. */
         fun hidden(ctx: Context) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).getBoolean("hidden", true)

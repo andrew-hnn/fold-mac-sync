@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Agent" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+    </style>
+    <!-- See-through, so the app underneath stays in view. -->
+    <style name="Agent.Over">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+    <!-- LightLook.ground and DarkLook.ground, for the moment before the first page is drawn. -->
+    <color name="ground">#0B110F</color>
+</resources>

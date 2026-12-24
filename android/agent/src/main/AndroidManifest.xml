@@ -26,12 +26,21 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="Agent"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Agent">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- The card for a request, over the app in front. ASSIST lets the user choose Agent as the assistant app in Settings. -->
+        <activity android:name=".AskActivity" android:exported="true" android:launchMode="singleTask" android:taskAffinity=""
+            android:excludeFromRecents="true" android:theme="@style/Agent.Over" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
         <service android:name=".AgyService" android:exported="false" android:foregroundServiceType="dataSync" />

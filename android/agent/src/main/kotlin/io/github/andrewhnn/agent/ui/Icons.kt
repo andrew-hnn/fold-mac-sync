@@ -1,0 +1,31 @@
+package io.github.andrewhnn.agent.ui
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.unit.dp
+
+/** Agent's icons: 24 dp lines, and [Pointer], the arrow from the app icon that marks what Agent does. */
+object Icons {
+    val Mic = line("M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z", "M5 11a7 7 0 0 0 14 0M12 18v3")
+    val Check = line("M5 12.5l4.5 4.5L19 7.5")
+    val Close = line("M6 6l12 12M18 6L6 18")
+    val Back = line("M15 5l-7 7 7 7")
+    val Next = line("M9 5l7 7-7 7")
+    val Person = line("M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8z", "M4 21a8 8 0 0 1 16 0")
+    val Setup = line("M4 7h10M18 7h2M4 17h2M10 17h10", "M16 5a2 2 0 1 0 0 4a2 2 0 1 0 0-4z", "M8 15a2 2 0 1 0 0 4a2 2 0 1 0 0-4z")
+    val Cloud = line("M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9.500 4.300 4.300 0 0 1 17.500 18z")
+    val Eye = line("M2.500 12s3.500-6.500 9.500-6.500 9.500 6.500 9.500 6.500-3.500 6.500-9.500 6.500S2.500 12 2.500 12z", "M12 9.200a2.800 2.800 0 1 0 0 5.600a2.800 2.800 0 1 0 0-5.600z")
+    val Alert = line("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z", "M12 7.500v5M12 16.200v.1")
+
+    val Pointer = ImageVector.Builder("pointer", 24.dp, 24.dp, 34f, 34f).addPath(
+        addPathNodes("M4 6.500Q3 3 6.500 4.200L28 12.500Q31 14 28 15.700L19.500 19.500L15.700 28Q14 31 12.500 28Z"), fill = SolidColor(Color.Black),
+    ).build()
+
+    private fun line(vararg paths: String) = ImageVector.Builder("line", 24.dp, 24.dp, 24f, 24f).apply {
+        for (p in paths) addPath(addPathNodes(p), stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
+    }.build()
+}

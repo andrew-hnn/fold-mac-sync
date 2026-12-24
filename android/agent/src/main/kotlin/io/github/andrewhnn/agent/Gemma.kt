@@ -44,6 +44,9 @@ object Gemma {
     fun model(ctx: Context) = File(ctx.getExternalFilesDir(null), FILE)
     fun available(ctx: Context) = model(ctx).length() >= MIN_BYTES
 
+    /** Bytes so far while the model downloads, else null. */
+    fun downloaded(ctx: Context): Long? = File(model(ctx).path + ".part").takeIf { it.exists() }?.length()
+
     fun status(ctx: Context): String {
         val f = model(ctx)
         val partial = File(f.path + ".part")

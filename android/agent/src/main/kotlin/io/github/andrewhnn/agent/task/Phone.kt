@@ -21,14 +21,20 @@ import kotlin.coroutines.resume
 
 /** The phone's screen and touch, through Shizuku. */
 object Phone {
+    /** The app that gives Agent the shell user. */
+    const val SHIZUKU = "moe.shizuku.privileged.api"
+
+    /** Whether Shizuku runs. A restart of the phone stops it. */
+    fun running() = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+
     /** Null when ready, otherwise what the user has to do. */
     fun problem(): String? = when {
-        !runCatching { Shizuku.pingBinder() }.getOrDefault(false) -> "Shizuku isn't running. Open Shizuku and start it."
+        !running() -> "Shizuku isn't running. Open Shizuku and start it."
         Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED -> "Agent needs Shizuku's permission. Tap \"Allow screen control\" in Agent."
         else -> null
     }
 
-    fun askPermission() { if (runCatching { Shizuku.pingBinder() }.getOrDefault(false)) Shizuku.requestPermission(1) }
+    fun askPermission() { if (running()) Shizuku.requestPermission(1) }
 
     private class Bound(val service: IPhoneService, val end: () -> Unit) { var users = 0 }
     private var bound: Bound? = null

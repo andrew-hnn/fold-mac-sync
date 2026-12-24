@@ -31,6 +31,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Date
@@ -240,12 +243,14 @@ class WatchService : Service() {
 
     override fun onDestroy() {
         watches.clear()
+        mutable.value = emptyList()
         scope.cancel()
     }
 
     private fun notices() = getSystemService(NotificationManager::class.java)
 
     private fun refresh() {
+        mutable.value = watches.values.sortedBy { it.id }.map { Watching(it.id, it.label, it.watch.goal, it.watch.endsAt, it.found) }
         if (watches.isNotEmpty()) notices().notify(NOTIFICATION, ongoing())
     }
 
@@ -306,9 +311,16 @@ class WatchService : Service() {
         private const val REOPEN_AFTER = 6
         private const val GIVE_UP_AFTER = 18
 
+        private val mutable = MutableStateFlow<List<Watching>>(emptyList())
+        val now: StateFlow<List<Watching>> = mutable.asStateFlow()
+
         /** Watches the app named in [goal] for what it says. [display] is a hidden one where a task has opened the right page already. */
         fun start(ctx: Context, goal: String, display: Int = -1, minutes: Int = DEFAULT_MINUTES) = ContextCompat.startForegroundService(ctx,
             Intent(ctx, WatchService::class.java).setAction(START).putExtra(GOAL, goal).putExtra(MINUTES, minutes).putExtra(DISPLAY, display))
+
+        /** Brings the app of a watch that has found something to the real screen. */
+        fun open(ctx: Context, id: Int) = ContextCompat.startForegroundService(ctx,
+            Intent(ctx, WatchService::class.java).setAction(OPEN).setData(Uri.parse("watch:/$id")))
 
         fun stop(ctx: Context) = ContextCompat.startForegroundService(ctx, Intent(ctx, WatchService::class.java).setAction(STOP))
     }

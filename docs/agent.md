@@ -33,6 +33,18 @@ the whole task to Google's `agy` CLI on the user's personal plan. It also hosts 
 | Shizuku (shell) | The shell can run an app's functions. Verified over adb on the Fold with one of our own apps, not yet with Samsung's or Google's. Shizuku stops at each reboot. |
 | Bound service with a signature permission | Our own apps only. No privileged permission, survives reboots. Use this for Helm and Recap. |
 
+## Agent's own screens
+Drawn in Compose from the design (Be Vietnam Pro, green from the icon). A light card means Agent has something to show. The solid dark
+card means that the user has to act, and nothing else uses it.
+- `MainActivity` holds the pages: what is running and what was done, one task, About you, Setup, the Gemini sign-in and the tests.
+  From 600 dp wide, the list and the task are side by side. An intent with a `probe` extra opens the tests page and runs that test.
+- `AskActivity` is the card over the app in front. It answers Android's ASSIST, so the side key opens it once the user has made Agent the
+  assistant app in Settings. The card itself is `AskSheet`, which `MainActivity` shows too.
+- A request goes through `Mic` (stops when the user does), `Hearing` (speech to text, then `Commands`) and, when it is no simple command,
+  a card that names what Google gets. Start is the yes for that one task. The words can be corrected there.
+- `ui/` only draws: it gets plain data and has no Android types except in `Font.kt`, so it can also be drawn on a computer.
+- `History` keeps the last 100 requests in a file on the phone. It is never logged, and the user can clear it.
+
 ## Working inside other apps
 `task/` gives Gemma a goal and no steps for the app. Each round it gets the goal, its last actions and the current screen as a
 numbered list, and chooses one action. It also says what it expects to see, so a wrong turn shows up in the next round.

@@ -11,6 +11,8 @@ import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.os.IBinder
 import androidx.core.content.ContextCompat
+import io.github.andrewhnn.agent.task.Outcome
+import io.github.andrewhnn.agent.task.Work
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,7 +48,7 @@ class AgyService : Service() {
         val action = intent?.action
         val title = when (action) {
             SIGN_IN -> "Signing in to Gemini"
-            ASK -> "Asking Gemini"
+            ASK -> ASKING
             else -> "Getting agy ready"
         }
         startForeground(NOTIFICATION, notification(title), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -117,6 +119,7 @@ class AgyService : Service() {
         val answer = reply?.optString("response").orEmpty()
         check(answer.isNotBlank()) { reply?.optString("error")?.ifBlank { null } ?: "agy gave no answer (exit ${r.code})" }
         mutable.update { it.copy(answer = answer) }
+        History.add(this, Work(prompt, outcome = Outcome.Answer(answer)))
     }
 
     private fun notification(title: String): Notification {
@@ -137,6 +140,8 @@ class AgyService : Service() {
         private const val INSTALL = "install"
         private const val SIGN_IN = "sign-in"
         private const val ASK = "ask"
+        /** [State.working] while Gemini answers a question. */
+        const val ASKING = "Asking Gemini"
         private const val STOP = "stop"
         private const val PROMPT = "prompt"
         private const val CHANNEL = "working"
