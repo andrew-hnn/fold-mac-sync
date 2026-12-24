@@ -12,6 +12,7 @@ import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.ThinkingConfig
 import java.io.File
 
 /**
@@ -132,5 +133,16 @@ object Gemma {
             samplerConfig = if (steady) SamplerConfig(topK = 1, topP = 1.0, temperature = 1.0) else null,
         )
         return engine.createConversation(config).use { it.sendMessage(Contents.of(*parts.toTypedArray())).toString().trim() }
+    }
+
+    /** One decision, thinking first. Each step is a fresh conversation, so old screens don't fill the context. */
+    fun decide(engine: Engine, rules: String, situation: String): String {
+        val config = ConversationConfig(
+            systemInstruction = Contents.of(rules),
+            samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 1.0),
+            thinkingConfig = ThinkingConfig(enableThinking = true, thinkingTokenBudget = 256),
+            maxOutputToken = 600,
+        )
+        return engine.createConversation(config).use { it.sendMessage(Contents.of(Content.Text(situation))).toString().trim() }
     }
 }

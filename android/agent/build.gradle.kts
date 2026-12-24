@@ -36,7 +36,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        aidl = true // IPhoneService: Agent and its Shizuku process
+    }
 
     packaging {
         jniLibs {
@@ -62,6 +65,9 @@ dependencies {
     // NPU test build of Gemma: LiteRT's Qualcomm bridge and Qualcomm's runtime. The bridge must match LiteRT-LM's version.
     implementation(libs.litert.npu.qualcomm)
     implementation(libs.qnn.runtime)
+    // Reads and touches other apps' screens as the shell user.
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
 }

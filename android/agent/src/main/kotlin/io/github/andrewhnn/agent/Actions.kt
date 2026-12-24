@@ -19,6 +19,12 @@ object Actions {
 
     fun apps(ctx: Context): List<String> = launchers(ctx).map { it.loadLabel(ctx.packageManager).toString() }
 
+    /** The installed app named in [text], as label and package. The longest name wins. */
+    fun appIn(ctx: Context, text: String): Pair<String, String>? = launchers(ctx)
+        .map { it.loadLabel(ctx.packageManager).toString() to it.activityInfo.packageName }
+        .filter { (label, _) -> Regex("(?i)(?<![\\p{L}\\p{N}])${Regex.escape(label)}(?![\\p{L}\\p{N}])").containsMatchIn(text) }
+        .maxByOrNull { it.first.length }
+
     /** What was done, or null when this needs Gemma or Gemini after all. */
     fun run(ctx: Context, command: Command): String? = try {
         when (command) {

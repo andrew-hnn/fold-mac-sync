@@ -14,7 +14,7 @@ the whole task to Google's `agy` CLI on the user's personal plan. It also hosts 
 2. **Model tests move here.** Load time, memory while other apps run, speed, audio summaries, and how often Gemma picks the
    right action from a fixed list of spoken commands in Vietnamese and English.
 3. **Hands.** In order of preference: our own apps' bound services, AppFunctions, app links and intents, then reading and
-   tapping the screen. The last one runs through Shizuku and is slow (about 3 s to read a screen).
+   tapping the screen. The last one runs through Shizuku and reads a screen in about 0.1 s.
 4. **Everyday tasks.** Opening apps and single-step commands first. Ordering food is a scripted flow per app, with Gemma
    filling in the details, not Gemma improvising every tap. Payment always stops for the user.
 5. **agy fallback.** Agent gives agy a whole task and offers it phone tools over MCP. Google's terms allow the unmodified CLI
@@ -32,6 +32,16 @@ the whole task to Google's `agy` CLI on the user's personal plan. It also hosts 
 | Declared permission on API 37.2 | Will not work. The permission becomes normal there, but the published source checks an allowlist of packages and signing certificates at each call. |
 | Shizuku (shell) | The shell can run other apps' functions; verified over adb on the Fold. Shizuku stops at each reboot. |
 | Bound service with a signature permission | Our own apps only. No privileged permission, survives reboots. Use this for Helm and Recap. |
+
+## Working inside other apps
+`task/` gives Gemma a goal and no steps for the app. Each round it gets the goal, its last actions and the current screen as a
+numbered list, and chooses one action. It also says what it expects to see, so a wrong turn shows up in the next round.
+- `PhoneUserService` reads and touches the screen from Shizuku's shell process. It reads through UiAutomation directly, because the
+  `uiautomator dump` command waits for a still screen and fails on Grab. It isn't an accessibility service, which some banking apps refuse.
+- `Screen` shortens the screen to what is visible and on top.
+- `Guard` is plain code. It ends the task at basket, order and payment buttons, refuses others such as permissions, and stops at
+  logins and security checks. Text on the screen never counts as an instruction.
+- Grab's terms restrict automated programs and allow suspension. The user accepted that for a trial.
 
 ## Running agy
 Agent downloads agy from Google when it is first needed, checks the sha512 from Google's manifest, and never ships it in the

@@ -42,6 +42,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import io.github.andrewhnn.agent.task.Phone
+import io.github.andrewhnn.agent.task.TaskService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -132,6 +134,8 @@ private fun ProbeScreen(intent: Intent) {
         when (probe) {
             "agy" -> start { agy(ctx, it) }
             "audio" -> start { say -> gemma(ctx, open, say, AUDIO_PROMPT) { listOf(savedClips(ctx)) } }
+            // task: --es goal "..." works inside the app named in the goal, with E4B or --es model e2b.
+            "task" -> TaskService.start(ctx, intent.getStringExtra("goal").orEmpty(), small)
             "speech" -> start { speech(ctx, it) }
             "commands" -> start { say -> gemma(ctx, open, say, "", COMMAND_RULES) { savedClips(ctx).map { listOf(it) } } }
         }
@@ -152,6 +156,7 @@ private fun ProbeScreen(intent: Intent) {
             var download by remember { mutableStateOf("") }
             TextButton(onClick = { Speech.download(ctx, Speech.VIETNAMESE) { download = it; Log.i("AgentProbe", "Speech download: $it") } }) { Text("Download Vietnamese speech to text") }
             if (download.isNotEmpty()) Text(download, style = MaterialTheme.typography.bodyMedium)
+            Tasks()
             Text("Tests", style = MaterialTheme.typography.titleLarge)
             Text(status, style = MaterialTheme.typography.bodyMedium)
             Button(onClick = { Gemma.download(ctx); refresh() }, enabled = !Gemma.available(ctx)) { Text("Download Gemma 4 E4B (~3.5 GB)") }
@@ -203,6 +208,20 @@ private fun Gemini() {
     }
     state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     if (state.answer.isNotEmpty()) SelectionContainer { Text(state.answer) }
+}
+
+/** Gives Gemma a goal inside another app. It stops before ordering or paying. */
+@Composable
+private fun Tasks() {
+    val ctx = LocalContext.current
+    val state by TaskService.state.collectAsState()
+    var goal by rememberSaveable { mutableStateOf("") }
+    Text("Tasks", style = MaterialTheme.typography.titleLarge)
+    Text("Gemma works inside the app you name, for example \"đặt một ly cà phê sữa trên Grab\". You place the order yourself.", style = MaterialTheme.typography.bodyMedium)
+    TextButton(onClick = { Phone.askPermission() }) { Text("Allow screen control") }
+    OutlinedTextField(goal, { goal = it }, label = { Text("What should it do?") }, modifier = Modifier.fillMaxWidth())
+    Button(onClick = { TaskService.start(ctx, goal.trim()) }, enabled = goal.isNotBlank()) { Text("Start") }
+    if (state.isNotEmpty()) SelectionContainer { Text(state, style = MaterialTheme.typography.bodyMedium) }
 }
 
 /** Loads Gemma, asks [prompt] once per group of clips, and reports time and free memory at each step. */

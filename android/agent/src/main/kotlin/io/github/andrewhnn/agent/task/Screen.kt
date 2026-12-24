@@ -1,0 +1,91 @@
+package io.github.andrewhnn.agent.task
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** One element of an app's screen, with what is inside it. */
+data class Node(
+    val app: String = "", val text: String = "", val name: String = "",
+    val left: Int = 0, val top: Int = 0, val right: Int = 0, val bottom: Int = 0,
+    val tappable: Boolean = false, val field: Boolean = false, val on: Boolean = false, val secret: Boolean = false,
+    val children: List<Node> = emptyList(),
+) {
+    fun json(): JSONObject = JSONObject().put("a", app).put("t", if (secret) "" else text).put("n", name)
+        .put("b", "$left $top $right $bottom")
+        .put("f", (if (tappable) "t" else "") + (if (field) "f" else "") + (if (on) "o" else "") + (if (secret) "s" else ""))
+        .put("c", JSONArray().also { a -> children.forEach { a.put(it.json()) } })
+
+    companion object {
+        fun parse(o: JSONObject): Node {
+            val (l, t, r, b) = o.getString("b").split(" ").map { it.toInt() }
+            val f = o.getString("f")
+            val c = o.getJSONArray("c")
+            return Node(o.getString("a"), o.getString("t"), o.getString("n"), l, t, r, b, 't' in f, 'f' in f, 'o' in f, 's' in f,
+                (0 until c.length()).map { parse(c.getJSONObject(it)) })
+        }
+    }
+}
+
+/** One screen as a short numbered list that a small model can read. */
+class Screen private constructor(val app: String, val width: Int, val height: Int) {
+    data class Item(val id: Int, val label: String, val x: Int, val y: Int, val field: Boolean, val on: Boolean)
+
+    val items = mutableListOf<Item>()
+    /** The app asks for a password. */
+    var secret = false
+        private set
+
+    fun item(id: Int) = items.firstOrNull { it.id == id }
+    fun shows(words: String) = items.any { it.label.contains(words, ignoreCase = true) }
+
+    /** At most [limit] characters, so it fits the model. */
+    fun text(limit: Int = 4_500): String {
+        val out = StringBuilder()
+        for (i in items) {
+            val line = "[${i.id}] " + (if (i.field) "text field: ${i.label.ifEmpty { "empty" }}" else i.label) + if (i.on) " (selected)" else ""
+            if (out.length + line.length > limit) { out.append("(there is more, scroll down)"); break }
+            out.append(line).append('\n')
+        }
+        return out.toString().trim()
+    }
+
+    private fun walk(n: Node) {
+        if (n.secret) secret = true
+        val x = (n.left + n.right) / 2
+        val y = (n.top + n.bottom) / 2
+        if (n.right <= n.left || n.bottom <= n.top || x !in 0 until width || y !in 0 until height) {
+            // Its centre can't be tapped, but something inside may be.
+            shown(n).forEach(::walk)
+            return
+        }
+        // A tappable row is one item with all its words. A tappable page isn't.
+        val row = n.field || n.tappable && n.bottom - n.top < height / 3
+        val label = if (row) words(n).distinct().joinToString(", ").ifEmpty { if (n.field) "" else n.name.replace('_', ' ') } else clean(n.text)
+        if (label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), x, y, n.field, n.on)
+        if (row) buttons(n).forEach(::walk) else shown(n).forEach(::walk)
+    }
+
+    /** What is inside [n], without what a page drawn on top of it hides. */
+    private fun shown(n: Node): List<Node> {
+        val top = n.children.indexOfLast {
+            (it.right - it.left) >= width * 0.9 && (it.bottom - it.top) >= height * 0.8 && labels(it) >= 5
+        }
+        return if (top > 0) n.children.drop(top) else n.children
+    }
+
+    private fun labels(n: Node): Int = (if (n.text.isBlank()) 0 else 1) + n.children.sumOf(::labels)
+
+    /** The words in a row, stopping at anything that can be tapped by itself. */
+    private fun words(n: Node): List<String> =
+        listOf(clean(n.text)).filter { it.isNotEmpty() } + n.children.filter { !it.tappable && !it.field }.flatMap(::words)
+
+    private fun buttons(n: Node): List<Node> = n.children.flatMap { if (it.tappable || it.field) listOf(it) else buttons(it) }
+
+    private fun clean(s: String) = s.replace(Regex("\\s+"), " ").trim()
+
+    companion object {
+        private const val LABEL = 90
+
+        fun of(root: Node) = Screen(root.app, root.right, root.bottom).apply { walk(root) }
+    }
+}
