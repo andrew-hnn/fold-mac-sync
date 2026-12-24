@@ -73,7 +73,8 @@ For any other
 goal Gemma first writes 2 to 6 steps itself, and is then walked through them the same way, so it isn't limited to known kinds of tasks.
 Installing an app is a last tap for the user, like booking.
 
-A lookup asks something an app can show, such as today's schedule. Gemma walks its own steps to the page, code reads the page down to its end
+A lookup asks something an app can show, such as today's schedule. On each screen Gemma is first asked whether the answer is there
+already, because its own steps are only a guess at the way. Then code reads the page down to its end
 and joins the parts, and Gemma answers from all of it at once. A lookup only looks: rows with a switch, buttons that end a task and text fields
 that aren't a search are blocked for both models. An installed web app (WebAPK) shows its pages in a browser's window, so that browser's window counts as the app's.
 

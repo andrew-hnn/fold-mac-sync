@@ -137,7 +137,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
             if (next.app != app) { newest = next; continue }
             val still = newest?.outline() == next.outline()
             newest = next
-            if (still) break
+            if (still && !next.loading) break
         }
         val now = newest ?: return "$did The screen can't be read right now."
         screen = now
@@ -179,14 +179,15 @@ const val LOST = "Shizuku was stopped, so I can't see or tap anything. Some apps
 
 fun Hands.read(): Screen = Screen.of(Node.parse(JSONObject(screen())))
 
-/** The screen, or another app's when that stays in front. Between two screens there can be nothing to read, so it tries a few times. */
+/** The screen, or another app's when that stays in front. Between two screens there can be nothing to read, so it tries a few times, and longer while the app says that it is loading. */
 suspend fun Hands.look(app: String, say: (String) -> Unit): Screen? {
     var other: Screen? = null
-    repeat(3) {
+    repeat(10) { i ->
         if (!alive()) return null
+        if (i >= 3 && other?.loading != true) return other
         runCatching { read() }
             // Some apps close and open again by themselves, so another app in front may only be passing.
-            .onSuccess { if (it.app != app) other = it else if (it.items.isNotEmpty()) return it }
+            .onSuccess { if (it.app != app || it.loading) other = it else if (it.items.isNotEmpty()) return it }
             .onFailure { e -> say("Reading the screen failed: ${e.message}") }
         delay(2_000)
     }

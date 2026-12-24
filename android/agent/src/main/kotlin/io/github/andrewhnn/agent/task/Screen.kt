@@ -30,12 +30,17 @@ data class Node(
 class Screen private constructor(val app: String, val width: Int, val height: Int) {
     data class Item(val id: Int, val label: String, val x: Int, val y: Int, val field: Boolean, val on: Boolean, val icon: Boolean, val switch: Boolean = false,
         /** The whole line, where [label] is cut. */
-        val text: String = label)
+        val text: String = label,
+        /** It reacts to a tap by itself. Plain text can still lie on something that does. */
+        val tappable: Boolean = false)
 
     val items = mutableListOf<Item>()
     /** The app asks for a password. */
     var secret = false
         private set
+
+    /** The page says itself that it isn't there yet. */
+    val loading get() = items.any { LOADING.matches(it.label) }
 
     fun item(id: Int) = items.firstOrNull { it.id == id }
     fun shows(words: String) = items.any { it.label.contains(words, ignoreCase = true) }
@@ -70,7 +75,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         val said = if (row) words(n).distinct().joinToString(", ") else clean(n.text).takeIf { it !in above }.orEmpty()
         val icon = row && !n.field && said.isEmpty()
         val label = if (icon) n.name.replace('_', ' ') else said
-        if (label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), x, y, n.field, if (row) on(n) else n.on, icon, switch(n), label.take(TEXT))
+        if (label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), x, y, n.field, if (row) on(n) else n.on, icon, switch(n), label.take(TEXT), row)
         if (row) buttons(n).forEach { walk(it) } else shown(n).forEach { walk(it, said.ifEmpty { above }) }
     }
 
@@ -103,6 +108,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     companion object {
         private const val LABEL = 90
         private const val TEXT = 400
+        private val LOADING = Regex("(?:loading|please wait|đang tải|vui lòng (?:đợi|chờ))[ .…]*", RegexOption.IGNORE_CASE)
         /** Some apps leave a picture's name from the code where its description belongs. It would come before the real name of a row. */
         private val ICON_NAME = Regex("[A-Za-z]*[a-z]Icon(?:Button)?|[a-z_]+_icon")
 

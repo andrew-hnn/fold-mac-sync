@@ -263,13 +263,14 @@ class TaskService : Service() {
         }
     }
 
-    /** Waits at most 20 s for the app's first screen. */
+    /** Waits at most 20 s, or 44 s for a web app, for the app's first screen. */
     private suspend fun waitFor(hands: Hands, app: String) {
-        repeat(10) {
+        // A web app starts its browser first.
+        repeat(if (HiddenScreen.web(app)) 22 else 10) {
             delay(2_000)
             check(hands.alive()) { LOST }
             val screen = runCatching { hands.read() }.getOrNull()
-            if (screen?.app == app && screen.items.size >= 5) { delay(2_000); return }
+            if (screen?.app == app && screen.items.size >= 5 && !screen.loading) { delay(2_000); return }
         }
     }
 

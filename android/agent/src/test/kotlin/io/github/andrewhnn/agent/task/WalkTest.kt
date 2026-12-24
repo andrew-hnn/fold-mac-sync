@@ -120,12 +120,11 @@ class WalkTest {
     }
 
     @Test fun answersFromTheWholePage() {
-        var next = "1"
-        var lines = ""
+        val asked = mutableListOf<String>()
         val walk = Walk(plan(Plan.Kind.LOOKUP, "lịch hôm nay", """{"question":"today's classes","steps":["Open the schedule"]}"""), { rules, situation ->
             when {
-                "comes next" in rules -> "{\"next\":\"$next\"}"
-                "answer a question" in rules -> { lines = situation.substringAfter("Lines:\n"); "{\"answer\":\"07:30 Class A, 15:45 Class B\"}" }
+                "comes next" in rules -> "{\"next\":\"A\"}"
+                "answer a question" in rules -> situation.substringAfter("Lines:\n").let { asked += it; if ("Class" in it) "{\"answer\":\"07:30 Class A, 15:45 Class B\"}" else "{\"answer\":\"\"}" }
                 else -> model({ "" }, "for this step" to "Schedule")(rules, situation)
             }
         }, {})
@@ -133,7 +132,12 @@ class WalkTest {
         assertEquals(Walk.Move.Scroll, walk.choose(screen("Today", "07:30", "Class A", bottom = "Menu")))
         repeat(4) { assertEquals(Walk.Move.Scroll, walk.choose(screen("Today", "Class A", "15:4$it", "Class B", bottom = "Menu"))) }
         assertEquals(Walk.Move.End("Answer: 07:30 Class A, 15:45 Class B"), walk.choose(screen("Today", "15:45", "Class B", bottom = "Menu")))
-        assertEquals(true, lines.startsWith("Today\n07:30\nClass A\nMenu\n15:40"))
+        assertEquals("Home\nSchedule", asked.first())
+        assertEquals(true, asked.last().startsWith("Today\n07:30\nClass A\nMenu\n15:40"))
+    }
+
+    @Test fun waitsForThePage() {
+        assertEquals(listOf(true, true, false), listOf("Loading...", "Đang tải…", "Loading dock").map { screen("Home", it).loading })
     }
 
     @Test fun readsAWebRowOnce() {
@@ -200,7 +204,7 @@ class WalkTest {
         fun store(vararg lines: String) = Screen.of(Node("com.android.vending", right = 1000, bottom = 2000, children =
             lines.mapIndexed { i, t -> Node("com.android.vending", t, "", 0, i * 100, 1000, i * 100 + 100, tappable = true) }))
         assertEquals("tap \"Top charts\"", walk.name(walk.choose(store("For you", "Top charts"))))
-        next = "3" // skips ahead, but the second step is still to do
+        next = "C" // skips ahead, but the second step is still to do
         assertEquals("tap \"1, Some App\"", walk.name(walk.choose(store("1, Some App", "2, Other App"))))
         assertEquals(Walk.Move.End("Ready: Some App. Tap \"Install\" yourself."), walk.choose(store("Some App", "Install", "About this app")))
     }
