@@ -58,7 +58,7 @@ class TaskTest {
     }
 
     @Test fun leavesPlacesAndNotesToTheUser() {
-        for (label in listOf("Save", "Lưu", "Save place", "Thêm địa điểm", "Add Home")) assertEquals(label, false to true, guard(label))
+        for (label in listOf("Save", "Lưu", "Save place", "Thêm địa điểm", "Add Home", "Add pickup details (e.g. near the gate)")) assertEquals(label, false to true, guard(label))
         for (label in listOf("Saved", "Saver Bike, 52.000", "Đã lưu", "Trường")) assertEquals(label, false to false, guard(label))
         val screen = Screen.of(node(0, 2000, inside = arrayOf(node(0, 100, "Note to driver", field = true), node(100, 200, "Ghi chú cho tài xế", field = true), node(200, 300, "Where to?", field = true))))
         assertEquals(listOf(true, true, false), screen.items.map(Guard::usersOwn))

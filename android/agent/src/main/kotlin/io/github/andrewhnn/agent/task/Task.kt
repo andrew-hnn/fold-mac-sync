@@ -62,6 +62,7 @@ class Task(
             }
             expected = choice.expect
             val target = choice.id?.let(screen::item)
+            if (target != null) say("Chose \"${target.label}\"")
             when (choice.action) {
                 "done" -> return "Finished: ${choice.why}"
                 "ask" -> return "I need you: ${choice.why}"
