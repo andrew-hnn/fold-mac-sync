@@ -9,11 +9,12 @@ data class Recap(
     val endedAt: Long,
     val minutes: Int,
     val summary: String,
-    val transcript: String,
     val error: String? = null,
+    /** Audio is saved but not summarised yet; it waits for the phone to charge, or for "Summarise now". */
+    val pending: Boolean = false,
 )
 
-/** Recaps as small JSON files in filesDir/recaps. Audio lives in filesDir/recap-audio/<session> until transcribed. */
+/** Recaps as small JSON files in filesDir/recaps. Audio lives in filesDir/recap-audio/<session> with the recap. */
 object RecapStore {
     fun audioDir(ctx: Context, session: String) = File(ctx.filesDir, "recap-audio/$session")
     private fun dir(ctx: Context) = File(ctx.filesDir, "recaps").apply { mkdirs() }
@@ -21,7 +22,7 @@ object RecapStore {
     fun save(ctx: Context, r: Recap) {
         val json = JSONObject()
             .put("id", r.id).put("endedAt", r.endedAt).put("minutes", r.minutes)
-            .put("summary", r.summary).put("transcript", r.transcript).put("error", r.error)
+            .put("summary", r.summary).put("error", r.error).put("pending", r.pending)
         File(dir(ctx), "${r.id}.json").writeText(json.toString())
         WatchSync.push(ctx, r)
     }
@@ -29,6 +30,10 @@ object RecapStore {
     fun all(ctx: Context): List<Recap> = dir(ctx).listFiles().orEmpty()
         .mapNotNull { f -> runCatching { parse(JSONObject(f.readText())) }.getOrNull() }
         .sortedByDescending { it.endedAt }
+
+    fun get(ctx: Context, id: String): Recap? = all(ctx).firstOrNull { it.id == id }
+
+    fun pending(ctx: Context): List<Recap> = all(ctx).filter { it.pending }.sortedBy { it.endedAt }
 
     fun delete(ctx: Context, id: String) {
         File(dir(ctx), "$id.json").delete()
@@ -45,7 +50,7 @@ object RecapStore {
         endedAt = o.getLong("endedAt"),
         minutes = o.optInt("minutes"),
         summary = o.optString("summary"),
-        transcript = o.optString("transcript"),
         error = if (o.isNull("error")) null else o.optString("error"),
+        pending = o.optBoolean("pending", false),
     )
 }

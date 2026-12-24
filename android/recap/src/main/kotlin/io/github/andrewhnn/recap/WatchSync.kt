@@ -13,15 +13,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
 /**
- * Mirrors every recap to the watch as a Data Layer item /recap/item/<id>: title, summary, transcript and the
+ * Mirrors every recap to the watch as a Data Layer item /recap/item/<id>: title, summary and the
  * audio chunks as Assets. Called from [RecapStore] on save and delete, so redo and delete sync with no button.
  */
 object WatchSync {
     const val ITEM = "/recap/item"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** First line of the summary is the title (see Summariser.SYSTEM). */
-    fun title(r: Recap): String = r.summary.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+    /** First line of the summary is the title (see Summary.SYSTEM). */
+    fun title(r: Recap): String = if (r.pending) "Waiting to summarise" else
+        r.summary.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
     fun body(r: Recap): String = r.summary.lineSequence().dropWhile { it.isBlank() }.drop(1).joinToString("\n").trim()
 
     fun push(ctx: Context, r: Recap) {
@@ -33,7 +34,7 @@ object WatchSync {
                 val req = PutDataMapRequest.create("$ITEM/${r.id}").apply {
                     dataMap.putString("title", title(r))
                     dataMap.putString("summary", body(r))
-                    dataMap.putString("transcript", r.transcript.take(40_000))
+                    dataMap.putString("transcript", "") // transcripts are gone; the watch app still reads the key
                     dataMap.putString("error", r.error.orEmpty())
                     dataMap.putLong("endedAt", r.endedAt)
                     dataMap.putInt("minutes", r.minutes)

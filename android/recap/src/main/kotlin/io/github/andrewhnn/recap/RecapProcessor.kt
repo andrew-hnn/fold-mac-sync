@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,69 +16,79 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.Locale
 
-/** Transcribe on the phone, summarise the text with Claude, save the recap, delete the audio. */
+/**
+ * A finished recording is saved as a pending recap with its audio. The summary is written later, while the phone
+ * is charging and idle ([SummaryJob]), or at once when the user taps "Summarise now". The model lives in Agent.
+ */
 object RecapProcessor {
+    private const val TAG = "Recap"
+    private const val MISSING = "didn't arrive from the watch"
+    /** After a failed run (model missing, request error) wait this long before the job tries again, so it can't loop. */
+    private const val RETRY_MS = 6 * 60 * 60_000L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val lock = Mutex() // one recogniser session at a time
+    private val lock = Mutex() // one model request at a time
     /** Bumped on every saved recap so the Recaps screen reloads. */
     val changes = MutableStateFlow(0)
 
     fun prefs(ctx: Context) = ctx.getSharedPreferences("recap", Context.MODE_PRIVATE)
 
-    /** Processes in [ProcessingService] so the work (and a long Gemma run) survives the app being in the background. */
-    fun process(ctx: Context, session: String, expectedChunks: Int) {
-        val i = android.content.Intent(ctx, ProcessingService::class.java)
-            .putExtra("session", session).putExtra("chunks", expectedChunks)
-        runCatching { ctx.startForegroundService(i) }.onFailure {
-            Log.w("Recap", "foreground service not allowed, processing in place", it)
-            run(ctx, session, expectedChunks)
-        }
-    }
-
-    fun run(ctx: Context, session: String, expectedChunks: Int) = scope.launch {
-        lock.withLock {
-            val dir = RecapStore.audioDir(ctx, session)
-            val chunks = dir.listFiles { f -> f.name.endsWith(".ogg") }.orEmpty().sortedBy { it.name }
-            val prefs = prefs(ctx)
-            val language = prefs.getString("language", null) ?: Locale.getDefault().toLanguageTag()
-            var transcript = ""
-            val recap = try {
-                Gemma.finishDownload(ctx)
-                // Gemma first: it listens to the audio itself and, unlike Nano, also runs in the background.
-                val gemma = if (Gemma.available(ctx)) runCatching { Gemma.process(ctx, chunks, language, Summariser.SYSTEM) }
-                    .onFailure { Log.w("Recap", "Gemma failed", it) }.getOrNull()?.also { Log.i("Recap", "transcribed and summarised with Gemma") }
-                    ?.takeIf { it.summary.isNotBlank() } else null
-                transcript = gemma?.transcript
-                    ?: runCatching { OnDevice.transcribe(chunks, language) }
-                        .onFailure { Log.w("Recap", "ML Kit speech failed", it) }.getOrNull()
-                        ?.also { Log.i("Recap", "transcribed with ML Kit") }
-                    ?: Transcriber.transcribe(ctx, chunks, language)
-                val key = prefs.getString("anthropic_key", null).orEmpty()
-                // Without Gemma: Nano (AICore only allows it while Recap is on screen), then Claude.
-                val summary = gemma?.summary ?: if (transcript.isBlank()) "No speech recognised." else
-                    (if (OnDevice.nanoAvailable()) runCatching { OnDevice.summarise(Summariser.SYSTEM, transcript) }
-                        .onFailure { Log.w("Recap", "Nano summary failed (foreground=${Background.inForeground()})", it) }.getOrNull()
-                        ?.takeIf { it.isNotBlank() }?.also { Log.i("Recap", "summarised with Gemini Nano") } else null)
-                    ?: if (key.isNotBlank()) Summariser.summarise(key, transcript)
-                    else error("No on-device model could summarise this in the background. Open Recap and tap Redo, download Gemma 4, or add a Claude API key")
-                val missing = expectedChunks - chunks.size
-                Recap(session, System.currentTimeMillis(), chunks.size, summary, transcript,
-                    if (missing > 0) "$missing minute(s) of audio didn't arrive from the watch" else null)
-            } catch (e: Exception) {
-                Log.w("Recap", "session $session failed", e)
-                Recap(session, System.currentTimeMillis(), chunks.size, "", transcript, e.message ?: e.toString())
-            }
-            finish(ctx, recap)
-        }
-    }
-
-    private fun finish(ctx: Context, recap: Recap) {
-        RecapStore.save(ctx, recap)
-        // Audio stays with the recap so it can be played back in the app; deleting the recap deletes it.
+    /** The watch ended a session: keep the audio, add a pending recap and let the charging job pick it up. */
+    fun onSessionEnded(ctx: Context, session: String, expectedChunks: Int) {
+        val chunks = RecapStore.audio(ctx, session).size
+        val missing = expectedChunks - chunks
+        val note = if (missing > 0) "$missing minute(s) of audio $MISSING" else null
+        RecapStore.save(ctx, Recap(session, System.currentTimeMillis(), chunks, "", note, pending = true))
         changes.value++
-        notify(ctx, recap)
+        SummaryJob.schedule(ctx)
+    }
+
+    /** Summarises these recaps (or every pending one) now, whatever the charge state, in [ProcessingService]. */
+    fun summariseNow(ctx: Context, ids: List<String> = emptyList()) {
+        val i = Intent(ctx, ProcessingService::class.java).putExtra(ProcessingService.EXTRA_FORCE, true)
+            .putStringArrayListExtra(ProcessingService.EXTRA_IDS, ArrayList(ids))
+        runCatching { ctx.startForegroundService(i) }.onFailure {
+            Log.w(TAG, "foreground service not allowed, summarising in place", it)
+            run(ctx, ids.toSet(), force = true)
+        }
+    }
+
+    /** Marks a finished recap pending again so "Redo summary" goes through the same path. */
+    fun redo(ctx: Context, id: String) {
+        val r = RecapStore.get(ctx, id) ?: return
+        RecapStore.save(ctx, r.copy(pending = true, error = null))
+        changes.value++
+        summariseNow(ctx, listOf(id))
+    }
+
+    fun charging(ctx: Context): Boolean {
+        val s = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        return (s?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+    }
+
+    /** Summarises pending recaps oldest first. Without [force] it stops as soon as the phone is unplugged. */
+    fun run(ctx: Context, ids: Set<String> = emptySet(), force: Boolean) = scope.launch {
+        lock.withLock {
+            val todo = RecapStore.pending(ctx).filter { ids.isEmpty() || it.id in ids }
+            Log.i(TAG, "${todo.size} pending recap(s), force=$force")
+            for (r in todo) {
+                if (!force && !charging(ctx)) { Log.i(TAG, "unplugged, stopping"); break }
+                val updated = try {
+                    val summary = Summary.summarise(ctx, RecapStore.audio(ctx, r.id))
+                    val note = r.error?.takeIf { it.contains(MISSING) }
+                    r.copy(summary = summary, error = note, pending = false)
+                } catch (e: Exception) {
+                    Log.w(TAG, "recap ${r.id} not summarised", e)
+                    // Stays pending so the next charge, or a tap, tries again; the message says what to fix.
+                    r.copy(error = e.message ?: e.toString(), pending = true)
+                }
+                RecapStore.save(ctx, updated)
+                changes.value++
+                if (!updated.pending) notify(ctx, updated)
+                else if (!force && updated.error == ModelClient.NOT_AVAILABLE) break // every other one would fail the same way
+            }
+            if (RecapStore.pending(ctx).isNotEmpty()) SummaryJob.schedule(ctx, RETRY_MS)
+        }
     }
 
     private fun notify(ctx: Context, r: Recap) {
@@ -85,8 +97,8 @@ object RecapProcessor {
         val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, RecapsActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         nm.notify(r.id.hashCode(), Notification.Builder(ctx, "recaps")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle(if (r.error == null) "Recap ready" else "Recap needs attention")
-            .setContentText(r.summary.lineSequence().firstOrNull().orEmpty().ifBlank { r.error })
+            .setContentTitle("Recap ready")
+            .setContentText(WatchSync.title(r))
             .setContentIntent(open)
             .setAutoCancel(true)
             .build())

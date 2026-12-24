@@ -37,7 +37,7 @@ class RecapListenerService : WearableListenerService() {
         if (!event.path.startsWith("$END/")) return
         val session = event.path.removePrefix("$END/")
         val count = String(event.data).toIntOrNull() ?: 0
-        RecapProcessor.process(applicationContext, session, count)
+        RecapProcessor.onSessionEnded(applicationContext, session, count)
     }
 
     companion object {

@@ -2,7 +2,6 @@ package io.github.andrewhnn.recap
 
 import android.Manifest
 import android.os.Bundle
-import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -38,25 +37,20 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.andrewhnn.recap.ui.RecapTheme
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
-import java.util.Locale
 
-/** Recap list -> recap detail (summary, player, transcript); settings are behind the gear. */
+/** Recap list -> recap detail (summary and player); settings are behind the gear. */
 class RecapsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // The on-device recogniser checks the caller's RECORD_AUDIO even when audio comes from a file.
-        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS), 1)
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         Background.ensure(this)
         lifecycle.addObserver(androidx.lifecycle.LifecycleEventObserver { _, e ->
             if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) Player.stop()
@@ -87,9 +81,14 @@ private fun whenText(r: Recap) = DateFormat.getDateTimeInstance(DateFormat.MEDIU
 private fun titleOf(r: Recap) = WatchSync.title(r).ifBlank { if (r.error != null) "Recap needs attention" else "Recap" }
 private fun clock(ms: Long) = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
 
+private fun previewOf(r: Recap) = if (r.pending) (r.error ?: "Waiting for the phone to charge") else
+    WatchSync.body(r).ifBlank { r.error.orEmpty() }.replace('\n', ' ')
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ListScreen(recaps: List<Recap>, onOpen: (Recap) -> Unit, onSettings: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val waiting = recaps.count { it.pending }
     Scaffold(topBar = {
         TopAppBar(title = { Text("Recaps") }, actions = {
             IconButton(onSettings) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
@@ -99,10 +98,17 @@ private fun ListScreen(recaps: List<Recap>, onOpen: (Recap) -> Unit, onSettings:
             Text("Start a recap on your watch. Summaries show up here when you stop it, and sync back to the watch.",
                 Modifier.padding(pad).padding(24.dp), style = MaterialTheme.typography.bodyLarge)
         } else LazyColumn(Modifier.fillMaxSize().padding(pad), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (waiting > 0) item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text("$waiting waiting for the phone to charge", style = MaterialTheme.typography.bodyMedium)
+                    TextButton({ RecapProcessor.summariseNow(ctx) }) { Text("Summarise now") }
+                }
+            }
             items(recaps, key = { it.id }) { r ->
                 Column(Modifier.fillMaxWidth().clickable { onOpen(r) }.padding(horizontal = 20.dp, vertical = 12.dp)) {
                     Text(titleOf(r), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val preview = WatchSync.body(r).ifBlank { r.error.orEmpty() }.replace('\n', ' ')
+                    val preview = previewOf(r)
                     if (preview.isNotBlank()) Text(preview, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("${whenText(r)} · ${r.minutes} min", style = MaterialTheme.typography.labelSmall,
@@ -120,12 +126,11 @@ private fun DetailScreen(r: Recap, onBack: () -> Unit, onDeleted: () -> Unit) {
     val chunks = remember(r.id, r.endedAt) { RecapStore.audio(ctx, r.id) }
     LaunchedEffect(r.id, r.endedAt) { if (chunks.isNotEmpty()) Player.load(r.id, chunks) }
     val st by Player.state.collectAsState()
-    var transcriptOpen by remember { mutableStateOf(false) }
     Scaffold(topBar = {
         TopAppBar(title = {}, navigationIcon = {
             IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
         }, actions = {
-            if (chunks.isNotEmpty()) IconButton({ RecapProcessor.process(ctx, r.id, chunks.size) }) {
+            if (chunks.isNotEmpty() && !r.pending) IconButton({ RecapProcessor.redo(ctx, r.id) }) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Redo summary")
             }
             IconButton({ RecapStore.delete(ctx, r.id); onDeleted() }) { Icon(Icons.Filled.Delete, contentDescription = "Delete") }
@@ -155,13 +160,13 @@ private fun DetailScreen(r: Recap, onBack: () -> Unit, onDeleted: () -> Unit) {
                     }
                 }
             }
+            if (r.pending) item {
+                Text("The audio is saved. It is summarised when the phone is charging and idle.", style = MaterialTheme.typography.bodyLarge)
+                Button({ RecapProcessor.summariseNow(ctx, listOf(r.id)) }) { Text("Summarise now") }
+            }
             val body = WatchSync.body(r)
             if (body.isNotBlank()) item { Text(body, style = MaterialTheme.typography.bodyLarge) }
             r.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
-            item {
-                TextButton({ transcriptOpen = !transcriptOpen }) { Text(if (transcriptOpen) "Hide transcript" else "Show transcript") }
-                if (transcriptOpen) Text(r.transcript.ifBlank { "No transcript." }, style = MaterialTheme.typography.bodyMedium)
-            }
             item { androidx.compose.foundation.layout.Spacer(Modifier.padding(24.dp)) }
         }
     }
@@ -172,8 +177,6 @@ private fun DetailScreen(r: Recap, onBack: () -> Unit, onDeleted: () -> Unit) {
 private fun SettingsScreen(onBack: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val prefs = RecapProcessor.prefs(ctx)
-    var key by remember { mutableStateOf(prefs.getString("anthropic_key", "").orEmpty()) }
-    var lang by remember { mutableStateOf(prefs.getString("language", "").orEmpty()) }
     var schedule by remember { mutableStateOf(prefs.getString("schedule", "").orEmpty()) }
     var probe by remember { mutableStateOf(prefs.getInt("probeSec", 10).toString()) }
     var gap by remember { mutableStateOf((prefs.getInt("gapSec", 180) / 60).toString()) }
@@ -196,11 +199,6 @@ private fun SettingsScreen(onBack: () -> Unit) {
     }) { pad ->
         LazyColumn(Modifier.fillMaxSize().padding(pad).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                OutlinedTextField(lang, { lang = it; prefs.edit().putString("language", it.trim().ifEmpty { null }).apply() },
-                    label = { Text("Transcription language (blank = phone's, e.g. en-US, vi-VN)") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth())
-            }
-            item {
                 OutlinedTextField(schedule, { schedule = it },
                     label = { Text("Schedule (e.g. Mon-Fri 09:00-10:00; Sat 20:00-21:30)") }, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -214,35 +212,19 @@ private fun SettingsScreen(onBack: () -> Unit) {
             }
             item { ModesSection() }
             item {
-                OutlinedTextField(key, { key = it; prefs.edit().putString("anthropic_key", it.trim()).apply() },
-                    label = { Text("Claude API key (fallback summaries)") }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-            }
-            item {
-                var ai by remember { mutableStateOf("Checking on-device AI…") }
-                val scope = rememberCoroutineScope()
-                LaunchedEffect(lang) {
-                    ai = OnDevice.status(lang.ifBlank { Locale.getDefault().toLanguageTag() })
-                    Log.i("RecapOnDevice", ai.replace('\n', ';'))
+                var model by remember { mutableStateOf("Checking Agent's model…") }
+                LaunchedEffect(Unit) {
+                    model = try {
+                        val c = ModelClient.connect(ctx)
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { c.status() }.also { c.close() }
+                    } catch (e: Exception) { e.message ?: e.toString() }
                 }
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
-                        Text("On-device AI", style = MaterialTheme.typography.titleSmall)
-                        Text(ai, style = MaterialTheme.typography.bodySmall)
-                        var g by remember { mutableStateOf(Gemma.also { it.finishDownload(ctx) }.status(ctx)) }
-                        LaunchedEffect(Unit) { while (true) { delay(3000); Gemma.finishDownload(ctx); g = Gemma.status(ctx) } }
-                        Text(g, style = MaterialTheme.typography.bodySmall)
-                        if (!Gemma.available(ctx) && !g.contains("downloading"))
-                            TextButton({ Gemma.download(ctx); g = Gemma.status(ctx) }) { Text("Download Gemma 4 (2.6 GB, listens to audio on the phone)") }
-                        TextButton({
-                            scope.launch {
-                                val l = lang.ifBlank { Locale.getDefault().toLanguageTag() }
-                                ai = "Downloading…"
-                                val log = OnDevice.download(l)
-                                Log.i("RecapOnDevice", log.replace('\n', ';'))
-                                ai = OnDevice.status(l) + "\n" + log.lineSequence().lastOrNull { it.isNotBlank() }.orEmpty()
-                            }
-                        }) { Text("Download ML Kit models") }
+                        Text("Summaries", style = MaterialTheme.typography.titleSmall)
+                        Text("Recaps are written from the audio by Gemma in the Agent app, while the phone is charging and idle, or when you tap Summarise now.",
+                            style = MaterialTheme.typography.bodySmall)
+                        Text(model, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
