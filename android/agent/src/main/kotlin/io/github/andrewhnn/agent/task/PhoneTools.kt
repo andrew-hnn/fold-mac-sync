@@ -1,6 +1,7 @@
 package io.github.andrewhnn.agent.task
 
 import io.github.andrewhnn.agent.IPhoneService
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -140,6 +141,20 @@ const val LOST = "Shizuku was stopped, so I can't see or tap anything. Some apps
 fun IPhoneService.alive() = asBinder().isBinderAlive
 
 fun IPhoneService.read(): Screen = Screen.of(Node.parse(JSONObject(screen())))
+
+/** The screen, or another app's when that stays in front. Between two screens there can be nothing to read, so it tries a few times. */
+suspend fun IPhoneService.look(app: String, say: (String) -> Unit): Screen? {
+    var other: Screen? = null
+    repeat(3) {
+        if (!alive()) return null
+        runCatching { read() }
+            // Some apps close and open again by themselves, so another app in front may only be passing.
+            .onSuccess { if (it.app != app) other = it else if (it.items.isNotEmpty()) return it }
+            .onFailure { e -> say("Reading the screen failed: ${e.message}") }
+        delay(2_000)
+    }
+    return other
+}
 
 fun IPhoneService.scroll(s: Screen, from: Double, to: Double) =
     swipe(s.width / 2, (s.height * from).toInt(), s.width / 2, (s.height * to).toInt(), 400)

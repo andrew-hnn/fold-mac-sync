@@ -42,11 +42,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import io.github.andrewhnn.agent.task.Node
 import io.github.andrewhnn.agent.task.Phone
+import io.github.andrewhnn.agent.task.Plan
+import io.github.andrewhnn.agent.task.Screen
 import io.github.andrewhnn.agent.task.TaskService
+import io.github.andrewhnn.agent.task.Walk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -138,6 +144,15 @@ private fun ProbeScreen(intent: Intent) {
             "task" -> TaskService.start(ctx, intent.getStringExtra("goal").orEmpty(), small, intent.getIntExtra("think", 0), npu)
             // gemini: the same task by Gemini. --es model takes a name from the models probe.
             "gemini" -> TaskService.startGemini(ctx, intent.getStringExtra("goal").orEmpty(), intent.getStringExtra("model").orEmpty())
+            // screen: after --ei wait N seconds, saves what the app in front shows, for the walk probe. Stays on the phone.
+            "screen" -> start { say ->
+                delay(intent.getIntExtra("wait", 8) * 1_000L)
+                val file = File(ctx.getExternalFilesDir("test/screens"), "${System.currentTimeMillis()}.json")
+                Phone.use(ctx) { file.writeText(it.screen()) }
+                say("Saved ${file.name}")
+            }
+            // walk: what Gemma would do for --es goal "..." on the saved screens, in their order, without touching any app.
+            "walk" -> start { say -> walk(ctx, open, intent.getStringExtra("goal").orEmpty(), say) }
             "models" -> start { say -> say(Agy.run(ctx, 60, "models").run { "$out $err" }) }
             "speech" -> start { speech(ctx, it) }
             "commands" -> start { say -> gemma(ctx, open, say, "", COMMAND_RULES) { savedClips(ctx).map { listOf(it) } } }
@@ -173,6 +188,22 @@ private fun ProbeScreen(intent: Intent) {
             SelectionContainer { Text(log, style = MaterialTheme.typography.bodyMedium) }
         }
     }
+}
+
+private fun walk(ctx: Context, open: () -> Gemma.Loaded, goal: String, say: (String) -> Unit) {
+    val files = ctx.getExternalFilesDir("test/screens")?.listFiles { f -> f.name.endsWith(".json") }.orEmpty().sortedBy { it.name }
+    val loaded = open()
+    try {
+        val think = { rules: String, situation: String -> Gemma.decide(loaded.engine, rules, situation) }
+        val plan = Plan.make(goal, Profile.with(ctx, goal), think)
+        say("${plan.kind}: ${plan.filled}")
+        val walk = Walk(plan, think, say)
+        for (f in files) {
+            val t0 = System.currentTimeMillis()
+            val move = walk.choose(Screen.of(Node.parse(JSONObject(f.readText()))))
+            say("${f.name}: ${walk.name(move)}, ${System.currentTimeMillis() - t0} ms")
+        }
+    } finally { loaded.engine.close() }
 }
 
 /** Gemini through agy on the user's own plan: download, sign in, ask. */
@@ -237,7 +268,7 @@ private fun Tasks() {
     Text("Gemma or Gemini works inside the app you name, for example \"đặt một ly cà phê sữa trên Grab\". You place the order yourself.", style = MaterialTheme.typography.bodyMedium)
     TextButton(onClick = { Phone.askPermission() }) { Text("Allow screen control") }
     OutlinedTextField(goal, { goal = it }, label = { Text("What should it do?") }, modifier = Modifier.fillMaxWidth())
-    Button(onClick = { TaskService.start(ctx, goal.trim()) }, enabled = goal.isNotBlank()) { Text("Start with Gemma") }
+    Button(onClick = { TaskService.start(ctx, goal.trim(), small = Gemma.npuReady(ctx) || Gemma.small(ctx).exists(), npu = Gemma.npuReady(ctx)) }, enabled = goal.isNotBlank()) { Text("Start with Gemma") }
     Button(onClick = { TaskService.startGemini(ctx, goal.trim()) }, enabled = goal.isNotBlank()) { Text("Start with Gemini") }
     Text("With Gemini, the text on each screen of that app goes to Google. That can include your address.", style = MaterialTheme.typography.bodySmall)
     if (state.isNotEmpty()) SelectionContainer { Text(state, style = MaterialTheme.typography.bodyMedium) }

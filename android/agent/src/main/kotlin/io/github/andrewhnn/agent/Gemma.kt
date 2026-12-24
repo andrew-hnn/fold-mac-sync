@@ -36,6 +36,8 @@ object Gemma {
     private fun npuFile(ctx: Context, small: Boolean) =
         File(ctx.getExternalFilesDir(null), "gemma-4-${if (small) "E2B" else "E4B"}-it_Qualcomm_SM8650.litertlm")
 
+    fun npuReady(ctx: Context) = npuFile(ctx, small = true).exists()
+
     /** The smaller E2B, to test as a lighter backup for commands. Pushed over adb into the same folder. */
     fun small(ctx: Context) = File(ctx.getExternalFilesDir(null), "gemma-4-E2B-it.litertlm")
 

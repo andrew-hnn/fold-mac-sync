@@ -50,9 +50,14 @@ screen then goes to Google, and Agent says so next to the button.
 `Profile` is what the user wrote about themselves (which school, which kind of bike). Both models get it with the goal, so "đến trường"
 means something. Only the user writes it; suggesting additions after a question is a later step.
 
-Before a task starts, `Plan` finds out what it is about: an order, a ride, or neither. Fixed patterns settle most goals, and Gemma decides
-the rest. The model then gets only the rules for that kind, because rules for other kinds leak into its choices. A price limit in the goal
-is checked in code against the price on the last button. Gemini still gets the whole goal in one go; only its rules are filtered.
+Each task goes through `Plan` in the same order: classify the goal (ride, order or other), fill in that kind's form, work by that kind's
+rules, and end with a result. The model sees no rules for a kind before it has chosen one. Code checks the result: the button must be the
+last one, the price must be on the screen, and price and time must fit the goal. Gemini does all of it in one run, through the tools
+`classify`, `fill_in` and `finish`.
+
+Gemma without thinking doesn't plan at all. `Walk` knows the steps of a ride and of an order, for any app, and asks Gemma one small question
+at a time: which kind of page is this, and which line is the one for the next step. Code compares prices, checks limits and stops loops.
+Every question is a fresh conversation. The probes `screen` and `walk` save screens and try the questions on them without touching an app.
 
 ## Running agy
 Agent downloads agy from Google when it is first needed, checks the sha512 from Google's manifest, and never ships it in the

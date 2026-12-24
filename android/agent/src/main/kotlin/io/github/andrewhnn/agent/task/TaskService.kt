@@ -76,7 +76,10 @@ class TaskService : Service() {
                 val about = Profile.with(this, goal)
                 val plan = Plan.make(goal, about) { rules, situation -> Gemma.decide(loaded.engine, rules, situation) }
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}")
-                Task(about, packageName, phone, plan, { rules, situation -> Gemma.decide(loaded.engine, rules, situation, thinking) }, ::say).run()
+                val think = { rules: String, situation: String -> Gemma.decide(loaded.engine, rules, situation, thinking) }
+                // Without thinking, a small model loses its way when it has to plan. So code plans what it knows how to do.
+                if (thinking == 0 && plan.kind != Plan.Kind.OTHER) Walk(plan, think, ::say).run(packageName, phone)
+                else Task(about, packageName, phone, plan, think, ::say).run()
             } finally { loaded.engine.close() }
         }
     }

@@ -125,7 +125,7 @@ class Plan(val kind: Kind, goal: String) {
         /** A model writes 40000, "40.000₫" or "3 mins" for a number. Zero means that there is none. */
         private fun number(o: JSONObject, name: String): Int? = Regex("\\d{1,3}(?:[.,]\\d{3})+|\\d+").find(text(o, name))?.value?.filter { it.isDigit() }?.toIntOrNull()?.takeIf { it > 0 }
 
-        private fun prices(label: String) = PRICE.findAll(label).mapNotNull { m -> m.value.filter { it.isDigit() }.toIntOrNull() }.toList()
+        fun prices(label: String) = PRICE.findAll(label).mapNotNull { m -> m.value.filter { it.isDigit() }.toIntOrNull() }.toList()
 
         /** "dưới 40k", "at most 40.000", "không quá 40 nghìn". A number without a sign of money can be minutes, so it doesn't count. */
         private fun limit(goal: String): Int? {
