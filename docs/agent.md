@@ -15,8 +15,8 @@ the whole task to Google's `agy` CLI on the user's personal plan. It also hosts 
    right action from a fixed list of spoken commands in Vietnamese and English.
 3. **Hands.** In order of preference: our own apps' bound services, AppFunctions, app links and intents, then reading and
    tapping the screen. The last one runs through Shizuku and reads a screen in about 0.1 s.
-4. **Everyday tasks.** Opening apps and single-step commands first. Ordering food is a scripted flow per app, with Gemma
-   filling in the details, not Gemma improvising every tap. Payment always stops for the user.
+4. **Everyday tasks.** Opening apps and single-step commands first. Then goals inside other apps, such as
+   ordering food, with no script per app: Gemma works out the steps itself, and this is being tested. Payment always stops for the user.
 5. **agy fallback.** Agent gives agy a whole task and offers it phone tools over MCP. Google's terms allow the unmodified CLI
    headless or as a subagent, and forbid using it as a raw model behind another agent's loop, so Agent must not call it once
    per step. Sign-in uses `agy login --no-browser`. Agent never reads or reuses its tokens.
