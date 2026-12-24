@@ -160,12 +160,12 @@ final class LiveController: ObservableObject {
     private static func checkSupport() -> String? {
         #if FOLDSYNC_LIVE_ACTIVITIES
         if #available(macOS 27.3, *) {
-            guard Bundle.main.bundleURL.pathExtension == "app" else { return "Live Activities need FoldSync.app" }
+            guard Bundle.main.bundleURL.pathExtension == "app" else { return "Live Activities need Bridge.app" }
             let appex = Bundle.main.builtInPlugInsURL?.appendingPathComponent("FoldSyncLive.appex")
             guard let appex, FileManager.default.fileExists(atPath: appex.path) else {
                 return "Live Activities extension missing from this build"
             }
-            guard ActivityAuthorizationInfo().areActivitiesEnabled else { return "Live Activities are turned off for FoldSync" }
+            guard ActivityAuthorizationInfo().areActivitiesEnabled else { return "Live Activities are turned off for Bridge" }
             return nil
         }
         return "Live Activities need macOS 27.3"

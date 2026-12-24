@@ -8,7 +8,7 @@ import UserNotifications
 /// Mirrors the Fold's notifications into Notification Center (protocol v2).
 ///
 /// UNUserNotificationCenter needs a real .app bundle (it throws/crashes for a bare executable),
-/// so everything is skipped when not running from FoldSync.app.
+/// so everything is skipped when not running from Bridge.app.
 ///
 /// Permission is requested the first time a `notif` arrives, never at launch, so the macOS
 /// prompt only appears once the feature is actually used. Call from the main thread.

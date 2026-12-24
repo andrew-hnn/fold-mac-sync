@@ -36,9 +36,9 @@ struct MenuView: View {
 
             VStack(spacing: 0) {
                 Divider().padding(.horizontal, 8).padding(.bottom, 4)
-                MenuRow(title: "FoldSync Settings…", shortcut: "⌘,") { state.openSettings() }
+                MenuRow(title: "Bridge Settings…", shortcut: "⌘,") { state.openSettings() }
                     .keyboardShortcut(",")
-                MenuRow(title: "Quit FoldSync", shortcut: "⌘Q") { NSApplication.shared.terminate(nil) }
+                MenuRow(title: "Quit Bridge", shortcut: "⌘Q") { NSApplication.shared.terminate(nil) }
                     .keyboardShortcut("q")
             }
         }
@@ -54,7 +54,7 @@ struct MenuView: View {
                 Button("Pair…") { state.startPairing() }
             }
         case .waitingForPhone:
-            MenuCard(icon: "qrcode", title: "Waiting for the phone", subtitle: "Scan the code with FoldSync on the Fold.") {
+            MenuCard(icon: "qrcode", title: "Waiting for the phone", subtitle: "Scan the code with Bridge on the Fold.") {
                 Button("New Code") { state.startPairing() }
             }
         case .paired(let name):
@@ -72,7 +72,7 @@ struct MenuView: View {
     private var linkProblem: String {
         switch state.ble {
         case .off: return "Bluetooth is off."
-        case .unauthorized: return "Allow FoldSync in System Settings > Privacy & Security > Bluetooth."
+        case .unauthorized: return "Allow Bridge in System Settings > Privacy & Security > Bluetooth."
         default: return "Looking for it over Bluetooth…"
         }
     }

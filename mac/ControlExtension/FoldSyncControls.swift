@@ -1,6 +1,6 @@
 // Control Centre controls (macOS 26): "Fold Hotspot" and "Use Fold as display". WidgetKit ControlWidgets in an
 // app extension, which scripts/bundle.sh compiles (SwiftPM can't build extensions) and embeds in
-// FoldSync.app/Contents/PlugIns/FoldSyncControls.appex.
+// Bridge.app/Contents/PlugIns/FoldSyncControls.appex.
 //
 // The extension has no Bluetooth link, so controls only open foldsync:// URLs; FoldSync (launched if needed)
 // does the work. The hotspot's state comes back through HotspotControlState.

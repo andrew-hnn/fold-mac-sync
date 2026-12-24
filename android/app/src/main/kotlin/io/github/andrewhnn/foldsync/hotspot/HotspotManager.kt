@@ -318,7 +318,7 @@ class HotspotManager(private val context: Context, private val shizuku: ShizukuC
             val wasSuspect = offDebounce.suspect
             if (offDebounce.onReading(state, now)) {
                 // Turned off on the phone (or by the system), and stayed off through the grace period.
-                Log.i(TAG, "hotspot went off outside FoldSync (apState=$state, ${info.getString("apSrc")})")
+                Log.i(TAG, "hotspot went off outside Bridge (apState=$state, ${info.getString("apSrc")})")
                 phase = Phase.IDLE
                 handler.removeCallbacks(ieCheck)
                 shizuku.setHold(false)

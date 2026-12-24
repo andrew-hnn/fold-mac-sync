@@ -1,5 +1,5 @@
 // Live Activity UI for the Fold's live cards (protocol v7). Built into
-// FoldSync.app/Contents/PlugIns/FoldSyncLive.appex by scripts/bundle.sh, together with
+// Bridge.app/Contents/PlugIns/FoldSyncLive.appex by scripts/bundle.sh, together with
 // ../Sources/FoldSync/FoldLiveAttributes.swift. The app starts/updates/ends the activities; this only draws them.
 import ActivityKit
 import SwiftUI

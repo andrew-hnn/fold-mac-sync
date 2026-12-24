@@ -83,8 +83,8 @@ abstract class FoldSyncFunctions : AppFunctionService() {
         val name = store.macName?.takeIf { it.isNotBlank() }
         val sync = SyncService.running
         when {
-            !store.isPaired -> MacConnection(false, false, null, "FoldSync isn't paired with a Mac.")
-            sync == null -> MacConnection(true, false, name, "FoldSync isn't running. Open FoldSync to reconnect to ${name ?: "the Mac"}.")
+            !store.isPaired -> MacConnection(false, false, null, "Bridge isn't paired with a Mac.")
+            sync == null -> MacConnection(true, false, name, "Bridge isn't running. Open Bridge to reconnect to ${name ?: "the Mac"}.")
             sync.isMacSubscribed -> MacConnection(true, true, name, "Connected to ${name ?: "the Mac"}.")
             else -> {
                 val ble = SyncState.status.value.ble
@@ -136,7 +136,7 @@ abstract class FoldSyncFunctions : AppFunctionService() {
         val paired = PairingStore.get(this).isPaired
         return MacActionResult(
             false,
-            if (paired) "FoldSync isn't running. Open FoldSync to reconnect to your Mac." else "FoldSync isn't paired with a Mac.",
+            if (paired) "Bridge isn't running. Open Bridge to reconnect to your Mac." else "Bridge isn't paired with a Mac.",
         )
     }
 
