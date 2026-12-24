@@ -136,9 +136,9 @@ class WalkTest {
     private fun looker(proof: String, answer: String, sees: (String) -> Unit = {}) = { rules: String, situation: String ->
         when {
             "comes next" in rules -> "{\"next\":\"A\"}"
-            "look for the answer" in rules -> situation.substringAfter("Lines:\n").let { text -> sees(text)
+            "that answer a question" in rules -> situation.substringAfter("Lines:\n").let { text -> sees(text)
                 "{\"ids\":${text.lines().filter { Regex(proof).containsMatchIn(it.substringAfter(": ")) }.map { it.substringAfter("L").substringBefore(":") }},\"answer\":\"$answer\"}" }
-            "check an answer" in rules -> "{\"yes\":true}"
+            "Compare an answer" in rules -> "{\"yes\":true}"
             else -> model({ "" }, "for this step" to "Schedule")(rules, situation)
         }
     }

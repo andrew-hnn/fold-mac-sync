@@ -41,14 +41,14 @@ class Plan(val kind: Kind, val goal: String) {
 - tier (text): normal, premium or cheapest. For another kind of ride, the user's own words.
 - max_price (number): the most it may cost, in whole đồng.
 - max_minutes (number): the longest wait for the driver, in minutes."""
-        Kind.ORDER -> """- item (text): what to buy, without the shop and the limits.
-- options (list of texts): how it should be made, only in words from the goal.
-- quantity (number): 1 when not said.
-- shop (text): only when the user names the shop that makes it. The app itself is not a shop.
+        Kind.ORDER -> """- item (text): what to buy, such as "cà phê sữa đá". The shop and the limits have fields of their own.
+- options (list of texts): how it should be made, in words from the goal, such as "ít đường".
+- quantity (number): 1 when the goal gives none.
+- shop (text): the shop that makes it, when the user names one. Empty for the name of an app, such as Grab.
 - max_price (number): the most it may cost, in whole đồng.
 - max_minutes (number): the longest delivery time, in minutes."""
         Kind.LOOKUP -> """- question (text): what the user wants to know. Write a day as its date. It is now ${now()}.
-- steps (list of texts): 1 to 4 short steps inside the app to the page that shows it, in order. The app is open already. Each step is one thing to open or choose. Leave out reading."""
+- steps (list of texts): 1 to 4 short steps inside the app to the page that shows it, in order. The app is open already. Each step is one thing to open or choose. The last one opens the page to read."""
         Kind.OTHER -> """- outcome (text): what the screen shows once the goal is reached.
 - steps (list of texts): 2 to 6 short steps inside the app, in order. The app is open already. Each step is one thing to open, choose or type. Opening a list and choosing from it are two steps. For the most popular, the newest or the best, choose the first line of the right list.
 - conditions (list of texts): everything the user asked to respect."""
@@ -151,14 +151,14 @@ class Plan(val kind: Kind, val goal: String) {
     }
 
     companion object {
-        const val KINDS = "ride: a person is taken somewhere. order: food, drinks or goods are bought. lookup: the user wants to know something that an app shows, such as a schedule, a balance or the weather, and nothing changes. other: anything else, or unclear."
-        const val HOW_TO_FILL = "Fill it in from the goal and what the user told you about themselves. Leave out what neither of them says. Never guess."
+        const val KINDS = "- ride: a person is taken somewhere.\n- order: food, drinks or goods are bought.\n- lookup: the user wants to know something that an app shows, such as a schedule, a balance or the weather.\n- other: everything else, such as changing a setting, and unclear requests."
+        const val HOW_TO_FILL = "Take every value from the goal, or from what the user told you about themselves. Include the fields that they mention."
 
         /** The two calls a small model gets before it sees the screen. A goal it can't classify is treated with the most care. */
         fun make(goal: String, app: String, about: String, ask: (rules: String, situation: String) -> String): Plan {
-            val answer = json(ask("Decide what a request to a phone assistant is about. Reply with one JSON object and nothing else: {\"kind\": \"ride\", \"order\", \"lookup\" or \"other\"}\n$KINDS", "Request: $goal"))
+            val answer = json(ask("Decide what a request is about.\n$KINDS\nShape: {\"kind\": \"ride\", \"order\", \"lookup\" or \"other\"}", "Request: $goal"))
             val plan = Plan(kind(answer?.optString("kind").orEmpty()) ?: Kind.OTHER, goal)
-            json(ask("Turn a request into a form. $HOW_TO_FILL\nReply with one JSON object and nothing else. Its fields:\n${plan.form}", about))?.let { plan.filled = it }
+            json(ask("Turn a request into a form. $HOW_TO_FILL\n${plan.form}\nShape: one object with these fields", about))?.let { plan.filled = it }
             // A small model takes the app for the shop.
             if (plan.filled.optString("shop").trim().equals(app, ignoreCase = true)) plan.filled.put("shop", "")
             // The app is open already, and a step for that would be looked for inside it.
