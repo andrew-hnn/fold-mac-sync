@@ -23,6 +23,8 @@ class Task(
         var same = 0
         /** What was tapped on this screen and did nothing. Offered again, a small model taps it again. */
         val dead = mutableSetOf<String>()
+        /** Going round in circles changes the screen each time, so repeated taps are counted too. */
+        val taps = mutableMapOf<String, Int>()
         var tapped = ""
         var failures = 0
         for (step in 1..MAX_STEPS) {
@@ -31,7 +33,8 @@ class Task(
             val t1 = System.currentTimeMillis()
             if (screen.app != app) return "Stopped, because another app came to the front."
             if (Guard.security(screen)) return "I need you: the app asks for a login or a security check."
-            val now = screen.text()
+            // Countdowns and prices change by themselves.
+            val now = screen.text().replace(Regex("\\d+"), "#")
             if (done.isNotEmpty()) {
                 if (now == before) {
                     if (tapped.isNotEmpty()) dead += tapped
@@ -68,7 +71,13 @@ class Task(
                     Guard.last(target.label) -> return "Ready for you at \"${target.label}\". That tap is yours."
                     Guard.never(target) -> "tried to tap \"${target.label}\", which isn't allowed"
                     target.label in dead -> "tried \"${target.label}\" again, which does nothing here"
-                    else -> { phone.tap(target.x, target.y); tapped = target.label; "tapped \"${target.label}\"" }
+                    taps.getOrDefault(target.label, 0) >= 2 -> "tried \"${target.label}\" a third time, which isn't allowed. Choose something else"
+                    else -> {
+                        phone.tap(target.x, target.y)
+                        tapped = target.label
+                        val again = taps.merge(target.label, 1, Int::plus)!! > 1
+                        "tapped \"${target.label}\"" + if (again) " again, which may have switched it off" else ""
+                    }
                 }
                 "type" -> done += when {
                     target?.field != true -> "tried to type, but [${choice.id}] isn't a text field"

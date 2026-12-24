@@ -64,7 +64,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         val said = if (row) words(n).distinct().joinToString(", ") else clean(n.text)
         val icon = row && !n.field && said.isEmpty()
         val label = if (icon) n.name.replace('_', ' ') else said
-        if (label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), x, y, n.field, n.on, icon)
+        if (label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), x, y, n.field, if (row) on(n) else n.on, icon)
         if (row) buttons(n).forEach(::walk) else shown(n).forEach(::walk)
     }
 
@@ -81,6 +81,9 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     /** The words in a row, stopping at anything that can be tapped by itself. */
     private fun words(n: Node): List<String> =
         listOf(clean(n.text)).filter { it.isNotEmpty() } + n.children.filter { !it.tappable && !it.field }.flatMap(::words)
+
+    /** A filter is often drawn as switched on by something inside it. */
+    private fun on(n: Node): Boolean = n.on || n.children.any { !it.tappable && !it.field && on(it) }
 
     private fun buttons(n: Node): List<Node> = n.children.flatMap { if (it.tappable || it.field) listOf(it) else buttons(it) }
 

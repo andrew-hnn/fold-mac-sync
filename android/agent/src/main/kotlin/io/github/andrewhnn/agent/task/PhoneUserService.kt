@@ -20,6 +20,7 @@ import kotlin.system.exitProcess
  */
 class PhoneUserService : IPhoneService.Stub() {
     private var disconnect: () -> Unit = {}
+    private val ON = Regex("(?:selected|checked|on|đã chọn|đã bật)", RegexOption.IGNORE_CASE)
 
     private val automation: UiAutomation by lazy {
         (runCatching { direct() }.getOrElse { Log.w("AgentProbe", "Reading the direct way failed", it); wrapped() }).apply {
@@ -67,7 +68,7 @@ class PhoneUserService : IPhoneService.Stub() {
             text = if (seen) (n.text?.takeIf { it.isNotBlank() } ?: n.contentDescription ?: "").toString() else "",
             name = n.viewIdResourceName?.substringAfter('/').orEmpty(),
             left = b.left, top = b.top, right = b.right, bottom = b.bottom,
-            tappable = seen && n.isClickable, field = seen && n.isEditable, on = n.isChecked || n.isSelected, secret = seen && n.isPassword,
+            tappable = seen && n.isClickable, field = seen && n.isEditable, on = n.isChecked || n.isSelected || n.stateDescription?.let(ON::matches) == true, secret = seen && n.isPassword,
             // In the order they are drawn, so the last one is on top.
             children = children(n).sortedBy { it.drawingOrder }.map(::read),
         )
