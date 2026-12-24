@@ -62,7 +62,7 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
         PageTitle("Setup", onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp), Arrangement.spacedBy(18.dp)) {
             Group("Apps, timers and calls") {
-                Line("Microphone", "Listens only when you ask") { State(setup.mic, "On", "Allow", on::mic) }
+                Line("Microphone", if (setup.wake) "Listens for “Okay Agent” while the phone is unlocked" else "Listens only when you ask") { State(setup.mic, "On", "Allow", on::mic) }
                 Line("Vietnamese", setup.speechNews.ifEmpty { "Speech to text on this phone" }) { State(setup.vietnamese, "Ready", "Download", on::vietnamese) }
                 Line("English", if (setup.english == false) "Download it in Android’s speech settings" else "Speech to text on this phone") { if (setup.english == true) Ready("Ready") }
                 Line("Contacts", "So it knows who you mean. Names stay on this phone.") { State(setup.contacts, "On", "Allow", on::contacts) }
