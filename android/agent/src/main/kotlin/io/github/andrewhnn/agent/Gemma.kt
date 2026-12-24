@@ -29,10 +29,11 @@ object Gemma {
     const val MAX_TOKENS = 8192
 
     /**
-     * Unofficial E4B compiled for the Fold's NPU (SM8650 only, 4096 tokens), from huggingface.co/dfkozlov/gemma-4-E4B-it-litert-lm.
-     * For tests: pushed over adb into the same folder.
+     * Unofficial builds for the Fold's NPU (SM8650 only, 4096 tokens), from huggingface.co/dfkozlov/gemma-4-E4B-it-litert-lm
+     * and gemma-4-E2B-it-litert-lm. For tests: pushed over adb into the same folder.
      */
-    private const val NPU_FILE = "gemma-4-E4B-it_Qualcomm_SM8650.litertlm"
+    private fun npuFile(ctx: Context, small: Boolean) =
+        File(ctx.getExternalFilesDir(null), "gemma-4-${if (small) "E2B" else "E4B"}-it_Qualcomm_SM8650.litertlm")
 
     /** The smaller E2B, to test as a lighter backup for commands. Pushed over adb into the same folder. */
     fun small(ctx: Context) = File(ctx.getExternalFilesDir(null), "gemma-4-E2B-it.litertlm")
@@ -103,9 +104,9 @@ object Gemma {
     }
 
     /** Loads the NPU build: text on the NPU, audio on the CPU. No fallback, so a test can't pass on another backend. */
-    fun openNpu(ctx: Context): Loaded {
-        val file = File(ctx.getExternalFilesDir(null), NPU_FILE)
-        check(file.exists()) { "$NPU_FILE isn't on the phone" }
+    fun openNpu(ctx: Context, small: Boolean = false): Loaded {
+        val file = npuFile(ctx, small)
+        check(file.exists()) { "${file.name} isn't on the phone" }
         val libs = ctx.applicationInfo.nativeLibraryDir
         // The DSP loads its half of Qualcomm's runtime (the "skel" library) from here.
         Os.setenv("ADSP_LIBRARY_PATH", libs, true)

@@ -119,14 +119,15 @@ private fun ProbeScreen(intent: Intent) {
     val command = { start { say -> say("Say a short command (recording 4 s)"); gemma(ctx, { Gemma.open(ctx) }, say, "", COMMAND_RULES) { listOf(listOf(record(4))) } } }
     LaunchedEffect(intent) {
         refresh()
-        // Lets adb start a fixed test: am start -n <package>/.MainActivity --es probe agy|audio|commands|speech [--ei tokens 8192] [--es backend npu | --es model e2b]
+        // Lets adb start a fixed test: am start -n <package>/.MainActivity --es probe agy|audio|commands|speech [--ei tokens 8192] [--es backend npu] [--es model e2b]
         // audio: all saved clips in one question. commands: each saved clip as a spoken command.
         // speech: speech to text and simple matching on each saved clip, without acting on it.
         val tokens = intent.getIntExtra("tokens", Gemma.DEFAULT_TOKENS)
         val probe = intent.getStringExtra("probe")
         val npu = intent.getStringExtra("backend") == "npu"
-        val file = if (intent.getStringExtra("model") == "e2b") Gemma.small(ctx) else Gemma.model(ctx)
-        val open = { if (npu) Gemma.openNpu(ctx) else Gemma.open(ctx, tokens, file) }
+        val small = intent.getStringExtra("model") == "e2b"
+        val file = if (small) Gemma.small(ctx) else Gemma.model(ctx)
+        val open = { if (npu) Gemma.openNpu(ctx, small) else Gemma.open(ctx, tokens, file) }
         intent.removeExtra("probe") // so a restarted screen doesn't run it twice
         when (probe) {
             "agy" -> start { agy(ctx, it) }
