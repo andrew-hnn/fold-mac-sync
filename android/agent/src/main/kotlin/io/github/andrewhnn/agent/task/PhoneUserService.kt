@@ -15,6 +15,7 @@ import android.media.ImageReader
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
@@ -150,7 +151,14 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     override fun hide(): Int = try {
         automation
         // Without the direct connection, the user's accessibility services would stay paused for as long as a watch runs.
-        if (context == null || suppressesServices || locked()) -1 else create(context)
+        val why = when {
+            context == null -> "Shizuku gave no context"
+            suppressesServices -> "it would pause the accessibility services"
+            locked() -> "the phone is locked"
+            else -> null
+        }
+        if (why != null) Log.w("AgentProbe", "No hidden screen: $why")
+        if (why != null) -1 else create(context!!)
     } catch (e: Exception) {
         Log.w("AgentProbe", "No hidden screen", e)
         -1
@@ -347,14 +355,19 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         return Class.forName(type).getMethod(name, *types.toTypedArray()).invoke(service, *values)
     }
 
-    private fun windowManager(name: String, vararg values: Any): Any? = system("android.view.IWindowManager",
-        Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null)!!, name, *values)
+    /** Asked for directly, because WindowManagerGlobal needs memory that only app processes have. */
+    private fun windowManager(name: String, vararg values: Any): Any? {
+        val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "window")
+        val service = Class.forName("android.view.IWindowManager\$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, binder)!!
+        return system("android.view.IWindowManager", service, name, *values)
+    }
 
     private fun activityTasks(name: String, vararg values: Any): Any? = system("android.app.IActivityTaskManager",
         Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)!!, name, *values)
 
     /** True when it can't be told, so that nothing happens behind the lock screen. */
-    private fun locked(): Boolean = runCatching { windowManager("isKeyguardLocked") as Boolean }.getOrDefault(true)
+    private fun locked(): Boolean = runCatching { windowManager("isKeyguardLocked") as Boolean }
+        .getOrElse { Log.w("AgentProbe", "Can't tell whether the phone is locked", it); true }
 
     private fun fromRecents(task: Int, display: Int) {
         activityTasks("startActivityFromRecents", task, ActivityOptions.makeBasic().setLaunchDisplayId(display).toBundle())

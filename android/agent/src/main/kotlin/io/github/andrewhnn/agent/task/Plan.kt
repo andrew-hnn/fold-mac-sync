@@ -15,6 +15,21 @@ class Plan(val kind: Kind, val goal: String) {
     /** What the goal asks for, as the model understood it. */
     var filled = JSONObject()
 
+    /** The steps in short, one for each of [rules]' numbers. For other goals they are the ones the model wrote. The notification shows them. */
+    val steps: List<String> get() = when (kind) {
+        Kind.RIDE -> listOf("Set the destination", "Keep the pickup point", "Compare the rides", "Check price and wait", "Select the ride")
+        Kind.ORDER -> listOf("Search", "Choose the item", "Choose the options", "Check the whole price", "Ready to add")
+        Kind.OTHER -> filled.optJSONArray("steps")?.let { a -> (0 until minOf(a.length(), 6)).map { a.optString(it).trim().take(60) } }.orEmpty().filter { it.isNotEmpty() }
+    }
+
+    /** The step being worked on, from 1. It never goes back, so that the bar doesn't either. */
+    var at = 0
+        set(value) {
+            val next = value.coerceIn(field, maxOf(field, steps.size))
+            if (next != field) { field = next; onStep(this) }
+        }
+    var onStep: (Plan) -> Unit = {}
+
     val form = when (kind) {
         Kind.RIDE -> """- destination (text): where to, in the user's own words.
 - vehicle (text): bike or car.

@@ -8,7 +8,7 @@ import org.json.JSONObject
  * The phone as tools for a model that works on a whole task by itself. Every action answers with the new screen.
  * It stays inside [app], and the same [Guard] applies as for Gemma. Called from one thread at a time.
  */
-class PhoneTools(private val app: String, private val phone: Hands, private val goal: String, private val say: (String) -> Unit) {
+class PhoneTools(private val app: String, private val phone: Hands, private val goal: String, private val onStep: (Plan) -> Unit = {}, private val say: (String) -> Unit) {
     /** Set once the user takes over. No tool works after that. */
     @Volatile var ended: String? = null
         private set
@@ -28,8 +28,8 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         .put(tool("fill_in", "Always second. Takes the filled goal form from classify, as JSON text, and answers with the first screen.", "form" to "string"))
         .put(tool("finish", "Always last. Takes the filled result form from classify, as JSON text.", "result" to "string"))
         .put(tool("read_screen", "Reads the screen as a numbered list."))
-        .put(tool("tap", "Taps a line of the newest screen.", "id" to "integer"))
-        .put(tool("type", "Replaces the text of a text field and presses Enter.", "id" to "integer", "text" to "string"))
+        .put(tool("tap", "Taps a line of the newest screen. step is the number of the rule, or of your own step, that you are working on. The user sees it.", "id" to "integer", "step" to "integer"))
+        .put(tool("type", "Replaces the text of a text field and presses Enter. step as for tap.", "id" to "integer", "step" to "integer", "text" to "string"))
         .put(tool("read_all", "Reads a long page down to its end as one list, without ids, and goes back up. For comparing before you choose."))
         .put(tool("scroll_down", "Shows what is further down."))
         .put(tool("scroll_up", "Shows what is further up."))
@@ -55,23 +55,26 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         if (name == "classify") {
             val kind = Plan.kind(args.optString("kind")) ?: return "The kind must be ride, order or other."
             if (started) return "The task has started already."
-            val p = Plan(kind, goal).also { plan = it }
+            val p = Plan(kind, goal).also { plan = it; it.onStep = onStep }
             return "Rules:\n${p.rules}\n\nGoal form, for fill_in. ${Plan.HOW_TO_FILL}\n${p.form}\n\nResult form, for finish. Leave out what the screen doesn't show:\n${p.result}"
         }
         val plan = plan ?: return "Call classify first."
         if (name == "fill_in") {
             plan.filled = form(args, "form") ?: return "The form must be a JSON object, as text, with the fields from classify."
             started = true
+            plan.at = 1
             say("Task: ${plan.kind}, at most ${plan.maxPrice()}")
             return look("")
         }
         if (!started) return "Call fill_in first."
+        args.optString("step").toIntOrNull()?.let { plan.at = it }
         val now = screen ?: return look("")
         if (name == "finish") {
             val r = form(args, "result") ?: return "The result must be a JSON object, as text, with the fields from classify."
             plan.problem(r, now)?.let { return it }
             options = r.optJSONArray("found")?.let { a -> (0 until minOf(a.length(), 12)).map { a.optString(it) } }.orEmpty().filter { it.isNotBlank() }
                 .map { Option(it.substringBefore(", ").take(40), it.substringAfter(", ", "").take(40), it.substringBefore(", ").equals(r.optString("choice").trim(), ignoreCase = true)) }
+            plan.at = plan.steps.size
             return end(plan.summary(r, now))
         }
         val target = args.optString("id").toIntOrNull()?.let(now::item)
@@ -157,7 +160,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         const val RULES = """You operate an app on the user's phone to reach their goal. Work only with the "phone" tools, one call at a time, in this order:
 1. classify: say what the goal is about. You get the rules and two forms for that kind of task.
 2. fill_in: the goal form. You get the first screen.
-3. read_screen, tap, type, scroll_down, scroll_up and back: work through the app by those rules. Each answers with the new screen.
+3. read_screen, tap, type, scroll_down, scroll_up and back: work through the app by those rules. Say with each tap and typing which step you are at. Each answers with the new screen.
 4. finish: the result form. Agent checks it against the goal and the screen, and says what is wrong with it. The user reads it, so write its texts in the language of the goal.
 The screen comes as a list. The number in brackets is the line's id. Some lines are only information. Close popups and adverts that are in the way.
 You never pay, and never change an address or payment method. The last tap of an order or a ride is always the user's.

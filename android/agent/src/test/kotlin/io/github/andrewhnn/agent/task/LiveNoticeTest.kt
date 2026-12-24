@@ -13,6 +13,12 @@ class LiveNoticeTest {
         assertEquals("2 found", found.chip)
     }
 
+    @Test fun showsTheStepOfThePlan() {
+        val words = LiveNotice.words(work.copy(plan = listOf("Set the destination", "Compare the rides", "Select the ride"), at = 2))
+        assertEquals("Step 2 of 3: Compare the rides", words.line)
+        assertEquals("2/3", words.chip)
+    }
+
     @Test fun endsWithTheOutcome() {
         val ready = LiveNotice.words(work.copy(outcome = Outcome.HandOff("Ready: Saver Bike.", "Book")))
         assertEquals("Grab: Ready", ready.title)

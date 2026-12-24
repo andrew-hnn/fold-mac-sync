@@ -18,7 +18,8 @@ Built, but not yet run on the phone. The hidden screen is the least certain part
    Results from contacts, calls, notes, messages, files and places stay on the phone unless the user agrees to send them to Gemini.
    On screens, `Guard` stays the limit, on the hidden screen too.
 3. **All options.** Agent reads the whole list, opens what hides more choices, and gives the model one clean list.
-4. **Live notification.** The steps, then the options, with Stop. When the task ends: the result, and Open when the app is part of it.
+4. **Live notification.** The steps the model works by, one segment of the progress bar each, then the options, with Stop.
+   For a ride or an order they are the numbered rules in `Plan`. For other goals they are the steps the model wrote. When the task ends: the result, and Open when the app is part of it.
 5. **Handoff.** Giving the result back. The app moves from the hidden screen to the real one. When it loses its place, Agent repeats
    the saved steps there. It checks the price again and says so when it changed. The last tap stays the user's.
 6. **Watching.** The user says what matters ("tell me when a Saver bike drops under 45k"). Agent looks every 5 seconds, or as soon as the

@@ -9,7 +9,8 @@ class FunctionRouteTest {
     private val ids = "$clock.crossappactions#AlarmCrossAppActions_"
     private val ran = mutableListOf<String>()
     private val functions = Functions("""[{"app":"$clock","id":"${ids}createAlarm","schema":"createAlarm","parameters":[]},{"app":"$clock","id":"${ids}deleteAlarms","parameters":[]},
-        {"app":"$clock","id":"${ids}updateAlarm","parameters":[]},{"app":"$clock","id":"${ids}findAlarms","parameters":[]}]""") { _, id, _ -> ran += id.substringAfter('_'); "{}" }
+        {"app":"$clock","id":"${ids}updateAlarm","parameters":[]},{"app":"$clock","id":"${ids}findAlarms","parameters":[]}]""") { _, id, _ -> ran += id.substringAfter('_'); output }
+    private var output = """{"androidAppfunctionsReturnValue":[{"time":["07:00"]}]}"""
     private var yes = true
 
     private fun route(id: Int) = runBlocking {
@@ -25,8 +26,10 @@ class FunctionRouteTest {
         yes = true
         assertEquals("Done with Clock: update alarm.", route(2))
         assertEquals("Done: At 7", route(3))
+        output = """{ "androidAppfunctionsReturnValue": [] }"""
+        assertEquals("Done: I couldn't find any. Please check Clock, because it doesn't always tell.", route(3))
         assertEquals(null, route(0))
-        assertEquals(listOf("createAlarm", "updateAlarm", "findAlarms"), ran)
+        assertEquals(listOf("createAlarm", "updateAlarm", "findAlarms", "findAlarms"), ran)
     }
 
     @Test fun leavesOtherAppsToTheirScreens() = runBlocking {

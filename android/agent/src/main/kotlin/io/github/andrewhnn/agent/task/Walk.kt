@@ -119,6 +119,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
     private var from = "request"
 
     private fun ride(s: Screen): Move {
+        plan.at = 1
         // An advert can have a button that books too, but no list of rides with prices.
         if (s.items.any { Guard.last(it, s) } && offers(s).isNotEmpty()) return rides(s)
         // The button to book can come later than the list.
@@ -131,7 +132,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
             "home" -> tap(s, "Which line opens the service for $vehicle rides?")
             "start" -> tap(s, "Which line is where the user enters the place to go to?")
             "places" -> place(s)
-            "pickup" -> tap(s, "Which line keeps the pickup point shown here and goes on?")
+            "pickup" -> { plan.at = 2; tap(s, "Which line keeps the pickup point shown here and goes on?") }
             else -> null
         } ?: lost(s)
     }
@@ -177,6 +178,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
 
     /** The list of rides, with the button that books one: reads all of it first, then chooses from one clean list. */
     private fun rides(s: Screen): Move {
+        plan.at = if (chosen == null) 3 else 5
         val goal = chosen ?: run {
             if (!listed) {
                 val rows = offers(s)
@@ -246,6 +248,7 @@ Use 0 when none is clearly what the user wants. A wrong ride is worse than 0."""
     private var reads = 0
 
     private fun order(s: Screen): Move {
+        plan.at = if (typed) 2 else 1
         val item = want("item").ifEmpty { return Move.End("I need you: What do you want to order?") }
         if (s.items.any { Guard.last(it, s) }) return ordering(s)
         if (typed) {
@@ -276,6 +279,7 @@ Use 0 when none is clearly what the user wants. A wrong ride is worse than 0."""
 
     /** The page of one item, with the button that adds it to the basket. */
     private fun ordering(s: Screen): Move {
+        plan.at = 3
         val name = found?.let(::head) ?: plain(want("item"))
         if (s.items.none { plain(it.label).contains(name) || plain(it.label).contains(plain(want("item"))) }) return Move.End("I need you: This isn't the page of \"${want("item")}\". Please check it.")
         while (wanted.isNotEmpty()) {
@@ -316,6 +320,7 @@ done: the screen already shows this: ${want("outcome")}""",
         // One step further at most: a small model likes to skip ahead.
         answer.toIntOrNull()?.let { at = (it - 1).coerceIn(at, minOf(at + 1, steps.lastIndex)) }
         val step = steps[at]
+        plan.at = at + 1
         if (FIRST.containsMatchIn(step) && !A_LIST.containsMatchIn(step)) s.items.firstOrNull { it.label.startsWith("1, ") && fresh(it) }?.let { lastTap = it.label; return Move.Tap(it) }
         if (s.app == "com.android.vending" && s.items.none { Guard.last(it, s) } && s.items.any { Regex("(?i)uninstall|gỡ cài đặt").matches(it.label) })
             return Move.End("Done: ${lastTap.split(", ").firstOrNull { p -> p.any { it.isLetter() } }.orEmpty()} is installed already.")
@@ -367,6 +372,7 @@ Answer the question with one JSON object and nothing else: {"ids": [<the numbers
     // The end
 
     private fun hand(s: Screen, r: JSONObject): Move {
+        plan.at = plan.steps.size
         r.put("status", "ready").put("button", button(s).id).put("note", note)
         return Move.End(plan.problem(r, s)?.let { "I need you: $it" } ?: plan.summary(r, s))
     }

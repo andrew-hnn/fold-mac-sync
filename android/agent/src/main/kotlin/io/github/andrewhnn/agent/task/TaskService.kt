@@ -231,6 +231,7 @@ class TaskService : Service() {
                 val about = Profile.with(this, goal)
                 val plan = Plan.make(goal, label, about) { rules, situation -> Gemma.decide(loaded.engine, rules, situation) }
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
+                plan.onStep = ::progress
                 step("Working in $label")
                 val think = { rules: String, situation: String -> Gemma.decide(loaded.engine, rules, situation, thinking) }
                 // Without thinking, a small model loses its way when it has to plan and act at once.
@@ -246,7 +247,7 @@ class TaskService : Service() {
         Phone.problem()?.let { return it }
         if (!Agy.signedIn(this)) return "Sign in to Gemini in Agent first."
         return inApp(label, packageName) { hands ->
-            val tools = PhoneTools(packageName, hands, goal, ::say)
+            val tools = PhoneTools(packageName, hands, goal, ::progress, ::say)
             tools.look("")
             tools.ended?.let { return@inApp Done(it) }
             step("Gemini is working in $label")
@@ -287,6 +288,12 @@ class TaskService : Service() {
         if (stopped) return
         say(line)
         Work.update { it.copy(steps = it.steps + line) }
+        show()
+    }
+
+    /** The steps in the notification are the ones the model works by. */
+    private fun progress(plan: Plan) {
+        Work.update { it.copy(plan = plan.steps, at = plan.at) }
         show()
     }
 

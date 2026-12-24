@@ -22,7 +22,7 @@ object LiveNotice {
 
     fun words(work: Work): Words {
         val outcome = work.outcome
-        val line = outcome?.text ?: work.steps.lastOrNull() ?: "Starting"
+        val line = outcome?.text ?: step(work) ?: work.steps.lastOrNull() ?: "Starting"
         val title = when (outcome) {
             null -> if (work.app.isEmpty()) "Agent is working" else "Working in ${work.app}"
             else -> listOf(work.app, when (outcome) {
@@ -37,7 +37,18 @@ object LiveNotice {
         val list = options.take(OPTIONS).map { o -> (if (o.chosen) "✓ " else "• ") + listOf(o.name, o.detail).filter { it.isNotEmpty() }.joinToString(", ") } +
             listOfNotNull((options.size - OPTIONS).takeIf { it > 0 }?.let { "and $it more" })
         val more = listOf(if (outcome == null) work.goal else "", line, list.joinToString("\n")).filter { it.isNotEmpty() }.joinToString("\n")
-        return Words(title, line, more, if (work.options.isEmpty()) "Working" else "${work.options.size} found")
+        return Words(title, line, more, if (work.options.isNotEmpty()) "${work.options.size} found" else if (work.at > 0) "${work.at}/${work.plan.size}" else "Working")
+    }
+
+    private fun step(work: Work) = work.plan.getOrNull(work.at - 1)?.let { "Step ${work.at} of ${work.plan.size}: $it" }
+
+    /** One segment for each step. Plain text before there is a plan, and at the end, where the options matter more. */
+    private fun style(work: Work, words: Words): Notification.Style {
+        if (Build.VERSION.SDK_INT < 36 || work.outcome != null || work.at == 0) return Notification.BigTextStyle().bigText(words.more)
+        return Notification.ProgressStyle()
+            .setProgressSegments(work.plan.map { Notification.ProgressStyle.Segment(SEGMENT) })
+            // In the middle of the step that is running.
+            .setProgress((work.at - 1) * SEGMENT + SEGMENT / 2)
     }
 
     /**
@@ -58,7 +69,7 @@ object LiveNotice {
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(words.title)
             .setContentText(words.line)
-            .setStyle(Notification.BigTextStyle().bigText(words.more))
+            .setStyle(style(work, words))
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(public)
             .setOnlyAlertOnce(true)
@@ -81,4 +92,5 @@ object LiveNotice {
     private fun action(title: String, intent: PendingIntent) = Notification.Action.Builder(null as Icon?, title, intent).build()
 
     private const val OPTIONS = 5
+    private const val SEGMENT = 10
 }
