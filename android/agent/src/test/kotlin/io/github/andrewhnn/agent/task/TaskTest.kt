@@ -133,4 +133,12 @@ class TaskTest {
         val screen = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(row)))
         assertEquals(true, screen.items.first { "Alarm" in it.label }.x < 400)
     }
+
+    @Test fun writesAPageAsMarkdown() {
+        fun line(text: String, top: Int, left: Int = 0, right: Int = 1000, tappable: Boolean = false, switch: Boolean = false, on: Boolean = false) =
+            Node("app", text, left = left, top = top, right = right, bottom = top + 40, tappable = tappable, switch = switch, on = on)
+        val screen = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(line("Today", 100), line("Class A", 150, right = 500), line("18:00", 150, left = 500),
+            line("Join", 200, tappable = true), line("Alarms", 500), line("06:00", 550, tappable = true, switch = true))))
+        assertEquals("## Today\n- Class A | 18:00\n- [Join]\n\n## Alarms\n- [ ] 06:00", screen.markdown())
+    }
 }

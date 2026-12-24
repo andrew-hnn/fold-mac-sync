@@ -138,7 +138,8 @@ fun TestsPage(intent: Intent, modifier: Modifier = Modifier) {
             // walk: what Gemma would do for --es goal "..." on the saved screens, in their order, without touching any app.
             "walk" -> start { say -> walk(ctx, open, intent.getStringExtra("goal").orEmpty(), say) }
             // pages: the same question on each saved page from text, grouped text, a picture, four pieces of it, and both. See [pages].
-            "pages" -> start { say -> pages(ctx, intent.getStringExtra("vision") ?: "npu", intent.getIntExtra("width", 0), say) }
+            "pages" -> start { say -> pages(ctx, intent.getStringExtra("vision") ?: "npu", intent.getIntExtra("width", 0), intent.getStringExtra("only").orEmpty(), say) }
+            // --es only text|grouped|markdown|picture|pieces|both takes some of them, with commas between.
             // functions: what other apps offer and Agent allows. Runs nothing.
             "functions" -> start { say -> Phone.use(ctx) { p -> Functions(p.functions(), p::call).offer().forEach { say("${it.level} ${it.function.app} ${it.line}") } } }
             // hidden: opens --es app <package> on a hidden display, leaves it alone for --ei wait N seconds, and moves it to the real one. No taps.
@@ -214,12 +215,12 @@ private fun walk(ctx: Context, open: () -> Gemma.Loaded, goal: String, say: (Str
  * What Gemma E2B answers from one page, by what it gets to see. In test/pages, each case has a <name>.json from the screen probe, a <name>.png
  * of the same screen and a <name>.txt with the question. [vision] is where pictures are read, [width] makes them smaller.
  */
-private fun pages(ctx: Context, vision: String, width: Int, say: (String) -> Unit) {
+private fun pages(ctx: Context, vision: String, width: Int, only: String, say: (String) -> Unit) {
     val folder = ctx.getExternalFilesDir("test/pages")!!
     val cases = folder.listFiles { f -> f.name.endsWith(".txt") }.orEmpty().sortedBy { it.name }.map { it.nameWithoutExtension }
     // 140 tokens for a picture is the most this file offers, about 570 x 570 pixels. So "pieces" cuts the page into four.
-    Gemma.pictureTokens(140)
-    val loaded = Gemma.openNpu(ctx, small = true, vision = vision)
+    if (vision != "none") Gemma.pictureTokens(140)
+    val loaded = Gemma.openNpu(ctx, small = true, vision = vision.takeIf { it != "none" }.orEmpty())
     try {
         say("Loaded in ${loaded.loadMs} ms. ${memory(ctx)}")
         for (case in cases) {
@@ -228,7 +229,8 @@ private fun pages(ctx: Context, vision: String, width: Int, say: (String) -> Uni
             val picture = File(folder, "$case.png").takeIf { it.exists() }?.let { listOf(picture(it, width)) }.orEmpty()
             val pieces = File(folder, "$case.png").takeIf { it.exists() }?.let(::pieces).orEmpty()
             val list = screen.items.joinToString("\n") { it.text }.take(5_000)
-            for ((name, text, image) in listOf(Triple("text", list, emptyList()), Triple("grouped", screen.grouped().take(5_000), emptyList()), Triple("picture", "", picture), Triple("pieces", "", pieces), Triple("both", list, picture))) {
+            for ((name, text, image) in listOf(Triple("text", list, emptyList()), Triple("grouped", screen.grouped().take(5_000), emptyList()), Triple("markdown", screen.markdown().take(5_000), emptyList()), Triple("picture", "", picture), Triple("pieces", "", pieces), Triple("both", list, picture))) {
+                if (only.isNotEmpty() && name !in only.split(',')) continue
                 if (name in listOf("picture", "pieces", "both") && image.isEmpty()) continue
                 val t0 = System.currentTimeMillis()
                 val answer = runCatching {

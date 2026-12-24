@@ -67,6 +67,35 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         return items.mapIndexed { i, item -> (if (i > 0 && item.y - items[i - 1].y > wide) "\n" else "") + item.text + if (item.tappable && !item.field) " [button]" else "" }.joinToString("\n")
     }
 
+    /** The page as Markdown: what stands on one line stays together, a gap starts a section, and its first plain line is the heading. */
+    fun markdown(): String {
+        val rows = mutableListOf<MutableList<Item>>()
+        for (i in items.sortedBy { it.y }) {
+            val row = rows.lastOrNull()
+            if (row != null && i.y - row[0].y < height / 100) row += i else rows += mutableListOf(i)
+        }
+        val gaps = rows.zipWithNext { a, b -> b[0].y - a[0].y }.sorted()
+        val wide = (gaps.getOrNull(gaps.size / 2) ?: 0) * 3 / 2
+        val out = StringBuilder()
+        rows.forEachIndexed { n, row ->
+            val first = n == 0 || row[0].y - rows[n - 1][0].y > wide
+            val last = n == rows.lastIndex || rows[n + 1][0].y - row[0].y > wide
+            val line = row.sortedBy { it.x }.joinToString(" | ") { i ->
+                when {
+                    i.field -> "`${i.text.ifEmpty { "empty field" }}`"
+                    i.text.endsWith(" (on)") -> "[x] " + i.text.removeSuffix(" (on)")
+                    i.text.endsWith(" (off)") -> "[ ] " + i.text.removeSuffix(" (off)")
+                    i.on -> "**${i.text}** (selected)"
+                    i.tappable && i.text.length < 30 -> "[${i.text}]"
+                    else -> i.text
+                }
+            }
+            if (first && n > 0) out.append('\n')
+            out.append(if (first && !last && row.size == 1 && !row[0].tappable && line.length < 60) "## " else "- ").append(line).append('\n')
+        }
+        return out.toString().trim()
+    }
+
     /** [above] is the text of what holds [n]: web pages give a row once whole and once in parts. */
     private fun walk(n: Node, above: String = "") {
         if (n.secret) secret = true
