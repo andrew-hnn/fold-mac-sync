@@ -136,6 +136,9 @@ private fun ProbeScreen(intent: Intent) {
             "audio" -> start { say -> gemma(ctx, open, say, AUDIO_PROMPT) { listOf(savedClips(ctx)) } }
             // task: --es goal "..." works inside the app named in the goal, with E4B or --es model e2b, thinking up to --ei think N tokens per step. Takes --es backend npu.
             "task" -> TaskService.start(ctx, intent.getStringExtra("goal").orEmpty(), small, intent.getIntExtra("think", 0), npu)
+            // gemini: the same task by Gemini. --es model takes a name from the models probe.
+            "gemini" -> TaskService.startGemini(ctx, intent.getStringExtra("goal").orEmpty(), intent.getStringExtra("model").orEmpty())
+            "models" -> start { say -> say(Agy.run(ctx, 60, "models").run { "$out $err" }) }
             "speech" -> start { speech(ctx, it) }
             "commands" -> start { say -> gemma(ctx, open, say, "", COMMAND_RULES) { savedClips(ctx).map { listOf(it) } } }
         }
@@ -217,10 +220,12 @@ private fun Tasks() {
     val state by TaskService.state.collectAsState()
     var goal by rememberSaveable { mutableStateOf("") }
     Text("Tasks", style = MaterialTheme.typography.titleLarge)
-    Text("Gemma works inside the app you name, for example \"đặt một ly cà phê sữa trên Grab\". You place the order yourself.", style = MaterialTheme.typography.bodyMedium)
+    Text("Gemma or Gemini works inside the app you name, for example \"đặt một ly cà phê sữa trên Grab\". You place the order yourself.", style = MaterialTheme.typography.bodyMedium)
     TextButton(onClick = { Phone.askPermission() }) { Text("Allow screen control") }
     OutlinedTextField(goal, { goal = it }, label = { Text("What should it do?") }, modifier = Modifier.fillMaxWidth())
-    Button(onClick = { TaskService.start(ctx, goal.trim()) }, enabled = goal.isNotBlank()) { Text("Start") }
+    Button(onClick = { TaskService.start(ctx, goal.trim()) }, enabled = goal.isNotBlank()) { Text("Start with Gemma") }
+    Button(onClick = { TaskService.startGemini(ctx, goal.trim()) }, enabled = goal.isNotBlank()) { Text("Start with Gemini") }
+    Text("With Gemini, the text on each screen of that app goes to Google. That can include your address.", style = MaterialTheme.typography.bodySmall)
     if (state.isNotEmpty()) SelectionContainer { Text(state, style = MaterialTheme.typography.bodyMedium) }
 }
 

@@ -1,6 +1,7 @@
 package io.github.andrewhnn.agent
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -83,9 +84,25 @@ object Agy {
         return listOf(LINKER, binary(ctx).path) + args
     }
 
+    /**
+     * Offers agy the phone tools at [url] while [block] runs. They are the only thing it may use without asking, and in a
+     * run without a screen, asking means no.
+     */
+    fun <T> withPhone(ctx: Context, url: String, token: String, block: () -> T): T {
+        val gemini = File(home(ctx), ".gemini")
+        val servers = File(gemini, "config/mcp_config.json").apply { parentFile?.mkdirs() }
+        servers.writeText(JSONObject().put("mcpServers", JSONObject().put("phone", JSONObject().put("serverUrl", url)
+            .put("headers", JSONObject().put("Authorization", "Bearer $token")).put("timeoutSeconds", 60))).toString())
+        val file = File(gemini, "antigravity-cli/settings.json").apply { parentFile?.mkdirs() }
+        val settings = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+        file.writeText(settings.put("permissions", JSONObject().put("allow", JSONArray().put("mcp(phone/*)"))).toString())
+        return try { block() } finally { servers.delete() }
+    }
+
     private fun builder(ctx: Context, command: List<String>): ProcessBuilder {
         val home = home(ctx).apply { mkdirs() }
-        return ProcessBuilder(command).directory(home).apply {
+        // An empty folder to work in: agy may look around in it, and its sign-in is in home.
+        return ProcessBuilder(command).directory(File(home, "work").apply { mkdirs() }).apply {
             environment()["HOME"] = home.path
             environment()["TMPDIR"] = ctx.cacheDir.path
         }

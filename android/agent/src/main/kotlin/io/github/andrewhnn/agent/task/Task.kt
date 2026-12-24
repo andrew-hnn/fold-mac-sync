@@ -33,8 +33,7 @@ class Task(
             val t1 = System.currentTimeMillis()
             if (screen.app != app) return "Stopped, because another app came to the front."
             if (Guard.security(screen)) return "I need you: the app asks for a login or a security check."
-            // Countdowns and prices change by themselves.
-            val now = screen.text().replace(Regex("\\d+"), "#")
+            val now = screen.outline()
             if (done.isNotEmpty()) {
                 if (now == before) {
                     if (tapped.isNotEmpty()) dead += tapped
@@ -84,8 +83,8 @@ class Task(
                     phone.type(target.x, target.y, choice.text) -> "typed \"${choice.text}\" and pressed Enter"
                     else -> "tried to type \"${choice.text}\", but the app didn't take it. Tap the field first"
                 }
-                "scroll_down" -> { scroll(screen, 0.7, 0.3); done += "scrolled down" }
-                "scroll_up" -> { scroll(screen, 0.3, 0.7); done += "scrolled up" }
+                "scroll_down" -> { phone.scroll(screen, 0.7, 0.3); done += "scrolled down" }
+                "scroll_up" -> { phone.scroll(screen, 0.3, 0.7); done += "scrolled up" }
                 "back" -> { phone.key(KEY_BACK); done += "went back" }
                 else -> done += "chose \"${choice.action}\", which isn't an action"
             }
@@ -97,16 +96,13 @@ class Task(
     /** Between two screens there can be nothing to read, so it tries a few times. */
     private suspend fun read(): Screen? {
         repeat(3) {
-            runCatching { Screen.of(Node.parse(JSONObject(phone.screen()))) }
+            runCatching { phone.read() }
                 .onSuccess { if (it.items.isNotEmpty()) return it }
                 .onFailure { e -> say("Reading the screen failed: ${e.message}") }
             delay(SETTLE_MS)
         }
         return null
     }
-
-    private fun scroll(s: Screen, from: Double, to: Double) =
-        phone.swipe(s.width / 2, (s.height * from).toInt(), s.width / 2, (s.height * to).toInt(), 400)
 
     class Choice(val action: String, val id: Int?, val text: String, val why: String, val expect: String) {
         companion object {

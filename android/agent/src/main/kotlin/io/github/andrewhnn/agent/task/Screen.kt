@@ -38,6 +38,9 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     fun item(id: Int) = items.firstOrNull { it.id == id }
     fun shows(words: String) = items.any { it.label.contains(words, ignoreCase = true) }
 
+    /** To see whether the screen changed. Countdowns and prices change by themselves, so numbers don't count. */
+    fun outline() = text().replace(Regex("\\d+"), "#")
+
     /** Leaves out the labels in [without]. At most [limit] characters, so it fits the model. */
     fun text(without: Set<String> = emptySet(), limit: Int = 4_500): String {
         val out = StringBuilder()
