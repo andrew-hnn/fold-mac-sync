@@ -65,10 +65,21 @@ class MainActivity : ComponentActivity() {
 
 private const val RATE = 16_000
 
-private const val AGENT_PROMPT = """You are a phone assistant. Listen to the user's spoken command (Vietnamese or English) and reply with ONLY one JSON object, no other text.
-Schema: {"heard": "<what was said>", "action": one of ["set_timer","set_alarm","send_message","call","open_app","search","note","unknown"], "args": {...}}
-Example: "write down that the spare key is under the mat" -> {"heard":"write down that the spare key is under the mat","action":"note","args":{"text":"the spare key is under the mat"}}
-If you can't tell what was said, use "unknown"."""
+/** The system prompt for spoken commands. No sample commands: Gemma repeated them back when it misheard. */
+private const val COMMAND_RULES = """You turn one spoken phone command into one JSON object. The user speaks Vietnamese or English, often with English app names inside Vietnamese.
+First write down exactly what you hear, in the language it was said. Then choose the action from those words only.
+Reply with the JSON object and nothing else:
+{"heard": <the words you heard>, "action": <one action>, "args": <details that were said>}
+Actions and their args:
+- open_app: app. "mở", "vào", "open", "launch" plus an app name.
+- set_timer: minutes, seconds. Only when a length of time is said.
+- set_alarm: time as HH:MM, day. Only when a time of day is said.
+- call: name. "gọi", "call".
+- send_message: name, text. "nhắn", "text", "message".
+- search: query. "tìm", "search".
+- note: text. "ghi chú", "note".
+- unknown: no args. When you can't hear the words clearly or nothing above fits.
+Never fill in a detail that was not said."""
 
 private const val AUDIO_PROMPT = "This is audio in consecutive clips of up to 30 seconds, in order. In 3 to 5 bullets, say what is being said and which languages are spoken. Do not invent anything you did not hear."
 
@@ -105,7 +116,7 @@ private fun ProbeScreen(intent: Intent) {
         }
     }
 
-    val command = { start { say -> say("Say a short command (recording 4 s)"); gemma(ctx, { Gemma.open(ctx) }, say, AGENT_PROMPT) { listOf(listOf(record(4))) } } }
+    val command = { start { say -> say("Say a short command (recording 4 s)"); gemma(ctx, { Gemma.open(ctx) }, say, "", COMMAND_RULES) { listOf(listOf(record(4))) } } }
     LaunchedEffect(intent) {
         refresh()
         // Lets adb start a fixed test: am start -n <package>/.MainActivity --es probe agy|audio|commands|speech [--ei tokens 8192] [--es backend npu]
@@ -119,7 +130,7 @@ private fun ProbeScreen(intent: Intent) {
             "agy" -> start { agy(ctx, it) }
             "audio" -> start { say -> gemma(ctx, open, say, AUDIO_PROMPT) { listOf(savedClips(ctx)) } }
             "speech" -> start { speech(ctx, it) }
-            "commands" -> start { say -> gemma(ctx, open, say, AGENT_PROMPT) { savedClips(ctx).map { listOf(it) } } }
+            "commands" -> start { say -> gemma(ctx, open, say, "", COMMAND_RULES) { savedClips(ctx).map { listOf(it) } } }
         }
     }
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -190,7 +201,7 @@ private fun Gemini() {
 }
 
 /** Loads Gemma, asks [prompt] once per group of clips, and reports time and free memory at each step. */
-private fun gemma(ctx: Context, open: () -> Gemma.Loaded, say: (String) -> Unit, prompt: String, clips: () -> List<List<ByteArray>>) {
+private fun gemma(ctx: Context, open: () -> Gemma.Loaded, say: (String) -> Unit, prompt: String, system: String = "", clips: () -> List<List<ByteArray>>) {
     val requests = clips()
     say("${requests.size} request(s). Before loading: ${memory(ctx)}")
     val loaded = open()
@@ -198,7 +209,7 @@ private fun gemma(ctx: Context, open: () -> Gemma.Loaded, say: (String) -> Unit,
         say("Loaded on ${loaded.backend} in ${loaded.loadMs} ms. ${memory(ctx)}")
         requests.forEachIndexed { i, audio ->
             val t0 = System.currentTimeMillis()
-            val text = Gemma.answer(loaded.engine, audio, prompt)
+            val text = Gemma.answer(loaded.engine, audio, prompt, system, steady = system.isNotEmpty())
             say("Request ${i + 1} answered in ${System.currentTimeMillis() - t0} ms. ${memory(ctx)}\n$text")
         }
     } finally { loaded.engine.close() }

@@ -8,8 +8,10 @@ import android.util.Log
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
+import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.SamplerConfig
 import java.io.File
 
 /**
@@ -114,9 +116,16 @@ object Gemma {
         return Loaded(engine, "NPU", System.currentTimeMillis() - t0)
     }
 
-    /** One answer in a fresh conversation, from WAV clips (may be empty) followed by the prompt. */
-    fun answer(engine: Engine, clips: List<ByteArray>, prompt: String): String {
-        val parts: List<Content> = clips.map { Content.AudioBytes(it) } + Content.Text(prompt)
-        return engine.createConversation().use { it.sendMessage(Contents.of(*parts.toTypedArray())).toString().trim() }
+    /**
+     * One answer in a fresh conversation: [system] sets the rules, then WAV clips (may be empty) and the prompt (may be empty).
+     * [steady] always takes the likeliest word, so the same command gives the same answer.
+     */
+    fun answer(engine: Engine, clips: List<ByteArray>, prompt: String, system: String = "", steady: Boolean = false): String {
+        val parts: List<Content> = clips.map { Content.AudioBytes(it) } + listOf(prompt).filter { it.isNotEmpty() }.map { Content.Text(it) }
+        val config = ConversationConfig(
+            systemInstruction = system.takeIf { it.isNotEmpty() }?.let { Contents.of(it) },
+            samplerConfig = if (steady) SamplerConfig(topK = 1, topP = 1.0, temperature = 1.0) else null,
+        )
+        return engine.createConversation(config).use { it.sendMessage(Contents.of(*parts.toTypedArray())).toString().trim() }
     }
 }

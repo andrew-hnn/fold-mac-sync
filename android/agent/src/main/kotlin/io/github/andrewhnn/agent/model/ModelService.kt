@@ -40,7 +40,7 @@ class ModelService : Service() {
         loaded = null
     }
 
-    private fun submit(cb: IModelCallback, clips: () -> List<ByteArray>, prompt: String): Int {
+    private fun submit(cb: IModelCallback, clips: () -> List<ByteArray>, prompt: String, system: String = ""): Int {
         val id = ids.incrementAndGet()
         if (!Gemma.available(this)) {
             cb.onError(id, "Gemma isn't downloaded. Open Agent and download it first.")
@@ -50,7 +50,7 @@ class ModelService : Service() {
             unload?.cancel(false)
             try {
                 val engine = (loaded ?: Gemma.open(this).also { loaded = it }).engine
-                cb.onText(id, Gemma.answer(engine, clips(), prompt))
+                cb.onText(id, Gemma.answer(engine, clips(), prompt, system))
             } catch (e: Throwable) {
                 runCatching { cb.onError(id, e.message ?: e.toString()) }
             } finally {
@@ -65,7 +65,7 @@ class ModelService : Service() {
 
     private val binder = object : IModelService.Stub() {
         override fun generate(system: String, prompt: String, cb: IModelCallback): Int =
-            submit(cb, { emptyList() }, "$system\n\n$prompt")
+            submit(cb, { emptyList() }, prompt, system)
 
         override fun generateFromAudio(clips: Array<ParcelFileDescriptor>, prompt: String, cb: IModelCallback): Int {
             val audio = runCatching { clips.map { fd -> ParcelFileDescriptor.AutoCloseInputStream(fd).use { it.readBytes() } } }
