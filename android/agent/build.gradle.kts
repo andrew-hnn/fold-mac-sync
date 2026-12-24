@@ -17,6 +17,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     signingConfigs {
@@ -37,6 +38,15 @@ android {
 
     buildFeatures { compose = true }
 
+    packaging {
+        jniLibs {
+            // The DSP opens Qualcomm's libraries as files, so they must be unpacked at install.
+            useLegacyPackaging = true
+            // Keep only the runtime for the Fold's NPU (Hexagon v75).
+            excludes += setOf("**/libQnnHtpPrepare.so", "**/libQnnDsp*.so", "**/libQnnGpu.so",
+                "**/libQnnHtpV68*.so", "**/libQnnHtpV69*.so", "**/libQnnHtpV73*.so", "**/libQnnHtpV79*.so", "**/libQnnHtpV81*.so")
+        }
+    }
 }
 
 dependencies {
@@ -49,4 +59,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     // Gemma 4 E4B through LiteRT-LM: the on-device model Agent shares with Recap.
     implementation(libs.litertlm.android)
+    // NPU test build of Gemma: LiteRT's Qualcomm bridge and Qualcomm's runtime. The bridge must match LiteRT-LM's version.
+    implementation(libs.litert.npu.qualcomm)
+    implementation(libs.qnn.runtime)
 }

@@ -104,16 +104,19 @@ private fun ProbeScreen(intent: Intent) {
         }
     }
 
-    val command = { start { say -> say("Say a short command (recording 4 s)"); gemma(ctx, Gemma.DEFAULT_TOKENS, say, AGENT_PROMPT) { listOf(record(4)) } } }
+    val command = { start { say -> say("Say a short command (recording 4 s)"); gemma(ctx, { Gemma.open(ctx) }, say, AGENT_PROMPT) { listOf(listOf(record(4))) } } }
     LaunchedEffect(intent) {
         refresh()
-        // Lets adb start a fixed test: am start -n <package>/.MainActivity --es probe agy|audio [--ei tokens 8192]
+        // Lets adb start a fixed test: am start -n <package>/.MainActivity --es probe agy|audio|commands [--ei tokens 8192] [--es backend npu]
+        // audio: all saved clips in one question. commands: each saved clip as a spoken command.
         val tokens = intent.getIntExtra("tokens", Gemma.DEFAULT_TOKENS)
         val probe = intent.getStringExtra("probe")
+        val open = { if (intent.getStringExtra("backend") == "npu") Gemma.openNpu(ctx) else Gemma.open(ctx, tokens) }
         intent.removeExtra("probe") // so a restarted screen doesn't run it twice
         when (probe) {
             "agy" -> start { agy(ctx, it) }
-            "audio" -> start { say -> gemma(ctx, tokens, say, AUDIO_PROMPT) { savedClips(ctx) } }
+            "audio" -> start { say -> gemma(ctx, open, say, AUDIO_PROMPT) { listOf(savedClips(ctx)) } }
+            "commands" -> start { say -> gemma(ctx, open, say, AGENT_PROMPT) { savedClips(ctx).map { listOf(it) } } }
         }
     }
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -176,18 +179,18 @@ private fun Gemini() {
     if (state.answer.isNotEmpty()) SelectionContainer { Text(state.answer) }
 }
 
-/** Loads Gemma, asks once, and reports time and free memory at each step. */
-private fun gemma(ctx: Context, tokens: Int, say: (String) -> Unit, prompt: String, clips: () -> List<ByteArray>) {
-    check(Gemma.available(ctx)) { "Gemma isn't downloaded" }
-    val audio = clips()
-    say("${audio.size} clip(s). Before loading: ${memory(ctx)}")
-    val loaded = Gemma.open(ctx, tokens)
+/** Loads Gemma, asks [prompt] once per group of clips, and reports time and free memory at each step. */
+private fun gemma(ctx: Context, open: () -> Gemma.Loaded, say: (String) -> Unit, prompt: String, clips: () -> List<List<ByteArray>>) {
+    val requests = clips()
+    say("${requests.size} request(s). Before loading: ${memory(ctx)}")
+    val loaded = open()
     try {
-        say("Loaded on ${loaded.backend} in ${loaded.loadMs} ms with $tokens tokens. ${memory(ctx)}")
-        val t0 = System.currentTimeMillis()
-        val text = Gemma.answer(loaded.engine, audio, prompt)
-        say("Answered in ${System.currentTimeMillis() - t0} ms. ${memory(ctx)}")
-        say(text)
+        say("Loaded on ${loaded.backend} in ${loaded.loadMs} ms. ${memory(ctx)}")
+        requests.forEachIndexed { i, audio ->
+            val t0 = System.currentTimeMillis()
+            val text = Gemma.answer(loaded.engine, audio, prompt)
+            say("Request ${i + 1} answered in ${System.currentTimeMillis() - t0} ms. ${memory(ctx)}\n$text")
+        }
     } finally { loaded.engine.close() }
 }
 

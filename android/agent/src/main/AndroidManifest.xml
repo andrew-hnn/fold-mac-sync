@@ -30,5 +30,7 @@
         <!-- Gemma's GPU backend (LiteRT-LM) loads the vendor OpenCL driver. -->
         <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <!-- The NPU runtime talks to the DSP through this vendor library. -->
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
     </application>
 </manifest>

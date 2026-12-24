@@ -3,6 +3,7 @@ package io.github.andrewhnn.agent
 import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
+import android.system.Os
 import android.util.Log
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
@@ -24,6 +25,12 @@ object Gemma {
     /** Audio costs about 26 tokens per second, so 4096 holds about 2.5 minutes. 16384 crashed the Fold. */
     const val DEFAULT_TOKENS = 4096
     const val MAX_TOKENS = 8192
+
+    /**
+     * Unofficial E4B compiled for the Fold's NPU (SM8650 only, 4096 tokens), from huggingface.co/dfkozlov/gemma-4-E4B-it-litert-lm.
+     * For tests: pushed over adb into the same folder.
+     */
+    private const val NPU_FILE = "gemma-4-E4B-it_Qualcomm_SM8650.litertlm"
 
     fun model(ctx: Context) = File(ctx.getExternalFilesDir(null), FILE)
     fun available(ctx: Context) = model(ctx).length() >= MIN_BYTES
@@ -87,6 +94,24 @@ object Gemma {
             make(gpu = false)
         }
         return Loaded(engine, backend, System.currentTimeMillis() - t0)
+    }
+
+    /** Loads the NPU build: text on the NPU, audio on the CPU. No fallback, so a test can't pass on another backend. */
+    fun openNpu(ctx: Context): Loaded {
+        val file = File(ctx.getExternalFilesDir(null), NPU_FILE)
+        check(file.exists()) { "$NPU_FILE isn't on the phone" }
+        val libs = ctx.applicationInfo.nativeLibraryDir
+        // The DSP loads its half of Qualcomm's runtime (the "skel" library) from here.
+        Os.setenv("ADSP_LIBRARY_PATH", libs, true)
+        val t0 = System.currentTimeMillis()
+        val engine = Engine(EngineConfig(
+            modelPath = file.path,
+            backend = Backend.NPU(nativeLibraryDir = libs),
+            audioBackend = Backend.CPU(),
+            maxNumTokens = DEFAULT_TOKENS,
+            cacheDir = ctx.cacheDir.path,
+        )).also { it.initialize() }
+        return Loaded(engine, "NPU", System.currentTimeMillis() - t0)
     }
 
     /** One answer in a fresh conversation, from WAV clips (may be empty) followed by the prompt. */
