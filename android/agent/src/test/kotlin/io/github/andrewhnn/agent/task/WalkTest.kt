@@ -89,6 +89,18 @@ class WalkTest {
         assertEquals(listOf(false, true), advert.items.map { Guard.last(it, advert) || Guard.never(it, advert) })
     }
 
+    @Test fun tellsWhichStepItIsAt() {
+        val plan = plan(Plan.Kind.RIDE, "", """{"destination":"x","vehicle":"bike","tier":"cheapest"}""")
+        val seen = mutableListOf<Int>()
+        plan.onStep = { seen += it.at }
+        val walk = Walk(plan, model({ "places" }), {})
+        walk.choose(screen("field:Where to?", "Recent"))
+        walk.choose(list)
+        walk.choose(list)
+        plan.at = 2
+        assertEquals(listOf(1, 3, 5), seen)
+    }
+
     @Test fun leavesAFarSavedPlace() {
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"trường"}"""), model({ "places" }, "saved places" to "Saved", "recently" to "Recent", "clearly that place" to "University"), {})
         assertEquals("tap \"Saved\"", walk.name(walk.choose(screen("field:Where to?", "Recent", "Saved"))))

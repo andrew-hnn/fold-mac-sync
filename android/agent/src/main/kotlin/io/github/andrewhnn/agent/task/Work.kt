@@ -42,6 +42,9 @@ data class Work(
     val route: Route = Route.REAL,
     /** Short and without private details such as addresses: the notification shows them. The last one is running until [outcome] is set. */
     val steps: List<String> = emptyList(),
+    /** The steps the model works by, and the one it is at, from 1. Empty until it has a plan. */
+    val plan: List<String> = emptyList(),
+    val at: Int = 0,
     val options: List<Option> = emptyList(),
     val outcome: Outcome? = null,
     /** An app function that waits for the user's yes, with the arguments it would run with. */
