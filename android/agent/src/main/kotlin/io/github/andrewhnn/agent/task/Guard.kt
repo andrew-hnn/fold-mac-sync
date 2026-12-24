@@ -15,19 +15,24 @@ object Guard {
     private val ICON = Regex("(?:^| )(?:add|plus|minus|cart|basket|checkout|order|pay|book|confirm|delete|remove|star|rate|rating|tip|submit|send)(?: |$)", RegexOption.IGNORE_CASE)
     private val CHECK = Regex("captcha|\\botp\\b|mã xác (?:minh|thực)|verification code|unusual activity|hoạt động bất thường", RegexOption.IGNORE_CASE)
 
+    /** Takes the nearest driver at once. Grab shows "GrabNow" right next to "Book". */
+    private const val NOW = "\\b(?:grab|ride|go|request) ?now\\b|đi ngay"
     /** Books a ride when it is the big button at the bottom. Higher up it can be a menu tile, which [never] blocks too. */
-    private val RIDE = Regex("^(?:book|đặt)(?! món| đồ ăn)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+    private val RIDE = Regex("^(?:book|đặt)(?! món| đồ ăn)(?![\\p{L}])|$NOW", RegexOption.IGNORE_CASE)
     /** Only a step on the map while no price is shown. With a price it can be the booking itself. */
     private val PLACE = Regex("^(?:confirm|xác nhận) (?:the |your )?(?:điểm đón|điểm đến|vị trí|pick-?up|drop-?off|destination|location)", RegexOption.IGNORE_CASE)
     private val PRICE = Regex("\\d[.,]\\d{3}(?!\\d)|\\d ?[₫đk](?![\\p{L}])", RegexOption.IGNORE_CASE)
     private val BOOKED = Regex("đang tìm tài xế|tài xế đang (?:đến|tới)|finding (?:you )?(?:a |your )?driver|looking for (?:a |your )?driver|driver is on the way", RegexOption.IGNORE_CASE)
 
     fun last(item: Screen.Item, screen: Screen) =
-        LAST.containsMatchIn(item.label) || RIDE.containsMatchIn(item.label) && item.y > screen.height * 0.75
+        LAST.containsMatchIn(item.label) || screen.items.any { books(it, screen) && kotlin.math.abs(it.y - item.y) < screen.height * 0.03 }
+
+    /** A button beside this one is taken for another way to book, whatever it is called. */
+    private fun books(item: Screen.Item, screen: Screen) = RIDE.containsMatchIn(item.label) && item.y > screen.height * 0.75
 
     fun never(item: Screen.Item, screen: Screen): Boolean {
         if (PLACE.containsMatchIn(item.label) && screen.items.none { PRICE.containsMatchIn(it.label) }) return false
-        return NEVER.containsMatchIn(item.label) || START.containsMatchIn(item.label) || item.icon && ICON.containsMatchIn(item.label)
+        return NEVER.containsMatchIn(item.label) || START.containsMatchIn(item.label) || RIDE.containsMatchIn(item.label) || item.icon && ICON.containsMatchIn(item.label)
     }
 
     /** Why nothing may be done on this screen, or null. */

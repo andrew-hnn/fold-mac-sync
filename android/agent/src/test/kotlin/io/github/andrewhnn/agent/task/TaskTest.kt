@@ -45,7 +45,11 @@ class TaskTest {
     }
 
     @Test fun neverBooksARide() {
-        for (label in listOf("Đặt GrabBike", "Book GrabBike Plus", "Đặt xe", "Đặt Xanh Bike")) assertEquals(label, true, guard(label, 1800).first)
+        for (label in listOf("Đặt GrabBike", "Book GrabBike Plus", "Đặt xe", "Đặt Xanh Bike", "GrabNow", "Grab Now 58.000")) assertEquals(label, true, guard(label, 1800).first)
+        assertEquals(false to true, guard("GrabNow", 400))
+        val bar = Screen.of(node(0, 2000, inside = arrayOf(node(1500, 1600, "Saver Bike", tappable = true),
+            node(1800, 1900, "Anything", tappable = true, right = 480), node(1800, 1900, "Book", tappable = true, left = 520))))
+        assertEquals(listOf(false, true, true), bar.items.map { Guard.last(it, bar) })
         assertEquals(false to true, guard("Đặt xe", 400))
         assertEquals(false to false, guard("Xác nhận điểm đón", 1800, "Cổng chính"))
         assertEquals(true, guard("Xác nhận điểm đón", 1800, "GrabBike", "23.000đ").second)
