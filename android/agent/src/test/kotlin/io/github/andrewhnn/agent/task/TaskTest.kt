@@ -147,7 +147,7 @@ class TaskTest {
         val row = Node("app", "01 , Saturday, , Double tap to edit.", top = 100, right = 900, bottom = 300, children = listOf(Node("app", "01:00", top = 110, right = 300, bottom = 200),
             Node("app", "01 , Saturday", left = 800, top = 100, right = 900, bottom = 300, tappable = true, switch = true)), tappable = true)
         val store = Node("app", "Some App\nTools\nInstalled\n", top = 400, right = 900, bottom = 500, tappable = true)
-        assertEquals("- 01 , Saturday, 01:00 (off)\n- Some App, Tools, Installed", Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(row, store))).markdown())
+        assertEquals("- 01:00, Saturday (off)\n- Some App, Tools, Installed", Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(row, store))).markdown())
     }
 
     @Test fun putsDatesIntoTheQuestion() {

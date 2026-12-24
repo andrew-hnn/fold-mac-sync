@@ -76,7 +76,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     fun rows(): List<Row> {
         val rows = mutableListOf<MutableList<Item>>()
         // A switch often repeats the words of its row, which says whether it is on already.
-        val twice = items.filter { i -> i.switch && i.label.isNotEmpty() && items.any { it !== i && it.id < i.id && STATE.containsMatchIn(it.text) && it.text.startsWith(i.label) } }
+        val twice = items.filter { i -> i.switch && i.label.isNotEmpty() && items.any { it !== i && it.id < i.id && STATE.containsMatchIn(it.text) && plain(it.text).startsWith(plain(i.label)) } }
         for (i in (items - twice.toSet()).filter { it.text.any(Char::isLetterOrDigit) || it.field }.sortedBy { it.y }) {
             val row = rows.lastOrNull()
             if (row != null && i.y - row[0].y < height / 100) row += i else rows += mutableListOf(i)
@@ -91,6 +91,9 @@ class Screen private constructor(val app: String, val width: Int, val height: In
             Row(text, heading, row.all { it.tappable && it.text.none(Char::isDigit) && it.text.split(' ').size < 6 })
         }
     }
+
+    /** The hours of the row and of its switch can be written in two ways, see [words]. */
+    private fun plain(s: String) = s.replace(Regex(":\\d{2}"), "").replace(Regex("[ ,]+"), " ")
 
     fun markdown() = rows().joinToString("\n") { if (it.heading) "\n## ${it.text}" else "- ${it.text}" }
 
@@ -137,7 +140,11 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     /** The words in a row, stopping at anything that can be tapped by itself. */
     private fun words(n: Node): List<String> {
         val own = clean(n.text).takeIf { !ICON_NAME.matches(it) }.orEmpty()
-        return listOf(own).filter { it.isNotEmpty() } + n.children.filter { !it.tappable && !it.field }.flatMap(::words).filter { it !in own }
+        // Days drawn as single letters, which the description spells out.
+        val inside = n.children.filter { !it.tappable && !it.field }.flatMap(::words).filter { own.isEmpty() || it.length > 1 || !it[0].isLetter() }
+        // A description made to be spoken says "06 ," for what the row shows as 06:00.
+        val whole = inside.filter { TIME.matches(it) && it !in own }.fold(own) { said, time -> said.replaceFirst(Regex("(?<![\\d:])${time.substringBefore(':')} ?,"), "$time,") }
+        return listOf(whole.replace(Regex("(?: ?,)+(?= |$)"), ",").trim(' ', ',')).filter { it.isNotEmpty() } + inside.filter { it !in whole }
     }
 
     /** A filter is often drawn as switched on by something inside it. */
@@ -163,6 +170,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         /** What a screen reader adds to a row. */
         private val HINT = Regex("(?:[ ,.]+|^)double[- ]tap to [^,.]*\\.?", RegexOption.IGNORE_CASE)
         private val STATE = Regex(" \\((?:on|off)\\)$")
+        private val TIME = Regex("\\d{1,2}:\\d{2}")
         private val USED = Regex("(\\d+(?:[.,]\\d+)?) ?(GB|TB|)(?: used)? ?(?:/|of) ?(\\d+(?:[.,]\\d+)?) ?(GB|TB)", RegexOption.IGNORE_CASE)
         private val LOADING = Regex("(?:loading|please wait|đang tải|vui lòng (?:đợi|chờ))[ .…]*", RegexOption.IGNORE_CASE)
         /** Some apps leave a picture's name from the code where its description belongs. It would come before the real name of a row. */

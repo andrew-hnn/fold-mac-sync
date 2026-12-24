@@ -133,13 +133,9 @@ class TaskService : Service() {
             step("Looking for a way without the screen")
             val loaded = Gemma.openNpu(this, small = true)
             try {
-                FunctionRoute(functions, { rules, situation -> Gemma.decide(loaded.engine, rules, situation) }, ::confirm, ::say, ::nextAlarm).run(goal, app, ::label)
+                FunctionRoute(functions, { rules, situation -> Gemma.decide(loaded.engine, rules, situation) }, ::confirm, ::say).run(goal, app, ::label)
             } finally { loaded.engine.close() }
         }
-    }
-
-    private fun nextAlarm(): String? = getSystemService(android.app.AlarmManager::class.java).nextAlarmClock?.let {
-        java.time.Instant.ofEpochMilli(it.triggerTime).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm 'on' EEEE d MMMM", java.util.Locale.ENGLISH))
     }
 
     private fun label(app: String) = runCatching { packageManager.getApplicationInfo(app, 0).loadLabel(packageManager).toString() }.getOrDefault(app)

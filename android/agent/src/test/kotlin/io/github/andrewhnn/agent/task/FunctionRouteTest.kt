@@ -39,10 +39,10 @@ class FunctionRouteTest {
             """{"androidAppfunctionsReturnValue":[{"time":[{"hours":[7],"minutes":[5]}],"dayPattern":["2026-12-25"],"alarmStatus":["SCHEDULED"],"label":[""]},{"time":{"hours":6},"alarmStatus":"DISMISSED"}]}""" }
         runBlocking {
             FunctionRoute(all, { rules, situation -> if ("choose the one" in rules) "{\"id\":1}" else if ("You answer" in rules) { data = situation.substringAfter("Data:\n"); "{\"answer\":\"x\"}" } else """{"findAlarmsParams":{"alarmStatus":"SCHEDULED"}}""" },
-                { true }, {}) { "07:05 on Friday 25 December" }.run("x", clock) { "Clock" }
+                { true }, {}).run("x", clock) { "Clock" }
         }
         assertEquals("""{"findAlarmsParams":{"alarmStatus":"SCHEDULED","maxCount":100}}""", asked)
-        assertEquals("The next alarm rings at 07:05 on Friday 25 December\n07:05, 2026-12-25, on\n06:00, dismissed for now", data)
+        assertEquals("07:05, 2026-12-25, on\n06:00, dismissed for now", data)
     }
 
     @Test fun leavesOtherAppsToTheirScreens() = runBlocking {
