@@ -186,7 +186,8 @@ class WalkTest {
         val clock = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(alarm(0, "06:00", true), alarm(100, "08:35", false))))
         assertEquals(listOf("06:00 (on)", "08:35 (off)"), clock.items.map { it.text })
         assertEquals(listOf("06:00", "08:35"), clock.items.map { it.label })
-        assertEquals(listOf("[1]{switch} 06:00 (on)", "[2]{switch} 08:35 (off)"), clock.items.map { it.line() })
+        // Such a row opens the alarm. Only its switch turns it on or off.
+        assertEquals(listOf("[1]{button} 06:00 (on)", "[2]{button} 08:35 (off)"), clock.items.map { it.line() })
     }
 
     @Test fun waitsForThePage() {
