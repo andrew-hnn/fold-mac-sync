@@ -91,6 +91,12 @@ class Plan(val kind: Kind, val goal: String) {
     /** A limit from the form counts only if its number is in the goal, because a small model makes limits up. */
     private fun said(name: String) = number(filled, name)?.takeIf { n -> Regex("\\d+(?:[.,]\\d{3})*").findAll(goal).any { m -> m.value.filter { it.isDigit() }.toIntOrNull().let { it == n || it?.times(1_000) == n } } }
 
+    /** normal, premium or cheapest, or the user's own words. Read from the goal first, because a model keeps the language of the goal. */
+    val tier: String get() = listOf(goal, text(filled, "tier")).firstNotNullOfOrNull { said ->
+        val words = Normalizer.normalize(said, Normalizer.Form.NFC)
+        TIERS.entries.firstOrNull { it.value.containsMatchIn(words) }?.key
+    } ?: text(filled, "tier")
+
     /** Why [r] can't stand, or null. A price limit in the goal is read by code, because a model can overlook it. */
     fun problem(r: JSONObject, screen: Screen): String? {
         if (r.optString("status") !in listOf("ready", "done", "ask", "failed")) return "The status must be ready, done, ask or failed."
@@ -167,6 +173,10 @@ class Plan(val kind: Kind, val goal: String) {
             return if (m.groupValues[2].isNotEmpty()) number * 1_000 else number.takeIf { it >= 1_000 }
         }
 
+        private val TIERS = mapOf(
+            "cheapest" to Regex("(?<![\\p{L}])(?:cheapest|saver|rẻ nhất|tiết kiệm)(?![\\p{L}])", RegexOption.IGNORE_CASE),
+            "premium" to Regex("(?<![\\p{L}])(?:premium|plus|vip|cao cấp|hạng sang|xịn)(?![\\p{L}])", RegexOption.IGNORE_CASE),
+            "normal" to Regex("(?<![\\p{L}])(?:normal|standard|regular|loại thường|xe thường|(?:grab)?bike thường|bình thường|tiêu chuẩn)(?![\\p{L}])", RegexOption.IGNORE_CASE))
         private val OPENS = Regex("^(?:open|launch|start|go to|mở|vào)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private val LIMIT = Regex("(?:dưới|không quá|tối đa|under|below|at most|no more than|less than|max)\\s*(\\d{1,3}(?:[.,]\\d{3})+|\\d+)\\s*(k(?![\\p{L}])|nghìn|ngàn)?")
         private val PRICE = Regex("(?<!\\d)\\d{1,3}(?:[.,]\\d{3})+")

@@ -112,9 +112,12 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
     // A ride
 
     private val vehicle = if (want("vehicle").contains("car")) "car" else "motorbike"
-    private val tier = want("tier")
+    private val tier = plan.tier
     private var saved = false
     private var recent = false
+    private var guessed = 0
+    /** Why the place saved under the user's own word wasn't taken. */
+    private var farAway = ""
     private var typed = false
     private var from = "request"
 
@@ -143,7 +146,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
             // A saved place in another city is probably an old one. Then a recent place can still fit.
             val far = Regex("(\\d+)(?:[.,]\\d+)? ?km").find(it.label)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { km -> km > FAR_KM && plain(to) in PERSONAL }
             if (far == null) { from = if (saved) "saved" else "request"; return Move.Tap(it) }
-            note = "your saved \"$to\" is $far km away"
+            farAway = "your saved \"$to\" is $far km away"
             saved = true
         }
         if (plain(to) !in PERSONAL) {
@@ -156,11 +159,25 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
         // Only the user knows which place this is, so a search would find someone else's school.
         if (!saved) { saved = true; tap(s, "Which line opens the user's saved places?")?.let { return it } }
         if (!recent) { recent = true; tap(s, "Which line opens the places the user went to recently?")?.let { return it } }
-        val guess = pick(s.items, "The user calls a place \"$to\". Which line is clearly that place? Use 0 when several lines could be it.", s)
-            ?: return Move.End("I need you: Which place is \"$to\"? ${if (note.isEmpty()) "Save it in the app under that name, or write" else "Write"} it in About you${if (note.isEmpty()) "" else ", because $note"}.")
+        // One guess only. The page may still be there because the app is slow.
+        if (guessed > 0 && guessed++ == 1) return Move.Wait
+        val near = s.items.filter { !it.field && !HERE.containsMatchIn(it.label) && fresh(it) && (km(it.label) ?: 1.0) in NEAR_KM..FAR_KM.toDouble() }
+        val guess = when {
+            guessed > 0 -> null
+            // The word for a school is in its name, so no model is needed when there is only one.
+            plain(to) in SCHOOL -> near.filter { A_SCHOOL.containsMatchIn(it.label) }.let { it.singleOrNull() ?: if (it.isEmpty()) null else guess(it, to, s) }
+            else -> guess(near, to, s)
+        } ?: return Move.End("I need you: Which place is \"$to\"? ${if (farAway.isEmpty()) "Save it in the app under that name, or write" else "Write"} it in About you${if (farAway.isEmpty()) "" else ", because $farAway"}.")
+        guessed = 1
         from = "recent"
-        note = "took a recent place for \"$to\"" + if (note.isEmpty()) "" else ", because $note"
+        note = "took a recent place for \"$to\"" + if (farAway.isEmpty()) "" else ", because $farAway"
         return Move.Tap(guess)
+    }
+
+    private fun guess(places: List<Screen.Item>, to: String, s: Screen) =
+        pick(places, "The user calls a place \"$to\". Which line is clearly that place? Use 0 when several lines could be it.", s)
+    private fun km(label: String) = Regex("(\\d+(?:[.,]\\d+)?) ?(k?m)(?![\\p{L}])", RegexOption.IGNORE_CASE).find(label)?.let { m ->
+        m.groupValues[1].replace(',', '.').toDoubleOrNull()?.let { if (m.groupValues[2].equals("m", ignoreCase = true)) it / 1_000 else it }
     }
 
     /** One way to ride. [inside] is the ride it is a choice of: apps hide such choices until that ride is opened. */
@@ -416,8 +433,13 @@ Answer the question with one JSON object and nothing else: {"ids": [<the numbers
         private val SAVER = Regex("saver|tiết kiệm|share|ghép", RegexOption.IGNORE_CASE)
         private val STANDARD = Regex("(?<![\\p{L}])(?:standard|tiêu chuẩn|thường)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private const val CLOSE = "Which line closes this without accepting or opening anything?"
-        private val PERSONAL = setOf("trường", "trường học", "trường tôi", "trường mình", "nhà", "nhà tôi", "nhà mình", "công ty", "cơ quan", "chỗ làm", "văn phòng",
-            "school", "my school", "home", "my home", "work", "my work", "office", "my office")
+        /** Nearer than this is where the user is. */
+        private const val NEAR_KM = 0.3
+        private val HERE = Regex("current location|vị trí hiện tại", RegexOption.IGNORE_CASE)
+        private val A_SCHOOL = Regex("universit|college|school|academy|(?<![\\p{L}])(?:trường|đại học|đh|học viện|cao đẳng)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+        private val SCHOOL = setOf("trường", "trường học", "trường tôi", "trường mình", "school", "my school")
+        private val PERSONAL = SCHOOL + setOf("nhà", "nhà tôi", "nhà mình", "công ty", "cơ quan", "chỗ làm", "văn phòng",
+            "home", "my home", "work", "my work", "office", "my office")
 
         private const val POPUP = "- popup: an advert, an offer or a notice on top that has to be closed first."
         private const val RIDE_PAGES = """$POPUP

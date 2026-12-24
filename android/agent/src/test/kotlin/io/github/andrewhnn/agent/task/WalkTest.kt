@@ -101,6 +101,24 @@ class WalkTest {
         assertEquals(listOf(1, 3, 5), seen)
     }
 
+    @Test fun guessesTheSchoolOnlyOnce() {
+        val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"trường"}"""), model({ "places" }, "saved places" to "Saved", "recently" to "Recent", "clearly that place" to "Tower"), {})
+        walk.choose(screen("field:Where to?", "Recent", "Saved"))
+        walk.choose(screen("field:Where to?", "Recent", "Saved", "trường, 102.38 km"))
+        val places = screen("field:Pickup school", "Current location", "Tower A, 0.06 km", "Some College, 0.1 km", "Đại học Nào Đó, 7.4 km", "A Shop, 2 km")
+        assertEquals("tap \"Đại học Nào Đó, 7.4 km\"", walk.name(walk.choose(places)))
+        assertEquals(Walk.Move.Wait, walk.choose(places))
+        val end = walk.choose(places) as Walk.Move.End
+        assertEquals(end.message, true, end.message.startsWith("I need you: Which place") && end.message.contains("102 km"))
+    }
+
+    @Test fun readsTheTierInBothLanguages() {
+        fun tier(goal: String, said: String = "") = plan(Plan.Kind.RIDE, goal, """{"tier":"$said"}""").tier
+        assertEquals(listOf("premium", "cheapest", "normal"), listOf("đặt xe máy loại cao cấp đến trường", "xe rẻ nhất về nhà", "Đặt GrabBike thường đến Some Mall").map { tier(it) })
+        assertEquals("premium", tier("to school", "cao cấp"))
+        assertEquals("electric", tier("an electric bike", "electric"))
+    }
+
     @Test fun leavesAFarSavedPlace() {
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"trường"}"""), model({ "places" }, "saved places" to "Saved", "recently" to "Recent", "clearly that place" to "University"), {})
         assertEquals("tap \"Saved\"", walk.name(walk.choose(screen("field:Where to?", "Recent", "Saved"))))
