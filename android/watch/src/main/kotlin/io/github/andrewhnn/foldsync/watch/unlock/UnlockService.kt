@@ -77,7 +77,6 @@ class UnlockService : Service() {
     private var pairNonce: ByteArray? = null
 
     private val endPairing = Runnable { setPairing(false) }
-    private val endQuestion = Runnable { question?.let { answer(false) } }
 
     private val adapterState = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -282,24 +281,20 @@ class UnlockService : Service() {
         update { it.copy(canLock = true) }
     }
 
+    /** A notification that stays until it is answered or the Mac takes the question back by disconnecting. */
     private fun ask(challenge: Wire.Request.Challenge) {
         question = challenge
         sessionNonce = null
         update { it.copy(asking = true, canLock = false) }
-        main.removeCallbacks(endQuestion)
-        main.postDelayed(endQuestion, QUESTION_MS)
-
-        val builder = Notification.Builder(this, ASK)
+        val notification = Notification.Builder(this, ASK)
             .setSmallIcon(R.drawable.ic_unlock)
-            .setContentTitle("Unlock your Mac?")
-            .setCategory(Notification.CATEGORY_CALL)
+            .setContentTitle("Mac is locked")
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(openApp())
-            .setTimeoutAfter(QUESTION_MS)
             .addAction(action("Unlock", true))
-            .addAction(action("No", false))
-        if (notifications.canUseFullScreen()) builder.setFullScreenIntent(openApp(), true)
-        notifications.notify(ASK_ID, builder.build())
+            .addAction(action("Not now", false))
+            .build()
+        notifications.notify(ASK_ID, notification)
     }
 
     fun answer(yes: Boolean) {
@@ -311,7 +306,6 @@ class UnlockService : Service() {
 
     private fun dismissQuestion() {
         question = null
-        main.removeCallbacks(endQuestion)
         notifications.cancel(ASK_ID)
         update { it.copy(asking = false) }
     }
@@ -373,16 +367,11 @@ class UnlockService : Service() {
     private fun openApp(): PendingIntent =
         PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
 
-    private fun NotificationManager.canUseFullScreen() =
-        android.os.Build.VERSION.SDK_INT < 34 || canUseFullScreenIntent()
-
     companion object {
         private const val TAG = "FoldSyncUnlock"
         private const val QUIET = "running"
         private const val ASK = "ask"
         private const val ASK_ID = 2
-        /** A little less than the Mac waits. */
-        private const val QUESTION_MS = 23_000L
         private const val PAIRING_MS = 120_000L
         private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
         val PERMISSIONS = arrayOf(

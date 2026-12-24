@@ -26,7 +26,6 @@ import io.github.andrewhnn.foldsync.watch.unlock.UnlockService
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setTurnScreenOn(true) // opened by the Mac's question
         if (!UnlockService.start(this)) askPermissions.launch(UnlockService.PERMISSIONS)
         setContent { MaterialTheme { AppScaffold { Home() } } }
     }
@@ -54,7 +53,7 @@ class MainActivity : ComponentActivity() {
                     state.asking -> {
                         title("Unlock your Mac?")
                         main("Unlock") { service?.answer(true) }
-                        other("No") { service?.answer(false); finish() }
+                        other("Not now") { service?.answer(false); finish() }
                     }
                     state.codeConfirmed -> {
                         title("Watch confirmed")
@@ -75,7 +74,7 @@ class MainActivity : ComponentActivity() {
                     else -> {
                         title("Bridge")
                         if (state.canLock) main("Lock Mac") { service?.lockMac() }
-                        else text(if (state.paired) "Wake your Mac to unlock it from here." else "Pair with Bridge on your Mac to start.")
+                        else text(if (state.paired) "When your Mac is locked and near, a notification lets you unlock it." else "Pair with Bridge on your Mac to start.")
                         other(if (state.paired) "Pair again" else "Pair") { service?.setPairing(true) }
                     }
                 }

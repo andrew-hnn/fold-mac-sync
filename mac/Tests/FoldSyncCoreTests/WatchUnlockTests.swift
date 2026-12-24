@@ -47,14 +47,13 @@ final class WatchUnlockTests: XCTestCase {
 
     func testPolicy() {
         let p = UnlockPolicy()
-        XCTAssertTrue(p.mayLook(lockedFor: 600, sinceWake: 1, sinceInput: 600, alreadyTyped: false))
-        XCTAssertTrue(p.mayLook(lockedFor: 600, sinceWake: 300, sinceInput: 1, alreadyTyped: false))
-        // Locked by hand a moment ago: the shortcut itself isn't someone coming back.
-        XCTAssertFalse(p.mayLook(lockedFor: 2, sinceWake: nil, sinceInput: 2, alreadyTyped: false))
-        XCTAssertFalse(p.mayLook(lockedFor: 600, sinceWake: 60, sinceInput: 60, alreadyTyped: false))
-        XCTAssertFalse(p.mayLook(lockedFor: 13 * 3600, sinceWake: 1, sinceInput: 1, alreadyTyped: false))
-        XCTAssertFalse(p.mayLook(lockedFor: nil, sinceWake: 1, sinceInput: 1, alreadyTyped: false))
-        XCTAssertFalse(p.mayLook(lockedFor: 600, sinceWake: 1, sinceInput: 1, alreadyTyped: true))
+        XCTAssertTrue(p.mayAsk(lockedFor: 5, displayAwake: true, alreadyTyped: false))
+        XCTAssertTrue(p.mayAsk(lockedFor: 3600, displayAwake: true, alreadyTyped: false))
+        XCTAssertFalse(p.mayAsk(lockedFor: 1, displayAwake: true, alreadyTyped: false))
+        XCTAssertFalse(p.mayAsk(lockedFor: 600, displayAwake: false, alreadyTyped: false))
+        XCTAssertFalse(p.mayAsk(lockedFor: 13 * 3600, displayAwake: true, alreadyTyped: false))
+        XCTAssertFalse(p.mayAsk(lockedFor: nil, displayAwake: true, alreadyTyped: false))
+        XCTAssertFalse(p.mayAsk(lockedFor: 600, displayAwake: true, alreadyTyped: true))
     }
 
     func testSignalFilter() {

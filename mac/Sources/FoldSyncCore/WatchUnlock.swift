@@ -123,24 +123,19 @@ public enum WatchUnlock {
     }
 }
 
-/// When a locked Mac may look for the watch. Someone has to be at the Mac: the display just woke, or the
-/// keyboard or pointer was used. Otherwise locking the Mac by hand would have the watch ask at once.
+/// When a locked Mac asks the watch: as long as its lock screen is showing.
 public struct UnlockPolicy {
     /// Longer than this and the password has to be typed.
     public var maxLocked: TimeInterval = 12 * 3600
-    /// How long after the wake or the input the Mac keeps looking.
-    public var window: TimeInterval = 10
-    /// Input this soon after locking belongs to the locking itself.
-    public var settle: TimeInterval = 3
+    /// Gives the lock screen time to appear.
+    public var settle: TimeInterval = 2
 
     public init() {}
 
-    /// `lockedFor` is nil when the time of locking isn't known (FoldSync started while locked).
-    public func mayLook(lockedFor: TimeInterval?, sinceWake: TimeInterval?, sinceInput: TimeInterval,
-                        alreadyTyped: Bool) -> Bool {
-        guard !alreadyTyped, let lockedFor, lockedFor < maxLocked else { return false }
-        if let sinceWake, sinceWake <= window { return true }
-        return sinceInput <= window && lockedFor - sinceInput >= settle
+    /// `lockedFor` is nil when the time of locking isn't known (Bridge started while locked).
+    public func mayAsk(lockedFor: TimeInterval?, displayAwake: Bool, alreadyTyped: Bool) -> Bool {
+        guard displayAwake, !alreadyTyped, let lockedFor else { return false }
+        return lockedFor >= settle && lockedFor < maxLocked
     }
 }
 
@@ -183,7 +178,7 @@ public struct SignalFilter {
 /// never locks by itself.
 public struct LeaveDetector {
     /// dB below the "near" level before the watch counts as gone; signal strength jumps around.
-    public var margin = 12
+    public static let margin = 12
     public var delay: TimeInterval = 10
 
     private var armed = false
@@ -195,7 +190,7 @@ public struct LeaveDetector {
     public mutating func sample(rssi: Int?, near: Int, at now: Date) -> Bool {
         if let rssi, rssi >= near { armed = true }
         guard armed else { return false }
-        if let rssi, rssi >= near - margin {
+        if let rssi, rssi >= near - Self.margin {
             farSince = nil
             return false
         }

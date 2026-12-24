@@ -58,7 +58,6 @@ final class WatchUnlocker: ObservableObject {
 
     private var locked = false
     private var lockedAt: Date?
-    private var wokeAt: Date?
     /// One try per lock: a wrong stored password must not run into macOS's retry delay.
     private var typed = false
     /// Between the tap on the watch and the password going in.
@@ -86,7 +85,7 @@ final class WatchUnlocker: ObservableObject {
             self.signalFilter.add(rssi, at: Date())
             if self.showingSettings { self.signal = rssi }
         }
-        central.onUnanswered = { [weak self] in self?.quietUntil = Date().addingTimeInterval(30) }
+        central.onUnanswered = { [weak self] in self?.quietUntil = Date().addingTimeInterval(5) }
         central.onAttached = { [weak self] in self?.wasAttached = true }
         central.onLockRequested = { [weak self] in
             guard let self, !self.locked else { return }
@@ -132,7 +131,6 @@ final class WatchUnlocker: ObservableObject {
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.wokeAt = Date()
                 self?.quietUntil = .distantPast
                 self?.tick()
             }
@@ -163,7 +161,6 @@ final class WatchUnlocker: ObservableObject {
         wasAttached = central.isAttached
         locked = false
         lockedAt = nil
-        wokeAt = nil
         update()
     }
 
@@ -207,12 +204,13 @@ final class WatchUnlocker: ObservableObject {
     private func refreshScan() {
         if pairState != .idle { return } // pairing owns the radio
         if locked {
-            if typed || unlocking || central.isAsking { return } // unlocking, or waiting for the tap
+            if typed || unlocking { return }
             let now = Date()
-            if isReady, let pairing, now >= quietUntil, !LockScreen.isDisplayAsleep,
-               policy.mayLook(lockedFor: lockedAt.map { now.timeIntervalSince($0) },
-                              sinceWake: wokeAt.map { now.timeIntervalSince($0) },
-                              sinceInput: LockScreen.sinceInput, alreadyTyped: typed) {
+            // The question goes away when the display sleeps or the watch leaves, and comes back with them.
+            let left = central.isAsking && signalFilter.level(at: now).map { $0 < Int(minRSSI) - LeaveDetector.margin } ?? false
+            if isReady, let pairing, now >= quietUntil, !left,
+               policy.mayAsk(lockedFor: lockedAt.map { now.timeIntervalSince($0) },
+                             displayAwake: !LockScreen.isDisplayAsleep, alreadyTyped: typed) {
                 central.start(.challenge(pairing, minRSSI: Int(minRSSI)))
             } else {
                 central.stop()
@@ -235,7 +233,7 @@ final class WatchUnlocker: ObservableObject {
             quietUntil = .distantFuture // until the next wake or lock
         case .watchLocked:
             lastResult = "The watch was locked or off the wrist"
-            quietUntil = Date().addingTimeInterval(3) // no question was shown
+            quietUntil = Date().addingTimeInterval(10) // no question was shown
         case .noScreenLock: lastResult = "Set a PIN or pattern on the watch"
         case .notPaired, .badSignature: lastResult = "The watch doesn't know this Mac. Pair it again."
         case .pairingClosed, .failed: break
@@ -265,7 +263,7 @@ final class WatchUnlocker: ObservableObject {
                 try? await Task.sleep(nanoseconds: 200_000_000)
             }
             guard locked, LockScreen.sinceKey > 0.7, LockScreen.type(password) else {
-                // Nothing was submitted, so the watch may ask again once someone touches the Mac.
+                // Nothing was submitted, so the watch may ask again.
                 appLog.info("Watch unlock: no password field, or it was in use")
                 lastResult = "The lock screen wasn't ready for the password"
                 quietUntil = Date().addingTimeInterval(3)
@@ -364,7 +362,7 @@ struct WatchUnlockSettings: View {
                     .disabled(!unlocker.isPaired || !unlocker.hasPassword)
                 LabeledContent("Last unlock", value: unlocker.lastResult)
             } footer: {
-                caption("Wake the Mac or touch it, then tap Unlock on the watch. After a restart, or 12 hours locked, type your password as usual.")
+                caption("While the lock screen is showing and the watch is near, the watch has a notification with Unlock. After a restart, or 12 hours locked, type your password as usual.")
             }
 
             Section("Watch") { pairingRows }

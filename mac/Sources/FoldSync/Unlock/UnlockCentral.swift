@@ -33,7 +33,7 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     var onSignal: ((Int) -> Void)?
     /// The wearer of the paired, unlocked watch confirmed the unlock.
     var onProof: (() -> Void)?
-    /// The question is over without an unlock and without a refusal: nobody answered, or the link dropped.
+    /// The link dropped before the wearer answered.
     var onUnanswered: (() -> Void)?
     var onAttached: (() -> Void)?
     var onLockRequested: (() -> Void)?
@@ -48,8 +48,6 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private static let reply = CBUUID(string: WatchUnlock.replyUUID)
     /// Connecting, discovery and subscribing.
     private static let connectTimeout: TimeInterval = 6
-    /// For the wearer to look and tap.
-    private static let answerTimeout: TimeInterval = 25
     private static let retryAfter: TimeInterval = 3
     /// A watch that is off the wrist would otherwise be woken again and again.
     private static let attachRetryAfter: TimeInterval = 60
@@ -60,6 +58,7 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var peripheral: CBPeripheral?
     private var requestChar: CBCharacteristic?
     private var timeout: DispatchWorkItem?
+    private var signalTimer: DispatchWorkItem?
     private var notBefore: [UUID: Date] = [:]
     private var filters: [UUID: SignalFilter] = [:]
 
@@ -104,6 +103,8 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private func drop() {
         timeout?.cancel()
         timeout = nil
+        signalTimer?.cancel()
+        signalTimer = nil
         if let p = peripheral, manager?.state == .poweredOn { manager?.cancelPeripheralConnection(p) }
         peripheral = nil
         requestChar = nil
@@ -154,9 +155,11 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
                 return giveUp("signing failed")
             }
             self.nonce = nonce
+            // Stays on the watch until it is answered or the caller stops.
+            timeout?.cancel()
             isAsking = true
-            arm(Self.answerTimeout, "nobody answered")
             send(message)
+            readSignal()
         case .attach(let pairing):
             let nonce = Self.random()
             guard let message = try? WatchUnlock.attach(nonce: nonce, key: pairing.macKey) else {
@@ -236,12 +239,12 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     private func readSignal() {
-        guard isAttached, let p = peripheral else { return }
+        guard isAttached || isAsking, let p = peripheral else { return }
         p.readRSSI()
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.signalInterval) { [weak self, weak p] in
-            guard let self, let p, p === self.peripheral else { return }
-            self.readSignal()
-        }
+        signalTimer?.cancel()
+        let next = DispatchWorkItem { [weak self] in self?.readSignal() }
+        signalTimer = next
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.signalInterval, execute: next)
     }
 
     // MARK: CBCentralManagerDelegate

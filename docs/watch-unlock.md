@@ -1,8 +1,8 @@
 # Unlocking the Mac from the watch
 
 A feature of FoldSync: its Galaxy Watch app (`android/watch`) and its Mac app. Nothing goes through the Fold.
-Coming back to the locked Mac and waking or touching it makes the watch ask "Unlock your Mac?"; the Mac unlocks
-after a tap. The watch can lock the Mac again, and optionally the Mac locks when the watch leaves.
+While the locked Mac's lock screen is showing, a watch nearby has a notification with Unlock; the Mac unlocks after
+a tap. The watch can lock the Mac again, and optionally the Mac locks when the watch leaves.
 
 ## How the Mac unlocks
 
@@ -18,9 +18,11 @@ Locking uses `SACLockScreenImmediate` from the private login.framework, else Con
 
 ## When the watch is asked
 
-Only when someone is at the Mac: within 10 s of the display waking, or of key or pointer input at least 3 s after
-locking. The watch must be at the chosen signal strength: the median of the last 5 readings, over at least 0.6 s. No answer: ask again after 30 s at the earliest. "No":
-not again until the next wake or lock. After 12 hours locked the password has to be typed.
+While the lock screen is showing (from 2 s after locking, display awake) and the watch is near: the median of the
+last 5 signal readings, over at least 0.6 s, reaches the chosen strength. The watch then has a notification with
+Unlock. It stays until it is answered; the Mac takes it back by disconnecting when it is unlocked another way, the
+display sleeps, or the watch falls 12 dB below the chosen strength. "Not now" lasts until the next wake or lock.
+After 12 hours locked the password has to be typed.
 
 ## Security
 
