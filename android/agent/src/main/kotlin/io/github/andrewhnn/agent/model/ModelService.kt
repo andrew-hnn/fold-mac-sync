@@ -49,7 +49,8 @@ class ModelService : Service() {
         val task = java.util.concurrent.FutureTask<Unit>({
             unload?.cancel(false)
             try {
-                val engine = (loaded ?: Gemma.open(this).also { loaded = it }).engine
+                // Six clips of 30 s, as Recap sends them, need about 4,700 tokens.
+                val engine = (loaded ?: Gemma.open(this, Gemma.MAX_TOKENS).also { loaded = it }).engine
                 cb.onText(id, Gemma.answer(engine, clips(), prompt, system))
             } catch (e: Throwable) {
                 runCatching { cb.onError(id, e.message ?: e.toString()) }
