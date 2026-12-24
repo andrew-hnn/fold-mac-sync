@@ -39,8 +39,8 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     var secret = false
         private set
 
-    /** The page says itself that it isn't there yet. */
-    val loading get() = items.any { LOADING.matches(it.label) }
+    /** The page says itself that it isn't there yet. A full page can still have one part that loads. */
+    val loading get() = items.size < 10 && items.any { LOADING.matches(it.label) }
 
     fun item(id: Int) = items.firstOrNull { it.id == id }
     fun shows(words: String) = items.any { it.label.contains(words, ignoreCase = true) }
