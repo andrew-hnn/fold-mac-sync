@@ -75,7 +75,9 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     /** The page line by line, which Gemma reads better than one item after another. */
     fun rows(): List<Row> {
         val rows = mutableListOf<MutableList<Item>>()
-        for (i in items.filter { it.text.any(Char::isLetterOrDigit) || it.field }.sortedBy { it.y }) {
+        // A switch often repeats the words of its row, which says whether it is on already.
+        val twice = items.filter { i -> i.switch && i.label.isNotEmpty() && items.any { it !== i && it.id < i.id && STATE.containsMatchIn(it.text) && it.text.startsWith(i.label) } }
+        for (i in (items - twice.toSet()).filter { it.text.any(Char::isLetterOrDigit) || it.field }.sortedBy { it.y }) {
             val row = rows.lastOrNull()
             if (row != null && i.y - row[0].y < height / 100) row += i else rows += mutableListOf(i)
         }
@@ -152,11 +154,15 @@ class Screen private constructor(val app: String, val width: Int, val height: In
 
     private fun buttons(n: Node): List<Node> = n.children.flatMap { if (it.tappable || it.field) listOf(it) else buttons(it) }
 
-    private fun clean(s: String) = s.replace(Regex("\\s+"), " ").trim()
+    /** Lines of a list stay apart. Two lines can be one name that didn't fit. */
+    private fun clean(s: String) = s.trim().let { if (it.count { c -> c == '\n' } > 1) it.replace(Regex("\\s*\\n\\s*"), ", ") else it }.replace(Regex("\\s+"), " ").replace(HINT, "")
 
     companion object {
         private const val LABEL = 90
         private const val TEXT = 400
+        /** What a screen reader adds to a row. */
+        private val HINT = Regex("(?:[ ,.]+|^)double[- ]tap to [^,.]*\\.?", RegexOption.IGNORE_CASE)
+        private val STATE = Regex(" \\((?:on|off)\\)$")
         private val USED = Regex("(\\d+(?:[.,]\\d+)?) ?(GB|TB|)(?: used)? ?(?:/|of) ?(\\d+(?:[.,]\\d+)?) ?(GB|TB)", RegexOption.IGNORE_CASE)
         private val LOADING = Regex("(?:loading|please wait|đang tải|vui lòng (?:đợi|chờ))[ .…]*", RegexOption.IGNORE_CASE)
         /** Some apps leave a picture's name from the code where its description belongs. It would come before the real name of a row. */
