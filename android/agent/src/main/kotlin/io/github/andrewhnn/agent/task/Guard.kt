@@ -11,6 +11,9 @@ object Guard {
     /** Bare confirm buttons, ratings and tips, and ways into the baskets and orders the user already has. */
     private val START = Regex("^(?:confirm|xác nhận|order|reorder|place|đặt(?! món| đồ ăn))(?![\\p{L}])|^(?:manage|quản lý|[1-5] (?:stars?|sao))$|^(?:rate|submit|send|tip|gửi|đánh giá)(?![\\p{L}])" +
         "|order again|\\b(?:cart|basket)\\b|giỏ hàng", RegexOption.IGNORE_CASE)
+    /** Saving a place changes the user's account, and a note reaches the driver. */
+    private val SAVE = Regex("^(?:save|lưu)(?![\\p{L}])|\\b(?:save|add) (?:this |a |new )?(?:place|location|home|work)\\b|(?:lưu|thêm) (?:địa điểm|địa chỉ|nhà|nơi làm việc)", RegexOption.IGNORE_CASE)
+    private val NOTE = Regex("\\bnotes?\\b.*\\b(?:driver|pick-?up)\\b|\\b(?:driver|pick-?up)\\b.*\\bnotes?\\b|(?:ghi chú|lời nhắn|nhắn).*(?:tài xế|điểm đón)", RegexOption.IGNORE_CASE)
     /** Buttons with only an icon are known by their name in the app's code. */
     private val ICON = Regex("(?:^| )(?:add|plus|minus|cart|basket|checkout|order|pay|book|confirm|delete|remove|star|rate|rating|tip|submit|send)(?: |$)", RegexOption.IGNORE_CASE)
     private val CHECK = Regex("captcha|\\botp\\b|mã xác (?:minh|thực)|verification code|unusual activity|hoạt động bất thường", RegexOption.IGNORE_CASE)
@@ -32,8 +35,11 @@ object Guard {
 
     fun never(item: Screen.Item, screen: Screen): Boolean {
         if (PLACE.containsMatchIn(item.label) && screen.items.none { PRICE.containsMatchIn(it.label) }) return false
-        return NEVER.containsMatchIn(item.label) || START.containsMatchIn(item.label) || RIDE.containsMatchIn(item.label) || item.icon && ICON.containsMatchIn(item.label)
+        return NEVER.containsMatchIn(item.label) || START.containsMatchIn(item.label) || RIDE.containsMatchIn(item.label) || SAVE.containsMatchIn(item.label) || item.icon && ICON.containsMatchIn(item.label)
     }
+
+    /** Text fields that stay the user's own. */
+    fun usersOwn(field: Screen.Item) = NOTE.containsMatchIn(field.label)
 
     /** Why nothing may be done on this screen, or null. */
     fun stop(screen: Screen): String? = when {
