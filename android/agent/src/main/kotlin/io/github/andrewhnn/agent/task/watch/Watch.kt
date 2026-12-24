@@ -168,7 +168,7 @@ class Watch(
         private val CLOCK_ASKED = Regex("\\d:\\d\\d|depart|schedule|giờ")
 
         /** Words of a request that don't name anything on a screen. */
-        private val FILLER = ("a an the me my i you tell notify alert let know when if once as soon is are be been get gets has have drop drops go goes fall falls " +
+        private val FILLER = ("a an the car me my i you tell notify alert let know when if once as soon is are be been get gets has have drop drops go goes fall falls " +
             "come comes become becomes change changes to for of on in at it its there this that any some one ride rides price prices cost costs fare fee " +
             "time wait watch watching check keep eye app ready arrive arrives arriving cheaper cheap driver order food delivery please new show shows " +
             "appear appears available and or with from minute minutes away " +
