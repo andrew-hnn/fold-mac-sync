@@ -60,6 +60,13 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         return out.toString().trim()
     }
 
+    /** All text with an empty line where the page leaves a gap, and with what is a button, so that it says what belongs together. */
+    fun grouped(): String {
+        val gaps = items.zipWithNext { a, b -> b.y - a.y }.filter { it > 0 }.sorted()
+        val wide = (gaps.getOrNull(gaps.size / 2) ?: 0) * 3 / 2
+        return items.mapIndexed { i, item -> (if (i > 0 && item.y - items[i - 1].y > wide) "\n" else "") + item.text + if (item.tappable && !item.field) " [button]" else "" }.joinToString("\n")
+    }
+
     /** [above] is the text of what holds [n]: web pages give a row once whole and once in parts. */
     private fun walk(n: Node, above: String = "") {
         if (n.secret) secret = true

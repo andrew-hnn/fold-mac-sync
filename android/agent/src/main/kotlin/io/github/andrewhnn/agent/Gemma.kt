@@ -109,8 +109,8 @@ object Gemma {
         return Loaded(engine, backend, System.currentTimeMillis() - t0)
     }
 
-    /** Loads the NPU build: text on the NPU, audio on the CPU. No fallback, so a test can't pass on another backend. */
-    fun openNpu(ctx: Context, small: Boolean = false): Loaded {
+    /** Loads the NPU build: text on the NPU, audio on the CPU. No fallback, so a test can't pass on another backend. [vision] is where pictures are read: npu, gpu or cpu. */
+    fun openNpu(ctx: Context, small: Boolean = false, vision: String = ""): Loaded {
         val file = npuFile(ctx, small)
         check(file.exists()) { "${file.name} isn't on the phone" }
         val libs = ctx.applicationInfo.nativeLibraryDir
@@ -120,6 +120,7 @@ object Gemma {
         val engine = Engine(EngineConfig(
             modelPath = file.path,
             backend = Backend.NPU(nativeLibraryDir = libs),
+            visionBackend = when (vision) { "npu" -> Backend.NPU(nativeLibraryDir = libs); "gpu" -> Backend.GPU(); "cpu" -> Backend.CPU(); else -> null },
             audioBackend = Backend.CPU(),
             maxNumTokens = DEFAULT_TOKENS,
             cacheDir = ctx.cacheDir.path,
@@ -144,7 +145,7 @@ object Gemma {
      * One decision, after at most [thinking] tokens of thought. Each step is a fresh conversation, so old screens don't
      * fill the context.
      */
-    fun decide(engine: Engine, rules: String, situation: String, thinking: Int = 0): String {
+    fun decide(engine: Engine, rules: String, situation: String, thinking: Int = 0, picture: ByteArray? = null): String {
         val config = ConversationConfig(
             systemInstruction = Contents.of(rules),
             samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 1.0),
@@ -152,7 +153,7 @@ object Gemma {
             maxOutputToken = 350 + thinking,
         )
         return engine.createConversation(config).use {
-            val reply = it.sendMessage(Contents.of(Content.Text(situation)))
+            val reply = it.sendMessage(Contents.of(*listOfNotNull(picture?.let(Content::ImageBytes), Content.Text(situation)).toTypedArray()))
             val answer = reply.toString().trim()
             Log.i("AgentProbe", "Thought ${reply.channels["thought"]?.length ?: 0} characters, answered ${answer.length}")
             answer
