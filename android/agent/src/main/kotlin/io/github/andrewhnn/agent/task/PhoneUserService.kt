@@ -123,10 +123,17 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             left = b.left, top = b.top, right = b.right, bottom = b.bottom,
             tappable = seen && n.isClickable, field = seen && n.isEditable, on = n.isChecked || n.isSelected || n.stateDescription?.let(ON::matches) == true, secret = seen && n.isPassword,
             switch = n.isCheckable && n.className?.let { "Switch" in it || "CheckBox" in it || "Toggle" in it } == true,
-            spoken = n.text.isNullOrBlank(), heading = n.isHeading, entry = n.collectionItemInfo != null,
+            spoken = n.text.isNullOrBlank(), heading = n.isHeading, entry = n.collectionItemInfo != null, spins = seen && spins(n),
             // In the order they are drawn, so the last one is on top.
             children = children(n).sortedBy { it.drawingOrder }.map(::read),
         )
+    }
+
+    /** A progress bar without an amount: something is loading. */
+    private fun spins(n: AccessibilityNodeInfo): Boolean {
+        val range = n.rangeInfo ?: return n.className?.toString() == "android.widget.ProgressBar"
+        // RANGE_TYPE_INDETERMINATE, new in Android 16.
+        return range.type == 3
     }
 
     private fun children(n: AccessibilityNodeInfo) = (0 until n.childCount).mapNotNull { n.getChild(it) }

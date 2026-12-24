@@ -13,6 +13,7 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
+import com.google.ai.edge.litertlm.ResponseFormat
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import java.io.File
@@ -155,17 +156,28 @@ Write texts in the language of the request."""
 
     /**
      * One decision, after at most [thinking] tokens of thought. Each step is a fresh conversation, so old screens don't
-     * fill the context.
+     * fill the context. The answer has to fit [shape], a JSON schema, when there is one.
      */
-    fun decide(engine: Engine, rules: String, situation: String, thinking: Int = 0, pictures: List<ByteArray> = emptyList()): String {
+    fun decide(engine: Engine, rules: String, situation: String, shape: String? = null, thinking: Int = 0, pictures: List<ByteArray> = emptyList()): String {
+        if (shape != null && shapes) runCatching { return turn(engine, rules, situation, shape, thinking, pictures) }
+            // Without it the answer is only asked for in words, which mostly works too.
+            .onFailure { shapes = false; Log.w("AgentProbe", "No schemas on this model: ${it.message}") }
+        return turn(engine, rules, situation, null, thinking, pictures)
+    }
+
+    /** False once the library refused a schema, so that the next questions don't try again. */
+    @Volatile private var shapes = true
+
+    private fun turn(engine: Engine, rules: String, situation: String, shape: String?, thinking: Int, pictures: List<ByteArray>): String {
         val config = ConversationConfig(
+            enableResponseFormat = shape != null,
             systemInstruction = Contents.of("$SYSTEM\n\n$rules"),
             samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 1.0),
             thinkingConfig = ThinkingConfig(enableThinking = thinking > 0, thinkingTokenBudget = thinking),
             maxOutputToken = 350 + thinking,
         )
         return engine.createConversation(config).use {
-            val reply = it.sendMessage(Contents.of(*(pictures.map { Content.ImageBytes(it) } + Content.Text(situation)).toTypedArray()))
+            val reply = it.sendMessage(Contents.of(*(pictures.map { Content.ImageBytes(it) } + Content.Text(situation)).toTypedArray()), responseFormat = shape?.let { s -> ResponseFormat.json(s) })
             val answer = reply.toString().trim()
             Log.i("AgentProbe", "Thought ${reply.channels["thought"]?.length ?: 0} characters, answered ${answer.length}")
             answer

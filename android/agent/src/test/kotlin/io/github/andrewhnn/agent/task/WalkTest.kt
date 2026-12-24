@@ -11,7 +11,7 @@ class WalkTest {
     }
 
     /** A model that names [page] and answers each question with the line that contains the words given for it, or 0. */
-    private fun model(page: () -> String, vararg answers: Pair<String, String>) = { rules: String, situation: String ->
+    private fun model(page: () -> String, vararg answers: Pair<String, String>) = Ask { rules, situation, shape ->
         if ("kind of page" in rules) "{\"page\":\"${page()}\"}"
         else {
             val words = answers.firstOrNull { it.first in situation.substringAfterLast("\n\n") }?.second?.split("|").orEmpty()
@@ -22,6 +22,16 @@ class WalkTest {
 
     private fun plan(kind: Plan.Kind, goal: String, form: String) = Plan(kind, goal).also { it.filled = JSONObject(form) }
     private val list = screen("Saver Bike, 3 mins, 52.000₫, 60.000₫", "Standard Bike, 3 mins, 58.000₫", "Saver Car, 104.000₫", bottom = "Book")
+
+    @Test fun offersOnlyTheLinesOnTheScreen() {
+        val shapes = mutableListOf<String>()
+        val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","vehicle":"bike"}"""), { rules, _, shape -> shapes += shape; if ("kind of page" in rules) "{\"page\":\"home\"}" else "{\"id\":0}" }, {})
+        walk.lineOn(screen("Food", "Rides", bottom = "Help"), "Which line opens rides?")
+        walk.choose(screen("Food", "Rides", bottom = "Help"))
+        assertEquals("""{"type":"object","properties":{"id":{"enum":[0,1,2,3]}},"required":["id"],"additionalProperties":false}""", shapes[0])
+        assertEquals("""{"type":"object","properties":{"page":{"enum":["popup","home","start","places","pickup","other"]}},"required":["page"],"additionalProperties":false}""", shapes[1])
+        for (kind in Plan.Kind.entries) JSONObject(Plan(kind, "x").shape)
+    }
 
     @Test fun takesTheCheapestBike() {
         var page = "home"
@@ -38,7 +48,7 @@ class WalkTest {
     }
 
     @Test fun knowsTheNextTapWithoutTheModel() {
-        val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"Some Mall","vehicle":"bike"}"""), { _, _ -> error("no question needed") }, {})
+        val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"Some Mall","vehicle":"bike"}"""), { _, _, _ -> error("no question needed") }, {})
         val home = screen("Food", "Bike", "Car")
         assertEquals(true, walk.knows(home))
         assertEquals("tap \"Bike\"", walk.name(walk.choose(home)))
@@ -133,13 +143,13 @@ class WalkTest {
     }
 
     /** A model that says the answer is in the lines with [proof], in the words of [answer]. */
-    private fun looker(proof: String, answer: String, sees: (String) -> Unit = {}) = { rules: String, situation: String ->
+    private fun looker(proof: String, answer: String, sees: (String) -> Unit = {}) = Ask { rules, situation, shape ->
         when {
             "comes next" in rules -> "{\"next\":\"A\"}"
             "that answer a question" in rules -> situation.substringAfter("Lines:\n").let { text -> sees(text)
                 "{\"ids\":${text.lines().filter { Regex(proof).containsMatchIn(it.substringAfter(": ")) }.map { it.substringAfter("L").substringBefore(":") }},\"answer\":\"$answer\"}" }
             "Compare an answer" in rules -> "{\"yes\":true}"
-            else -> model({ "" }, "for this step" to "Schedule")(rules, situation)
+            else -> model({ "" }, "for this step" to "Schedule")(rules, situation, shape)
         }
     }
     private fun lookup(steps: String = "\"Open the schedule\"") = plan(Plan.Kind.LOOKUP, "lịch hôm nay", """{"question":"today's classes","steps":[$steps]}""")
@@ -212,7 +222,7 @@ class WalkTest {
             Node("app", "Battery", "", 0, 100, 1000, 200, tappable = true), Node("app", "Message", "", 0, 200, 1000, 300, field = true), Node("app", "Search", "", 0, 300, 1000, 400, field = true))))
         assertEquals(listOf(true, false, true, false), rows.items.map(Guard::changes))
         val lookup = plan(Plan.Kind.LOOKUP, "x", """{"question":"x","steps":["Wi-Fi"]}""")
-        assertEquals(true, Walk(lookup, { r, _ -> if ("comes next" in r) "{\"next\":1}" else "{\"id\":1}" }, {}).choose(rows) !is Walk.Move.Tap)
+        assertEquals(true, Walk(lookup, { r, _, _ -> if ("comes next" in r) "{\"next\":1}" else "{\"id\":1}" }, {}).choose(rows) !is Walk.Move.Tap)
         assertEquals("Give the answer.", lookup.problem(JSONObject("""{"status":"done"}"""), rows))
         assertEquals("Answer: 80%", lookup.summary(JSONObject("""{"status":"done","answer":"80%"}"""), rows))
     }
@@ -254,7 +264,7 @@ class WalkTest {
         var next = "1"
         val form = """{"outcome":"the app can be installed","steps":["Open the charts","Open the first app","Install it"]}"""
         val answer = model({ "" }, "Open the charts" to "Top charts", "Open the first app" to "1, Some App", "Install it" to "Install")
-        val walk = Walk(plan(Plan.Kind.OTHER, "", form), { r, s -> if ("comes next" in r) "{\"next\":\"$next\"}" else answer(r, s) }, {})
+        val walk = Walk(plan(Plan.Kind.OTHER, "", form), { r, s, shape -> if ("comes next" in r) "{\"next\":\"$next\"}" else answer(r, s, shape) }, {})
         fun store(vararg lines: String) = Screen.of(Node("com.android.vending", right = 1000, bottom = 2000, children =
             lines.mapIndexed { i, t -> Node("com.android.vending", t, "", 0, i * 100, 1000, i * 100 + 100, tappable = true) }))
         assertEquals("tap \"Top charts\"", walk.name(walk.choose(store("For you", "Top charts"))))

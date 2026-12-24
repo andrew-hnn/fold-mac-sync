@@ -213,7 +213,7 @@ suspend fun Hands.settle(before: String, ms: Long, same: Boolean = false, known:
         val screen = runCatching { read() }.getOrNull()?.takeIf { it.items.isNotEmpty() && !it.loading }
         val now = screen?.outline().orEmpty()
         if (screen != null && now != before && known(screen)) return
-        if (now.isNotEmpty() && now == last && (now != before || same && System.currentTimeMillis() - start >= SAME_MS)) return
+        if (now.isNotEmpty() && now == last && screen?.spins != true && (now != before || same && System.currentTimeMillis() - start >= SAME_MS)) return
         last = now
         delay(CHECK_MS)
     }

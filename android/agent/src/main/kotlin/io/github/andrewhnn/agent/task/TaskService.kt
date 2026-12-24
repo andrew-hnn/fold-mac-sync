@@ -142,7 +142,7 @@ class TaskService : Service() {
             // Only loaded for a question.
             val loaded = lazy { Gemma.openNpu(this, small = true) }
             try {
-                FunctionRoute(functions, { rules, situation -> Gemma.decide(loaded.value.engine, rules, situation) }, ::confirm, ::say, ::trust, ::learn).run(goal, app, ::label)
+                FunctionRoute(functions, { rules, situation, shape -> Gemma.decide(loaded.value.engine, rules, situation, shape) }, ::confirm, ::say, ::trust, ::learn).run(goal, app, ::label)
             } finally { if (loaded.isInitialized()) loaded.value.engine.close() }
         }
     }
@@ -268,17 +268,18 @@ class TaskService : Service() {
         val about = Profile.with(this, goal)
         val model = AtomicReference<Gemma.Loaded?>()
         fun close() { model.getAndSet(null)?.engine?.close() }
-        fun ask(thinking: Int) = { rules: String, situation: String -> Gemma.decide(checkNotNull(model.get()) { "Gemma was closed." }.engine, rules, situation, thinking) }
+        fun engine() = checkNotNull(model.get()) { "Gemma was closed." }.engine
+        val ask = Ask { rules, situation, shape -> Gemma.decide(engine(), rules, situation, shape) }
         return supervisorScope {
             // The model loads and plans while the app opens, which takes about as long.
             val planned = async {
                 val loaded = if (npu) Gemma.openNpu(this@TaskService, small) else Gemma.open(this@TaskService, file = if (small) Gemma.small(this@TaskService) else Gemma.model(this@TaskService))
                 model.set(loaded)
                 say("Loaded on ${loaded.backend} in ${loaded.loadMs} ms")
-                val plan = Plan.make(goal, label, about, ask(0))
+                val plan = Plan.make(goal, label, Profile.sorted(this@TaskService, ask), ask)
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
                 // Without thinking, a small model loses its way when it has to plan and act at once.
-                plan to if (thinking == 0) Walk(plan, ask(0), ::say) else null
+                plan to if (thinking == 0) Walk(plan, ask, ::say) else null
             }
             fun known(s: Screen) = planned.isCompleted && runCatching { planned.getCompleted().second?.knows(s) }.getOrNull() == true
             try {
@@ -288,7 +289,7 @@ class TaskService : Service() {
                         plan.onStep = ::progress
                         step("Working in $label")
                         if (walk != null) walk.run(packageName, hands).let { Done(it, walk.acts, walk.options) }
-                        else Done(Task(about, packageName, hands, plan, ask(thinking), ::say).run())
+                        else Done(Task(about, packageName, hands, plan, { rules, situation -> Gemma.decide(engine(), rules, situation, thinking = thinking) }, ::say).run())
                         // Before the app waits for the user, which can take minutes. Never while the model still works.
                     } finally { if (planned.isCompleted) close() }
                 }
@@ -343,6 +344,8 @@ class TaskService : Service() {
             if (now != before) still = time
             before = now
             // Adverts never stop moving.
+            // Something still spins, but some apps leave that in the page for good.
+            if (screen.spins && time - ready < 4_000) continue
             if (time - still >= 1_000 || time - ready >= 2_000) return
         }
     }

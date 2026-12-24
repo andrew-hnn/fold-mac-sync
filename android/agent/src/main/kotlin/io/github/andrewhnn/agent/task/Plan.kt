@@ -54,8 +54,16 @@ class Plan(val kind: Kind, val goal: String) {
 - conditions (list of texts): everything the user asked to respect."""
     }
 
+    /** [form] as a schema. A ride and an order leave out what the user didn't say, so that nothing gets made up. */
+    val shape = when (kind) {
+        Kind.RIDE -> Shape.some("destination" to Shape.TEXT, "vehicle" to Shape.names(listOf("bike", "car")), "tier" to Shape.TEXT, "max_price" to Shape.NUMBER, "max_minutes" to Shape.NUMBER)
+        Kind.ORDER -> Shape.some("item" to Shape.TEXT, "options" to Shape.TEXTS, "quantity" to Shape.NUMBER, "shop" to Shape.TEXT, "max_price" to Shape.NUMBER, "max_minutes" to Shape.NUMBER)
+        Kind.LOOKUP -> Shape.all("question" to Shape.TEXT, "steps" to Shape.TEXTS)
+        Kind.OTHER -> Shape.all("outcome" to Shape.TEXT, "steps" to Shape.TEXTS, "conditions" to Shape.TEXTS)
+    }
+
     val rules = when (kind) {
-        Kind.RIDE -> """1. Set the destination first. Use what the user told you about themselves, then a place saved in the app under that name. Look at the saved places before you search. When the saved one is over 30 km away and a recent place fits too, take the recent one and say so in the note. Without a saved one, take a recent place only if it is the one that clearly fits. If several fit or none does, finish with a question.
+        Kind.RIDE -> """1. Set the destination first. A place with a name of its own, such as a mall, goes into the search field. For a word such as home or school, use what the user told you about themselves, then a place saved in the app under that name, before you search. When the saved one is over 30 km away and a recent place fits too, take the recent one and say so in the note. Without a saved one, take a recent place only if it is the one that clearly fits. If several fit or none does, finish with a question.
 2. Keep the pickup point the app proposes, for a ride now. Never write to the driver.
 3. Know every ride before you choose: read_all shows the whole list, and some choices are hidden until you tap a ride that is selected already. Stay with the vehicle in the form. Normal is the standard kind. Premium is a better version of the same vehicle, often hidden inside the standard kind. Cheapest is the lowest price for that vehicle.
 4. Check the price and the wait against the form. If nothing fits, finish with a question.
@@ -96,6 +104,16 @@ class Plan(val kind: Kind, val goal: String) {
         Kind.OTHER -> "- choice (text): what you chose, as the app shows it.\n"
     } + """- question (text): for ask, one question with the choices you found. For failed, the reason.
 - note (text): what you assumed, in a few words."""
+
+    /** Lines of "About you" that the form may use besides the goal. */
+    var told = emptyList<String>()
+        private set
+
+    /** The goal with the lines that fit this kind of task. What code fills in by itself isn't shown. */
+    private fun with(about: List<About>): String {
+        told = about.filter { kind in it.type.kinds && kind != Kind.RIDE }.map { it.line }
+        return if (told.isEmpty()) goal else "$goal\n\nWhat the user told you about themselves, for what the goal leaves open:\n${told.joinToString("\n")}"
+    }
 
     private val limit = limit(goal)
     fun maxPrice(): Int? = limit ?: said("max_price")
@@ -155,10 +173,12 @@ class Plan(val kind: Kind, val goal: String) {
         const val HOW_TO_FILL = "Take every value from the goal, or from what the user told you about themselves. Include the fields that they mention."
 
         /** The two calls a small model gets before it sees the screen. A goal it can't classify is treated with the most care. */
-        fun make(goal: String, app: String, about: String, ask: (rules: String, situation: String) -> String): Plan {
-            val answer = json(ask("Decide what a request is about.\n$KINDS\nShape: {\"kind\": \"ride\", \"order\", \"lookup\" or \"other\"}", "Request: $goal"))
+        fun make(goal: String, app: String, about: List<About>, ask: Ask): Plan {
+            val answer = json(ask("Decide what a request is about.\n$KINDS\nShape: {\"kind\": \"ride\", \"order\", \"lookup\" or \"other\"}", "Request: $goal",
+                Shape.all("kind" to Shape.names(Kind.entries.map { it.name.lowercase() }))))
             val plan = Plan(kind(answer?.optString("kind").orEmpty()) ?: Kind.OTHER, goal)
-            json(ask("Turn a request into a form. $HOW_TO_FILL\n${plan.form}\nShape: one object with these fields", about))?.let { plan.filled = it }
+            json(ask("Turn a request into a form. $HOW_TO_FILL\n${plan.form}\nShape: one object with these fields", plan.with(about), plan.shape))?.let { plan.filled = it }
+            about.forEach { it.fill(plan) }
             // A small model takes the app for the shop.
             if (plan.filled.optString("shop").trim().equals(app, ignoreCase = true)) plan.filled.put("shop", "")
             // The app is open already, and a step for that would be looked for inside it.
@@ -202,6 +222,7 @@ class Plan(val kind: Kind, val goal: String) {
             return if (m.groupValues[2].isNotEmpty()) number * 1_000 else number.takeIf { it >= 1_000 }
         }
 
+        fun saysTier(goal: String) = Normalizer.normalize(goal, Normalizer.Form.NFC).let { said -> TIERS.values.any { it.containsMatchIn(said) } }
         private val TIERS = mapOf(
             "cheapest" to Regex("(?<![\\p{L}])(?:cheapest|saver|rẻ nhất|tiết kiệm)(?![\\p{L}])", RegexOption.IGNORE_CASE),
             "premium" to Regex("(?<![\\p{L}])(?:premium|plus|vip|cao cấp|hạng sang|xịn)(?![\\p{L}])", RegexOption.IGNORE_CASE),

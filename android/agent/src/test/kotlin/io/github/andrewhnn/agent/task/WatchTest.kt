@@ -10,7 +10,7 @@ class WatchTest {
     private var answer = false
     private var time = 0L
 
-    private fun watch(goal: String, app: String = "com.app") = Watch(goal, app, 7_200_000, { _, situation -> asked += situation; """{"yes": $answer}""" }, { time })
+    private fun watch(goal: String, app: String = "com.app") = Watch(goal, app, 7_200_000, { _, situation, _ -> asked += situation; """{"yes": $answer}""" }, { time })
 
     private fun screen(vararg lines: String) = Screen.of(Node("com.app", right = 1000, bottom = 2000, children = lines.mapIndexed { i, line ->
         Node("com.app", line, top = 100 + i * 100, right = 1000, bottom = 190 + i * 100, tappable = true)

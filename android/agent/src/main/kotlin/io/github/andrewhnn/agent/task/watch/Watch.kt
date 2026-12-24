@@ -1,7 +1,9 @@
 package io.github.andrewhnn.agent.task.watch
 
+import io.github.andrewhnn.agent.task.Ask
 import io.github.andrewhnn.agent.task.Plan
 import io.github.andrewhnn.agent.task.Screen
+import io.github.andrewhnn.agent.task.Shape
 import java.text.Normalizer
 
 /**
@@ -13,7 +15,7 @@ class Watch(
     val goal: String,
     val app: String,
     val endsAt: Long,
-    private val ask: (rules: String, situation: String) -> String,
+    private val ask: Ask,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private enum class Unit { PRICE, MINUTES }
@@ -61,7 +63,7 @@ class Watch(
         askedAt = clock()
         val gone = before.orEmpty().filterKeys { it !in now }.values
         val new = now.filterKeys { before == null || it !in before }.values
-        val answer = ask(RULES, "The user asked: $goal\n\nBefore:\n${block(gone)}\n\nNow:\n${block(new)}\n\nHas what the user asked for happened?")
+        val answer = ask(RULES, "The user asked: $goal\n\nBefore:\n${block(gone)}\n\nNow:\n${block(new)}\n\nHas what the user asked for happened?", Shape.YES)
         if (Plan.json(answer)?.optString("yes")?.trim()?.lowercase() != "true") return null
         return new.ifEmpty { now.values }.joinToString("; ").take(FOUND)
     }

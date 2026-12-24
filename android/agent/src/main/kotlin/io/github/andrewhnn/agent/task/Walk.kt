@@ -10,9 +10,9 @@ import java.text.Normalizer
 /**
  * Walks a small model through a task. Code knows what comes next and what is still missing. The model only says where it is
  * and which line fits one question, each time without memory of earlier screens. An order and a ride have the steps that any
- * app for them has. For every other goal the model wrote the steps itself, into the plan's form. Nothing here names an app. [ask] is the model: rules and situation in, JSON out.
+ * app for them has. For every other goal the model wrote the steps itself, into the plan's form. Nothing here names an app. [ask] is the model: rules, situation and the shape of the answer in, JSON out.
  */
-class Walk(private val plan: Plan, private val ask: (rules: String, situation: String) -> String, private val say: (String) -> Unit) {
+class Walk(private val plan: Plan, private val ask: Ask, private val say: (String) -> Unit) {
     sealed interface Move {
         data class Tap(val item: Screen.Item) : Move
         data class Type(val item: Screen.Item, val text: String) : Move
@@ -281,7 +281,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
 - The right ride is the kind that the user wants.
 - 0 is for a kind that the list lacks, or that several rides could be.
 Shape: {"id": <the number of the ride, or 0>}""",
-            "The user wants: $tier\n\n${list.values.mapIndexed { i, o -> "[${i + 1}] $o" }.joinToString("\n")}").let { answer ->
+            "The user wants: $tier\n\n${list.values.mapIndexed { i, o -> "[${i + 1}] $o" }.joinToString("\n")}", Shape.all("id" to Shape.numbers(0..list.size))).let { answer ->
                 say("Asked: which ride. Answer: ${answer.take(120)}")
                 Plan.json(answer)?.optString("id")?.toIntOrNull()?.let { list.values.toList().getOrNull(it - 1) }
             }
@@ -300,8 +300,8 @@ Shape: {"id": <the number of the ride, or 0>}""",
 
     // An order
 
-    /** Only what the user said: a small model fills in options by itself. */
-    private val wanted = list("options").filter { plain(plan.goal).contains(plain(it)) }.toMutableList()
+    /** Only what the user said, now or in About you: a small model fills in options by itself. */
+    private val wanted = list("options").filter { said -> (plan.told + plan.goal).any { plain(it).contains(plain(said)) } }.toMutableList()
     private var found: Screen.Item? = null
     private var reads = 0
 
@@ -376,7 +376,8 @@ Shape: {"id": <the number of the ride, or 0>}""",
 - popup: an advert, an offer or a notice on top has to be closed first.
 - done: the screen already shows this: $outcome
 Shape: {"next": <the letter of the step, "popup" or "done">}""",
-            "Steps:\n$left\n\nLast tap: ${lastTap.ifEmpty { "none yet" }}\n\nLines:\n${s.text(dead, 2_500)}\n\nWhat comes next?"))?.optString("next").orEmpty().trim().lowercase()
+            "Steps:\n$left\n\nLast tap: ${lastTap.ifEmpty { "none yet" }}\n\nLines:\n${s.text(dead, 2_500)}\n\nWhat comes next?",
+            Shape.all("next" to Shape.names((at..steps.lastIndex).map { "${'A' + it}" } + "popup" + "done"))))?.optString("next").orEmpty().trim().lowercase()
         // Letters, because a small model mixes up the numbers of steps and lines.
         say("Next: $answer")
         if (answer == "popup") return tap(s, CLOSE) ?: Move.Back
@@ -398,7 +399,7 @@ Shape: {"next": <the letter of the step, "popup" or "done">}""",
         tappedAt = at
         if (!line.field) return Move.Tap(line)
         val text = Plan.json(ask("Fill in a text field in a phone app with the few words that the step needs.\nShape: {\"text\": <what to type>}",
-            "Goal: $outcome\nStep: $step\nField: ${line.label}"))?.optString("text").orEmpty().trim()
+            "Goal: $outcome\nStep: $step\nField: ${line.label}", Shape.all("text" to Shape.TEXT)))?.optString("text").orEmpty().trim()
         return if (text.isEmpty()) Move.Tap(line) else Move.Type(line, text)
     }
 
@@ -469,14 +470,14 @@ Shape: {"next": <the letter of the step, "popup" or "done">}""",
         val (said, ids) = evidence(lines, menu) ?: return null
         val proof = ids.joinToString("; ") { lines[it] }
         // What belongs to a line often stands right beside it.
-        val around = NUMBER.findAll(ids.flatMap { (it - 2..it + 2) }.mapNotNull(lines::getOrNull).joinToString("\n") + "\n$question\n" + Plan.now()).map { it.value }.toSet()
+        val around = NUMBER.findAll(ids.flatMap { (it - 2..it + 2) }.mapNotNull(lines::getOrNull).joinToString("\n") + "\n$question\n" + Plan.now().replace(CLOCK, "")).map { it.value }.toSet()
         // The app's own words are better than words that they don't prove.
         val answer = if (said.isEmpty() || said == "null" || NOTHING.containsMatchIn(said) || NUMBER.findAll(said).any { it.value !in around }) proof.take(400) else said
         val sure = Plan.json(ask("""Compare an answer with the question that it is for.
 - `yes` is true when the answer gives the user what they asked for.
 - `yes` is false when it is about another day or thing, or tells the user where to look.
 Shape: {"yes": true or false}""",
-            "It is now ${Plan.now()}.\n$question\n\nAnswer: $answer\nFrom the app: ${proof.take(800)}"))?.optString("yes")
+            "It is now ${Plan.now()}.\n$question\n\nAnswer: $answer\nFrom the app: ${proof.take(800)}", Shape.YES))?.optString("yes")
         say("The answer fits: $sure")
         return if (sure.equals("true", ignoreCase = true)) answer to ids.last() else null
     }
@@ -485,6 +486,8 @@ Shape: {"yes": true or false}""",
     private fun evidence(lines: List<String>, menu: Set<String> = emptySet()): Pair<String, List<Int>>? {
         var room = 5_000
         val shown = lines.takeWhile { room -= it.length + 6; room > 0 }
+        val proofs = shown.indices.filter { shown[it] !in menu && !shown[it].startsWith("## ") && (shown[it].any(Char::isDigit) || shown[it].split(' ').size >= 3) }
+        if (proofs.isEmpty()) return null
         val reply = Plan.json(ask("""Find the lines on a page of a phone app that answer a question. Each line starts with its number, such as L3, and "##" marks the heading of the lines below it.
 - An answer line says what the user wants to know: a time, an amount, a name, or that there is nothing, such as "No events today".
 - It is about the day and the thing in the question. In a list with (on) and (off), (on) is what is active.
@@ -492,9 +495,9 @@ Shape: {"yes": true or false}""",
 - `ids`: the numbers of the answer lines. Empty when the page is about something else.
 - `answer`: what those lines say, in a few words.
 Shape: {"ids": [<numbers>], "answer": <text>}""",
-            "It is now ${Plan.now()}.\n$question\n\nLines:\n${shown.mapIndexed { i, l -> (if (l.startsWith("## ")) "\n" else "") + "L${i + 1}: $l" }.joinToString("\n")}")) ?: return null
-        val ids = NUMBER_ANY.findAll(reply.optString("ids")).mapNotNull { it.value.toIntOrNull()?.minus(1) }.filter { it in shown.indices }.distinct().sorted()
-            .filter { shown[it] !in menu && !shown[it].startsWith("## ") && (shown[it].any(Char::isDigit) || shown[it].split(' ').size >= 3) }.take(12).toList()
+            "It is now ${Plan.now()}.\n$question\n\nLines:\n${shown.mapIndexed { i, l -> (if (l.startsWith("## ")) "\n" else "") + "L${i + 1}: $l" }.joinToString("\n")}",
+            Shape.all("ids" to Shape.list(proofs.map { it + 1 }), "answer" to Shape.TEXT))) ?: return null
+        val ids = NUMBER_ANY.findAll(reply.optString("ids")).mapNotNull { it.value.toIntOrNull()?.minus(1) }.filter { it in proofs }.distinct().sorted().take(Shape.MOST).toList()
         say("Lines with the answer: ${ids.map { it + 1 }}")
         if (ids.isEmpty()) return null
         return reply.optString("answer").trim() to ids
@@ -505,7 +508,7 @@ Shape: {"ids": [<numbers>], "answer": <text>}""",
     private fun page(s: Screen, pages: String): String {
         val answer = ask("""Name the kind of page that a phone app shows. You see the lines on its screen. ${Screen.LEGEND}
 $pages
-Shape: {"page": <one of these names>}""", "Lines:\n${s.text(dead, 2_500)}\n\nWhich page is it?")
+Shape: {"page": <one of these names>}""", "Lines:\n${s.text(dead, 2_500)}\n\nWhich page is it?", Shape.all("page" to Shape.names(PAGE_NAME.findAll(pages).map { it.groupValues[1] }.toList())))
         return Plan.json(answer)?.optString("page").orEmpty().trim().lowercase().also { say("Page: $it") }
     }
 
@@ -527,7 +530,8 @@ Shape: {"page": <one of these names>}""", "Lines:\n${s.text(dead, 2_500)}\n\nWhi
         val answer = ask("""Find one line on the screen of a phone app. ${Screen.LEGEND}
 - The right line is what the question asks for.
 - 0 is for a screen that lacks it.
-Shape: {"id": <the number of the line, or 0>}""", "Lines:\n${lines.joinToString("\n") { it.line(numbered(it)) }.take(4_000)}\n\n$question")
+Shape: {"id": <the number of the line, or 0>}""", "Lines:\n${lines.joinToString("\n") { it.line(numbered(it)) }.take(4_000)}\n\n$question",
+            Shape.all("id" to Shape.numbers(listOf(0) + lines.filter(numbered).map { it.id })))
         say("Asked: ${question.take(80)} Answer: ${answer.take(120)}")
         val id = Regex("\\d+").find(Plan.json(answer)?.optString("id") ?: answer)?.value?.toIntOrNull()
         return lines.firstOrNull { it.id == id && numbered(it) }
@@ -536,7 +540,8 @@ Shape: {"id": <the number of the line, or 0>}""", "Lines:\n${lines.joinToString(
     private fun pickAll(items: List<Screen.Item>, question: String): List<Screen.Item> {
         if (items.isEmpty()) return items
         val answer = ask("""Find all lines on the screen of a phone app that fit a question. ${Screen.LEGEND}
-Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n${items.joinToString("\n") { it.line(true) }.take(4_000)}\n\n$question")
+Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n${items.joinToString("\n") { it.line(true) }.take(4_000)}\n\n$question",
+            Shape.all("ids" to Shape.list(items.map { it.id })))
         say("Asked: ${question.take(80)} Answer: ${answer.take(120)}")
         val ids = Regex("\\d+").findAll(answer).mapNotNull { it.value.toIntOrNull() }.toSet()
         return items.filter { it.id in ids }
@@ -586,6 +591,8 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n${items.joinT
         private const val FAR_KM = 30
         /** One digit alone can be a count. */
         private val NUMBER = Regex("\\d{2,}")
+        /** The time now proves nothing: "41 sessions" at 4:41. */
+        private val CLOCK = Regex("\\d\\d:\\d\\d")
         private val NUMBER_ANY = Regex("\\d+")
         private val NOTHING = Regex("(?:do(?:es)?|did) not (?:say|specify|mention|show|provide|contain)|(?:doesn't|don't) (?:say|specify|mention|show|provide|contain)|not (?:mentioned|specified|provided)|không (?:có thông tin|đề cập|nêu|rõ)", RegexOption.IGNORE_CASE)
 
@@ -620,6 +627,7 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n${items.joinT
         val PICKUP = Regex("^(?:choose|confirm|chọn|xác nhận).*(?:pick-?up|điểm đón)", RegexOption.IGNORE_CASE)
         private val BIKE = Regex("bike|(?<![\\p{L}])(?:xe máy|xe ôm|moto)", RegexOption.IGNORE_CASE)
         private val CAR = Regex("(?<![\\p{L}])(?:car|taxi|ô tô|xe hơi|suv|ev|electric vehicle|xe điện)(?![\\p{L}])|grabcar|\\d[ -]?(?:seater|chỗ)", RegexOption.IGNORE_CASE)
+        fun saysVehicle(goal: String) = Normalizer.normalize(goal, Normalizer.Form.NFC).let { BIKE.containsMatchIn(it) || CAR.containsMatchIn(it) }
         private val BETTER = Regex("(?<![\\p{L}])(?:plus|premium|cao cấp)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private val SAVER = Regex("saver|tiết kiệm|share|ghép", RegexOption.IGNORE_CASE)
         private val STANDARD = Regex("(?<![\\p{L}])(?:standard|tiêu chuẩn|thường)(?![\\p{L}])", RegexOption.IGNORE_CASE)
@@ -628,10 +636,11 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n${items.joinT
         private const val NEAR_KM = 0.3
         private val HERE = Regex("current location|vị trí hiện tại", RegexOption.IGNORE_CASE)
         private val A_SCHOOL = Regex("universit|college|school|academy|(?<![\\p{L}])(?:trường|đại học|đh|học viện|cao đẳng)(?![\\p{L}])", RegexOption.IGNORE_CASE)
-        private val SCHOOL = setOf("trường", "trường học", "trường tôi", "trường mình", "school", "my school")
+        val SCHOOL = setOf("trường", "trường học", "trường tôi", "trường mình", "school", "my school")
         private val PERSONAL = SCHOOL + setOf("nhà", "nhà tôi", "nhà mình", "công ty", "cơ quan", "chỗ làm", "văn phòng",
             "home", "my home", "work", "my work", "office", "my office")
 
+        private val PAGE_NAME = Regex("^- (\\w+):", RegexOption.MULTILINE)
         private const val POPUP = "- popup: an advert, an offer or a notice on top that has to be closed first."
         private const val RIDE_PAGES = """$POPUP
 - home: the start page of the whole app, with many different services.

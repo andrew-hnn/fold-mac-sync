@@ -233,9 +233,9 @@ class WatchService : Service() {
     }
 
     /** The model is loaded at the first question only, because it is large, and most prices need none. */
-    private fun ask(rules: String, situation: String): String {
+    private fun ask(rules: String, situation: String, shape: String): String {
         val loaded = model ?: (if (Gemma.npuReady(this)) Gemma.openNpu(this, small = true) else Gemma.open(this, file = Gemma.small(this).takeIf { it.exists() } ?: Gemma.model(this))).also { model = it }
-        return Gemma.decide(loaded.engine, rules, situation).also { modelUsed = System.currentTimeMillis() }
+        return Gemma.decide(loaded.engine, rules, situation, shape).also { modelUsed = System.currentTimeMillis() }
     }
 
     private fun unload(idle: Long) {

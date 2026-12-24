@@ -15,7 +15,7 @@ class FunctionRouteTest {
     private val learned = mutableListOf<Boolean>()
 
     private fun route(goal: String, id: Int = 0, answer: String = "At 7") = runBlocking {
-        FunctionRoute(functions, { rules, _ -> if ("Decide how" in rules) "{\"id\":$id}" else if ("Answer a request" in rules) "{\"answer\":\"$answer\"}" else "{\"x\":1}" }, { yes }, {}, learn = { _, worked -> learned += worked })
+        FunctionRoute(functions, { rules, _, _ -> if ("Decide how" in rules) "{\"id\":$id}" else if ("Answer a request" in rules) "{\"answer\":\"$answer\"}" else "{\"x\":1}" }, { yes }, {}, learn = { _, worked -> learned += worked })
             .run(goal, clock) { "Clock" }
     }
 
@@ -53,11 +53,11 @@ class FunctionRouteTest {
     @Test fun asksForAllAlarms() {
         var asked = ""
         val all = Functions("""[{"app":"$clock","id":"${ids}findAlarms","schema":"findAlarms","parameters":[]}]""") { _, _, arguments -> asked = arguments; output }
-        runBlocking { FunctionRoute(all, { rules, _ -> if ("Answer a request" in rules) "{\"answer\":\"x\"}" else """{"findAlarmsParams":{"alarmStatus":"SCHEDULED"}}""" }, { true }, {}).run("my alarms", clock) { "Clock" } }
+        runBlocking { FunctionRoute(all, { rules, _, _ -> if ("Answer a request" in rules) "{\"answer\":\"x\"}" else """{"findAlarmsParams":{"alarmStatus":"SCHEDULED"}}""" }, { true }, {}).run("my alarms", clock) { "Clock" } }
         assertEquals("""{"findAlarmsParams":{"alarmStatus":"SCHEDULED","maxCount":100}}""", asked)
     }
 
     @Test fun leavesOtherAppsToTheirScreens() = runBlocking {
-        assertEquals(null, FunctionRoute(functions, { _, _ -> error("no question needed") }, { true }, {}).run("my alarms", "com.grab") { it })
+        assertEquals(null, FunctionRoute(functions, { _, _, _ -> error("no question needed") }, { true }, {}).run("my alarms", "com.grab") { it })
     }
 }

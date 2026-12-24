@@ -12,7 +12,7 @@ import java.time.LocalDateTime
  */
 class FunctionRoute(
     private val functions: Functions,
-    private val ask: (rules: String, situation: String) -> String,
+    private val ask: Ask,
     private val confirm: suspend (Confirmation) -> Boolean,
     private val say: (String) -> Unit,
     private val trust: (Fn) -> Double = { FunctionMatch.trust(it, 0, 0) },
@@ -32,7 +32,7 @@ class FunctionRoute(
 - Take each value from the request. A time such as "tomorrow at 7" counts from now.
 - ? marks an optional argument: include it when the request gives its value.
 Shape: one object with the arguments""",
-            "Now: ${LocalDateTime.now().withNano(0)}\nFunction: ${function.name}(${picked.parameters})\nRequest: $goal"))?.toString() ?: return null
+            "Now: ${LocalDateTime.now().withNano(0)}\nFunction: ${function.name}(${picked.parameters})\nRequest: $goal", Shape.ANY))?.toString() ?: return null
         var result = functions.run(function, arguments)
         if (result is FunctionResult.NeedsConfirm) {
             if (!confirm(result.ask)) return "Done. I didn't run it."
@@ -58,7 +58,7 @@ Shape: one object with the arguments""",
 - A function fits when it does everything that the request asks for.
 - The app's screen is for every other request. Its number is 0.
 Shape: {"id": <the number of the function that fits, or 0>}""",
-            "Functions:\n${offers.mapIndexed { i, o -> "[${i + 1}] ${label(o.function.app)}: ${o.line}" }.joinToString("\n")}\n\nRequest: $goal"))
+            "Functions:\n${offers.mapIndexed { i, o -> "[${i + 1}] ${label(o.function.app)}: ${o.line}" }.joinToString("\n")}\n\nRequest: $goal", Shape.all("id" to Shape.numbers(0..offers.size))))
             ?.optString("id")?.toIntOrNull()?.let { offers.getOrNull(it - 1) }
 
     /** Null when [data] doesn't have the answer. */
@@ -66,7 +66,7 @@ Shape: {"id": <the number of the function that fits, or 0>}""",
         if (data.isBlank()) return null
         val text = Plan.json(ask("""Answer a request from the data of a phone app.
 - `answer`: one or two sentences with the values from the data. Empty when the data is about something else.
-Shape: {"answer": <text>}""", "It is now ${Plan.now()}.\nRequest: ${Plan.dated(goal)}\n\nData:\n${data.take(5_000)}"))?.optString("answer").orEmpty().trim()
+Shape: {"answer": <text>}""", "It is now ${Plan.now()}.\nRequest: ${Plan.dated(goal)}\n\nData:\n${data.take(5_000)}", Shape.all("answer" to Shape.TEXT)))?.optString("answer").orEmpty().trim()
         return if (text.isEmpty() || text == "null") null else "Done: $text"
     }
 

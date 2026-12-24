@@ -14,10 +14,12 @@ data class Node(
     val heading: Boolean = false,
     /** One entry of a list. */
     val entry: Boolean = false,
+    /** It says that something is loading. */
+    val spins: Boolean = false,
 ) {
     fun json(): JSONObject = JSONObject().put("a", app).put("t", if (secret) "" else text).put("n", name)
         .put("b", "$left $top $right $bottom")
-        .put("f", (if (tappable) "t" else "") + (if (field) "f" else "") + (if (on) "o" else "") + (if (secret) "s" else "") + (if (switch) "w" else "") + (if (spoken) "d" else "") + (if (heading) "h" else "") + (if (entry) "r" else ""))
+        .put("f", (if (tappable) "t" else "") + (if (field) "f" else "") + (if (on) "o" else "") + (if (secret) "s" else "") + (if (switch) "w" else "") + (if (spoken) "d" else "") + (if (heading) "h" else "") + (if (entry) "r" else "") + (if (spins) "l" else ""))
         .put("c", JSONArray().also { a -> children.forEach { a.put(it.json()) } })
 
     companion object {
@@ -26,7 +28,7 @@ data class Node(
             val f = o.getString("f")
             val c = o.getJSONArray("c")
             return Node(o.getString("a"), o.getString("t"), o.getString("n"), l, t, r, b, 't' in f, 'f' in f, 'o' in f, 's' in f, 'w' in f,
-                (0 until c.length()).map { parse(c.getJSONObject(it)) }, 'd' in f, 'h' in f, 'r' in f)
+                (0 until c.length()).map { parse(c.getJSONObject(it)) }, 'd' in f, 'h' in f, 'r' in f, 'l' in f)
         }
     }
 }
@@ -60,6 +62,10 @@ class Screen private constructor(val app: String, val width: Int, val height: In
 
     /** The page says itself that it isn't there yet. A full page can still have one part that loads. */
     val loading get() = items.size < 10 && items.any { LOADING.matches(it.label) }
+
+    /** Something on the page is still loading. */
+    var spins = false
+        private set
 
     fun item(id: Int) = items.firstOrNull { it.id == id }
     fun shows(words: String) = items.any { it.label.contains(words, ignoreCase = true) }
@@ -151,6 +157,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
             shown(n).forEach { walk(it, above, entry) }
             return
         }
+        if (n.spins) spins = true
         // A tappable row is one item with all its words. A tappable page isn't.
         val row = n.field || n.tappable && n.bottom - n.top < height / 3
         val said = if (row) words(n).distinct().joinToString(", ") else clean(n.text).takeIf { it !in above }.orEmpty()
