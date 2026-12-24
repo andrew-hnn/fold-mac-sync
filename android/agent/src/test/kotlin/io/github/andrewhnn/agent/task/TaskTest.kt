@@ -139,15 +139,26 @@ class TaskTest {
             Node("app", text, left = left, top = top, right = right, bottom = top + 40, tappable = tappable, switch = switch)
         val screen = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(line("Today", 100), line("Class A", 150, right = 500), line("18:00", 150, left = 500),
             line("Join", 200, tappable = true), line("Alarms", 500), line("06:00", 550, tappable = true, switch = true), line("162.3 GB / 256 GB", 600), line("3 of 10 sessions", 650))))
-        assertEquals("- Today\n- Class A | 18:00\n- Join\n\n## Alarms\n- 06:00 (off)\n- 162.3 GB / 256 GB (93.7 GB left)\n- 3 of 10 sessions", screen.markdown())
+        assertEquals("- Today\n- Class A | 18:00\n- Join\n\n## Alarms\n- 06:00 (off)\n- 162.3 GB / 256 GB\n- 3 of 10 sessions", screen.markdown())
         assertEquals(listOf("Join"), screen.rows().filter { it.menu }.map { it.text })
     }
 
-    @Test fun writesARowWithItsSwitchOnce() {
-        val row = Node("app", "01 , Saturday, , Double tap to edit.", top = 100, right = 900, bottom = 300, children = listOf(Node("app", "01:00", top = 110, right = 300, bottom = 200),
-            Node("app", "01 , Saturday", left = 800, top = 100, right = 900, bottom = 300, tappable = true, switch = true)), tappable = true)
-        val store = Node("app", "Some App\nTools\nInstalled\n", top = 400, right = 900, bottom = 500, tappable = true)
-        assertEquals("- 01:00, Saturday (off)\n- Some App, Tools, Installed", Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(row, store))).markdown())
+    @Test fun readsWhatIsShownNotWhatIsSpoken() {
+        fun shown(text: String, left: Int, top: Int, right: Int = left + 200) = Node("app", text, left = left, top = top, right = right, bottom = top + 50)
+        fun spoken(text: String, top: Int, vararg inside: Node, entry: Boolean = false) = Node("app", text, top = top, right = 900, bottom = top + 150, tappable = true, spoken = true, entry = entry, children = inside.toList())
+        val page = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(
+            // The spoken words only repeat the row, and so does its switch.
+            spoken("7 , Saturday, , Double tap to edit.", 100, shown("Sat", 0, 200), shown("7:00", 0, 100), Node("app", "7 , Saturday", left = 800, top = 100, right = 900, bottom = 250, tappable = true, switch = true, spoken = true)),
+            // They say what the number is.
+            spoken("Saturday, chance of rain 10%", 300, shown("Sat", 0, 300), shown("10%", 300, 300)),
+            // An icon has nothing else, and what shares an entry shares a line.
+            Node("app", top = 500, right = 1000, bottom = 700, entry = true, children = listOf(shown("Milk", 0, 510), shown("2 litres", 0, 600), Node("app", "Remove", left = 900, top = 550, right = 1000, bottom = 650, tappable = true, spoken = true))),
+            Node("app", "Fruit", top = 720, right = 1000, bottom = 760, heading = true))))
+        assertEquals("- 7:00, Sat (off)\n- Sat, 10%, (Saturday, chance of rain 10%)\n- Milk | Remove | 2 litres\n\n## Fruit", page.markdown())
+        // Limits go by all the words.
+        assertEquals(true, page.items.any { "Double" !in it.label && it.label.startsWith("7 , Saturday") })
+        val entry = Node("app", "x", right = 10, bottom = 10, spoken = true, heading = true, entry = true)
+        assertEquals(entry, Node.parse(entry.json()))
     }
 
     @Test fun putsDatesIntoTheQuestion() {

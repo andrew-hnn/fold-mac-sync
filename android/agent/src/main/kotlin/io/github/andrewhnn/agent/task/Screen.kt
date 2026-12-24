@@ -9,10 +9,15 @@ data class Node(
     val left: Int = 0, val top: Int = 0, val right: Int = 0, val bottom: Int = 0,
     val tappable: Boolean = false, val field: Boolean = false, val on: Boolean = false, val secret: Boolean = false, val switch: Boolean = false,
     val children: List<Node> = emptyList(),
+    /** [text] is made to be spoken and isn't on the screen. */
+    val spoken: Boolean = false,
+    val heading: Boolean = false,
+    /** One entry of a list. */
+    val entry: Boolean = false,
 ) {
     fun json(): JSONObject = JSONObject().put("a", app).put("t", if (secret) "" else text).put("n", name)
         .put("b", "$left $top $right $bottom")
-        .put("f", (if (tappable) "t" else "") + (if (field) "f" else "") + (if (on) "o" else "") + (if (secret) "s" else "") + (if (switch) "w" else ""))
+        .put("f", (if (tappable) "t" else "") + (if (field) "f" else "") + (if (on) "o" else "") + (if (secret) "s" else "") + (if (switch) "w" else "") + (if (spoken) "d" else "") + (if (heading) "h" else "") + (if (entry) "r" else ""))
         .put("c", JSONArray().also { a -> children.forEach { a.put(it.json()) } })
 
     companion object {
@@ -21,7 +26,7 @@ data class Node(
             val f = o.getString("f")
             val c = o.getJSONArray("c")
             return Node(o.getString("a"), o.getString("t"), o.getString("n"), l, t, r, b, 't' in f, 'f' in f, 'o' in f, 's' in f, 'w' in f,
-                (0 until c.length()).map { parse(c.getJSONObject(it)) })
+                (0 until c.length()).map { parse(c.getJSONObject(it)) }, 'd' in f, 'h' in f, 'r' in f)
         }
     }
 }
@@ -32,7 +37,11 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         /** The whole line, where [label] is cut. */
         val text: String = label,
         /** It reacts to a tap by itself. Plain text can still lie on something that does. */
-        val tappable: Boolean = false)
+        val tappable: Boolean = false,
+        /** The line as the user sees it, for reading. [label] and [text] can hold words that are only spoken, so limits go by those. */
+        val shown: String = text,
+        /** The list entry that it belongs to, or 0. */
+        val entry: Int = 0, val heading: Boolean = false)
 
     val items = mutableListOf<Item>()
     /** The app asks for a password. */
@@ -67,51 +76,69 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         return items.mapIndexed { i, item -> (if (i > 0 && item.y - items[i - 1].y > wide) "\n" else "") + item.text + if (item.tappable && !item.field) " [button]" else "" }.joinToString("\n")
     }
 
-    /** One line of the page with all that stands on it. [heading]: plain text over a group of lines. [menu]: only things to tap, by their names. */
+    /** One line of the page with all that stands on it. [menu]: only things to tap, by their names. */
     data class Row(val text: String, val heading: Boolean, val menu: Boolean) {
         val markdown get() = if (heading) "## $text" else text
     }
 
-    /** The page line by line, which Gemma reads better than one item after another. */
+    /** The page line by line as the user sees it, which Gemma reads better than one item after another. An entry of a list is one line, however it is laid out. */
     fun rows(): List<Row> {
         val rows = mutableListOf<MutableList<Item>>()
-        // A switch often repeats the words of its row, which says whether it is on already.
-        val twice = items.filter { i -> i.switch && i.label.isNotEmpty() && items.any { it !== i && it.id < i.id && STATE.containsMatchIn(it.text) && plain(it.text).startsWith(plain(i.label)) } }
-        for (i in (items - twice.toSet()).filter { it.text.any(Char::isLetterOrDigit) || it.field }.sortedBy { it.y }) {
+        for (i in items.filter { it.shown.any(Char::isLetterOrDigit) || it.field }.sortedWith(compareBy({ entries[it.entry]?.top ?: it.y }, { it.entry }, { it.y }))) {
             val row = rows.lastOrNull()
-            if (row != null && i.y - row[0].y < height / 100) row += i else rows += mutableListOf(i)
+            val same = row != null && (if (i.entry != 0 || row[0].entry != 0) i.entry == row[0].entry else i.y - row[0].y < height / 100)
+            if (same) row!! += i else rows += mutableListOf(i)
         }
         fun gap(n: Int) = rows[n + 1][0].y - rows[n][0].y
         val gaps = (0 until rows.lastIndex).map(::gap).sorted()
         val wide = (gaps.getOrNull(gaps.size / 2) ?: 0) * 3 / 2
+        // Many apps mark their headings. In the others it is plain text over a group of lines.
+        val marked = items.any { it.heading }
         return rows.mapIndexed { n, row ->
-            val text = left(row.sortedBy { it.x }.joinToString(" | ") { if (it.field) "field: ${it.text}" else it.text + if (it.on && !it.text.endsWith(')')) " (selected)" else "" })
+            val text = row.sortedWith(compareBy({ it.y / (height / 100 + 1) }, { it.x })).joinToString(" | ") { if (it.field) "field: ${it.shown}" else it.shown + if (it.on && !it.shown.endsWith(')')) " (selected)" else "" }
             // Not the first one: while scrolling, that can be any line.
-            val heading = n in 1 until rows.lastIndex && gap(n - 1) > wide && gap(n) <= wide && row.size == 1 && !row[0].tappable && text.length < 60
-            Row(text, heading, row.all { it.tappable && it.text.none(Char::isDigit) && it.text.split(' ').size < 6 })
+            val heading = if (marked) row.any { it.heading } else n in 1 until rows.lastIndex && gap(n - 1) > wide && gap(n) <= wide && row.size == 1 && !row[0].tappable && text.length < 60
+            Row(text, heading, row.all { it.tappable && it.shown.none(Char::isDigit) && it.shown.split(' ').size < 6 })
         }
     }
 
-    /** The hours of the row and of its switch can be written in two ways, see [words]. */
-    private fun plain(s: String) = s.replace(Regex(":\\d{2}"), "").replace(Regex("[ ,]+"), " ")
-
     fun markdown() = rows().joinToString("\n") { if (it.heading) "\n## ${it.text}" else "- ${it.text}" }
 
-    /** Says what is left of "162.3 GB / 256 GB", because a small model can't subtract. */
-    private fun left(line: String) = USED.replace(line) { m ->
-        val (used, unit, all, same) = m.destructured
-        val rest = (all.replace(',', '.').toDoubleOrNull() ?: 0.0) - (used.replace(',', '.').toDoubleOrNull() ?: 0.0)
-        if (rest < 0 || unit.isNotEmpty() && !unit.equals(same, true)) m.value else "${m.value} (${"%.1f".format(java.util.Locale.ROOT, rest).removeSuffix(".0")} $same left)"
+    /** Where each list entry is, by its number. */
+    private val entries = mutableMapOf<Int, Node>()
+
+    /**
+     * What [n] shows, in reading order, up to anything that can be tapped by itself. Words made to be spoken only count where nothing is
+     * shown, as on an icon or a chart, or in brackets when they say more than what is shown.
+     */
+    private fun seen(n: Node): List<String> {
+        val own = clean(n.text).takeIf { !ICON_NAME.matches(it) }.orEmpty()
+        val inside = n.children.filter { !it.tappable && !it.field }.sortedWith(compareBy({ (it.top + it.bottom) / 2 / (height / 60 + 1) }, { it.left })).flatMap(::seen)
+        return when {
+            own.isEmpty() -> inside
+            !n.spoken -> listOf(own) + inside.filter { it !in own }
+            inside.isEmpty() -> listOf(own)
+            adds(own, inside) -> inside + "($own)"
+            else -> inside
+        }
+    }
+
+    /** [spoken] has at least two words that aren't [shown], not even shortened, as "Sat" is for "Saturday". */
+    private fun adds(spoken: String, shown: List<String>): Boolean {
+        val there = shown.flatMap { WORD.findAll(it.lowercase()).map { w -> w.value } }
+        return WORD.findAll(spoken.lowercase()).map { it.value }.distinct().count { w -> there.none { w.startsWith(it) || it.startsWith(w) } } >= 2
     }
 
     /** [above] is the text of what holds [n]: web pages give a row once whole and once in parts. */
-    private fun walk(n: Node, above: String = "") {
+    private fun walk(n: Node, above: String = "", inEntry: Int = 0, quiet: Boolean = false) {
         if (n.secret) secret = true
+        // A list inside an entry belongs to that entry.
+        val entry = if (inEntry == 0 && n.entry && n.bottom - n.top < height / 3) (entries.size + 1).also { entries[it] = n } else inEntry
         val x = (n.left + n.right) / 2
         val y = (n.top + n.bottom) / 2
         if (n.right <= n.left || n.bottom <= n.top || x !in 0 until width || y !in 0 until height) {
             // Its centre can't be tapped, but something inside may be.
-            shown(n).forEach { walk(it, above) }
+            shown(n).forEach { walk(it, above, entry) }
             return
         }
         // A tappable row is one item with all its words. A tappable page isn't.
@@ -123,8 +150,16 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         // The middle of a row can lie on a button of its own, which the row's words don't name.
         val at = if (inside.none { x in it.left..it.right && y in it.top..it.bottom }) x
             else listOf(1, 7, 2, 6, 3, 5).map { n.left + (n.right - n.left) * it / 8 }.firstOrNull { p -> p in 0 until width && inside.none { p in it.left..it.right && y in it.top..it.bottom } }
-        if (at != null && label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), at ?: x, y, n.field, if (row) on(n) else n.on, icon, switch(n), label.take(TEXT) + if (row) state(n) else "", row)
-        if (row) inside.forEach { walk(it) } else shown(n).forEach { walk(it, said.ifEmpty { above }) }
+        if (at != null && label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), at ?: x, y, n.field, if (row) on(n) else n.on, icon, switch(n), label.take(TEXT) + if (row) state(n) else "", row,
+            shown = if (quiet) "" else (if (icon) label else if (row) seen(n).distinct().joinToString(", ") else said(n, said)).take(TEXT) + if (row) state(n) else "", entry = entry, heading = n.heading)
+        // The switch of a row that says its state already has nothing to add.
+        if (row) inside.forEach { walk(it, inEntry = entry, quiet = it.switch && state(n).isNotEmpty() && seen(it.copy(spoken = false, text = if (it.spoken) "" else it.text)).isEmpty()) } else shown(n).forEach { walk(it, said.ifEmpty { above }, entry) }
+    }
+
+    /** What to show for plain text [said]. Its parts are no items of their own when they repeat it, see [walk]. */
+    private fun said(n: Node, said: String) = if (!n.spoken) said else {
+        val parts = n.children.filter { !it.tappable && !it.field }.flatMap(::seen)
+        if (parts.isEmpty() || parts.any { it !in said }) said else if (adds(said, parts)) parts.joinToString(", ") + " ($said)" else parts.joinToString(", ")
     }
 
     /** What is inside [n], without what a page drawn on top of it hides. */
@@ -140,11 +175,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     /** The words in a row, stopping at anything that can be tapped by itself. */
     private fun words(n: Node): List<String> {
         val own = clean(n.text).takeIf { !ICON_NAME.matches(it) }.orEmpty()
-        // Days drawn as single letters, which the description spells out.
-        val inside = n.children.filter { !it.tappable && !it.field }.flatMap(::words).filter { own.isEmpty() || it.length > 1 || !it[0].isLetter() }
-        // A description made to be spoken says "06 ," for what the row shows as 06:00.
-        val whole = inside.filter { TIME.matches(it) && it !in own }.fold(own) { said, time -> said.replaceFirst(Regex("(?<![\\d:])${time.substringBefore(':')} ?,"), "$time,") }
-        return listOf(whole.replace(Regex("(?: ?,)+(?= |$)"), ",").trim(' ', ',')).filter { it.isNotEmpty() } + inside.filter { it !in whole }
+        return listOf(own).filter { it.isNotEmpty() } + n.children.filter { !it.tappable && !it.field }.flatMap(::words).filter { it !in own }
     }
 
     /** A filter is often drawn as switched on by something inside it. */
@@ -169,9 +200,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         private const val TEXT = 400
         /** What a screen reader adds to a row. */
         private val HINT = Regex("(?:[ ,.]+|^)double[- ]tap to [^,.]*\\.?", RegexOption.IGNORE_CASE)
-        private val STATE = Regex(" \\((?:on|off)\\)$")
-        private val TIME = Regex("\\d{1,2}:\\d{2}")
-        private val USED = Regex("(\\d+(?:[.,]\\d+)?) ?(GB|TB|)(?: used)? ?(?:/|of) ?(\\d+(?:[.,]\\d+)?) ?(GB|TB)", RegexOption.IGNORE_CASE)
+        private val WORD = Regex("\\p{L}+")
         private val LOADING = Regex("(?:loading|please wait|đang tải|vui lòng (?:đợi|chờ))[ .…]*", RegexOption.IGNORE_CASE)
         /** Some apps leave a picture's name from the code where its description belongs. It would come before the real name of a row. */
         private val ICON_NAME = Regex("[A-Za-z]*[a-z]Icon(?:Button)?|[a-z_]+_icon")
