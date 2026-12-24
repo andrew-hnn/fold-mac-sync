@@ -6,8 +6,14 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.IBinder
 import io.github.andrewhnn.agent.IPhoneService
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import rikka.shizuku.Shizuku
@@ -24,14 +30,40 @@ object Phone {
 
     fun askPermission() { if (runCatching { Shizuku.pingBinder() }.getOrDefault(false)) Shizuku.requestPermission(1) }
 
-    /** Runs [block] with the shell service, and ends that service afterwards. */
+    private class Bound(val service: IPhoneService, val end: () -> Unit) { var users = 0 }
+    private var bound: Bound? = null
+    private val lock = Mutex()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** Runs [block] with the shell service. A task and a watch share one, because its end also ends the hidden displays. */
     suspend fun <T> use(ctx: Context, block: suspend (IPhoneService) -> T): T {
+        val mine = lock.withLock {
+            val alive = bound?.takeIf { it.service.asBinder().isBinderAlive } ?: bind(ctx.applicationContext).also { bound = it }
+            alive.also { it.users++ }
+        }
+        try {
+            return block(mine.service)
+        } finally {
+            // A little later, so that a watch can take over the display of a task that just ended.
+            scope.launch {
+                delay(LINGER_MS)
+                lock.withLock {
+                    if (--mine.users > 0) return@withLock
+                    if (bound === mine) bound = null
+                    mine.end()
+                }
+            }
+        }
+    }
+
+    private suspend fun bind(ctx: Context): Bound {
         problem()?.let { error(it) }
         // A new version with every install, so Shizuku never keeps an older build's service.
         val version = (ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime / 1000).toInt()
         val args = Shizuku.UserServiceArgs(ComponentName(ctx.packageName, PhoneUserService::class.java.name))
             .daemon(false).processNameSuffix("phone").version(version)
         var connection: ServiceConnection? = null
+        val end = { connection?.let { c -> runCatching { Shizuku.unbindUserService(args, c, true) } }; Unit }
         try {
             val service = withContext(Dispatchers.Main) {
                 withTimeout(15_000) {
@@ -47,9 +79,9 @@ object Phone {
                     }
                 }
             }
-            return block(service)
-        } finally {
-            connection?.let { c -> runCatching { Shizuku.unbindUserService(args, c, true) } }
-        }
+            return Bound(service, end)
+        } catch (e: Exception) { end(); throw e }
     }
+
+    private const val LINGER_MS = 5_000L
 }

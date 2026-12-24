@@ -14,6 +14,8 @@ import io.github.andrewhnn.agent.Agy
 import io.github.andrewhnn.agent.Gemma
 import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.Profile
+import io.github.andrewhnn.agent.task.watch.Watch
+import io.github.andrewhnn.agent.task.watch.WatchService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -97,6 +99,12 @@ class TaskService : Service() {
             val done = block(hands)
             Work.update { it.copy(options = done.options) }
             when {
+                Watch.asked(Work.now.value.goal) -> {
+                    if (display == 0) phone.key(0, KEY_HOME) // An app can't be on two displays, so the watch opens its own.
+                    WatchService.start(this, Work.now.value.goal, if (display == 0) -1 else display)
+                    display = 0
+                    "Watching $label for you."
+                }
                 display == 0 -> done.text
                 phone.changed(display, 0) == IPhoneService.GONE -> "Stopped, because you opened $label."
                 else -> giveBack(phone, display, component, app, done)
@@ -208,6 +216,7 @@ class TaskService : Service() {
     companion object {
         private const val STOP = "stop"
         private const val OPEN = "open"
+        private const val KEY_HOME = 3
         /** How long a finished app waits on the hidden display. */
         private const val KEEP_MS = 10 * 60_000L
         private const val GOAL = "goal"

@@ -72,6 +72,11 @@ class WatchTest {
         assertEquals(2, asked.size)
     }
 
+    @Test fun knowsAWatchFromATask() {
+        for (goal in listOf("Tell me when a Saver bike is under 45k on Grab", "báo cho mình khi xe tiết kiệm dưới 45k trên Grab", "theo dõi đơn hàng Grab")) assertEquals(goal, true, Watch.asked(goal))
+        for (goal in listOf("book a bike to school on Grab", "đặt cà phê sữa trên Grab", "watch a video on YouTube", "cho tôi một ly trà")) assertEquals(goal, false, Watch.asked(goal))
+    }
+
     @Test fun endsAtItsTime() {
         val w = watch("Saver bike under 45k")
         assertEquals(false, w.over())

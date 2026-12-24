@@ -45,9 +45,12 @@ object Guard {
     /** Text fields that stay the user's own. */
     fun usersOwn(field: Screen.Item) = NOTE.containsMatchIn(field.label)
 
+    /** A login or a security check, or null. */
+    fun locked(screen: Screen): String? = "The app asks for a login or a security check. Only you can do that."
+        .takeIf { screen.secret || screen.items.any { CHECK.containsMatchIn(it.label) } }
+
     /** Why nothing may be done on this screen, or null. */
-    fun stop(screen: Screen): String? = when {
-        screen.secret || screen.items.any { CHECK.containsMatchIn(it.label) } -> "The app asks for a login or a security check. Only you can do that."
+    fun stop(screen: Screen): String? = locked(screen) ?: when {
         screen.items.any { BOOKED.containsMatchIn(it.label) } -> "A ride seems to be booked already. Please check the app."
         else -> null
     }

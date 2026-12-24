@@ -70,7 +70,7 @@ class WatchService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION, ongoing(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         when (intent?.action) {
-            START -> add(intent.getStringExtra(GOAL).orEmpty(), intent.getIntExtra(MINUTES, DEFAULT_MINUTES))
+            START -> add(intent.getStringExtra(GOAL).orEmpty(), intent.getIntExtra(MINUTES, DEFAULT_MINUTES), intent.getIntExtra(DISPLAY, -1))
             OPEN -> watches[intent.data?.lastPathSegment?.toIntOrNull()]?.let(::open)
             STOP -> {
                 // Their displays end with the watching, so a tap on the result has to open the app the usual way.
@@ -83,7 +83,7 @@ class WatchService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun add(goal: String, minutes: Int) {
+    private fun add(goal: String, minutes: Int, display: Int) {
         val app = Actions.appIn(this, goal)
         val problem = when {
             app == null -> "Name the app to watch in your request."
@@ -94,7 +94,7 @@ class WatchService : Service() {
         val (label, packageName) = app!!
         val id = ++nextId
         val watch = Watch(goal, packageName, System.currentTimeMillis() + minutes * 60_000L, ::ask)
-        watches[id] = Running(id, watch, label)
+        watches[id] = Running(id, watch, label).also { it.display = display }
     }
 
     private suspend fun run() {
@@ -149,7 +149,8 @@ class WatchService : Service() {
             return
         }
         w.misses = 0
-        Guard.stop(screen)?.let { return end(phone, w, it) }
+        // A booked ride may be watched, because nothing is tapped.
+        Guard.locked(screen)?.let { return end(phone, w, it) }
         if (!w.started) {
             // A loading screen would be taken for the first reading.
             val outline = screen.outline()
@@ -223,7 +224,7 @@ class WatchService : Service() {
 
     /** The model is loaded at the first question only, because it is large, and most prices need none. */
     private fun ask(rules: String, situation: String): String {
-        val loaded = model ?: Gemma.open(this, file = Gemma.small(this).takeIf { it.exists() } ?: Gemma.model(this)).also { model = it }
+        val loaded = model ?: (if (Gemma.npuReady(this)) Gemma.openNpu(this, small = true) else Gemma.open(this, file = Gemma.small(this).takeIf { it.exists() } ?: Gemma.model(this))).also { model = it }
         return Gemma.decide(loaded.engine, rules, situation).also { modelUsed = System.currentTimeMillis() }
     }
 
@@ -286,6 +287,7 @@ class WatchService : Service() {
         private const val STOP = "stop"
         private const val GOAL = "goal"
         private const val MINUTES = "minutes"
+        private const val DISPLAY = "display"
         private const val CHANNEL = "watching"
         private const val FOUND_CHANNEL = "watch_results"
         private const val NOTIFICATION = 30
@@ -300,9 +302,9 @@ class WatchService : Service() {
         private const val REOPEN_AFTER = 6
         private const val GIVE_UP_AFTER = 18
 
-        /** Watches the app named in [goal] for what it says. */
-        fun start(ctx: Context, goal: String, minutes: Int = DEFAULT_MINUTES) = ContextCompat.startForegroundService(ctx,
-            Intent(ctx, WatchService::class.java).setAction(START).putExtra(GOAL, goal).putExtra(MINUTES, minutes))
+        /** Watches the app named in [goal] for what it says. [display] is a hidden one where a task has opened the right page already. */
+        fun start(ctx: Context, goal: String, display: Int = -1, minutes: Int = DEFAULT_MINUTES) = ContextCompat.startForegroundService(ctx,
+            Intent(ctx, WatchService::class.java).setAction(START).putExtra(GOAL, goal).putExtra(MINUTES, minutes).putExtra(DISPLAY, display))
 
         fun stop(ctx: Context) = ContextCompat.startForegroundService(ctx, Intent(ctx, WatchService::class.java).setAction(STOP))
     }
