@@ -150,8 +150,23 @@ class WalkTest {
         assertEquals("tap \"Schedule\"", walk.name(walk.choose(screen("Home", "Schedule"))))
         assertEquals(Walk.Move.Scroll, walk.choose(screen("Today", "07:30", "Class A", bottom = "Menu")))
         repeat(4) { assertEquals(Walk.Move.Scroll, walk.choose(screen("Today", "Class A", "15:4$it", "Class B", bottom = "Menu"))) }
+        assertEquals(Walk.Move.Scroll, walk.choose(screen("Today", "15:45", "Class B", bottom = "Menu")))
+        // The same again is the end of the page.
         assertEquals(Walk.Move.End("Answer: 07:30 Class A, 15:45 Class B"), walk.choose(screen("Today", "15:45", "Class B", bottom = "Menu")))
         assertEquals(true, read.startsWith("[1] Today\n[2] 07:30\n[3] Class A\n[4] Menu\n[5] 15:40"))
+    }
+
+    @Test fun readsALongPageInParts() {
+        // Each screen has new lines, about 1,000 characters, and the answer stands on the ninth.
+        fun page(n: Int) = screen(*(0..9).map { "Row $n.$it " + (if (n == 9 && it == 4) "Needle 42 " else "") + "word ".repeat(18) }.toTypedArray())
+        fun walk(goal: String, words: String) = Walk(plan(Plan.Kind.LOOKUP, goal, """{"question":"q","steps":[]}"""), looker(words, "42"), {})
+        fun turns(walk: Walk, last: Int): Pair<Int, Walk.Move> { for (n in 1..40) { val m = walk.choose(page(minOf(n, last))); if (m is Walk.Move.End) return n to m }; return 0 to Walk.Move.Wait }
+        val (n, end) = turns(walk("where is it", "Needle"), 20)
+        assertEquals("Answer: 42", (end as Walk.Move.End).message)
+        assertEquals(true, n in 9..14)
+        // All of it counts, so it reads on to the end, or says that it didn't.
+        assertEquals(21, turns(walk("how many are there", "Needle"), 20).first)
+        assertEquals("Answer: 42 (I didn't read to the end of the page.)", (turns(walk("how many are there", "Needle"), 40).second as Walk.Move.End).message)
     }
 
     @Test fun wantsProofForAnAnswer() {

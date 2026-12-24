@@ -41,9 +41,11 @@ class FunctionRouteTest {
     }
 
     @Test fun writesWhatComesBackAsLines() {
-        assertEquals("time: 07:05, dayPattern: 2026-12-25, alarmStatus: SCHEDULED\ntime: 06:00, alarmStatus: DISMISSED",
-            FunctionRoute.lines("""{"androidAppfunctionsReturnValue":[{"time":[{"hours":[7],"minutes":[5]}],"dayPattern":["2026-12-25"],"alarmStatus":["SCHEDULED"],"label":[""]},{"time":{"hours":6},"alarmStatus":"DISMISSED"}]}"""))
-        assertEquals("name: Plan, tags: a / b", FunctionRoute.lines("""{"androidAppfunctionsReturnValue":[{"name":"Plan","tags":["a","b"],"size":null}]}"""))
+        // The JSON library of the tests keeps no order.
+        fun lines(output: String) = FunctionRoute.lines(output).lines().map { it.split(", ").toSet() }
+        assertEquals(listOf(setOf("time: 07:05", "dayPattern: 2026-12-25", "alarmStatus: SCHEDULED"), setOf("time: 06:00", "alarmStatus: DISMISSED")),
+            lines("""{"androidAppfunctionsReturnValue":[{"time":[{"hours":[7],"minutes":[5]}],"dayPattern":["2026-12-25"],"alarmStatus":["SCHEDULED"],"label":[""]},{"time":{"hours":6},"alarmStatus":"DISMISSED"}]}"""))
+        assertEquals(listOf(setOf("name: Plan", "tags: a / b")), lines("""{"androidAppfunctionsReturnValue":[{"name":"Plan","tags":["a","b"],"size":null}]}"""))
         assertEquals("", FunctionRoute.lines("""{"androidAppfunctionsReturnValue":[]}"""))
         assertEquals("", FunctionRoute.lines("{}"))
     }

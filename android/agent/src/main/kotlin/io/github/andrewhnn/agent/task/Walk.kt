@@ -43,7 +43,11 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
         var before = ""
         var last: Move? = null
         var same = 0
-        for (step in 1..if (looking) 30 else MAX_STEPS) {
+        var step = 0
+        var turns = 0
+        // Scrolling through a long page is one step.
+        while (step < (if (looking) 30 else MAX_STEPS) && turns++ < MAX_TURNS) {
+            if (!looking || last != Move.Scroll && last != Move.Up) step++
             val screen = phone.look(app, say) ?: return if (phone.alive()) "I couldn't read the screen." else LOST
             if (screen.app != app) {
                 // A link can lead out of the app. On the hidden display nobody else can have opened something.
@@ -416,20 +420,39 @@ done: the screen already shows this: $outcome""",
         // The name of a page that could have the answer isn't the answer.
         val (answer, last) = find(lines, rows.filter { it.menu }.map { it.markdown }.toSet()) ?: return other(s)
         // A list can go on below the screen.
-        if (last >= lines.size - 3 && !atEnd) return read(s)
+        if ((last >= lines.size - 3 || WHOLE.containsMatchIn(plan.goal)) && !atEnd) return read(s)
         return finish(answer)
     }
 
-    /** Reads the page down to its end, then looks for the answer in all of it at once. */
+    /** How many lines of the page were searched, and the ones that count for a question about all of it. */
+    private var searched = 0
+    private val collected = linkedSetOf<String>()
+
+    /** Reads the page down to its end, part by part, because a long one doesn't fit into one question. */
     private fun read(s: Screen): Move {
         val lines = s.rows().map { it.markdown }
+        val end = atEnd || lines == pages.lastOrNull()
         if (lines != pages.lastOrNull()) pages += lines
-        if (!atEnd && pages.size < 6) return Move.Scroll
-        find(joined(pages))?.let { return finish(it.first) }
+        val all = joined(pages)
+        val over = end || pages.size >= LONGEST
+        // Only matters when all of the page counts.
+        val note = if (over && !end && WHOLE.containsMatchIn(plan.goal)) " (I didn't read to the end of the page.)" else ""
+        if (!over && all.drop(searched).sumOf { it.length + 6 } < PART) return Move.Scroll
+        val part = listOfNotNull(all.take(searched).lastOrNull { it.startsWith("## ") }) + all.drop(searched)
+        val whole = WHOLE.containsMatchIn(plan.goal)
+        // A page that fits into one question needs no collecting.
+        if (whole && (searched > 0 || !over)) evidence(part)?.let { (_, ids) -> ids.forEach { collected += part[it] } }
+        else find(part)?.let { return finish(it.first + note) }
+        // The last lines can have been cut off by the edge.
+        searched = (all.size - 3).coerceAtLeast(searched)
+        if (!over) return Move.Scroll
+        if (collected.isNotEmpty()) find(collected.toList())?.let { return finish(it.first + note) }
         // Not on this page, so the next step is tried from where it began.
-        if (steps.isEmpty() || tappedAt == steps.lastIndex || missed++ == 2) return Move.End("I need you: I didn't find that on the pages I opened. Where in the app is it?")
+        if (steps.isEmpty() || tappedAt == steps.lastIndex || missed++ == 2) return Move.End("I need you: I didn't find that on the pages I opened${if (end) "" else ", and the last one goes on for longer than I read"}. Where in the app is it?")
         rewind = pages.size - 1
         pages.clear()
+        searched = 0
+        collected.clear()
         return Move.Wait
     }
 
@@ -440,6 +463,20 @@ done: the screen already shows this: $outcome""",
      * say it, code checks those, and a second question asks whether that answers the first. [menu] are lines that prove nothing.
      */
     private fun find(lines: List<String>, menu: Set<String> = emptySet()): Pair<String, Int>? {
+        val (said, ids) = evidence(lines, menu) ?: return null
+        val proof = ids.joinToString("; ") { lines[it] }
+        // What belongs to a line often stands right beside it.
+        val around = NUMBER.findAll(ids.flatMap { (it - 2..it + 2) }.mapNotNull(lines::getOrNull).joinToString("\n") + "\n$question\n" + Plan.now()).map { it.value }.toSet()
+        // The app's own words are better than words that they don't prove.
+        val answer = if (said.isEmpty() || said == "null" || NOTHING.containsMatchIn(said) || NUMBER.findAll(said).any { it.value !in around }) proof.take(400) else said
+        val sure = Plan.json(ask("""You check an answer. Reply with one JSON object and nothing else: {"yes": true} when it tells the user what they asked for, or {"yes": false} when it is about something else, says that it doesn't know, or only names a place to look.""",
+            "It is now ${Plan.now()}.\n$question\n\nAnswer: $answer\nFrom the app: ${proof.take(800)}"))?.optString("yes")
+        say("The answer fits: $sure")
+        return if (sure.equals("true", ignoreCase = true)) answer to ids.last() else null
+    }
+
+    /** What the model says, and the lines that it names for it. */
+    private fun evidence(lines: List<String>, menu: Set<String> = emptySet()): Pair<String, List<Int>>? {
         var room = 5_000
         val shown = lines.takeWhile { room -= it.length + 6; room > 0 }
         val reply = Plan.json(ask("""You look for the answer to a question in the lines that a phone app shows. Each line has a number in brackets, and "##" marks the heading of the lines below it.
@@ -450,16 +487,7 @@ Use {"ids": []} when no line says it. A line that only names a page, a tab or a 
             .filter { shown[it] !in menu && !shown[it].startsWith("## ") && (shown[it].any(Char::isDigit) || shown[it].split(' ').size >= 3) }.take(12).toList()
         say("Lines with the answer: ${ids.map { it + 1 }}")
         if (ids.isEmpty()) return null
-        val proof = ids.joinToString("; ") { shown[it] }
-        // What belongs to a line often stands right beside it.
-        val around = NUMBER.findAll(ids.flatMap { (it - 2..it + 2) }.mapNotNull(shown::getOrNull).joinToString("\n") + "\n$question\n" + Plan.now()).map { it.value }.toSet()
-        val said = reply.optString("answer").trim()
-        // The app's own words are better than words that they don't prove.
-        val answer = if (said.isEmpty() || said == "null" || NOTHING.containsMatchIn(said) || NUMBER.findAll(said).any { it.value !in around }) proof.take(400) else said
-        val sure = Plan.json(ask("""You check an answer. Reply with one JSON object and nothing else: {"yes": true} when it tells the user what they asked for, or {"yes": false} when it is about something else, says that it doesn't know, or only names a place to look.""",
-            "It is now ${Plan.now()}.\n$question\n\nAnswer: $answer\nFrom the app: ${proof.take(800)}"))?.optString("yes")
-        say("The answer fits: $sure")
-        return if (sure.equals("true", ignoreCase = true)) answer to ids.last() else null
+        return reply.optString("answer").trim() to ids
     }
 
     // Questions
@@ -528,6 +556,12 @@ Answer the question with one JSON object and nothing else: {"ids": [<the numbers
 
     companion object {
         private const val MAX_STEPS = 18
+        private const val MAX_TURNS = 150
+        /** Screens of one page, and characters of it for one question. */
+        private const val LONGEST = 30
+        private const val PART = 4_000
+        /** Questions that one line can't answer. */
+        private val WHOLE = Regex("(?<![\\p{L}])(?:how many|all|total|sum|cheapest|most|least|lowest|highest|longest|shortest|latest|earliest|largest|biggest|smallest|mấy(?! giờ)|tất cả|tổng|nhất)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private const val SETTLE_MS = 1_500L
         private const val KEY_BACK = 4
         private const val FAR_KM = 30
