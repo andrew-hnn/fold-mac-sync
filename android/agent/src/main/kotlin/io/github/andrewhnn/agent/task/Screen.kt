@@ -95,7 +95,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     companion object {
         private const val LABEL = 90
         /** Some apps leave a picture's name from the code where its description belongs. It would come before the real name of a row. */
-        private val ICON_NAME = Regex("[A-Za-z_]*[Ii]con")
+        private val ICON_NAME = Regex("[A-Za-z]*[a-z]Icon(?:Button)?|[a-z_]+_icon")
 
         fun of(root: Node) = Screen(root.app, root.right, root.bottom).apply { walk(root) }
     }

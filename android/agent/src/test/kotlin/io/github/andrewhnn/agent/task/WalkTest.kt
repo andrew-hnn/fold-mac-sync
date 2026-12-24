@@ -72,7 +72,7 @@ class WalkTest {
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","vehicle":"bike","tier":"premium"}"""),
             model({ "" }, "nothing" to "nothing"), {})
         assertEquals("tap \"${list.items[1].label}\"", walk.name(walk.choose(list)))
-        assertEquals("tap \"Standard Bike, 3 mins, 58.000₫\"", walk.name(walk.choose(screen("Standard Bike, 3 mins, 58.000₫", "Saver Bike, 52.000₫", "Plus Car, 194.000₫", bottom = "Book"))))
+        assertEquals("tap \"Standard Bike, 3 mins, 58.000₫\"", walk.name(walk.choose(screen("Standard Bike, 3 mins, 58.000₫", "Saver Bike, 52.000₫", "EV (Electric Vehicle), 1.443.000₫, 3 mins away, •, 4, Plus", "Four wheels, 200.000₫, Plus", bottom = "Book"))))
         assertEquals("tap \"Plus\"", walk.name(walk.choose(screen("Standard Bike, 3 mins, 58.000₫", "Plus", "Premium Car, 194.000₫", bottom = "Book"))))
         assertEquals(Walk.Move.End("Ready: Standard Bike plus, to x, 69,000₫, 3 min. Tap \"Book\" yourself."),
             walk.choose(screen("Standard Bike, 3 mins, 69.000₫", "Plus", bottom = "Book")))

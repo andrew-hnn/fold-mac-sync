@@ -162,11 +162,12 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
         if (row != null && !row.on && better.isNullOrEmpty() && s.items.any { it.on && it != row && Plan.prices(it.label).isNotEmpty() }) return if (fresh(row)) Move.Tap(row) else stuckAt("the list of rides")
         if (tier == "premium" && better == null) {
             // The better version can be a choice inside the standard ride.
-            val option = s.items.firstOrNull { it != row && !it.field && !Guard.last(it, s) && BETTER.containsMatchIn(it.label) && kind(it).let { k -> k == null || k == vehicle } && fresh(it) }
+            // A row with its own price is another ride, unless it names the vehicle.
+            val inside = s.items.filter { it != row && !it.field && !Guard.last(it, s) && if (Plan.price(it.label) == null) kind(it) != other(vehicle) else kind(it) == vehicle }
+            val option = inside.firstOrNull { BETTER.containsMatchIn(it.label) && fresh(it) }
             // Its choices can be hidden until the ride is tapped once more.
             if (option == null && row != null && !reopened) { reopened = true; return Move.Tap(row) }
-            val switch = option ?: pick(s.items.filter { it != row && !it.field && (Plan.prices(it.label).isEmpty() || plain(it.label).contains("plus")) && !Guard.last(it, s) && kind(it).let { k -> k == null || k == vehicle } },
-                "Which line switches the chosen $vehicle ride to a better version, such as premium or plus?", s)
+            val switch = option ?: pick(inside, "Which line switches the chosen $vehicle ride to a better version, such as premium or plus?", s)
                 ?: return Move.End("I need you: There is no premium $vehicle ride here. Take \"${row?.label ?: name}\"?")
             better = head(switch)
             return Move.Tap(switch)
@@ -177,6 +178,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
             .put("price", Plan.price(row.label)).put("minutes", minutes(row.label) ?: 0))
     }
 
+    private fun other(vehicle: String) = if (vehicle == "car") "motorbike" else "car"
     private fun offers(s: Screen) = s.items.filter { !it.field && !Guard.last(it, s) && Plan.price(it.label) != null }
     /** The vehicle named in a line, or null. The model leaves some of these out of a list. */
     private fun kind(i: Screen.Item) = if (BIKE.containsMatchIn(i.label)) "motorbike" else if (CAR.containsMatchIn(i.label)) "car" else null
@@ -337,13 +339,13 @@ Answer the question with one JSON object and nothing else: {"ids": [<the numbers
         private const val KEY_BACK = 4
         private const val FAR_KM = 30
         private val CLOSES = Regex("(?:dismiss|close|not now|no,? thanks|maybe later|skip|đóng|bỏ qua|để sau|lúc khác|không,? cảm ơn)", RegexOption.IGNORE_CASE)
-        private val SEARCH = Regex("^(?:search|tìm|what would you like|bạn muốn|what are you craving)", RegexOption.IGNORE_CASE)
+        private val SEARCH = Regex("^(?:search|tìm|what shall we|what would you like|bạn muốn|what are you craving)", RegexOption.IGNORE_CASE)
         private val FIRST = Regex("(?<![\\p{L}])(?:first|most|best|newest|trending|đầu tiên|nhất)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private val A_LIST = Regex("chart|list|categor|bảng|danh sách", RegexOption.IGNORE_CASE)
         private val WHERE = Regex("^(?:where to|where are you going|đi đâu|bạn muốn đi đâu|bạn đi đâu)", RegexOption.IGNORE_CASE)
         private val PICKUP = Regex("^(?:choose|confirm|chọn|xác nhận).*(?:pick-?up|điểm đón)", RegexOption.IGNORE_CASE)
         private val BIKE = Regex("bike|(?<![\\p{L}])(?:xe máy|xe ôm|moto)", RegexOption.IGNORE_CASE)
-        private val CAR = Regex("(?<![\\p{L}])(?:car|taxi|ô tô|xe hơi|suv)(?![\\p{L}])|grabcar|\\d[ -]?(?:seater|chỗ)", RegexOption.IGNORE_CASE)
+        private val CAR = Regex("(?<![\\p{L}])(?:car|taxi|ô tô|xe hơi|suv|ev|electric vehicle|xe điện)(?![\\p{L}])|grabcar|\\d[ -]?(?:seater|chỗ)", RegexOption.IGNORE_CASE)
         private val BETTER = Regex("(?<![\\p{L}])(?:plus|premium|cao cấp)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private val STANDARD = Regex("(?<![\\p{L}])(?:standard|tiêu chuẩn|thường)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private const val CLOSE = "Which line closes this without accepting or opening anything?"
