@@ -16,6 +16,7 @@ import io.github.andrewhnn.agent.Actions
 import io.github.andrewhnn.agent.Agy
 import io.github.andrewhnn.agent.Gemma
 import io.github.andrewhnn.agent.IPhoneService
+import io.github.andrewhnn.agent.Profile
 import io.github.andrewhnn.agent.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -72,7 +73,7 @@ class TaskService : Service() {
             try {
                 say("Loaded on ${loaded.backend} in ${loaded.loadMs} ms")
                 open(phone, label, packageName)
-                Task(goal, packageName, phone, { rules, situation -> Gemma.decide(loaded.engine, rules, situation, thinking) }, ::say).run()
+                Task(Profile.with(this, goal), packageName, phone, { rules, situation -> Gemma.decide(loaded.engine, rules, situation, thinking) }, ::say).run()
             } finally { loaded.engine.close() }
         }
     }
@@ -88,7 +89,7 @@ class TaskService : Service() {
             val first = tools.look("")
             tools.ended?.let { return@use it }
             say("Asking Gemini")
-            val prompt = "${PhoneTools.RULES}\n\nGoal: $goal\n\nThe app is open.$first"
+            val prompt = "${PhoneTools.RULES}\n\nGoal: ${Profile.with(this, goal)}\n\nThe app is open.$first"
             val args = arrayOf("-p", prompt, "--output-format", "json", "--mode", "default") +
                 if (model.isEmpty()) emptyArray() else arrayOf("--model", model)
             val r = McpServer(tools).use { server ->

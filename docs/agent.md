@@ -47,6 +47,9 @@ Gemini can do the same tasks. Google's terms don't allow agy as a bare model for
 `PhoneTools` over MCP (`McpServer`, on this phone only, with a new token for each task). The same `Guard` applies. The text of each
 screen then goes to Google, and Agent says so next to the button.
 
+`Profile` is what the user wrote about themselves (which school, which kind of bike). Both models get it with the goal, so "đến trường"
+means something. Only the user writes it; suggesting additions after a question is a later step.
+
 ## Running agy
 Agent downloads agy from Google when it is first needed, checks the sha512 from Google's manifest, and never ships it in the
 APK. It is a native Android binary (about 221 MB) and needs no Node. Node would only serve MCP plugins that use `npx`; if we

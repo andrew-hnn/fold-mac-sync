@@ -159,6 +159,7 @@ private fun ProbeScreen(intent: Intent) {
             var download by remember { mutableStateOf("") }
             TextButton(onClick = { Speech.download(ctx, Speech.VIETNAMESE) { download = it; Log.i("AgentProbe", "Speech download: $it") } }) { Text("Download Vietnamese speech to text") }
             if (download.isNotEmpty()) Text(download, style = MaterialTheme.typography.bodyMedium)
+            AboutYou()
             Tasks()
             Text("Tests", style = MaterialTheme.typography.titleLarge)
             Text(status, style = MaterialTheme.typography.bodyMedium)
@@ -211,6 +212,19 @@ private fun Gemini() {
     }
     state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     if (state.answer.isNotEmpty()) SelectionContainer { Text(state.answer) }
+}
+
+/** The user's profile, shared by Gemma and Gemini. */
+@Composable
+private fun AboutYou() {
+    val ctx = LocalContext.current
+    var saved by remember { mutableStateOf(Profile.get(ctx)) }
+    var text by rememberSaveable { mutableStateOf(saved) }
+    Text("About you", style = MaterialTheme.typography.titleLarge)
+    Text("Places, people and habits that Agent should know for your tasks. Gemini gets this too when you give it a task.", style = MaterialTheme.typography.bodyMedium)
+    OutlinedTextField(text, { text = it.take(Profile.MAX) }, minLines = 3, modifier = Modifier.fillMaxWidth(),
+        placeholder = { Text("Trường: tên và cơ sở\nXe máy: loại thường, trừ khi trời mưa\nCà phê: sữa đá, bạc xỉu cũng được") })
+    Button(onClick = { Profile.set(ctx, text); saved = Profile.get(ctx); text = saved }, enabled = text.trim() != saved) { Text("Save") }
 }
 
 /** Gives Gemma a goal inside another app. It stops before ordering or paying. */
