@@ -10,7 +10,7 @@ class WatchTest {
     private var answer = false
     private var time = 0L
 
-    private fun watch(goal: String) = Watch(goal, "com.app", 7_200_000, { _, situation -> asked += situation; """{"yes": $answer}""" }, { time })
+    private fun watch(goal: String, app: String = "com.app") = Watch(goal, app, 7_200_000, { _, situation -> asked += situation; """{"yes": $answer}""" }, { time })
 
     private fun screen(vararg lines: String) = Screen.of(Node("com.app", right = 1000, bottom = 2000, children = lines.mapIndexed { i, line ->
         Node("com.app", line, top = 100 + i * 100, right = 1000, bottom = 190 + i * 100, tappable = true)
@@ -36,6 +36,17 @@ class WatchTest {
         assertNull(w.see(screen("Voucher giảm 20k cho xe Tiết kiệm", "Xe Tiết kiệm, 52.000đ")))
         assertEquals("Xe Tiết kiệm, 44.000đ", w.see(screen("Xe Tiết kiệm, 44.000đ")))
         assertEquals(0, asked.size)
+    }
+
+    @Test fun whereARideGoesIsNotOnItsRow() {
+        val rides = screen("Saver Bike, 54.000₫, 5 mins away", "Bike, 61.000₫, 3 mins away", "GrabCar, 120.000₫, 4 mins away")
+        assertEquals("Saver Bike, 54.000₫, 5 mins away", watch("Báo cho tôi khi Saver Bike đến trường trên Grab dưới 900k", "com.grabtaxi.passenger").see(rides))
+        assertEquals("Saver Bike, 54.000₫, 5 mins away", watch("Tell me when a saver bike to school is under 60k").see(rides))
+        assertEquals("Saver Bike, 54.000₫, 5 mins away", watch("báo cho tôi khi xe máy về nhà trên Grab dưới 60k", "com.grabtaxi.passenger").see(rides))
+        assertNull(watch("báo cho tôi khi xe máy về nhà trên Grab dưới 45k", "com.grabtaxi.passenger").see(rides))
+        assertNull(watch("Tell me when a car home is under 100k").see(rides))
+        assertEquals(0, asked.size)
+        assertNull(watch("Tell me when a flight to Da Nang is under 900k").see(screen("Flight to Hue, 500.000₫")))
     }
 
     @Test fun clocksAdvertsCountersAndOrderAreNoChange() {

@@ -100,8 +100,10 @@ class TaskService : Service() {
             ended = true
             dismissed = false // The result is news, even after the steps were swiped away.
             // The result stays in the notification after the service has ended.
-            stopForeground(STOP_FOREGROUND_DETACH)
-            show()
+            // The watch has a notification of its own.
+            val watching = Watch.asked(goal) && Work.now.value.outcome is Outcome.Answer
+            stopForeground(if (watching) STOP_FOREGROUND_REMOVE else STOP_FOREGROUND_DETACH)
+            if (!watching) show()
             stopSelf()
         }
         return START_NOT_STICKY
@@ -177,7 +179,7 @@ class TaskService : Service() {
         } finally { if (display != 0 && phone.asBinder().isBinderAlive) phone.leave(display) }
     }
 
-    private fun watched(label: String) = "I need you: I'm watching $label for you. Stop that first."
+    private fun watched(label: String) = "I'm watching $label for you already. Stop that first."
 
     /** Waits for the user to tap Open, then brings the app to the real screen, at the same place. */
     private suspend fun giveBack(phone: IPhoneService, display: Int, component: String, app: String, done: Done): String {
@@ -266,11 +268,20 @@ class TaskService : Service() {
     /** Waits at most 20 s, or 44 s for a web app, for the app's first screen. */
     private suspend fun waitFor(hands: Hands, app: String) {
         // A web app starts its browser first.
-        repeat(if (HiddenScreen.web(app)) 22 else 10) {
-            delay(2_000)
+        val end = System.currentTimeMillis() + if (HiddenScreen.web(app)) 44_000 else 20_000
+        var ready = 0
+        var before = ""
+        // Still for a second, or ready for two: adverts never stop moving.
+        var still = 0
+        while (System.currentTimeMillis() < end && still < 2 && ready < 4) {
+            delay(500)
             check(hands.alive()) { LOST }
-            val screen = runCatching { hands.read() }.getOrNull()
-            if (screen?.app == app && screen.items.size >= 5 && !screen.loading) { delay(2_000); return }
+            val screen = runCatching { hands.read() }.getOrNull()?.takeIf { it.app == app && it.items.size >= 5 && !it.loading }
+            if (screen == null) { ready = 0; still = 0; before = ""; continue }
+            ready++
+            val now = screen.outline()
+            still = if (now == before) still + 1 else 0
+            before = now
         }
     }
 

@@ -113,7 +113,8 @@ class WatchService : Service() {
                     for (w in watches.values.toList()) if (watches[w.id] === w) step(service, w)
                     unload(IDLE_MODEL_MS)
                     // A screen that never stops moving must not be read all the time.
-                    delay((MIN_GAP_MS - (System.currentTimeMillis() - started)).coerceAtLeast(0))
+                    val gap = if (watches.values.all { it.started || it.found }) EVERY_MS.toLong() else MIN_GAP_MS
+                    delay((gap - (System.currentTimeMillis() - started)).coerceAtLeast(0))
                 }
             }
         } catch (e: Exception) {
@@ -273,7 +274,8 @@ class WatchService : Service() {
         val tap = open ?: app?.let { packageManager.getLaunchIntentForPackage(it) }
             ?.let { PendingIntent.getActivity(this, id, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }
         notices().notify(FOUND_BASE + id, onLockScreen(Notification.Builder(this, FOUND_CHANNEL), title, text, "Agent has news")
-            .setContentIntent(tap).setAutoCancel(true).build())
+            // Android puts an app's notifications in one bundle, and a result would be hidden in it.
+            .setGroup("found$id").setContentIntent(tap).setAutoCancel(true).build())
     }
 
     /** What was asked and found stays off the lock screen. */

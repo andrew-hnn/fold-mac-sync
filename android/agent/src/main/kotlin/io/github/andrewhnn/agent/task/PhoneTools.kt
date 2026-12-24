@@ -197,5 +197,18 @@ suspend fun Hands.look(app: String, say: (String) -> Unit): Screen? {
     return other
 }
 
+/** Waits after an action until the screen isn't [before] any more and stands still, at most [ms]. */
+suspend fun Hands.settle(before: String, ms: Long) {
+    val end = System.currentTimeMillis() + ms
+    var last = ""
+    delay(400)
+    while (System.currentTimeMillis() < end) {
+        val now = runCatching { read() }.getOrNull()?.takeIf { it.items.isNotEmpty() && !it.loading }?.outline().orEmpty()
+        if (now.isNotEmpty() && now == last && now != before) return
+        last = now
+        delay(minOf(250, (end - System.currentTimeMillis()).coerceAtLeast(0)))
+    }
+}
+
 fun Hands.scroll(s: Screen, from: Double, to: Double) =
     swipe(s.width / 2, (s.height * from).toInt(), s.width / 2, (s.height * to).toInt(), 400)

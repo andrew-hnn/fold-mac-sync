@@ -84,7 +84,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
                 is Move.End -> return move.message
             }
             last = move
-            delay(SETTLE_MS)
+            phone.settle(now, SETTLE_MS)
         }
         return stuck("this takes too many steps")
     }

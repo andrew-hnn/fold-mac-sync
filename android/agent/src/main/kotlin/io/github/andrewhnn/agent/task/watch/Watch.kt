@@ -25,10 +25,12 @@ class Watch(
     private val found = CONDITION.find(said)
     private val limit = found?.let(::limit)
     /** The words that name what the watch is about, such as "saver" and "bike". */
-    private val words = WORD.findAll(if (limit == null) said else said.removeRange(found!!.range)).map { it.value }
+    private val words = WORD.findAll(if (limit == null) said else about(said.removeRange(found!!.range))).map { it.value }
         // The app's own name is on many of its lines.
         .filter { it.length > 1 && it !in FILLER && !(it.length > 3 && it in app) }
         .map { if (it.length > 3) it.removeSuffix("s") else it }.distinct().toList()
+    /** "Xe máy" is no word of a ride's row, so it only counts when nothing else names the ride. */
+    private val vehicle = VEHICLES.firstOrNull { words.isEmpty() && limit?.unit == Unit.PRICE && it.containsMatchIn(said) }
     private val prices = limit?.unit == Unit.PRICE || PRICE_ASKED.containsMatchIn(said)
     private val times = limit?.unit == Unit.MINUTES || TIME_ASKED.containsMatchIn(said)
     private val numbers = NUMBERS_ASKED.containsMatchIn(said)
@@ -46,7 +48,7 @@ class Watch(
         if (lines.isEmpty()) return null
         if (limit != null) {
             // A voucher's amount is not the price.
-            val values = lines.filter { matches(it) == words.size && !DISCOUNT.containsMatchIn(it) }.mapNotNull { line -> value(line, limit.unit)?.let { line to it } }
+            val values = lines.filter { matches(it) == words.size && vehicle?.containsMatchIn(plain(it)) != false && !DISCOUNT.containsMatchIn(it) }.mapNotNull { line -> value(line, limit.unit)?.let { line to it } }
             // The line was found, so no model is needed either way.
             if (values.isNotEmpty()) return values.firstOrNull { limit.holds(it.second) }?.first
         }
@@ -81,6 +83,9 @@ class Watch(
         }
         return out
     }
+
+    /** Where a ride goes is not on the rows of the rides. */
+    private fun about(goal: String) = if (limit?.unit == Unit.PRICE && RIDE.containsMatchIn(goal)) goal.replace(DESTINATION, " ") else goal
 
     private fun matches(line: String): Int {
         val text = plain(line)
@@ -141,6 +146,10 @@ class Watch(
         private val CONDITION = Regex("(under|below|less than|dưới|at most|no more than|within|không quá|tối đa|trong vòng|drops? to|down to" +
             "|xuống(?: còn| dưới)?|over|above|more than|trên|hơn|at least|ít nhất)\\s*[₫đ]?\\s*(\\d{1,3}(?:[.,]\\d{3})+|\\d+)\\s*" +
             "(k(?![\\p{L}])|nghìn|ngàn|₫|đ(?![\\p{L}])|vnd|mins?(?![\\p{L}])|minutes?|phút)?")
+        private val VEHICLES = listOf(Regex("bike|motorbike|xe máy|xe ôm"), Regex("(?<![\\p{L}])(?:grab)?car(?![\\p{L}])|taxi|ô tô|xe hơi"))
+        private val RIDE = Regex("bike|(?<![\\p{L}])(?:grab)?car(?![\\p{L}])|taxi|(?<![\\p{L}])rides?(?![\\p{L}])|(?<![\\p{L}])xe(?![\\p{L}])|cuốc|chuyến(?! bay)")
+        private val DESTINATION = Regex("(?<![\\p{L}])(?:to|home|đến|tới|về|ra)(?![\\p{L}])" +
+            "(?: (?!(?:on|in|with|via|when|if|is|for|trên|bằng|khi|nếu|với|qua|saver|bike|car|taxi|xe|tiết)(?![\\p{L}]))[\\p{L}\\d]+)*")
         private val STRICT = Regex("under|below|less than|dưới")
         private val MORE = Regex("over|above|more than|trên|hơn")
         private val MINUTE = Regex("mins?|minutes?|phút")
