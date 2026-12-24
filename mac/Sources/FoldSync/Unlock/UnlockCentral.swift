@@ -129,7 +129,7 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
 
     /// Ends this connection and looks again after a pause.
     private func giveUp(_ reason: String) {
-        appLog.info("Watch unlock: \(reason, privacy: .public)")
+        appLog.notice("Watch unlock: \(reason, privacy: .public)")
         let wasPairing = codeShown, wasAsking = isAsking
         var pause = Self.retryAfter
         if case .attach = job, !isAttached { pause = Self.attachRetryAfter }
@@ -189,6 +189,7 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         self.nonce = nonce
         timeout?.cancel()
         isAsking = true
+        appLog.notice("Watch unlock: asking")
         send(message)
         readSignal()
     }
@@ -290,6 +291,7 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         case .pair, .attach: break
         }
         if let date = notBefore[p.identifier], date > Date() { return }
+        appLog.notice("Watch unlock: found at \(rssi) dBm, connecting")
         central.stopScan()
         peripheral = p
         p.delegate = self

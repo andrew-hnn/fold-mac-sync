@@ -47,13 +47,14 @@ final class WatchUnlockTests: XCTestCase {
 
     func testPolicy() {
         let p = UnlockPolicy()
-        XCTAssertTrue(p.mayAsk(lockedFor: 5, displayAwake: true, alreadyTyped: false))
-        XCTAssertTrue(p.mayAsk(lockedFor: 3600, displayAwake: true, alreadyTyped: false))
-        XCTAssertFalse(p.mayAsk(lockedFor: 0.2, displayAwake: true, alreadyTyped: false))
-        XCTAssertFalse(p.mayAsk(lockedFor: 600, displayAwake: false, alreadyTyped: false))
-        XCTAssertFalse(p.mayAsk(lockedFor: 13 * 3600, displayAwake: true, alreadyTyped: false))
-        XCTAssertFalse(p.mayAsk(lockedFor: nil, displayAwake: true, alreadyTyped: false))
-        XCTAssertFalse(p.mayAsk(lockedFor: 600, displayAwake: true, alreadyTyped: true))
+        XCTAssertTrue(p.mayAsk(lockedFor: 5, sinceDisplayOn: 0, alreadyTyped: false))
+        XCTAssertTrue(p.mayAsk(lockedFor: 3600, sinceDisplayOn: 0, alreadyTyped: false))
+        XCTAssertTrue(p.mayAsk(lockedFor: 20, sinceDisplayOn: 15, alreadyTyped: false), "the display sleeps early")
+        XCTAssertFalse(p.mayAsk(lockedFor: 0.2, sinceDisplayOn: 0, alreadyTyped: false))
+        XCTAssertFalse(p.mayAsk(lockedFor: 600, sinceDisplayOn: 90, alreadyTyped: false))
+        XCTAssertFalse(p.mayAsk(lockedFor: 13 * 3600, sinceDisplayOn: 0, alreadyTyped: false))
+        XCTAssertFalse(p.mayAsk(lockedFor: nil, sinceDisplayOn: 0, alreadyTyped: false))
+        XCTAssertFalse(p.mayAsk(lockedFor: 600, sinceDisplayOn: 0, alreadyTyped: true))
     }
 
     func testSignalFilter() {

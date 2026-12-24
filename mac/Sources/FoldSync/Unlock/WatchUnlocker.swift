@@ -58,6 +58,7 @@ final class WatchUnlocker: ObservableObject {
 
     private var locked = false
     private var lockedAt: Date?
+    private var displayOnAt = Date.distantPast
     /// One try per lock: a wrong stored password must not run into macOS's retry delay.
     private var typed = false
     /// Between the tap on the watch and the password going in.
@@ -146,6 +147,7 @@ final class WatchUnlocker: ObservableObject {
     private func didLock() {
         locked = true
         lockedAt = Date()
+        displayOnAt = Date()
         typed = false
         // Whoever just tapped Lock Mac doesn't want to be asked straight away.
         quietUntil = lockedByWatch ? .distantFuture : .distantPast
@@ -209,11 +211,12 @@ final class WatchUnlocker: ObservableObject {
         if locked {
             if typed || unlocking { return }
             let now = Date()
-            // The question goes away when the display sleeps or the watch leaves, and comes back with them.
+            if !LockScreen.isDisplayAsleep { displayOnAt = now }
+            // The question goes away a while after the display sleeps, or when the watch leaves.
             let left = central.isAsking && signalFilter.level(at: now).map { $0 < Int(minRSSI) - LeaveDetector.margin } ?? false
             if isReady, let pairing, now >= quietUntil, !left,
                policy.mayAsk(lockedFor: lockedAt.map { now.timeIntervalSince($0) },
-                             displayAwake: !LockScreen.isDisplayAsleep, alreadyTyped: typed) {
+                             sinceDisplayOn: now.timeIntervalSince(displayOnAt), alreadyTyped: typed) {
                 central.start(.challenge(pairing, minRSSI: Int(minRSSI)))
             } else if !(central.isAttached && now < (lockedAt ?? now).addingTimeInterval(policy.settle)) {
                 central.stop() // a relock session is kept for the question that follows in a moment
@@ -251,6 +254,7 @@ final class WatchUnlocker: ObservableObject {
             return
         }
         unlocking = true
+        LockScreen.wakeDisplay()
         Task {
             defer { unlocking = false }
             let password = await Task.detached { Keychain.load(account: Keys.password).flatMap { String(data: $0, encoding: .utf8) } }.value
@@ -267,7 +271,7 @@ final class WatchUnlocker: ObservableObject {
             }
             guard locked, LockScreen.sinceKey > 0.7, LockScreen.type(password) else {
                 // Nothing was submitted, so the watch may ask again.
-                appLog.info("Watch unlock: no password field, or it was in use")
+                appLog.notice("Watch unlock: no password field, or it was in use")
                 lastResult = "The lock screen wasn't ready for the password"
                 quietUntil = Date().addingTimeInterval(3)
                 return

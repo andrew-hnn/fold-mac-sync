@@ -130,11 +130,15 @@ public struct UnlockPolicy {
     /// Gives the lock screen time to appear.
     public var settle: TimeInterval = 0.5
 
+    /// The display often sleeps seconds after locking; the question outlasts it by this long.
+    public var afterDisplaySleep: TimeInterval = 60
+
     public init() {}
 
-    /// `lockedFor` is nil when the time of locking isn't known (Bridge started while locked).
-    public func mayAsk(lockedFor: TimeInterval?, displayAwake: Bool, alreadyTyped: Bool) -> Bool {
-        guard displayAwake, !alreadyTyped, let lockedFor else { return false }
+    /// `lockedFor` is nil when the time of locking isn't known (Bridge started while locked). `sinceDisplayOn`
+    /// is 0 while the display is on.
+    public func mayAsk(lockedFor: TimeInterval?, sinceDisplayOn: TimeInterval, alreadyTyped: Bool) -> Bool {
+        guard sinceDisplayOn < afterDisplaySleep, !alreadyTyped, let lockedFor else { return false }
         return lockedFor >= settle && lockedFor < maxLocked
     }
 }

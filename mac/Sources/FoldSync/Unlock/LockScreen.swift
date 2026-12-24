@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import IOKit.pwr_mgt
 import OpenDirectory
 
 /// The lock screen: its state, locking, and typing the login password into it. macOS has no API to unlock a session,
@@ -11,6 +12,11 @@ enum LockScreen {
     }
 
     static var isDisplayAsleep: Bool { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+
+    static func wakeDisplay() {
+        var id = IOPMAssertionID(0)
+        IOPMAssertionDeclareUserActivity("Watch unlock" as CFString, kIOPMUserActiveLocal, &id)
+    }
 
     /// Seconds since the last real key, click or pointer movement.
     static var sinceInput: TimeInterval {
