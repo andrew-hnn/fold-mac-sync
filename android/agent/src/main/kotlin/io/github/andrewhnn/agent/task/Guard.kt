@@ -27,8 +27,8 @@ object Guard {
     private val PRICE = Regex("\\d[.,]\\d{3}(?!\\d)|\\d ?[₫đk](?![\\p{L}])", RegexOption.IGNORE_CASE)
     private val BOOKED = Regex("đang tìm tài xế|tài xế đang (?:đến|tới)|finding (?:you )?(?:a |your )?driver|looking for (?:a |your )?driver|driver is on the way", RegexOption.IGNORE_CASE)
 
-    /** Only in the Play Store: elsewhere "Cài đặt" opens the settings. */
-    private val INSTALL = Regex("^(?:install|update|cài đặt|cập nhật)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+    /** Only in the Play Store: elsewhere "Cài đặt" opens the settings. A paid app has its price on the button. */
+    private val INSTALL = Regex("^(?:install|update|pre-?register|cài đặt|cập nhật|đăng ký trước|mua)(?![\\p{L}])|\\bbuy\\b|^[₫đ$€]? ?\\d[\\d.,]* ?(?:[₫đ$€]|vnd)?$", RegexOption.IGNORE_CASE)
     private fun installs(item: Screen.Item, screen: Screen) = screen.app == "com.android.vending" && INSTALL.containsMatchIn(item.label)
 
     fun last(item: Screen.Item, screen: Screen) =

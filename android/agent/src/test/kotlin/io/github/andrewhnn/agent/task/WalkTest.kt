@@ -73,6 +73,12 @@ class WalkTest {
         assertEquals(Walk.Move.End("Ready: Some App. Tap \"Install\" yourself."), walk.choose(store("Some App", "Install", "About this app")))
     }
 
+    @Test fun leavesInstallingAndBuyingToTheUser() {
+        val lines = listOf("Install", "Cài đặt", "25.000₫", "₫25,000", "1-tap buy", "Mua", "Pre-register", "1, Some App, 4.5", "Top charts")
+        val store = Screen.of(Node("com.android.vending", right = 1000, bottom = 2000, children = lines.mapIndexed { i, t -> Node("com.android.vending", t, "", 0, i * 100, 1000, i * 100 + 100, tappable = true) }))
+        assertEquals(lines.take(7), store.items.filter { Guard.last(it, store) }.map { it.label })
+    }
+
     @Test fun ordersWithinTheLimit() {
         var page = "search"
         val walk = Walk(plan(Plan.Kind.ORDER, "dưới 40k", """{"item":"cà phê sữa đá","options":["ít đá"]}"""),
