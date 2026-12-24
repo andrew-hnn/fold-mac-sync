@@ -26,7 +26,7 @@ class MacActionActivity : Activity() {
     private fun run(intent: Intent) {
         if (intent.component?.className == ALIAS && !keyMatches(intent.getStringExtra(MacActions.EXTRA_KEY))) {
             Log.w(TAG, "automation intent without a valid key from ${referrer}")
-            say("FoldSync: wrong or missing automation key")
+            say("Bridge: wrong or missing automation key")
             return
         }
         val action = intent.action
@@ -40,7 +40,7 @@ class MacActionActivity : Activity() {
                 startActivity(Intent(this, ClipSendActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             MacActions.ACTION_SEND_TEXT -> {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-                if (text.isNullOrEmpty()) say("FoldSync: no text to send") else SyncService.sendClip(this, text, ClipSource.ASSISTANT)
+                if (text.isNullOrEmpty()) say("Bridge: no text to send") else SyncService.sendClip(this, text, ClipSource.ASSISTANT)
             }
             else -> Log.w(TAG, "unknown action $action")
         }

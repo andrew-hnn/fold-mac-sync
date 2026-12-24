@@ -107,7 +107,7 @@ class AirPlayActivity : ComponentActivity() {
         if (granted) {
             requestProjection()
         } else {
-            Toast.makeText(this, "FoldSync needs the audio permission to send sound", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Bridge needs the audio permission to send sound", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -320,7 +320,7 @@ class AirPlayActivity : ComponentActivity() {
         ListItem(
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             headlineContent = { Text("Nearby devices permission is off") },
-            supportingContent = { Text("FoldSync needs it to find AirPlay devices on your Wi-Fi.") },
+            supportingContent = { Text("Bridge needs it to find AirPlay devices on your Wi-Fi.") },
             trailingContent = {
                 FilledTonalButton(onClick = { nearbyPermission.launch(missingNearby().toTypedArray()) }) {
                     Text("Allow")

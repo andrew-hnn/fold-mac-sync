@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">FoldSync</string>
+    <string name="app_name">Bridge</string>
     <string name="share_label">Send to Mac</string>
     <string name="notif_listener_label">Mirror notifications to Mac</string>
     <string name="tile_label">Send clipboard</string>
-    <string name="airplay_tile_label">FoldSync AirPlay</string>
+    <string name="airplay_tile_label">Bridge AirPlay</string>
     <string name="airplay_title">AirPlay</string>
     <string name="channel_sync">Sync status</string>
     <string name="mac_default_name">Mac</string>
@@ -15,15 +15,15 @@
     <string name="notif_error">Bluetooth error</string>
     <string name="toast_sent">Sent to Mac</string>
     <string name="toast_queued">Mac not connected; will send when it connects</string>
-    <string name="toast_not_paired">Not paired. Open FoldSync to pair.</string>
-    <string name="toast_no_permission">Bluetooth permission missing. Open FoldSync.</string>
+    <string name="toast_not_paired">Not paired. Open Bridge to pair.</string>
+    <string name="toast_no_permission">Bluetooth permission missing. Open Bridge.</string>
     <string name="toast_too_large">Text is over 32 KiB; not sent</string>
     <string name="toast_clipboard_empty">Clipboard is empty</string>
     <string name="toast_clipboard_unreadable">Could not read the clipboard</string>
     <string name="toast_nothing_to_share">Nothing to send</string>
-    <string name="toast_bad_qr">Not a FoldSync pairing code</string>
+    <string name="toast_bad_qr">Not a Bridge pairing code</string>
     <string name="toast_paired">Paired with %1$s</string>
-    <string name="toast_shizuku_denied">Shizuku permission was denied. Allow FoldSync in the Shizuku app.</string>
+    <string name="toast_shizuku_denied">Shizuku permission was denied. Allow Bridge in the Shizuku app.</string>
     <string name="toast_shizuku_not_running">Shizuku is not running</string>
     <string name="toast_scan_failed">Scan failed: %1$s</string>
     <string name="display_controls">Display controls</string>
@@ -40,7 +40,7 @@
     <string name="mac_handoff_title">Continue from Mac</string>
     <string name="mac_handoff_channel">Mac Handoff</string>
     <string name="mac_handoff_empty">Open a browser or supported app on your connected Mac.</string>
-    <string name="mac_handoff_unavailable">Couldn’t continue. For browser pages, check that Fold Sync has Accessibility access on your Mac.</string>
+    <string name="mac_handoff_unavailable">Couldn’t continue. For browser pages, check that Bridge has Accessibility access on your Mac.</string>
     <string name="mac_handoff_pin">Pin Mac Handoff shortcut</string>
     <string name="mac_handoff_pin_unavailable">Couldn’t pin Mac Handoff on this launcher.</string>
     <string name="touch_bar">Mac Touch Bar</string>
@@ -53,7 +53,7 @@
     <string name="uc_cursor_dot">Dot</string>
     <string name="uc_cursor_ring">Ring</string>
     <string name="share_image_label">Copy image to Mac</string>
-    <string name="toast_transfer_unavailable">Connect to a Mac running an updated FoldSync.</string>
+    <string name="toast_transfer_unavailable">Connect to a Mac running an updated Bridge.</string>
     <string name="toast_share_limit">Share up to 16 files or copy one image at a time.</string>
     <string name="toast_share_file_error">Could not open the shared files as PNG, JPEG, or regular files.</string>
     <string name="appfunctions_description">Send text to your Mac, check the connection, and start or stop screen sharing with your Mac.</string>

@@ -19,7 +19,7 @@ enum PhoneApp {
             userInfo: reason.map { ["reason": $0] }, deliverImmediately: true)
     }
 
-    /// Fold Mirroring.app next to FoldSync.app (both in /Applications, or both in build/), else wherever
+    /// Fold Mirroring.app next to Bridge.app (both in /Applications, or both in build/), else wherever
     /// Launch Services knows it from.
     static var url: URL? {
         let sibling = Bundle.main.bundleURL.deletingLastPathComponent()

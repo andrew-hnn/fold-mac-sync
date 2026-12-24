@@ -5,7 +5,7 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>FoldSync</string>
+    <string>Bridge</string>
     <key>CFBundleExecutable</key>
     <string>FoldSyncControls</string>
     <key>CFBundleIdentifier</key>

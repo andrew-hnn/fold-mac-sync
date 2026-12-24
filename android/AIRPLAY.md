@@ -31,7 +31,7 @@ prompt:
   uid (`MODIFY_AUDIO_ROUTING`), taken before the media volume. Other apps keep
   playing on the Fold, and the media volume bar keeps controlling them. The
   receiver's volume follows **FoldSync's own slider** in Sound Assistant's
-  individual app volume (Good Lock → Sound Assistant; add FoldSync). Sound
+  individual app volume (Good Lock → Sound Assistant; add Bridge). Sound
   Assistant only shows sliders for apps that are playing, so FoldSync plays a
   looping silent media track (no audio focus) for the cast. Its per-app volume
   (One UI `AudioManager.getAppVolume`, polled every 0.2 s) maps 0–100 to

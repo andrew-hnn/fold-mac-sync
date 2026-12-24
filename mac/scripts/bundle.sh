@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds FoldSync (release), assembles build/FoldSync.app and ad-hoc signs it.
+# Builds FoldSync (release), assembles build/Bridge.app and ad-hoc signs it.
 # Needs only the Xcode Command Line Tools (xcode-select --install).
 set -euo pipefail
 
@@ -9,8 +9,10 @@ VERSION="0.1.0"
 # A new build number every build: macOS keeps rendering Live Activities with a cached copy of the widget
 # extension until its bundle version changes.
 BUILD="${FOLDSYNC_BUILD:-$(date +%Y%m%d%H%M%S)}"
+# The app is called Bridge; its ids, executable and Keychain items keep the old FoldSync name so pairing and
+# macOS permissions carry over.
 BUNDLE_ID="io.github.andrewhnn.foldsync.mac"
-APP="build/FoldSync.app"
+APP="build/Bridge.app"
 
 # Keychain, Screen Recording and Accessibility grants are tied to the signature, and ad-hoc signatures
 # change on every build. Set FOLDSYNC_SIGN_IDENTITY to a stable identity (e.g. "Apple Development: ...").
@@ -57,7 +59,7 @@ fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/FoldSync" "$APP/Contents/MacOS/FoldSync"
-# App icon (Dock, Finder, and the large icon on every notification). Source: Resources/FoldSync-icon.svg.
+# App icon (Dock, Finder, and the large icon on every notification). Drawn by scripts/make-icons.py from Resources/*-icon.png.
 cp Resources/FoldSync.icns "$APP/Contents/Resources/FoldSync.icns"
 
 # App Intents (Siri, Shortcuts, Spotlight): Metadata.appintents from the build's constant values. Needs full
@@ -97,9 +99,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>FoldSync</string>
+    <string>Bridge</string>
     <key>CFBundleDisplayName</key>
-    <string>FoldSync</string>
+    <string>Bridge</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -114,18 +116,16 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
-    <key>NSLocalNetworkUsageDescription</key>
-    <string>FoldSync streams screen sharing sessions with your paired phone over the local network.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
-    <string>FoldSync uses Bluetooth to sync your clipboard with your paired phone.</string>
+    <string>Bridge uses Bluetooth to sync your clipboard with your paired phone.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>FoldSync sends your voice into phone calls when you turn on Use Mac mic in calls.</string>
+    <string>Bridge sends your voice into phone calls when you turn on Use Mac mic in calls.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>FoldSync receives your phone's call audio over your local network when you turn on Hear calls on Mac.</string>
+    <string>Bridge uses your local network to share screens with your paired phone and to receive its call audio when you turn on Hear calls on Mac.</string>
     <key>NSLocationUsageDescription</key>
-    <string>FoldSync needs Location to see Wi-Fi network names, so it can join your phone's hotspot when you turn on Hotspot.</string>
+    <string>Bridge needs Location to see Wi-Fi network names, so it can join your phone's hotspot when you turn on Hotspot.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
-    <string>FoldSync needs Location to see Wi-Fi network names, so it can join your phone's hotspot when you turn on Hotspot.</string>
+    <string>Bridge needs Location to see Wi-Fi network names, so it can join your phone's hotspot when you turn on Hotspot.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -171,7 +171,7 @@ if [ "$LIVE" = 1 ]; then
     <key>CFBundleName</key>
     <string>FoldSyncLive</string>
     <key>CFBundleDisplayName</key>
-    <string>FoldSync</string>
+    <string>Bridge</string>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleShortVersionString</key>
@@ -309,7 +309,7 @@ codesign --force --sign "$SIGN_ID" ${ENT_ARGS[@]+"${ENT_ARGS[@]}"} "$APP"
 
 # Fold Mirroring.app: "Use my phone" as its own Dock app, like iPhone Mirroring (Sources/FoldMirroring).
 # A separate bundle so it has its own icon, can be kept in the Dock and is found in Launchpad and Spotlight.
-# Keep it next to FoldSync.app (both in /Applications).
+# Keep it next to Bridge.app (both in /Applications).
 PHONE_APP="build/Fold Mirroring.app"
 rm -rf "$PHONE_APP"
 mkdir -p "$PHONE_APP/Contents/MacOS" "$PHONE_APP/Contents/Resources"
