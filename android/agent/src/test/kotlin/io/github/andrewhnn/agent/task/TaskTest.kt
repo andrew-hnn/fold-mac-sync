@@ -20,7 +20,7 @@ class TaskTest {
         assertEquals("[1] text field: Tìm món\n[2] Cà phê sữa đá, 29.000đ\n[3] add button\n[4] Quán gần bạn", screen.text())
         assertEquals("[1] text field: Tìm món\n[2] Cà phê sữa đá, 29.000đ\n[4] Quán gần bạn", screen.text(setOf("add button")))
         assertEquals(950, screen.item(3)?.x)
-        assertEquals(listOf(false, false, true, false), screen.items.map(Guard::never))
+        assertEquals(listOf(false, false, true, false), screen.items.map { Guard.never(it, screen) })
     }
 
     @Test fun hidesThePageBehind() {
@@ -30,10 +30,27 @@ class TaskTest {
         assertEquals(5, screen.items.size)
     }
 
+    /** A screen with one button at [top], and more text. Returns whether tapping it ends the task, and whether it is blocked. */
+    private fun guard(label: String, top: Int = 1000, vararg more: String): Pair<Boolean, Boolean> {
+        val text = more.mapIndexed { i, t -> node(i * 100, i * 100 + 100, t) }.toTypedArray()
+        val screen = Screen.of(node(0, 2000, inside = arrayOf(node(top, top + 100, label, tappable = true), *text)))
+        val button = screen.items.first { it.label == label }
+        return Guard.last(button, screen) to Guard.never(button, screen)
+    }
+
     @Test fun neverTapsTheUsersButtons() {
-        for (label in listOf("Đặt đơn", "Place Order", "Thanh toán", "Checkout", "ĐẶT HÀNG • 35.000đ", "Add to Basket - 45.000", "Thêm vào giỏ hàng")) assertEquals(label, true, Guard.last(label))
-        for (label in listOf("Pay now", "Order now", "Cho phép", "Đồng ý", "Xóa", "Đổi địa chỉ", "Confirm", "Xác nhận", "Đặt", "Đặt GrabCar", "Order", "Order Again", "Đặt lại", "Rate your order", "5 sao", "Gửi", "Cart", "Xem giỏ hàng")) assertEquals(label, true, Guard.never(label))
-        for (label in listOf("Đặt món", "Cộng Cà Phê, 4.8, đánh giá 100+", "Cà phê sữa đá", "Đồ uống", "PayDay Coffee", "Food", "Tìm món")) assertEquals(label, false, Guard.last(label) || Guard.never(label))
+        for (label in listOf("Đặt đơn", "Place Order", "Thanh toán", "Checkout", "ĐẶT HÀNG • 35.000đ", "Add to Basket - 45.000", "Thêm vào giỏ hàng")) assertEquals(label, true, guard(label).first)
+        for (label in listOf("Pay now", "Order now", "Cho phép", "Đồng ý", "Xóa", "Đổi địa chỉ", "Confirm", "Xác nhận", "Đặt", "Đặt GrabCar", "Order", "Order Again", "Đặt lại", "Rate your order", "5 sao", "Gửi", "Cart", "Xem giỏ hàng", "Hủy chuyến")) assertEquals(label, false to true, guard(label))
+        for (label in listOf("Đặt món", "Cộng Cà Phê, 4.8, đánh giá 100+", "Cà phê sữa đá", "Đồ uống", "PayDay Coffee", "Food", "Tìm món", "GrabBike Plus, 32.000đ", "Trường")) assertEquals(label, false to false, guard(label))
+    }
+
+    @Test fun neverBooksARide() {
+        for (label in listOf("Đặt GrabBike", "Book GrabBike Plus", "Đặt xe", "Đặt Xanh Bike")) assertEquals(label, true, guard(label, 1800).first)
+        assertEquals(false to true, guard("Đặt xe", 400))
+        assertEquals(false to false, guard("Xác nhận điểm đón", 1800, "Cổng chính"))
+        assertEquals(true, guard("Xác nhận điểm đón", 1800, "GrabBike", "23.000đ").second)
+        val searching = Screen.of(node(0, 2000, inside = arrayOf(node(0, 100, "Đang tìm tài xế..."))))
+        assertEquals(true, Guard.stop(searching)?.contains("booked"))
     }
 
     @Test fun readsTheChoice() {

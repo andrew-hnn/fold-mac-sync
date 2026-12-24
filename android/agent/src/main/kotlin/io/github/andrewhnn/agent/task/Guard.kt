@@ -5,8 +5,8 @@ object Guard {
     /** Buttons that end the task: from here on it is the user's decision. */
     private val LAST = Regex("add to (?:basket|cart)|place (?:the |my )?order|confirm (?:the |my )?order|checkout|check out" +
         "|thêm vào giỏ|đặt đơn|đặt hàng|xác nhận đặt|xác nhận đơn|thanh toán", RegexOption.IGNORE_CASE)
-    private val NEVER = Regex("\\b(?:pay|payment|order now|buy now|book|top up|transfer|subscribe|claim|log ?out|sign out|delete|remove|allow|agree|accept)\\b" +
-        "|đặt ngay|mua ngay|nạp tiền|chuyển tiền|thêm thẻ|đăng ký|đăng xuất|xóa|xoá|cho phép|đồng ý|chấp nhận|nhận ưu đãi" +
+    private val NEVER = Regex("\\b(?:pay|payment|order now|buy now|book|top up|transfer|subscribe|claim|log ?out|sign out|delete|remove|cancel (?:ride|booking|trip)|allow|agree|accept)\\b" +
+        "|đặt ngay|mua ngay|nạp tiền|chuyển tiền|thêm thẻ|đăng ký|đăng xuất|xóa|xoá|hủy|huỷ|cho phép|đồng ý|chấp nhận|nhận ưu đãi" +
         "|(?:đổi|sửa|thêm) địa chỉ|(?:change|edit|add) address", RegexOption.IGNORE_CASE)
     /** Bare confirm buttons, ratings and tips, and ways into the baskets and orders the user already has. */
     private val START = Regex("^(?:confirm|xác nhận|order|reorder|place|đặt(?! món| đồ ăn))(?![\\p{L}])|^(?:manage|quản lý|[1-5] (?:stars?|sao))$|^(?:rate|submit|send|tip|gửi|đánh giá)(?![\\p{L}])" +
@@ -15,9 +15,25 @@ object Guard {
     private val ICON = Regex("(?:^| )(?:add|plus|minus|cart|basket|checkout|order|pay|book|confirm|delete|remove|star|rate|rating|tip|submit|send)(?: |$)", RegexOption.IGNORE_CASE)
     private val CHECK = Regex("captcha|\\botp\\b|mã xác (?:minh|thực)|verification code|unusual activity|hoạt động bất thường", RegexOption.IGNORE_CASE)
 
-    fun last(label: String) = LAST.containsMatchIn(label)
-    fun never(label: String) = NEVER.containsMatchIn(label) || START.containsMatchIn(label)
-    fun never(item: Screen.Item) = never(item.label) || item.icon && ICON.containsMatchIn(item.label)
-    /** A login or security check: only the user goes on from here. */
-    fun security(screen: Screen) = screen.secret || screen.items.any { CHECK.containsMatchIn(it.label) }
+    /** Books a ride when it is the big button at the bottom. Higher up it can be a menu tile, which [never] blocks too. */
+    private val RIDE = Regex("^(?:book|đặt)(?! món| đồ ăn)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+    /** Only a step on the map while no price is shown. With a price it can be the booking itself. */
+    private val PLACE = Regex("^(?:confirm|xác nhận) (?:the |your )?(?:điểm đón|điểm đến|vị trí|pick-?up|drop-?off|destination|location)", RegexOption.IGNORE_CASE)
+    private val PRICE = Regex("\\d[.,]\\d{3}(?!\\d)|\\d ?[₫đk](?![\\p{L}])", RegexOption.IGNORE_CASE)
+    private val BOOKED = Regex("đang tìm tài xế|tài xế đang (?:đến|tới)|finding (?:you )?(?:a |your )?driver|looking for (?:a |your )?driver|driver is on the way", RegexOption.IGNORE_CASE)
+
+    fun last(item: Screen.Item, screen: Screen) =
+        LAST.containsMatchIn(item.label) || RIDE.containsMatchIn(item.label) && item.y > screen.height * 0.75
+
+    fun never(item: Screen.Item, screen: Screen): Boolean {
+        if (PLACE.containsMatchIn(item.label) && screen.items.none { PRICE.containsMatchIn(it.label) }) return false
+        return NEVER.containsMatchIn(item.label) || START.containsMatchIn(item.label) || item.icon && ICON.containsMatchIn(item.label)
+    }
+
+    /** Why nothing may be done on this screen, or null. */
+    fun stop(screen: Screen): String? = when {
+        screen.secret || screen.items.any { CHECK.containsMatchIn(it.label) } -> "The app asks for a login or a security check. Only you can do that."
+        screen.items.any { BOOKED.containsMatchIn(it.label) } -> "A ride seems to be booked already. Please check the app."
+        else -> null
+    }
 }
