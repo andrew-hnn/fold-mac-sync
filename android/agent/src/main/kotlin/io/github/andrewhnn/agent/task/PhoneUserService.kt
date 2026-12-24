@@ -205,7 +205,9 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     override fun launch(display: Int, component: String): Int = try {
         require(COMPONENT.matches(component)) { "not a component: $component" }
         if (display == HiddenScreen.REAL) {
-            if (start(display, component)) IPhoneService.OPENED else IPhoneService.REFUSED
+            // Opening it here would take it off a hidden display, where a watch may need it.
+            if (tasks().any { it.app == component.substringBefore('/') && it.display in hidden.keys }) IPhoneService.TAKEN
+            else if (start(display, component)) IPhoneService.OPENED else IPhoneService.REFUSED
         } else open(display, component)
     } catch (e: Exception) {
         Log.w("AgentProbe", "Opening $component failed", e)
@@ -220,7 +222,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         val tasks = tasks()
         when (HiddenScreen.start(tasks, app, display, hidden.keys)) {
             HiddenScreen.Start.IN_USE -> return IPhoneService.IN_USE
-            HiddenScreen.Start.TAKEN -> return IPhoneService.REFUSED
+            HiddenScreen.Start.TAKEN -> return IPhoneService.TAKEN
             HiddenScreen.Start.OPEN -> {}
         }
         val before = tasks.filter { it.app == app && it.display == HiddenScreen.REAL }
@@ -387,9 +389,10 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         const val IME_HIDE = 2
         /**
          * Public (accessibility skips private displays), own content only, supports touch, destroy content on removal,
-         * trusted, own display group, no touch feedback, own focus, and never takes the focus from the user's screen.
+         * trusted, no touch feedback, own focus, and never takes the focus from the user's screen.
+         * Not its own display group: that would go to sleep, and may lock the phone when it ends.
          */
-        const val FLAGS = 1 or (1 shl 3) or (1 shl 6) or (1 shl 8) or (1 shl 10) or (1 shl 11) or (1 shl 13) or (1 shl 14) or (1 shl 16)
+        const val FLAGS = 1 or (1 shl 3) or (1 shl 6) or (1 shl 8) or (1 shl 10) or (1 shl 13) or (1 shl 14) or (1 shl 16)
         val COMPONENT = Regex("[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+")
         val FAILED = Regex("^(?:Error|Exception)|SecurityException", RegexOption.MULTILINE)
     }

@@ -42,8 +42,9 @@ Checked in scrcpy's source, not yet on the phone:
   Android 17's computer control is for preloaded assistants and reads screenshots, so it isn't used.
 
 Expected, to be tested:
-- Flags: PUBLIC (accessibility skips private displays), OWN_CONTENT_ONLY, TRUSTED, OWN_DISPLAY_GROUP, OWN_FOCUS, SUPPORTS_TOUCH,
-  TOUCH_FEEDBACK_DISABLED, DESTROY_CONTENT_ON_REMOVAL. Not ALWAYS_UNLOCKED: with the phone locked, Agent pauses.
+- Flags: PUBLIC (accessibility skips private displays), OWN_CONTENT_ONLY, TRUSTED, OWN_FOCUS, SUPPORTS_TOUCH,
+  TOUCH_FEEDBACK_DISABLED, DESTROY_CONTENT_ON_REMOVAL. Not ALWAYS_UNLOCKED: with the phone locked or the screen off,
+  watching pauses. Not OWN_DISPLAY_GROUP: such a display gets its own sleep timeout and may lock the phone when it ends.
 - An `ImageReader` that throws its pictures away keeps the app drawing.
 - The same size and density as the real screen, so that the app doesn't restart when it moves. Folding the phone still restarts it.
 - Moving: `startActivityFromRecents` with display 0, then `am display move-stack`, then a new launch.

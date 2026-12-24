@@ -34,11 +34,11 @@ class HiddenScreenTest {
         assertEquals(IPhoneService.NOT_MOVED, HiddenScreen.arrival(before, listOf(before.copy(display = 0, visible = false))))
     }
 
-    private fun window(type: Int, layer: Int, app: String) = Window(type, layer, Node(app = app, right = 100, bottom = 200))
+    private fun window(type: Int, layer: Int, app: String, bottom: Int = 200) = Window(type, layer, Node(app = app, right = 100, bottom = bottom))
 
     @Test fun windowsAreOneTreeLowestFirstWithoutKeyboardAndBars() {
         val root = HiddenScreen.compose(listOf(
-            window(HiddenScreen.APPLICATION, 3, "test.popup"),
+            window(HiddenScreen.APPLICATION, 3, "test.popup", bottom = 40),
             window(2, 9, "test.keyboard"),
             window(HiddenScreen.SYSTEM, 8, "com.android.systemui"),
             window(HiddenScreen.APPLICATION, 1, "test.food"),
@@ -46,6 +46,9 @@ class HiddenScreenTest {
         assertEquals(listOf("test.food", "test.popup"), root.children.map { it.app })
         assertEquals("test.popup", root.app)
         assertEquals(100 to 200, root.right to root.bottom)
+        // A sheet as large as the page hides it.
+        val sheet = HiddenScreen.compose(listOf(window(HiddenScreen.APPLICATION, 1, "test.food"), window(HiddenScreen.APPLICATION, 2, "test.sheet")), 100, 200)!!
+        assertEquals(listOf("test.sheet"), sheet.children.map { it.app })
         assertNull(HiddenScreen.compose(listOf(window(2, 1, "test.keyboard")), 100, 200))
     }
 

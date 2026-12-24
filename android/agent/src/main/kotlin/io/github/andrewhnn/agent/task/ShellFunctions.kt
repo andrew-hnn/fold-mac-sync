@@ -90,7 +90,7 @@ class ShellFunctions(private val run: (List<String>) -> String = ::exec) {
         const val USER = "0"
         const val MAX_RESULT = 100_000
         /** The type numbers seen on the phone. */
-        val TYPES = mapOf(8 to "string", 10 to "list", 11 to "object")
+        val TYPES = mapOf(1 to "boolean", 7 to "int", 8 to "string", 10 to "list", 11 to "object")
         val PACKAGE = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
         val ID = Regex("[A-Za-z][A-Za-z0-9_.$#]*")
 

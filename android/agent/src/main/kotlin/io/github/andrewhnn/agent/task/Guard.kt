@@ -31,8 +31,13 @@ object Guard {
     private val INSTALL = Regex("^(?:install|update|pre-?register|cài đặt|cập nhật|đăng ký trước|mua)(?![\\p{L}])|\\bbuy\\b|^[₫đ$€] ?\\d[\\d.,]*$|^\\d[\\d.,]* ?(?:[₫đ$€]|vnd)$", RegexOption.IGNORE_CASE)
     private fun installs(item: Screen.Item, screen: Screen) = screen.app == "com.android.vending" && INSTALL.containsMatchIn(item.label)
 
-    fun last(item: Screen.Item, screen: Screen) =
-        LAST.containsMatchIn(item.label) || installs(item, screen) || screen.items.any { books(it, screen) && kotlin.math.abs(it.y - item.y) < screen.height * 0.03 }
+    /** Leaves an advert or a notice. */
+    private val CLOSES = Regex("(?:dismiss|close|not now|no,? thanks|maybe later|skip|đóng|bỏ qua|để sau|lúc khác|không,? cảm ơn)", RegexOption.IGNORE_CASE)
+    fun closes(label: String) = CLOSES.matches(label)
+
+    // Adverts put a way out right next to a button that books.
+    fun last(item: Screen.Item, screen: Screen) = !closes(item.label) && (
+        LAST.containsMatchIn(item.label) || installs(item, screen) || screen.items.any { books(it, screen) && kotlin.math.abs(it.y - item.y) < screen.height * 0.03 })
 
     /** A button beside this one is taken for another way to book, whatever it is called. */
     private fun books(item: Screen.Item, screen: Screen) = RIDE.containsMatchIn(item.label) && item.y > screen.height * 0.75

@@ -160,6 +160,8 @@ private fun ProbeScreen(intent: Intent) {
             "walk" -> start { say -> walk(ctx, open, intent.getStringExtra("goal").orEmpty(), say) }
             // functions: what other apps offer and Agent allows. Runs nothing.
             "functions" -> start { say -> Phone.use(ctx) { p -> Functions(p.functions(), p::call).offer().forEach { say("${it.level} ${it.function.app} ${it.line}") } } }
+            // hidden: opens --es app <package> on a hidden display, leaves it alone for --ei wait N seconds, and moves it to the real one. No taps.
+            "hidden" -> start { say -> hidden(ctx, intent.getStringExtra("app").orEmpty(), intent.getIntExtra("wait", 10), say) }
             "models" -> start { say -> say(Agy.run(ctx, 60, "models").run { "$out $err" }) }
             "speech" -> start { speech(ctx, it) }
             "commands" -> start { say -> gemma(ctx, open, say, "", COMMAND_RULES) { savedClips(ctx).map { listOf(it) } } }
@@ -195,6 +197,23 @@ private fun ProbeScreen(intent: Intent) {
             SelectionContainer { Text(log, style = MaterialTheme.typography.bodyMedium) }
         }
     }
+}
+
+private suspend fun hidden(ctx: Context, app: String, seconds: Int, say: (String) -> Unit) = Phone.use(ctx) { phone ->
+    val component = ctx.packageManager.getLaunchIntentForPackage(app)?.component ?: error("No app called $app")
+    val display = phone.hide()
+    say("hide: $display")
+    if (display < 0) return@use
+    try {
+        say("launch: ${phone.launch(display, component.flattenToString())}")
+        for (wait in listOf(3, seconds)) {
+            delay(wait * 1_000L)
+            val t0 = System.currentTimeMillis()
+            val screen = runCatching { Screen.of(Node.parse(JSONObject(phone.screen(display)))) }
+            say("After $wait s: ${screen.getOrNull()?.run { "${this.app}, ${items.size} lines" } ?: screen.exceptionOrNull()?.message}, read in ${System.currentTimeMillis() - t0} ms. changed: ${phone.changed(display, 1_000)}")
+        }
+        say("show: ${phone.show(display)}")
+    } finally { phone.leave(display); say("left") }
 }
 
 private fun walk(ctx: Context, open: () -> Gemma.Loaded, goal: String, say: (String) -> Unit) {

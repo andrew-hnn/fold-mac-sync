@@ -33,7 +33,7 @@ class Replay(
             is Act.Tap -> {
                 val lines = { s: Screen -> match(act.label, s.items.filter { !it.field }.ifEmpty { s.items }) }
                 // An advert that was closed the first time may not come back.
-                if (CLOSES.matches(act.label) && lines(look()).isEmpty()) return
+                if (Guard.closes(act.label) && lines(look()).isEmpty()) return
                 val (screen, item) = find("\"${act.label}\"", lines)
                 if (Guard.last(item, screen) || Guard.never(item, screen)) throw Stop("I stopped at \"${item.label}\". That tap is yours.")
                 say("Tapping \"${item.label}\" again")
@@ -125,7 +125,6 @@ class Replay(
 
         private fun money(n: Int) = "%,d₫".format(Locale.ROOT, n)
 
-        private val CLOSES = Regex("dismiss|close|not now|no,? thanks|maybe later|skip|đóng|bỏ qua|để sau|lúc khác|không,? cảm ơn", RegexOption.IGNORE_CASE)
         private val NUMBER = Regex("\\d+(?:[.,:]\\d+)*")
     }
 }

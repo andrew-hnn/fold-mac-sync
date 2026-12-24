@@ -86,13 +86,20 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
             Plan.Kind.OTHER -> other(screen)
         }
         if (move == Move.Scroll && atEnd && !(plan.kind == Plan.Kind.RIDE && list.isNotEmpty())) return lost(screen)
+        // Each question leaves these out already. This is the one place that every tap goes through.
+        val barred = when (move) {
+            is Move.Tap -> move.item.takeIf { Guard.last(it, screen) || Guard.never(it, screen) }
+            is Move.Type -> move.item.takeIf { Guard.usersOwn(it) }
+            else -> null
+        }
+        if (barred != null) { dead += barred.label; return lost(screen) }
         if (move is Move.Tap) taps.merge(move.item.label, 1, Int::plus)
         return move
     }
 
     /** Adverts that name their way out need no model. A sheet without one closes with Back. */
     private fun close(s: Screen): Move? =
-        s.items.firstOrNull { CLOSES.matches(it.label) && fresh(it) }?.let { Move.Tap(it) }
+        s.items.firstOrNull { Guard.closes(it.label) && fresh(it) }?.let { Move.Tap(it) }
             ?: Move.Back.takeIf { s.items.size <= 6 && s.items.any { it.icon && "bottom sheet" in it.label } }
 
     fun name(move: Move) = when (move) {
@@ -139,7 +146,9 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
             saved = true
         }
         if (plain(to) !in PERSONAL) {
-            val field = s.items.firstOrNull { it.field }
+            // With two fields, the other one is where the ride starts.
+            val fields = s.items.filter { it.field }
+            val field = fields.firstOrNull { TO.containsMatchIn(it.label) } ?: fields.lastOrNull { it.label.isBlank() } ?: fields.lastOrNull()
             if (!typed && field != null) { typed = true; return Move.Type(field, to) }
             return pick(s.items.filter { !it.field }, "Which line is the place \"$to\"? Take the one whose name matches best.", s)?.let { Move.Tap(it) }
         }
@@ -184,7 +193,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
             }
             say("Rides: ${list.values}")
             choice() ?: run {
-                val parent = usual()?.let { row(s, it.name) }
+                val parent = usual()?.let { row(s, it.name) ?: if (opening < 2 && ups++ < 4) return Move.Up else null }
                 // The first tap may only select the ride, and the second one opens it.
                 if (parent != null && opening++ < 2) { closed = closed ?: s.items.map(::line).toSet(); return Move.Tap(parent) }
                 return Move.End("I need you: " + if (list.isEmpty()) "I can't find a $vehicle ride here. Which one do you want?" else "Which ride do you want? There is ${list.values.joinToString("; ")}.")
@@ -209,7 +218,8 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
     private fun choice(): Offer? = when (tier) {
         "", "normal" -> usual()
         "cheapest" -> list.values.filter { it.price != null }.minByOrNull { it.price!! }
-        else -> list.values.firstOrNull { tier == "premium" && BETTER.containsMatchIn(it.name) } ?: ask("""You choose a ride from a list. Answer with one JSON object and nothing else: {"id": <its number>}
+        else -> list.values.firstOrNull { tier == "premium" && BETTER.containsMatchIn(it.name) } ?: if (tier == "premium" && opening < 2 && usual() != null) null // It can still be hidden in the usual ride.
+            else ask("""You choose a ride from a list. Answer with one JSON object and nothing else: {"id": <its number>}
 Use 0 when none is clearly what the user wants. A wrong ride is worse than 0.""",
             "The user wants: $tier\n\n${list.values.mapIndexed { i, o -> "[${i + 1}] $o" }.joinToString("\n")}").let { answer ->
                 say("Asked: which ride. Answer: ${answer.take(120)}")
@@ -243,7 +253,7 @@ Use 0 when none is clearly what the user wants. A wrong ride is worse than 0."""
             val rows = s.items.filter { i -> !i.field && Plan.price(i.label).let { it != null && (most == null || it <= most) } }
             named(rows, item)?.let { found = it; return Move.Tap(it) }
             // A suggestion with the item's name leads to the results.
-            s.items.firstOrNull { !it.field && Plan.price(it.label) == null && plain(it.label).contains(plain(item)) && fresh(it) }?.let { return Move.Tap(it) }
+            s.items.firstOrNull { !it.field && Plan.price(it.label) == null && plain(it.label).contains(plain(item)) && fresh(it) && !Guard.never(it, s) }?.let { return Move.Tap(it) }
             if (scrolls++ < 3) return Move.Scroll
             // The app may call it something else, in another language for example.
             val other = pick(rows, "Which line is the same thing as \"$item\"? Use 0 when it is only something like it.", s) ?: return Move.End("I need you: I can't find \"$item\"${most?.let { " for at most $it" }.orEmpty()}. What else would you like?")
@@ -261,7 +271,7 @@ Use 0 when none is clearly what the user wants. A wrong ride is worse than 0."""
     }
 
     /** The row with the item's own name, or else the shortest name that holds it: "đặc biệt" and sets make names longer. */
-    private fun named(rows: List<Screen.Item>, item: String) = rows.filter { plain(it.label).contains(plain(item)) && Plan.price(it.label) != null && fresh(it) }
+    private fun named(rows: List<Screen.Item>, item: String) = rows.filter { plain(it.label).contains(plain(item)) && !AGAIN.containsMatchIn(it.label) && Plan.price(it.label) != null && fresh(it) }
         .minByOrNull { if (head(it) == plain(item)) 0 else head(it).length }
 
     /** The page of one item, with the button that adds it to the basket. */
@@ -387,11 +397,12 @@ Answer the question with one JSON object and nothing else: {"ids": [<the numbers
         private const val SETTLE_MS = 1_500L
         private const val KEY_BACK = 4
         private const val FAR_KM = 30
-        private val CLOSES = Regex("(?:dismiss|close|not now|no,? thanks|maybe later|skip|đóng|bỏ qua|để sau|lúc khác|không,? cảm ơn)", RegexOption.IGNORE_CASE)
+        private val AGAIN = Regex("order again|reorder|đặt lại|mua lại", RegexOption.IGNORE_CASE)
         private val SEARCH = Regex("^(?:search|tìm|what shall we|what would you like|bạn muốn|what are you craving)", RegexOption.IGNORE_CASE)
         private val FIRST = Regex("(?<![\\p{L}])(?:first|most|best|newest|trending|đầu tiên|nhất)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private val A_LIST = Regex("chart|list|categor|bảng|danh sách", RegexOption.IGNORE_CASE)
         private val WHERE = Regex("^(?:where to|where are you going|đi đâu|bạn muốn đi đâu|bạn đi đâu)", RegexOption.IGNORE_CASE)
+        private val TO = Regex("where to|destination|drop-?off|going|điểm đến|đi đâu|đến đâu", RegexOption.IGNORE_CASE)
         private val PICKUP = Regex("^(?:choose|confirm|chọn|xác nhận).*(?:pick-?up|điểm đón)", RegexOption.IGNORE_CASE)
         private val BIKE = Regex("bike|(?<![\\p{L}])(?:xe máy|xe ôm|moto)", RegexOption.IGNORE_CASE)
         private val CAR = Regex("(?<![\\p{L}])(?:car|taxi|ô tô|xe hơi|suv|ev|electric vehicle|xe điện)(?![\\p{L}])|grabcar|\\d[ -]?(?:seater|chỗ)", RegexOption.IGNORE_CASE)

@@ -90,7 +90,10 @@ class WatchService : Service() {
             watches.values.count { !it.found } >= MOST -> "I'm watching $MOST things already. Stop those first."
             else -> Phone.problem()
         }
-        if (problem != null) return tell(++nextId, "Not watching", problem)
+        if (problem != null) {
+            if (display >= 0) runCatching { phone?.leave(display) }
+            return tell(++nextId, "Not watching", problem)
+        }
         val (label, packageName) = app!!
         val id = ++nextId
         val watch = Watch(goal, packageName, System.currentTimeMillis() + minutes * 60_000L, ::ask)
@@ -172,6 +175,7 @@ class WatchService : Service() {
         if (w.display < 0) return end(phone, w, "This phone didn't allow a hidden screen, so I can't watch.")
         when (launch(phone, w)) {
             IPhoneService.IN_USE -> end(phone, w, "You have ${w.label} open. Leave it and start the watch again.")
+            IPhoneService.TAKEN -> end(phone, w, "Agent is using ${w.label} already.")
             IPhoneService.REFUSED -> end(phone, w, "${w.label} can't be opened on a hidden screen.")
         }
     }
@@ -188,7 +192,7 @@ class WatchService : Service() {
         else -> null
     }
 
-    private fun paused() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    private fun paused() = getSystemService(KeyguardManager::class.java).isKeyguardLocked || !getSystemService(PowerManager::class.java).isInteractive
 
     /** Removes [w] and its display. [why] is told to the user, when there is something to tell. */
     private fun end(phone: IPhoneService, w: Running, why: String?) {
@@ -251,7 +255,7 @@ class WatchService : Service() {
         val lines = watches.values.sortedBy { it.id }.joinToString("\n") {
             if (it.found) "${it.label}: found it" else "${it.label} until ${time.format(Date(it.watch.endsAt))}: ${it.watch.goal}"
         }
-        val title = if (paused) "Watching is paused while the phone is locked" else "Agent is watching"
+        val title = if (paused) "Watching is paused while the screen is off" else "Agent is watching"
         return onLockScreen(Notification.Builder(this, CHANNEL), title, lines, "Agent is watching")
             .setOngoing(true).setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(null as Icon?, "Stop", service(STOP, 0)).build())

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.andrewhnn.agent.Actions
@@ -132,17 +133,22 @@ class TaskService : Service() {
         this.app = app
         val component = packageManager.getLaunchIntentForPackage(app)!!.component!!.flattenToString()
         var display = if (hidden(this)) phone.hide().coerceAtLeast(0) else 0
-        if (display != 0 && phone.launch(display, component) != IPhoneService.OPENED) {
-            phone.leave(display)
-            display = 0
+        if (display != 0) {
+            val answer = phone.launch(display, component)
+            if (answer != IPhoneService.OPENED) phone.leave(display)
+            if (answer == IPhoneService.TAKEN) return@use watched(label)
+            if (answer != IPhoneService.OPENED) display = 0
         }
-        if (display == 0) phone.launch(0, component)
+        if (display == 0 && phone.launch(0, component) == IPhoneService.TAKEN) return@use watched(label)
         Work.update { it.copy(app = label, route = if (display == 0) Route.REAL else Route.HIDDEN) }
         step("Opened $label")
         val hands = DisplayHands(phone, display)
         try {
-            waitFor(hands, app)
-            val done = block(hands)
+            // A screen that turns off also stops the hidden display.
+            @Suppress("DEPRECATION")
+            val awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "agent:task")
+            if (display != 0) awake.acquire(AWAKE_MS)
+            val done = try { waitFor(hands, app); block(hands) } finally { if (awake.isHeld) awake.release() }
             Work.update { it.copy(options = done.options) }
             when {
                 Watch.asked(Work.now.value.goal) && Outcome.of(done.text) !is Outcome.Failed -> {
@@ -158,6 +164,8 @@ class TaskService : Service() {
         } finally { if (display != 0 && phone.asBinder().isBinderAlive) phone.leave(display) }
     }
 
+    private fun watched(label: String) = "I need you: I'm watching $label for you. Stop that first."
+
     /** Waits for the user to tap Open, then brings the app to the real screen, at the same place. */
     private suspend fun giveBack(phone: IPhoneService, display: Int, component: String, app: String, done: Done): String {
         say(done.text)
@@ -171,8 +179,10 @@ class TaskService : Service() {
     private suspend fun handOver(phone: IPhoneService, display: Int, component: String, app: String, done: Done): String {
         while (true) {
             withTimeoutOrNull(KEEP_MS) { opened.receive() } ?: return "${done.text}\nIt waited ${KEEP_MS / 60_000} minutes, so I closed the app again."
+            // Nothing may be tapped in an app that the user is using.
+            if (phone.changed(display, 0) == IPhoneService.GONE) return "Stopped, because you opened the app yourself. ${done.text}"
             when (phone.show(display)) {
-                IPhoneService.MOVED -> return done.text
+                IPhoneService.MOVED -> if (intact(DisplayHands(phone), app, done)) return done.text else break
                 IPhoneService.LOCKED -> say("Unlock the phone, then tap Open again.")
                 IPhoneService.RESTARTED -> break
                 else -> { phone.leave(display); phone.launch(0, component); break }
@@ -184,6 +194,17 @@ class TaskService : Service() {
         waitFor(hands, app)
         Replay(done.acts, app, hands, ::say).run()?.let { return "I need you: $it" }
         return done.text + Replay.priceChange(Work.now.value.options.firstOrNull { it.chosen }, Screen.of(Node.parse(JSONObject(hands.screen()))))?.let { "\n$it" }.orEmpty()
+    }
+
+    /** After the move the page can still load again, when the phone was folded meanwhile for example. */
+    private suspend fun intact(hands: Hands, app: String, done: Done): Boolean {
+        val button = (Outcome.of(done.text) as? Outcome.HandOff)?.button.orEmpty().replace(DIGITS, "#")
+        repeat(4) {
+            delay(1_000)
+            val screen = runCatching { hands.read() }.getOrNull()?.takeIf { it.app == app } ?: return@repeat
+            if (button.isEmpty() || screen.items.any { it.label.replace(DIGITS, "#") == button }) return true
+        }
+        return false
     }
 
     private suspend fun work(goal: String, small: Boolean, thinking: Int, npu: Boolean): String {
@@ -275,6 +296,8 @@ class TaskService : Service() {
         private const val ANSWER = "answer"
         private const val YES = "yes"
         private const val KEY_HOME = 3
+        private const val AWAKE_MS = 6 * 60_000L
+        private val DIGITS = Regex("\\d+")
         /** How long a finished app waits on the hidden display. */
         private const val KEEP_MS = 10 * 60_000L
         private const val GOAL = "goal"

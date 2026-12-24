@@ -17,6 +17,8 @@ interface IPhoneService {
     /** The user has the app in front of them, so it stays there. */
     const int IN_USE = 1;
     const int REFUSED = 2;
+    /** It is on another hidden display, for a watch for example. */
+    const int TAKEN = 3;
     /** Opens an app's activity, "package/class", on the display. */
     int launch(int display, String component) = 7;
 

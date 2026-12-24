@@ -66,6 +66,28 @@ class WalkTest {
         assertEquals(true, Outcome.of("I need you: Which one?") is Outcome.Question && Outcome.of("I got stuck: x") is Outcome.Failed)
     }
 
+    @Test fun typesIntoTheDestination() {
+        val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"Some Mall"}"""), model({ "places" }), {})
+        val move = walk.choose(screen("field:Tower A", "field:Where to?", "Recent")) as Walk.Move.Type
+        assertEquals("Where to?" to "Some Mall", move.item.label to move.text)
+        val other = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"Some Mall"}"""), model({ "places" }), {})
+        assertEquals("Place B", (other.choose(screen("field:Tower A", "field:Place B")) as Walk.Move.Type).item.label)
+    }
+
+    @Test fun looksInsideBeforeItGivesUpOnPremium() {
+        // Asked too early, a model takes the nearest thing it sees.
+        val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","vehicle":"bike","tier":"premium"}"""), model({ "" }, "The user wants" to "Saver"), {})
+        assertEquals("tap \"${list.items[1].label}\"", walk.name(walk.choose(list)))
+    }
+
+    @Test fun neverReordersAndLeavesAdverts() {
+        val walk = Walk(plan(Plan.Kind.ORDER, "", """{"item":"cà phê sữa đá"}"""), model({ "food" }), {})
+        walk.choose(screen("field:Search"))
+        assertEquals("tap \"Cà phê sữa đá, 29.000₫\"", walk.name(walk.choose(screen("Order again: Cà phê sữa đá, 27.000₫", "Cà phê sữa đá, 29.000₫"))))
+        val advert = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(Node("app", "Dismiss", "", 0, 1850, 450, 1950, tappable = true), Node("app", "Đặt ngay!", "", 550, 1850, 1000, 1950, tappable = true))))
+        assertEquals(listOf(false, true), advert.items.map { Guard.last(it, advert) || Guard.never(it, advert) })
+    }
+
     @Test fun leavesAFarSavedPlace() {
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"trường"}"""), model({ "places" }, "saved places" to "Saved", "recently" to "Recent", "clearly that place" to "University"), {})
         assertEquals("tap \"Saved\"", walk.name(walk.choose(screen("field:Where to?", "Recent", "Saved"))))
