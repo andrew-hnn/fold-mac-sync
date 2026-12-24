@@ -34,6 +34,9 @@ object Gemma {
      */
     private const val NPU_FILE = "gemma-4-E4B-it_Qualcomm_SM8650.litertlm"
 
+    /** The smaller E2B, to test as a lighter backup for commands. Pushed over adb into the same folder. */
+    fun small(ctx: Context) = File(ctx.getExternalFilesDir(null), "gemma-4-E2B-it.litertlm")
+
     fun model(ctx: Context) = File(ctx.getExternalFilesDir(null), FILE)
     fun available(ctx: Context) = model(ctx).length() >= MIN_BYTES
 
@@ -80,10 +83,11 @@ object Gemma {
     class Loaded(val engine: Engine, val backend: String, val loadMs: Long)
 
     /** Loads the model: text on the GPU, else the CPU; audio always on the CPU. The caller closes the engine. */
-    fun open(ctx: Context, tokens: Int = DEFAULT_TOKENS): Loaded {
+    fun open(ctx: Context, tokens: Int = DEFAULT_TOKENS, file: File = model(ctx)): Loaded {
+        check(file.exists()) { "${file.name} isn't on the phone" }
         val t0 = System.currentTimeMillis()
         fun make(gpu: Boolean) = Engine(EngineConfig(
-            modelPath = model(ctx).path,
+            modelPath = file.path,
             backend = if (gpu) Backend.GPU() else Backend.CPU(),
             audioBackend = Backend.CPU(),
             maxNumTokens = tokens.coerceIn(512, MAX_TOKENS),
