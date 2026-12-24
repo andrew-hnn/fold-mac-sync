@@ -206,7 +206,7 @@ private class Asker(private val ctx: Context, private val scope: CoroutineScope,
 }
 
 /** The fastest and most accurate Gemini in the tests on the Fold, by agy's name for it. */
-const val GEMINI = ""
+const val GEMINI = "gemini-4-hydrogen-low"
 
 /** The card for a new request, over what is on the screen. It listens, unless [typed] has the words already. */
 @Composable
