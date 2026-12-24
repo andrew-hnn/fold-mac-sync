@@ -63,4 +63,5 @@ dependencies {
     implementation(libs.litert.npu.qualcomm)
     implementation(libs.qnn.runtime)
     testImplementation(libs.junit)
+    testImplementation(libs.org.json)
 }

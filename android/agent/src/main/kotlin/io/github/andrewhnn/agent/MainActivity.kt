@@ -146,7 +146,7 @@ private fun ProbeScreen(intent: Intent) {
             Text("Agent", style = MaterialTheme.typography.headlineMedium)
             Gemini()
             Text("Commands", style = MaterialTheme.typography.titleLarge)
-            Text("Opens apps, sets timers and alarms, turns the flashlight on, and finds a contact to call. In Vietnamese or English, without Gemma.", style = MaterialTheme.typography.bodyMedium)
+            Text("Opens apps, sets timers and alarms, turns the flashlight on, and finds a contact to call. In Vietnamese or English. Gemma only loads for commands this can't match.", style = MaterialTheme.typography.bodyMedium)
             Button(onClick = { askQuick.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS)) }, enabled = !busy) { Text("Speak (4 s)") }
             TextButton(onClick = { Speech.download(ctx, Speech.VIETNAMESE) }) { Text("Download Vietnamese speech to text") }
             Text("Tests", style = MaterialTheme.typography.titleLarge)
@@ -217,37 +217,48 @@ private fun gemma(ctx: Context, open: () -> Gemma.Loaded, say: (String) -> Unit,
     } finally { loaded.engine.close() }
 }
 
-/** Speech to text in both languages, then simple matching. Vietnamese wins when both match. */
-private suspend fun understand(ctx: Context, wav: ByteArray, apps: List<String>, voices: List<Speech.Voice>, say: (String) -> Unit): Command? {
+/** Speech to text in each language, then simple matching. Vietnamese wins when both match. */
+private suspend fun understand(ctx: Context, wav: ByteArray, apps: List<String>, voices: List<Speech.Voice>, feed: Speech.Feed, say: (String) -> Unit): Command? {
     var found: Command? = null
     for (voice in voices) {
         val t0 = System.currentTimeMillis()
-        val heard = Speech.recognize(ctx, wav, voice)
+        val heard = Speech.recognize(ctx, wav, voice, feed) { Log.d("AgentProbe", "  $feed $it") }
         val command = heard.firstNotNullOfOrNull { Commands.match(it, apps) }
-        say("${voice.language} in ${System.currentTimeMillis() - t0} ms: ${heard.firstOrNull() ?: "nothing"} -> ${command ?: "no match"}")
+        say("${voice.language} $feed in ${System.currentTimeMillis() - t0} ms: ${heard.firstOrNull() ?: "nothing"} -> ${command ?: "no match"}")
         if (found == null) found = command
     }
     return found
 }
 
+/** Tries every way of handing over the audio on each saved clip, without acting on the commands. */
 private suspend fun speech(ctx: Context, say: (String) -> Unit) {
-    val voices = Speech.voices(ctx, say)
+    val voices = Speech.voices(ctx, say).ifEmpty { return say("No speech language is on the phone.") }
     val apps = Actions.apps(ctx)
     say("Using $voices. ${apps.size} apps. ${memory(ctx)}")
     savedClips(ctx).forEachIndexed { i, wav ->
         say("Clip ${i + 1}")
-        understand(ctx, wav, apps, voices, say)
+        for (feed in Speech.Feed.entries) try { understand(ctx, wav, apps, voices, feed, say) } catch (e: Exception) { say("$feed: ${e.message ?: e}") }
     }
     say(memory(ctx))
 }
 
-/** Records a command and carries it out when it is a simple one. */
+/** Records a command and carries it out: simple matching first, then the small Gemma. */
 private suspend fun quick(ctx: Context, say: (String) -> Unit) {
-    val voices = Speech.voices(ctx) {}.ifEmpty { return say("No speech to text on this phone yet.") }
-    if (voices.none { it.language == Speech.VIETNAMESE }) say("Vietnamese isn't downloaded, so only English works.")
+    val voices = Speech.voices(ctx) {}
+    if (voices.none { it.language == Speech.VIETNAMESE }) say("Vietnamese speech to text isn't downloaded, so Vietnamese commands need Gemma.")
     say("Speak now")
-    val command = understand(ctx, record(4), Actions.apps(ctx), voices, say)
-    say(command?.let { Actions.run(ctx, it) } ?: "That needs Gemma or Gemini, which this button doesn't use yet.")
+    val wav = record(4)
+    val apps = Actions.apps(ctx)
+    val matched = try { understand(ctx, wav, apps, voices, Speech.Feed.WHOLE, say) } catch (e: Exception) { say("Speech to text failed: ${e.message ?: e}"); null }
+    matched?.let { Actions.run(ctx, it) }?.let { return say(it) }
+
+    if (!Gemma.small(ctx).exists()) return say("I didn't catch a simple command.")
+    say("Asking Gemma")
+    val loaded = Gemma.open(ctx, file = Gemma.small(ctx))
+    val reply = try { Reply.parse(Gemma.answer(loaded.engine, listOf(wav), "", COMMAND_RULES, steady = true), apps) } finally { loaded.engine.close() }
+    if (reply == null) return say("Gemma didn't understand that.")
+    say("Heard: ${reply.heard}")
+    say(reply.command?.let { Actions.run(ctx, it) } ?: "Agent can't do that yet (${reply.action}).")
 }
 
 /** Checks that agy starts from inside Agent, and what it does while signed out. Doesn't sign in. */

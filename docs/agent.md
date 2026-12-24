@@ -53,19 +53,21 @@ service. Still to watch:
 1. Speech to text on the phone, in Vietnamese and English (`Speech`).
 2. Fixed patterns for apps, timers, alarms, calls and the flashlight (`Commands`), carried out by `Actions`. A command must
    match as a whole. Calls stop at the dialer.
-3. Otherwise Gemma on the GPU, which should get the original audio as well as the text. Not connected yet.
+3. Otherwise Gemma E2B on the GPU hears the original audio, with fixed rules as its system prompt. The patterns read what it
+   heard before its own details are used (`Reply`). E4B stays for recaps.
 4. Hard requests go to Gemini through agy. Not connected yet.
 
-Why not Gemma first: the same 20 computer-voiced commands on the Fold, 24 December.
+The same 20 computer-voiced commands on the Fold, 24 December:
 
-| | NPU build | GPU |
-| --- | --- | --- |
-| Background processes closed | 24 (100 once, with little free memory) | 30 and 35 |
-| Memory | 3.1 GB | 4.4 GB |
-| Load | 4 to 5 s | 12 s |
-| Right action | 11 of 20 | 17 of 20 |
+| | E4B, NPU build | E4B, GPU | E2B, GPU |
+| --- | --- | --- | --- |
+| Background processes closed | 24 (100 once) | 54 and 99 | 7 and 8 |
+| Memory | 3.1 GB | 4.5 GB | 2.4 GB |
+| Load | 4 to 5 s | 11 to 13 s | 3 to 8 s |
+| Right action, rules in the message with a sample command | 11 of 20 | 17 of 20 | not run |
+| Right action, rules as system prompt, no sample | not run | 20 of 20 | 17 of 20 (Vietnamese 7 of 10) |
 
-The prompt's own example leaked into answers, so it must not be a likely command. The NPU build stays a test option.
+A sample command in the prompt leaked into answers, so the prompt has none. The NPU build stays a test option.
 
 ## Known risks
 E4B in Agent on the Fold (GPU, 4,096 tokens, one minute of audio): 20 s to load, 15 s to answer, 4.6 GB at peak, and

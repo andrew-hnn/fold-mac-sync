@@ -70,40 +70,61 @@ object Speech {
         SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx).apply { triggerModelDownload(request(language)); destroy() }
     }
 
-    /** What was said in a 16 kHz mono 16-bit WAV clip, best guess first. Empty when nothing was recognised. */
-    suspend fun recognize(ctx: Context, wav: ByteArray, voice: Voice): List<String> = withContext(Dispatchers.Main) {
+    /** How a clip is handed over. The recogniser on the Fold hears clips but returned empty results with [WHOLE]. */
+    enum class Feed { WHOLE, SEGMENTED, PACED }
+
+    /**
+     * What was said in a 16 kHz mono 16-bit WAV clip, best guess first. Empty when nothing was recognised.
+     * [trace] gets the name of each result callback and the shape of what it carried, never the words.
+     */
+    suspend fun recognize(ctx: Context, wav: ByteArray, voice: Voice, feed: Feed = Feed.WHOLE, trace: (String) -> Unit = {}): List<String> = withContext(Dispatchers.Main) {
         val (read, write) = ParcelFileDescriptor.createPipe()
         val recognizer = create(ctx, voice.onDevice)
+        val segments = mutableListOf<String>()
+        var partial = ""
         try {
             withTimeout(20_000) {
                 suspendCancellableCoroutine { cont ->
+                    fun texts(from: String, b: Bundle?): List<String> {
+                        val all = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                        trace("$from ${all.map { it.length }} ${b?.keySet().orEmpty()}")
+                        return all.filter { it.isNotBlank() }
+                    }
+                    fun finish(best: List<String>) {
+                        if (cont.isActive) cont.resume(best.ifEmpty { listOf(segments.joinToString(" "), partial).filter { it.isNotBlank() }.take(1) })
+                    }
                     recognizer.setRecognitionListener(object : RecognitionListener {
-                        override fun onResults(b: Bundle?) {
-                            if (cont.isActive) cont.resume(b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().filter { it.isNotBlank() })
-                        }
+                        override fun onResults(b: Bundle?) = finish(texts("results", b))
+                        override fun onPartialResults(b: Bundle?) { texts("partial", b).firstOrNull()?.let { partial = it } }
+                        override fun onSegmentResults(b: Bundle) { texts("segment", b).firstOrNull()?.let(segments::add) }
+                        override fun onEndOfSegmentedSession() { trace("end of session"); finish(emptyList()) }
                         override fun onError(error: Int) {
-                            if (!cont.isActive) return
-                            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) cont.resume(emptyList())
-                            else cont.resumeWithException(IllegalStateException("Speech recogniser error $error"))
+                            trace("error $error")
+                            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) finish(emptyList())
+                            else if (cont.isActive) cont.resumeWithException(IllegalStateException("Speech recogniser error $error"))
                         }
                         override fun onReadyForSpeech(p: Bundle?) {}
                         override fun onBeginningOfSpeech() {}
                         override fun onRmsChanged(v: Float) {}
                         override fun onBufferReceived(b: ByteArray?) {}
                         override fun onEndOfSpeech() {}
-                        override fun onPartialResults(b: Bundle?) {}
                         override fun onEvent(t: Int, b: Bundle?) {}
                     })
-                    recognizer.startListening(request(voice.language)
+                    val intent = request(voice.language)
+                        .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, read)
                         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                        .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16_000))
+                        .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16_000)
+                    if (feed == Feed.SEGMENTED) intent.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
+                    recognizer.startListening(intent)
                     thread(name = "agent-pcm") {
                         runCatching {
-                            ParcelFileDescriptor.AutoCloseOutputStream(write).use {
-                                it.write(wav, WAV_HEADER, wav.size - WAV_HEADER)
-                                it.write(ByteArray(16_000)) // half a second of silence ends the command
+                            // Half a second of silence ends the command.
+                            val pcm = wav.copyOfRange(WAV_HEADER, wav.size) + ByteArray(16_000)
+                            ParcelFileDescriptor.AutoCloseOutputStream(write).use { out ->
+                                if (feed == Feed.PACED) pcm.asList().chunked(3_200).forEach { out.write(it.toByteArray()); Thread.sleep(100) }
+                                else out.write(pcm)
                             }
                         }
                     }
