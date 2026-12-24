@@ -70,18 +70,31 @@ object Agy {
     class Result(val code: Int, val out: String, val err: String, val ms: Long)
 
     /** Runs agy to the end. [Result.code] is -1 when it was stopped after [timeoutSec]. */
-    fun run(ctx: Context, timeoutSec: Long, vararg args: String): Result {
+    fun run(ctx: Context, timeoutSec: Long, vararg args: String, onStart: (Process) -> Unit = {}): Result =
+        exec(ctx, command(ctx, args), timeoutSec, onStart)
+
+    /** Starts agy and leaves its input open, with errors merged into the output. The caller ends it. */
+    fun start(ctx: Context, vararg args: String): Process = builder(ctx, command(ctx, args)).redirectErrorStream(true).start()
+
+    fun signedIn(ctx: Context) = installed(ctx) && run(ctx, 30, "login", "--status").code == 0
+
+    private fun command(ctx: Context, args: Array<out String>): List<String> {
         check(installed(ctx)) { "agy isn't downloaded" }
-        return exec(ctx, listOf(LINKER, binary(ctx).path) + args, timeoutSec)
+        return listOf(LINKER, binary(ctx).path) + args
     }
 
-    private fun exec(ctx: Context, command: List<String>, timeoutSec: Long): Result {
+    private fun builder(ctx: Context, command: List<String>): ProcessBuilder {
         val home = home(ctx).apply { mkdirs() }
-        val t0 = System.currentTimeMillis()
-        val process = ProcessBuilder(command).directory(home).apply {
+        return ProcessBuilder(command).directory(home).apply {
             environment()["HOME"] = home.path
             environment()["TMPDIR"] = ctx.cacheDir.path
-        }.start()
+        }
+    }
+
+    private fun exec(ctx: Context, command: List<String>, timeoutSec: Long, onStart: (Process) -> Unit = {}): Result {
+        val t0 = System.currentTimeMillis()
+        val process = builder(ctx, command).start()
+        onStart(process)
         process.outputStream.close()
         var out = ""
         var err = ""

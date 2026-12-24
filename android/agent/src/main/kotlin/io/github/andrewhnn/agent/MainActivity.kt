@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.Uri
 import android.os.Bundle
 import android.os.Debug
 import android.util.Log
@@ -17,20 +18,25 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -115,7 +121,9 @@ private fun ProbeScreen(intent: Intent) {
     }
     Scaffold { pad ->
         Column(Modifier.padding(pad).padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("Agent tests", style = MaterialTheme.typography.headlineMedium)
+            Text("Agent", style = MaterialTheme.typography.headlineMedium)
+            Gemini()
+            Text("Tests", style = MaterialTheme.typography.titleLarge)
             Text(status, style = MaterialTheme.typography.bodyMedium)
             Button(onClick = { Gemma.download(ctx); refresh() }, enabled = !Gemma.available(ctx)) { Text("Download Gemma 4 E4B (~3.5 GB)") }
             Button(onClick = {
@@ -127,6 +135,45 @@ private fun ProbeScreen(intent: Intent) {
             SelectionContainer { Text(log, style = MaterialTheme.typography.bodyMedium) }
         }
     }
+}
+
+/** Gemini through agy on the user's own plan: download, sign in, ask. */
+@Composable
+private fun Gemini() {
+    val ctx = LocalContext.current
+    val state by AgyService.state.collectAsState()
+    var code by remember { mutableStateOf("") }
+    var question by rememberSaveable { mutableStateOf("") }
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { AgyService.signIn(ctx) }
+    LaunchedEffect(Unit) { AgyService.refresh(ctx) }
+
+    Text("Gemini", style = MaterialTheme.typography.titleLarge)
+    val url = state.signInUrl
+    when {
+        url != null -> {
+            Text("1. Sign in on Google's page. 2. Copy the code it shows. 3. Paste it here.")
+            Button(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }) { Text("Open Google's page") }
+            OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("Code") }, singleLine = true)
+            Button(onClick = { AgyService.submitCode(code); code = "" }, enabled = code.isNotBlank()) { Text("Finish sign-in") }
+        }
+        state.working != null -> {}
+        !state.signedIn -> {
+            Text("Sign in with your Google account so Agent can hand harder tasks to Gemini.")
+            Button(onClick = { askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
+                Text(if (state.installed) "Sign in" else "Download agy (~90 MB) and sign in")
+            }
+        }
+        else -> {
+            OutlinedTextField(question, { question = it }, Modifier.fillMaxWidth(), label = { Text("Ask Gemini") })
+            Button(onClick = { AgyService.ask(ctx, question.trim()) }, enabled = question.isNotBlank()) { Text("Ask") }
+        }
+    }
+    state.working?.let {
+        Text("$it…")
+        TextButton(onClick = { AgyService.stop(ctx) }) { Text("Stop") }
+    }
+    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    if (state.answer.isNotEmpty()) SelectionContainer { Text(state.answer) }
 }
 
 /** Loads Gemma, asks once, and reports time and free memory at each step. */

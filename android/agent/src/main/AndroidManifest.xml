@@ -3,6 +3,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- agy keeps running with the screen off. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- Android 37.0 gives this only to preinstalled assistants. 37.2's SDK lists it as a normal permission. -->
     <uses-permission android:name="android.permission.EXECUTE_APP_FUNCTIONS" />
     <!-- Our own apps (same signing key) may use the model service. -->
@@ -19,6 +22,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name=".AgyService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service
             android:name=".model.ModelService"
             android:exported="true"

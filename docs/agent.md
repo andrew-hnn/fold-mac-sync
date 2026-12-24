@@ -42,11 +42,12 @@ Android blocks apps targeting Android 10 or later from directly executing a file
 the parent. Agent therefore starts agy as `/system/bin/linker64 <path to agy> ...`. This works only for dynamically linked
 binaries, which agy is. termux-exec documents the same method.
 
-First test, from inside Agent: `linker64 agy --version`, then `login --status`, then one `-p` run. Watch for:
-- agy restarting itself or updating itself: its own path will look like `linker64`, and a direct restart is blocked.
-  Agent does the updates, so agy sits in a read-only folder that its updater can't replace;
-- helper programs agy unpacks and runs: those are blocked too, because Go normally bypasses the hook Termux relies on;
-- commands in `/system/bin` are not affected.
+Tested on the Fold on 24 December with agy 1.6.4: it downloads, starts from inside Agent and returns JSON. It was not signed
+in, so no answer has been tested. With the phone asleep the download lost its network, so agy jobs run in a foreground
+service. Still to watch:
+- agy updating itself: its own path looks like `linker64`, and a direct restart is blocked. Agent does the updates, and
+  agy sits in a read-only folder that its updater can't replace;
+- helper programs agy unpacks and runs: probably blocked too. Commands in `/system/bin` are not affected.
 
 ## Known risks
 E4B loaded on the Fold in 23 s with a 4,096-token context. At 16,384 on the GPU Recap was killed and Play services
