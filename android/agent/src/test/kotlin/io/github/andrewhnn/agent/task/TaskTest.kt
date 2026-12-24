@@ -64,6 +64,24 @@ class TaskTest {
         assertEquals(listOf(true, true, false), screen.items.map(Guard::usersOwn))
     }
 
+    @Test fun findsTheKindOfTask() {
+        for ((goal, kind) in listOf("Đặt GrabBike thường đến trường trên Grab" to "RIDE", "Đặt xe máy rẻ nhất đến trường trên Grab" to "RIDE",
+            "Order a coffee on Grab under 40k" to "ORDER", "Đặt cà phê sữa đá trên Grab" to "ORDER", "Đặt xe đi uống cà phê" to "ANY", "Mở Grab" to "ANY"))
+            assertEquals(goal, kind, Plan.of(goal).kind.name)
+        assertEquals("RIDE", Plan.of("Get me to school on Grab") { _, _ -> "```json\n{\"kind\": \"ride\"}\n```" }.kind.name)
+        assertEquals("ANY", Plan.of("Get me to school on Grab") { _, _ -> "a ride" }.kind.name)
+        assertEquals(false, Plan.of("Đặt cà phê").rules.contains("ride"))
+        assertEquals(false, Plan.of("Gọi xe").rules.contains("basket"))
+    }
+
+    @Test fun checksThePriceLimit() {
+        for ((goal, limit) in listOf("cà phê dưới 40k" to 40_000, "coffee under 40.000đ" to 40_000, "không quá 40 nghìn" to 40_000,
+            "coffee under 30 minutes" to null, "giao dưới 30 phút" to null, "max 35000" to 35_000)) assertEquals(goal, limit, Plan.of(goal).limit)
+        assertEquals(true, Plan.of("dưới 40k").tooExpensive("Add to Basket - 47.000") != null)
+        for (label in listOf("Add to Basket - 40.000", "Book")) assertEquals(null, Plan.of("dưới 40k").tooExpensive(label))
+        assertEquals(null, Plan.of("cà phê").tooExpensive("Add to Basket - 47.000"))
+    }
+
     @Test fun readsTheChoice() {
         val c = Task.Choice.parse("```json\n{\"why\":\"home\",\"action\":\"tap\",\"id\":\"[3]\"}\n```")
         assertEquals("tap" to 3, c?.action to c?.id)

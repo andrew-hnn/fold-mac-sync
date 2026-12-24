@@ -50,6 +50,10 @@ screen then goes to Google, and Agent says so next to the button.
 `Profile` is what the user wrote about themselves (which school, which kind of bike). Both models get it with the goal, so "đến trường"
 means something. Only the user writes it; suggesting additions after a question is a later step.
 
+Before a task starts, `Plan` finds out what it is about: an order, a ride, or neither. Fixed patterns settle most goals, and Gemma decides
+the rest. The model then gets only the rules for that kind, because rules for other kinds leak into its choices. A price limit in the goal
+is checked in code against the price on the last button. Gemini still gets the whole goal in one go; only its rules are filtered.
+
 ## Running agy
 Agent downloads agy from Google when it is first needed, checks the sha512 from Google's manifest, and never ships it in the
 APK. It is a native Android binary (about 221 MB) and needs no Node. Node would only serve MCP plugins that use `npx`; if we
