@@ -28,7 +28,7 @@ data class Node(
 
 /** One screen as a short numbered list that a small model can read. */
 class Screen private constructor(val app: String, val width: Int, val height: Int) {
-    data class Item(val id: Int, val label: String, val x: Int, val y: Int, val field: Boolean, val on: Boolean)
+    data class Item(val id: Int, val label: String, val x: Int, val y: Int, val field: Boolean, val on: Boolean, val icon: Boolean)
 
     val items = mutableListOf<Item>()
     /** The app asks for a password. */
@@ -60,8 +60,10 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         }
         // A tappable row is one item with all its words. A tappable page isn't.
         val row = n.field || n.tappable && n.bottom - n.top < height / 3
-        val label = if (row) words(n).distinct().joinToString(", ").ifEmpty { if (n.field) "" else n.name.replace('_', ' ') } else clean(n.text)
-        if (label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), x, y, n.field, n.on)
+        val said = if (row) words(n).distinct().joinToString(", ") else clean(n.text)
+        val icon = row && !n.field && said.isEmpty()
+        val label = if (icon) n.name.replace('_', ' ') else said
+        if (label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), x, y, n.field, n.on, icon)
         if (row) buttons(n).forEach(::walk) else shown(n).forEach(::walk)
     }
 

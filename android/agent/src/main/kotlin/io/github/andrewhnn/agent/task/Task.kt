@@ -60,7 +60,7 @@ class Task(
                 "tap" -> done += when {
                     target == null -> "tried to tap [${choice.id}], which isn't on the screen"
                     Guard.last(target.label) -> return "Ready for you at \"${target.label}\". That tap is yours."
-                    Guard.never(target.label) -> "tried to tap \"${target.label}\", which isn't allowed"
+                    Guard.never(target) -> "tried to tap \"${target.label}\", which isn't allowed"
                     else -> { phone.tap(target.x, target.y); "tapped \"${target.label}\"" }
                 }
                 "type" -> done += when {

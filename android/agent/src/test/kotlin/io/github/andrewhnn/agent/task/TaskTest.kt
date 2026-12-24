@@ -19,6 +19,7 @@ class TaskTest {
         val screen = Screen.of(Node.parse(JSONObject(root.json().toString())))
         assertEquals("[1] text field: Tìm món\n[2] Cà phê sữa đá, 29.000đ\n[3] add button\n[4] Quán gần bạn", screen.text())
         assertEquals(950, screen.item(3)?.x)
+        assertEquals(listOf(false, false, true, false), screen.items.map(Guard::never))
     }
 
     @Test fun hidesThePageBehind() {
@@ -30,8 +31,8 @@ class TaskTest {
 
     @Test fun neverTapsTheUsersButtons() {
         for (label in listOf("Đặt đơn", "Place Order", "Thanh toán", "Checkout", "ĐẶT HÀNG • 35.000đ", "Add to Basket - 45.000", "Thêm vào giỏ hàng")) assertEquals(label, true, Guard.last(label))
-        for (label in listOf("Pay now", "Order now", "Cho phép", "Đồng ý", "Xóa", "Đổi địa chỉ")) assertEquals(label, true, Guard.never(label))
-        for (label in listOf("Xem giỏ hàng", "Cà phê sữa đá", "Đồ uống", "PayDay Coffee", "Food", "Tìm món")) assertEquals(label, false, Guard.last(label) || Guard.never(label))
+        for (label in listOf("Pay now", "Order now", "Cho phép", "Đồng ý", "Xóa", "Đổi địa chỉ", "Confirm", "Xác nhận", "Đặt", "Đặt GrabCar", "Order", "Order Again", "Đặt lại", "Cart", "Xem giỏ hàng")) assertEquals(label, true, Guard.never(label))
+        for (label in listOf("Đặt món", "Cà phê sữa đá", "Đồ uống", "PayDay Coffee", "Food", "Tìm món")) assertEquals(label, false, Guard.last(label) || Guard.never(label))
     }
 
     @Test fun readsTheChoice() {
