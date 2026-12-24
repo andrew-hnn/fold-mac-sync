@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android needs a speech service in here to accept an assistant. -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:recognitionService="io.github.andrewhnn.agent.assistant.SpeechRelay"
+    android:sessionService="io.github.andrewhnn.agent.assistant.OverlayService"
+    android:settingsActivity="io.github.andrewhnn.agent.MainActivity"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="false" />

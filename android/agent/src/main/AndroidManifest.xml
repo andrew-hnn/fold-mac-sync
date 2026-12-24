@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Listening for "Okay Agent", when the user turns it on. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Our own apps (same signing key) may use the model service. -->
     <permission android:name="io.github.andrewhnn.agent.permission.USE_MODELS" android:protectionLevel="signature" />
     <queries>
@@ -34,15 +36,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- The card for a request, over the app in front. ASSIST lets the user choose Agent as the assistant app in Settings. -->
-        <activity android:name=".AskActivity" android:exported="true" android:launchMode="singleTask" android:taskAffinity=""
-            android:excludeFromRecents="true" android:theme="@style/Agent.Over" android:windowSoftInputMode="adjustResize"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode">
-            <intent-filter>
-                <action android:name="android.intent.action.ASSIST" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
+        <!-- Agent as the assistant app. Only the user can choose that, in Settings. Only the system can bind these. -->
+        <service android:name=".assistant.AssistantService" android:exported="true" android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data android:name="android.voice_interaction" android:resource="@xml/assistant" />
+            <intent-filter><action android:name="android.service.voice.VoiceInteractionService" /></intent-filter>
+        </service>
+        <service android:name=".assistant.OverlayService" android:exported="true" android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service android:name=".assistant.SpeechRelay" android:exported="true" android:permission="android.permission.RECORD_AUDIO">
+            <intent-filter><action android:name="android.speech.RecognitionService" /></intent-filter>
+        </service>
+        <service android:name=".assistant.WakeService" android:exported="false" android:foregroundServiceType="microphone" />
         <service android:name=".AgyService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".task.TaskService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Works inside another app on the user's request, with a Stop button" />

@@ -23,6 +23,7 @@ mlkitSpeech = "1.0.0-beta1"
 litertlm = "0.21.0"
 litertNpu = "2.5.0"
 qnn = "2.53.0"
+sherpaOnnx = "v2.0.1"
 # Gemini (and other assistants) call FoldSync through AppFunctions; needs compileSdk 37 and AGP 9.1+.
 appfunctions = "1.0.0"
 ksp = "2.3.15"
@@ -51,6 +52,7 @@ mlkit-genai-speech = { module = "com.google.mlkit:genai-speech-recognition", ver
 litertlm-android = { module = "com.google.ai.edge.litertlm:litertlm-android", version.ref = "litertlm" }
 litert-npu-qualcomm = { module = "com.google.ai.edge.litert:litert-npu-runtime-qualcomm", version.ref = "litertNpu" }
 qnn-runtime = { module = "com.qualcomm.qti:qnn-runtime", version.ref = "qnn" }
+sherpa-onnx = { module = "com.github.k2-fsa.sherpa-onnx:sherpa-onnx", version.ref = "sherpaOnnx" }
 anthropic-java = { module = "com.anthropic:anthropic-java", version.ref = "anthropic" }
 androidx-appfunctions = { module = "androidx.appfunctions:appfunctions", version.ref = "appfunctions" }
 androidx-appfunctions-compiler = { module = "androidx.appfunctions:appfunctions-compiler", version.ref = "appfunctions" }

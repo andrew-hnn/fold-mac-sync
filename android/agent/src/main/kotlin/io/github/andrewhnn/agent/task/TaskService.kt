@@ -62,7 +62,7 @@ class TaskService : Service() {
             if (job != null && !ended && !stopped) {
                 stopped = true
                 // Stopping while the finished app waits doesn't undo its result.
-                Work.update { it.copy(outcome = it.outcome?.takeIf { _ -> it.parked } ?: Outcome.Failed("Stopped."), ask = null, parked = false) }
+                Work.update { it.copy(outcome = it.outcome?.takeIf { _ -> it.parked } ?: Outcome.STOPPED, ask = null, parked = false) }
                 History.add(this, Work.now.value)
             }
             stopSelf()

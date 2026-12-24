@@ -7,8 +7,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -50,22 +48,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Leads one request from the words to a done command or a started task. */
-private class Asker(private val ctx: Context, private val scope: CoroutineScope, private val onClose: () -> Unit, private val onStarted: () -> Unit) : AskActions {
+private class Asker(
+    private val ctx: Context, private val scope: CoroutineScope, private val onClose: () -> Unit, private val onStarted: () -> Unit,
+    private val askPermission: ((String, () -> Unit) -> Unit)?,
+) : AskActions {
     var asking by mutableStateOf<Asking>(Asking.Thinking)
         private set
-    var askPermission: (String) -> Unit = {}
-    /** Runs once Android has answered for a permission. */
-    private var then: () -> Unit = {}
     private var job: Job? = null
     @Volatile private var enough = false
     private val prefs = ctx.getSharedPreferences("ask", Context.MODE_PRIVATE)
 
     override fun speak() {
         if (!granted(Manifest.permission.RECORD_AUDIO)) {
-            return ask(Manifest.permission.RECORD_AUDIO) {
-                if (granted(Manifest.permission.RECORD_AUDIO)) speak()
-                else trouble("", Missing.MIC, "I can’t hear you", "Allow the microphone for Agent, or type your request.", "Open settings")
-            }
+            val deaf = { trouble("", Missing.MIC, "I can’t hear you", "Allow the microphone for Agent, or type your request.", "Open settings") }
+            askPermission?.invoke(Manifest.permission.RECORD_AUDIO) { if (granted(Manifest.permission.RECORD_AUDIO)) speak() else deaf() } ?: deaf()
+            return
         }
         enough = false
         asking = Asking.Listening()
@@ -90,7 +87,11 @@ private class Asker(private val ctx: Context, private val scope: CoroutineScope,
     }
 
     private fun act(text: String, command: Command) {
-        if (command is Command.Call && !granted(Manifest.permission.READ_CONTACTS)) return ask(Manifest.permission.READ_CONTACTS) { call(text, command) }
+        if (command is Command.Call && !granted(Manifest.permission.READ_CONTACTS)) {
+            // The overlay can't ask, so Agent's own page goes on with it.
+            askPermission?.invoke(Manifest.permission.READ_CONTACTS) { call(text, command) } ?: open(MainActivity.HOME, text)
+            return
+        }
         val did = Actions.run(ctx, command)
         when {
             did != null -> done(text, did, stay = command !is Command.OpenApp)
@@ -159,7 +160,7 @@ private class Asker(private val ctx: Context, private val scope: CoroutineScope,
         when (kind) {
             Missing.WORDS -> speak()
             Missing.PERSON -> read(text)
-            Missing.MIC -> { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null))); onClose() }
+            Missing.MIC -> { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); onClose() }
             Missing.SPEECH -> open(MainActivity.SETUP, null)
             Missing.SIGN_IN -> open(MainActivity.SIGN_IN, text)
             Missing.SHIZUKU -> {
@@ -175,7 +176,6 @@ private class Asker(private val ctx: Context, private val scope: CoroutineScope,
     fun stop() { job?.cancel() }
     /** Agent never listens when its card is out of sight. */
     fun left() { if (asking is Asking.Listening) close() }
-    fun permissionAnswered() { val next = then; then = {}; next() }
 
     /** Agent's own page keeps the [request] until the user comes back to it. This card isn't among the recent apps. */
     private fun open(page: String, request: String?) {
@@ -184,10 +184,10 @@ private class Asker(private val ctx: Context, private val scope: CoroutineScope,
     }
 
     /** The steps and Stop are in a notification. A no doesn't keep the task from starting. */
-    private fun withNotifications(start: () -> Unit) =
-        if (granted(Manifest.permission.POST_NOTIFICATIONS)) start() else ask(Manifest.permission.POST_NOTIFICATIONS, start)
+    private fun withNotifications(start: () -> Unit) {
+        if (granted(Manifest.permission.POST_NOTIFICATIONS) || askPermission == null) start() else askPermission.invoke(Manifest.permission.POST_NOTIFICATIONS, start)
+    }
 
-    private fun ask(permission: String, next: () -> Unit) { then = next; askPermission(permission) }
     private fun granted(permission: String) = ctx.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     private suspend fun signedIn() = withContext(Dispatchers.IO) { runCatching { Agy.signedIn(ctx) }.getOrDefault(false) }
     private fun unheard() = trouble("", Missing.WORDS, "I didn’t hear anything", "Tap Speak and say it once more.", "Speak")
@@ -208,20 +208,21 @@ private class Asker(private val ctx: Context, private val scope: CoroutineScope,
 /** The fastest and most accurate Gemini in the tests on the Fold, by agy's name for it. */
 const val GEMINI = "gemini-4-hydrogen-low"
 
-/** The card for a new request, over what is on the screen. It listens, unless [typed] has the words already. */
+/**
+ * The card for a new request, over what is on the screen. It listens, unless [typed] has the words already. [askPermission] asks Android
+ * for a permission and then goes on. It is null in the assistant's overlay, which can't ask.
+ */
 @Composable
-fun AskSheet(typed: String?, onClose: () -> Unit, onStarted: () -> Unit) {
+fun AskSheet(typed: String?, onClose: () -> Unit, onStarted: () -> Unit, askPermission: ((String, () -> Unit) -> Unit)?) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val asker = remember { Asker(ctx, scope, onClose, onStarted) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { asker.permissionAnswered() }
-    asker.askPermission = permission::launch
+    val asker = remember { Asker(ctx, scope, onClose, onStarted, askPermission) }
     LaunchedEffect(typed) { if (typed == null) asker.speak() else asker.read(typed) }
-    val lifecycle = (ctx as ComponentActivity).lifecycle
     DisposableEffect(Unit) {
+        val lifecycle = (ctx as? ComponentActivity)?.lifecycle
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) asker.left() }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); asker.stop() }
+        lifecycle?.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer); asker.stop() }
     }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .32f)).clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Close", onClick = asker::close), Alignment.BottomCenter) {
         // The empty click keeps a tap on the card from closing it.

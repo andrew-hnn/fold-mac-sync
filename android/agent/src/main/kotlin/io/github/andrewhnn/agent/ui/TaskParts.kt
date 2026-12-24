@@ -56,8 +56,8 @@ val Work.over get() = outcome != null && ask == null && !parked
 fun Outcome.said() = text.removePrefix("I need you: ").removePrefix("Ready: ").removePrefix("Done: ").let { if (this is Outcome.HandOff) it.replace(LAST_TAP, "") else it }.trim()
 private val LAST_TAP = Regex("\\s*Tap \"[^\"]*\" yourself\\.")
 
-/** One line for lists. */
-fun Work.result(): String = outcome?.said()?.lineSequence()?.first().orEmpty()
+/** Run together for lists, because the first line of a long answer is often only its heading. */
+fun Work.result(): String = outcome?.said().orEmpty().lines().map { it.trim().removePrefix("- ").removePrefix("• ") }.filter { it.isNotEmpty() }.joinToString(" · ").replace(": · ", ": ")
 
 /** How a task stands. Without [live] it is an old one, and nothing waits for the user any more. */
 @Composable

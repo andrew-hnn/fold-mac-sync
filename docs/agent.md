@@ -38,12 +38,26 @@ Drawn in Compose from the design (Be Vietnam Pro, green from the icon). A light 
 card means that the user has to act, and nothing else uses it.
 - `MainActivity` holds the pages: what is running and what was done, one task, About you, Setup, the Gemini sign-in and the tests.
   From 600 dp wide, the list and the task are side by side. An intent with a `probe` extra opens the tests page and runs that test.
-- `AskActivity` is the card over the app in front. It answers Android's ASSIST, so the side key opens it once the user has made Agent the
-  assistant app in Settings. The card itself is `AskSheet`, which `MainActivity` shows too.
+- `AskSheet` is the card for a new request. `MainActivity` shows it, and so does the assistant's overlay (next section).
 - A request goes through `Mic` (stops when the user does), `Hearing` (speech to text, then `Commands`) and, when it is no simple command,
   a card that names what Google gets. Start is the yes for that one task. The words can be corrected there.
 - `ui/` only draws: it gets plain data and has no Android types except in `Font.kt`, so it can also be drawn on a computer.
 - `History` keeps the last 100 requests in a file on the phone. It is never logged, and the user can clear it.
+
+## The assistant app and "Okay Agent"
+`assistant/` makes Agent an assistant app. Only the user can choose it, in Settings, and it then replaces Gemini on the side key.
+- `Overlay` shows `AskSheet` in Android's assistant window, so the app underneath keeps running. That window can't ask for permissions;
+  what needs one goes on in `MainActivity`. It doesn't open over the lock screen.
+- `SpeechRelay` exists because Android requires a speech service from an assistant and may make it the phone's default for other apps. It
+  passes requests on to Android's recogniser on the phone.
+- `WakeService` listens for "Okay Agent" and "Hello Agent". It is off until the user turns it on in Setup, and only listens while the phone
+  is unlocked. Android's low-power hotword chip needs `CAPTURE_AUDIO_HOTWORD`, which only apps that come with the phone can get. So this is an
+  ordinary microphone service with the green dot, and it costs battery. The assistant app may start one from the background.
+- The model is sherpa-onnx's keyword spotter (3.3M parameters, English, Apache 2.0), about 6 MB in `assets/wake`. `keywords.txt` has the
+  phrases as pieces from `tokens.txt`, with a boost and a threshold. No training is needed for another phrase.
+- Trial on a computer with 40 synthetic English voices and 236 sentences chosen to sound alike: "Okay Agent" 38 of 40 with 2 or 3 false,
+  "Hello Agent" 37 of 40 with 1 false, "Hey Agent" 25 to 29 of 40 with 16 to 24 false, so that one is left out. With more noise, 45 of 80 for
+  the first two. It heard none of the few clips from a Vietnamese voice. Real voices and battery use are untested.
 
 ## Working inside other apps
 `task/` gives Gemma a goal and no steps for the app. Each round it gets the goal, its last actions and the current screen as a
