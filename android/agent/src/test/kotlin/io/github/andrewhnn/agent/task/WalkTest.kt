@@ -119,21 +119,37 @@ class WalkTest {
         assertEquals("electric", tier("an electric bike", "electric"))
     }
 
+    /** A model that says the answer is in the lines with [proof], in the words of [answer]. */
+    private fun looker(proof: String, answer: String, sees: (String) -> Unit = {}) = { rules: String, situation: String ->
+        when {
+            "comes next" in rules -> "{\"next\":\"A\"}"
+            "look for the answer" in rules -> situation.substringAfter("Lines:\n").let { text -> sees(text)
+                "{\"ids\":${text.lines().filter { Regex(proof).containsMatchIn(it) }.map { it.substringAfter("[").substringBefore("]") }},\"answer\":\"$answer\"}" }
+            "check an answer" in rules -> "{\"yes\":true}"
+            else -> model({ "" }, "for this step" to "Schedule")(rules, situation)
+        }
+    }
+    private fun lookup(steps: String = "\"Open the schedule\"") = plan(Plan.Kind.LOOKUP, "lịch hôm nay", """{"question":"today's classes","steps":[$steps]}""")
+
     @Test fun answersFromTheWholePage() {
-        val asked = mutableListOf<String>()
-        val walk = Walk(plan(Plan.Kind.LOOKUP, "lịch hôm nay", """{"question":"today's classes","steps":["Open the schedule"]}"""), { rules, situation ->
-            when {
-                "comes next" in rules -> "{\"next\":\"A\"}"
-                "answer a question" in rules -> situation.substringAfter("Lines:\n").let { asked += it; if ("Class" in it) "{\"answer\":\"07:30 Class A, 15:45 Class B\"}" else "{\"answer\":\"\"}" }
-                else -> model({ "" }, "for this step" to "Schedule")(rules, situation)
-            }
-        }, {})
+        var read = ""
+        val walk = Walk(lookup(), looker("\\d\\d:|Class", "07:30 Class A, 15:45 Class B") { read = it }, {})
         assertEquals("tap \"Schedule\"", walk.name(walk.choose(screen("Home", "Schedule"))))
         assertEquals(Walk.Move.Scroll, walk.choose(screen("Today", "07:30", "Class A", bottom = "Menu")))
         repeat(4) { assertEquals(Walk.Move.Scroll, walk.choose(screen("Today", "Class A", "15:4$it", "Class B", bottom = "Menu"))) }
         assertEquals(Walk.Move.End("Answer: 07:30 Class A, 15:45 Class B"), walk.choose(screen("Today", "15:45", "Class B", bottom = "Menu")))
-        assertEquals("Home\nSchedule", asked.first())
-        assertEquals(true, asked.last().startsWith("Today\n07:30\nClass A\nMenu\n15:40"))
+        assertEquals(true, read.startsWith("[1] Today\n[2] 07:30\n[3] Class A\n[4] Menu\n[5] 15:40"))
+    }
+
+    @Test fun wantsProofForAnAnswer() {
+        fun plain(vararg lines: String) = Screen.of(Node("app", right = 1000, bottom = 2000, children = lines.mapIndexed { i, t -> Node("app", t, "", 0, i * 100, 1000, i * 100 + 100, tappable = t.startsWith("Schedule")) }))
+        val page = plain("Settings", "Schedule", "No sessions scheduled for today.", "a", "b", "c", "d")
+        fun first(proof: String, answer: String) = Walk(lookup(), looker(proof, answer), {}).let { it.name(it.choose(page)) to it }
+        // A heading and the way to a page are no answers.
+        assertEquals("tap \"Schedule\"", first("Settings|Schedule$", "Settings").first)
+        assertEquals(Walk.Move.End("Answer: Nothing today"), Walk(lookup(), looker("No sessions", "Nothing today"), {}).choose(page))
+        // Its own words don't count when the line doesn't prove them.
+        for (wrong in listOf("The lines do not specify that", "41 sessions", "")) assertEquals(Walk.Move.End("Answer: No sessions scheduled for today."), Walk(lookup(), looker("No sessions", wrong), {}).choose(page))
     }
 
     @Test fun knowsTheDayAndWhatIsOff() {

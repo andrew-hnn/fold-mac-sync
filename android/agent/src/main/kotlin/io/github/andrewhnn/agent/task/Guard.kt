@@ -48,9 +48,10 @@ object Guard {
     }
 
     private val SEARCHES = Regex("search|find|tìm", RegexOption.IGNORE_CASE)
+    private val DOES = Regex("^(?:optimi[sz]e|clean|clear|reset|turn|enable|disable|restart|start|stop|connect|disconnect|download|create|add|new|edit|update now|tối ưu|dọn|đặt lại|bật|tắt|khởi động|kết nối|tải|tạo|thêm|sửa)(?![\\p{L}])", RegexOption.IGNORE_CASE)
     private val WRITES = Regex("message|chat|comment|nhắn|bình luận", RegexOption.IGNORE_CASE)
     /** What could change something while the user only wants to know something. Typing presses Enter, which sends a message. */
-    fun changes(item: Screen.Item) = item.switch || item.field && (!SEARCHES.containsMatchIn(item.label) || WRITES.containsMatchIn(item.label))
+    fun changes(item: Screen.Item) = item.switch || DOES.containsMatchIn(item.label) || item.field && (!SEARCHES.containsMatchIn(item.label) || WRITES.containsMatchIn(item.label))
 
     /** Text fields that stay the user's own. */
     fun usersOwn(field: Screen.Item) = NOTE.containsMatchIn(field.label)

@@ -25,10 +25,14 @@ object Actions {
         .filter { (label, _) -> Regex("(?i)(?<![\\p{L}\\p{N}])${Regex.escape(label)}(?![\\p{L}\\p{N}])").containsMatchIn(text) }
         .maxByOrNull { it.first.length }
 
-    /** An installed web app with the browser that shows it, or null for any other [app]. */
-    fun web(ctx: Context, app: String): Pair<String, String>? = if (!app.startsWith("org.chromium.webapk.")) null else runCatching {
-        ctx.packageManager.getApplicationInfo(app, PackageManager.GET_META_DATA).metaData?.getString("org.chromium.webapk.shell_apk.runtimeHost")
-    }.getOrNull()?.let { app to it }
+    /** The [app] with another one that shows some of its pages: a browser for an installed web app, Samsung's Device care for Settings. */
+    fun web(ctx: Context, app: String): Pair<String, String>? = when {
+        app == "com.android.settings" -> app to "com.samsung.android.lool"
+        app.startsWith("org.chromium.webapk.") -> runCatching {
+            ctx.packageManager.getApplicationInfo(app, PackageManager.GET_META_DATA).metaData?.getString("org.chromium.webapk.shell_apk.runtimeHost")
+        }.getOrNull()?.let { app to it }
+        else -> null
+    }
 
     /** What was done, or null when this needs Gemma or Gemini after all. */
     fun run(ctx: Context, command: Command): String? = try {

@@ -21,6 +21,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
     private var started = false
     private var screen: Screen? = null
     private var calls = 0
+    private var away = 0
     private var last = System.currentTimeMillis()
 
     fun list(): JSONArray = JSONArray()
@@ -141,6 +142,8 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         }
         val now = newest ?: return "$did The screen can't be read right now."
         screen = now
+        // A link can lead out of the app. On the hidden display nobody else can have opened something.
+        if (now.app != app && plan?.kind == Plan.Kind.LOOKUP && phone.hidden && away++ < 2) { phone.key(KEY_BACK); return look("$did That led out of the app, so it went back.") }
         if (now.app != app) return end("Stopped, because another app came to the front.")
         Guard.stop(now)?.let { return end(it) }
         // The model often names the step only at the end. A list of rides with the button to book is the comparing.
