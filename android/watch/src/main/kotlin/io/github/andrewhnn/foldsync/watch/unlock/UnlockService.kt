@@ -53,7 +53,7 @@ data class UnlockState(
 )
 
 /**
- * GATT server the Mac connects to. It advertises slowly in the background and does nothing else until the Mac
+ * GATT server the Mac connects to. It advertises in the background and does nothing else until the Mac
  * connects. All state lives on the main thread; Bluetooth callbacks are posted there.
  */
 @SuppressLint("MissingPermission") // started only once the Bluetooth permissions are granted
@@ -158,14 +158,14 @@ class UnlockService : Service() {
         disconnected()
     }
 
-    /** About one packet a second, and quicker while the pairing screen is open. */
+    /** About four packets a second, so the Mac finds the watch quickly; more while the pairing screen is open. */
     private fun advertise() {
         val advertiserService = bluetooth.adapter?.bluetoothLeAdvertiser ?: return
         if (advertising) advertiserService.stopAdvertising(advertiser)
         advertising = true
         advertiserService.startAdvertising(
             AdvertiseSettings.Builder()
-                .setAdvertiseMode(if (state.value.pairing) AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY else AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
+                .setAdvertiseMode(if (state.value.pairing) AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY else AdvertiseSettings.ADVERTISE_MODE_BALANCED)
                 .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
                 .setConnectable(true)
                 .build(),
@@ -289,6 +289,8 @@ class UnlockService : Service() {
         val notification = Notification.Builder(this, ASK)
             .setSmallIcon(R.drawable.ic_unlock)
             .setContentTitle("Mac is locked")
+            .setCategory(Notification.CATEGORY_CALL)
+            .setFullScreenIntent(openApp(), true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(openApp())
             .addAction(action("Unlock", true))

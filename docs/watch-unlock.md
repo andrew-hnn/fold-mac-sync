@@ -18,11 +18,12 @@ Locking uses `SACLockScreenImmediate` from the private login.framework, else Con
 
 ## When the watch is asked
 
-While the lock screen is showing (from 2 s after locking, display awake) and the watch is near: the median of the
-last 5 signal readings, over at least 0.6 s, reaches the chosen strength. The watch then has a notification with
-Unlock. It stays until it is answered; the Mac takes it back by disconnecting when it is unlocked another way, the
-display sleeps, or the watch falls 12 dB below the chosen strength. "Not now" lasts until the next wake or lock.
-After 12 hours locked the password has to be typed.
+While the lock screen is showing (display awake) and the watch is near. The Mac connects at the first reading of the
+chosen strength and asks once the median of the last 5 readings, over at least 0.6 s, reaches it. The watch then
+buzzes, opens the question and keeps a notification with Unlock until it is answered. The Mac takes the question back
+by disconnecting when it is unlocked another way, the display sleeps, or the watch falls 12 dB below the chosen
+strength. "Not now", and Lock Mac on the watch, keep it quiet until the next wake or lock. After 12 hours locked the
+password has to be typed.
 
 ## Security
 

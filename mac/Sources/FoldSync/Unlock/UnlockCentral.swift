@@ -66,13 +66,23 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var watchKey: Data?
     private var commitment: Data?
     private var codeShown = false
+    /// Connected and ready to ask, once the signal has held for a moment.
+    private var checkingSignal = false
     /// The watch is asking its wearer.
     private(set) var isAsking = false
     /// The watch proved itself on this connection; `nonce` stays valid for its lock request.
     private(set) var isAttached = false
 
-    /// Same kind of job again: keeps the running connection.
+    /// Same kind of job again: keeps the running connection. An unlock question after a relock session goes
+    /// over the session's connection, which saves finding the watch again.
     func start(_ new: Job) {
+        if case .challenge = new, isAttached {
+            job = new
+            isAttached = false
+            signalTimer?.cancel()
+            ready()
+            return
+        }
         let same = job?.kind == new.kind
         if same, isAsking { return } // the nonce belongs to the pairing that asked
         job = new
@@ -112,6 +122,7 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         watchKey = nil
         commitment = nil
         codeShown = false
+        checkingSignal = false
         isAsking = false
         isAttached = false
     }
@@ -149,17 +160,10 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
 
     private func ready() {
         switch job {
-        case .challenge(let pairing, _):
-            let nonce = Self.random()
-            guard let message = try? WatchUnlock.challenge(nonce: nonce, key: pairing.macKey) else {
-                return giveUp("signing failed")
-            }
-            self.nonce = nonce
-            // Stays on the watch until it is answered or the caller stops.
-            timeout?.cancel()
-            isAsking = true
-            send(message)
-            readSignal()
+        case .challenge:
+            checkingSignal = true
+            arm(Self.connectTimeout, "not near enough")
+            peripheral?.readRSSI()
         case .attach(let pairing):
             let nonce = Self.random()
             guard let message = try? WatchUnlock.attach(nonce: nonce, key: pairing.macKey) else {
@@ -174,6 +178,19 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         case .measure, nil:
             drop()
         }
+    }
+
+    /// The question stays on the watch until it is answered or the caller stops.
+    private func ask(_ pairing: Pairing) {
+        let nonce = Self.random()
+        guard let message = try? WatchUnlock.challenge(nonce: nonce, key: pairing.macKey) else {
+            return giveUp("signing failed")
+        }
+        self.nonce = nonce
+        timeout?.cancel()
+        isAsking = true
+        send(message)
+        readSignal()
     }
 
     private func received(_ reply: WatchUnlock.Reply) {
@@ -264,13 +281,12 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         let rssi = RSSI.intValue
         guard rssi < 0, let job else { return } // 127: not available
         onSignal?(rssi)
+        filters[p.identifier, default: SignalFilter()].add(rssi, at: Date())
         guard peripheral == nil else { return }
         switch job {
         case .measure: return
-        case .challenge(_, let minRSSI):
-            let now = Date()
-            filters[p.identifier, default: SignalFilter()].add(rssi, at: now)
-            guard filters[p.identifier]?.isNear(minRSSI, at: now) == true else { return }
+        // Connecting takes a moment, so it starts at the first strong reading; asking waits for a steady signal.
+        case .challenge(_, let minRSSI): guard rssi >= minRSSI else { return }
         case .pair, .attach: break
         }
         if let date = notBefore[p.identifier], date > Date() { return }
@@ -326,8 +342,21 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func peripheral(_ p: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
-        guard p === peripheral, error == nil, RSSI.intValue < 0 else { return }
-        onSignal?(RSSI.intValue)
+        guard p === peripheral else { return }
+        if error == nil, RSSI.intValue < 0 {
+            onSignal?(RSSI.intValue)
+            filters[p.identifier, default: SignalFilter()].add(RSSI.intValue, at: Date())
+        }
+        guard checkingSignal, case .challenge(let pairing, let minRSSI) = job else { return }
+        if filters[p.identifier]?.isNear(minRSSI, at: Date()) == true {
+            checkingSignal = false
+            ask(pairing)
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self, weak p] in
+                guard let self, let p, p === self.peripheral, self.checkingSignal else { return }
+                p.readRSSI()
+            }
+        }
     }
 
     func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {

@@ -62,6 +62,7 @@ final class WatchUnlocker: ObservableObject {
     private var typed = false
     /// Between the tap on the watch and the password going in.
     private var unlocking = false
+    private var lockedByWatch = false
     private var timer: Timer?
     /// No new question on the watch before this.
     private var quietUntil = Date.distantPast
@@ -90,6 +91,7 @@ final class WatchUnlocker: ObservableObject {
         central.onLockRequested = { [weak self] in
             guard let self, !self.locked else { return }
             self.lastResult = "Locked from the watch"
+            self.lockedByWatch = true
             LockScreen.lock()
         }
         central.onProof = { [weak self] in self?.proved() }
@@ -145,9 +147,10 @@ final class WatchUnlocker: ObservableObject {
         locked = true
         lockedAt = Date()
         typed = false
-        quietUntil = .distantPast
+        // Whoever just tapped Lock Mac doesn't want to be asked straight away.
+        quietUntil = lockedByWatch ? .distantFuture : .distantPast
+        lockedByWatch = false
         lingerUntil = .distantPast
-        central.stop()
         pairState == .idle ? update() : cancelPairing()
     }
 
@@ -212,8 +215,8 @@ final class WatchUnlocker: ObservableObject {
                policy.mayAsk(lockedFor: lockedAt.map { now.timeIntervalSince($0) },
                              displayAwake: !LockScreen.isDisplayAsleep, alreadyTyped: typed) {
                 central.start(.challenge(pairing, minRSSI: Int(minRSSI)))
-            } else {
-                central.stop()
+            } else if !(central.isAttached && now < (lockedAt ?? now).addingTimeInterval(policy.settle)) {
+                central.stop() // a relock session is kept for the question that follows in a moment
             }
         } else if isReady, let pairing, lockOnLeave || (lingerUntil > Date() && central.isAttached) {
             central.start(.attach(pairing))
@@ -233,7 +236,7 @@ final class WatchUnlocker: ObservableObject {
             quietUntil = .distantFuture // until the next wake or lock
         case .watchLocked:
             lastResult = "The watch was locked or off the wrist"
-            quietUntil = Date().addingTimeInterval(10) // no question was shown
+            quietUntil = Date().addingTimeInterval(5) // no question was shown
         case .noScreenLock: lastResult = "Set a PIN or pattern on the watch"
         case .notPaired, .badSignature: lastResult = "The watch doesn't know this Mac. Pair it again."
         case .pairingClosed, .failed: break

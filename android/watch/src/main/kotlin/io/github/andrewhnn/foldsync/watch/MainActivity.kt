@@ -26,6 +26,7 @@ import io.github.andrewhnn.foldsync.watch.unlock.UnlockService
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setTurnScreenOn(true) // opened by the Mac's question
         if (!UnlockService.start(this)) askPermissions.launch(UnlockService.PERMISSIONS)
         setContent { MaterialTheme { AppScaffold { Home() } } }
     }

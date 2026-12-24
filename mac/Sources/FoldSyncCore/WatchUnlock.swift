@@ -128,7 +128,7 @@ public struct UnlockPolicy {
     /// Longer than this and the password has to be typed.
     public var maxLocked: TimeInterval = 12 * 3600
     /// Gives the lock screen time to appear.
-    public var settle: TimeInterval = 2
+    public var settle: TimeInterval = 0.5
 
     public init() {}
 
