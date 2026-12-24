@@ -62,4 +62,5 @@ dependencies {
     // NPU test build of Gemma: LiteRT's Qualcomm bridge and Qualcomm's runtime. The bridge must match LiteRT-LM's version.
     implementation(libs.litert.npu.qualcomm)
     implementation(libs.qnn.runtime)
+    testImplementation(libs.junit)
 }

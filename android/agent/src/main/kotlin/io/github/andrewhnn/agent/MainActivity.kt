@@ -67,7 +67,8 @@ private const val RATE = 16_000
 
 private const val AGENT_PROMPT = """You are a phone assistant. Listen to the user's spoken command (Vietnamese or English) and reply with ONLY one JSON object, no other text.
 Schema: {"heard": "<what was said>", "action": one of ["set_timer","set_alarm","send_message","call","open_app","search","note","unknown"], "args": {...}}
-Example: "set a timer for ten minutes" -> {"heard":"set a timer for ten minutes","action":"set_timer","args":{"minutes":10}}"""
+Example: "write down that the spare key is under the mat" -> {"heard":"write down that the spare key is under the mat","action":"note","args":{"text":"the spare key is under the mat"}}
+If you can't tell what was said, use "unknown"."""
 
 private const val AUDIO_PROMPT = "This is audio in consecutive clips of up to 30 seconds, in order. In 3 to 5 bullets, say what is being said and which languages are spoken. Do not invent anything you did not hear."
 
@@ -85,7 +86,7 @@ private fun ProbeScreen(intent: Intent) {
     }
 
     /** Runs one probe off the main thread and shows and logs each line it reports. */
-    fun start(probe: (say: (String) -> Unit) -> Unit) {
+    fun start(probe: suspend (say: (String) -> Unit) -> Unit) {
         if (busy) return
         busy = true
         log = ""
@@ -107,8 +108,9 @@ private fun ProbeScreen(intent: Intent) {
     val command = { start { say -> say("Say a short command (recording 4 s)"); gemma(ctx, { Gemma.open(ctx) }, say, AGENT_PROMPT) { listOf(listOf(record(4))) } } }
     LaunchedEffect(intent) {
         refresh()
-        // Lets adb start a fixed test: am start -n <package>/.MainActivity --es probe agy|audio|commands [--ei tokens 8192] [--es backend npu]
+        // Lets adb start a fixed test: am start -n <package>/.MainActivity --es probe agy|audio|commands|speech [--ei tokens 8192] [--es backend npu]
         // audio: all saved clips in one question. commands: each saved clip as a spoken command.
+        // speech: speech to text and simple matching on each saved clip, without acting on it.
         val tokens = intent.getIntExtra("tokens", Gemma.DEFAULT_TOKENS)
         val probe = intent.getStringExtra("probe")
         val open = { if (intent.getStringExtra("backend") == "npu") Gemma.openNpu(ctx) else Gemma.open(ctx, tokens) }
@@ -116,23 +118,31 @@ private fun ProbeScreen(intent: Intent) {
         when (probe) {
             "agy" -> start { agy(ctx, it) }
             "audio" -> start { say -> gemma(ctx, open, say, AUDIO_PROMPT) { listOf(savedClips(ctx)) } }
+            "speech" -> start { speech(ctx, it) }
             "commands" -> start { say -> gemma(ctx, open, say, AGENT_PROMPT) { savedClips(ctx).map { listOf(it) } } }
         }
     }
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) command() else log = "Microphone permission denied, so the test can't record."
     }
+    val askQuick = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
+        if (got[Manifest.permission.RECORD_AUDIO] == true) start { quick(ctx, it) } else log = "Agent needs the microphone to hear commands."
+    }
     Scaffold { pad ->
         Column(Modifier.padding(pad).padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Agent", style = MaterialTheme.typography.headlineMedium)
             Gemini()
+            Text("Commands", style = MaterialTheme.typography.titleLarge)
+            Text("Opens apps, sets timers and alarms, turns the flashlight on, and finds a contact to call. In Vietnamese or English, without Gemma.", style = MaterialTheme.typography.bodyMedium)
+            Button(onClick = { askQuick.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS)) }, enabled = !busy) { Text("Speak (4 s)") }
+            TextButton(onClick = { Speech.download(ctx, Speech.VIETNAMESE) }) { Text("Download Vietnamese speech to text") }
             Text("Tests", style = MaterialTheme.typography.titleLarge)
             Text(status, style = MaterialTheme.typography.bodyMedium)
             Button(onClick = { Gemma.download(ctx); refresh() }, enabled = !Gemma.available(ctx)) { Text("Download Gemma 4 E4B (~3.5 GB)") }
             Button(onClick = {
                 if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) command()
                 else askMic.launch(Manifest.permission.RECORD_AUDIO)
-            }, enabled = !busy && Gemma.available(ctx)) { Text("Say a command (4 s)") }
+            }, enabled = !busy && Gemma.available(ctx)) { Text("Say a command to Gemma (4 s)") }
             Button(onClick = { start { agy(ctx, it) } }, enabled = !busy) { Text("Test agy (downloads ~90 MB once)") }
             if (busy) Text("Working…", style = MaterialTheme.typography.bodyMedium)
             SelectionContainer { Text(log, style = MaterialTheme.typography.bodyMedium) }
@@ -192,6 +202,39 @@ private fun gemma(ctx: Context, open: () -> Gemma.Loaded, say: (String) -> Unit,
             say("Request ${i + 1} answered in ${System.currentTimeMillis() - t0} ms. ${memory(ctx)}\n$text")
         }
     } finally { loaded.engine.close() }
+}
+
+/** Speech to text in both languages, then simple matching. Vietnamese wins when both match. */
+private suspend fun understand(ctx: Context, wav: ByteArray, apps: List<String>, voices: List<Speech.Voice>, say: (String) -> Unit): Command? {
+    var found: Command? = null
+    for (voice in voices) {
+        val t0 = System.currentTimeMillis()
+        val heard = Speech.recognize(ctx, wav, voice)
+        val command = heard.firstNotNullOfOrNull { Commands.match(it, apps) }
+        say("${voice.language} in ${System.currentTimeMillis() - t0} ms: ${heard.firstOrNull() ?: "nothing"} -> ${command ?: "no match"}")
+        if (found == null) found = command
+    }
+    return found
+}
+
+private suspend fun speech(ctx: Context, say: (String) -> Unit) {
+    val voices = Speech.voices(ctx, say)
+    val apps = Actions.apps(ctx)
+    say("Using $voices. ${apps.size} apps. ${memory(ctx)}")
+    savedClips(ctx).forEachIndexed { i, wav ->
+        say("Clip ${i + 1}")
+        understand(ctx, wav, apps, voices, say)
+    }
+    say(memory(ctx))
+}
+
+/** Records a command and carries it out when it is a simple one. */
+private suspend fun quick(ctx: Context, say: (String) -> Unit) {
+    val voices = Speech.voices(ctx) {}.ifEmpty { return say("No speech to text on this phone yet.") }
+    if (voices.none { it.language == Speech.VIETNAMESE }) say("Vietnamese isn't downloaded, so only English works.")
+    say("Speak now")
+    val command = understand(ctx, record(4), Actions.apps(ctx), voices, say)
+    say(command?.let { Actions.run(ctx, it) } ?: "That needs Gemma or Gemini, which this button doesn't use yet.")
 }
 
 /** Checks that agy starts from inside Agent, and what it does while signed out. Doesn't sign in. */
