@@ -38,7 +38,7 @@ struct PairView: View {
                     .interpolation(.none)
                     .resizable()
                     .frame(width: 260, height: 260)
-                Text("Scan with FoldSync on your Fold").font(.headline)
+                Text("Scan with Bridge on your Fold").font(.headline)
                 Text("Bluetooth: \(state.bleText). Pairing completes when the phone says hello.")
                     .font(.caption)
                     .foregroundStyle(.secondary)

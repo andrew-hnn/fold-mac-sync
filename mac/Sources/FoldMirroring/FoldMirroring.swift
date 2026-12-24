@@ -31,7 +31,7 @@ final class MirroringApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         openInFoldSync()
         DispatchQueue.main.asyncAfter(deadline: .now() + connectTimeout) { [weak self] in
             guard let self, !self.shown, !self.ended else { return }
-            self.end(error: "FoldSync didn't answer. Check that it is running and the Fold is nearby.")
+            self.end(error: "Bridge didn't answer. Check that it is running and the Fold is nearby.")
         }
     }
 
@@ -79,14 +79,14 @@ final class MirroringApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard Date().timeIntervalSince(lastOpen) > 0.5 else { return }
         lastOpen = Date()
         guard let app = Self.foldSyncURL, let url = URL(string: "foldsync://phone/open") else {
-            end(error: "FoldSync isn't installed. Put FoldSync.app next to Fold Mirroring.app, in Applications.")
+            end(error: "Bridge isn't installed. Put Bridge.app next to Fold Mirroring.app, in Applications.")
             return
         }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
         NSWorkspace.shared.open([url], withApplicationAt: app, configuration: config) { _, error in
             guard let error else { return }
-            Task { @MainActor [weak self] in self?.end(error: "Couldn't open FoldSync: \(error.localizedDescription)") }
+            Task { @MainActor [weak self] in self?.end(error: "Couldn't open Bridge: \(error.localizedDescription)") }
         }
     }
 
@@ -132,9 +132,9 @@ final class MirroringApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         w.makeKeyAndOrderFront(nil)
     }
 
-    /// FoldSync.app next to this app (both in /Applications, or both in build/), else from Launch Services.
+    /// Bridge.app next to this app (both in /Applications, or both in build/), else from Launch Services.
     private static var foldSyncURL: URL? {
-        let sibling = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("FoldSync.app")
+        let sibling = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Bridge.app")
         if FileManager.default.fileExists(atPath: sibling.path) { return sibling }
         return NSWorkspace.shared.urlForApplication(withBundleIdentifier: foldSyncBundleId)
     }

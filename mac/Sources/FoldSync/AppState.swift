@@ -354,7 +354,7 @@ final class AppState: ObservableObject {
         var loaded = false
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             if !loaded {
-                appLog.error("keychain: pairing key not read after 3 s; macOS is probably showing a keychain access prompt for FoldSync (choose Always Allow)")
+                appLog.error("keychain: pairing key not read after 3 s; macOS is probably showing a keychain access prompt for Bridge (choose Always Allow)")
             }
         }
         DispatchQueue.global(qos: .userInitiated).async {
@@ -674,7 +674,7 @@ final class AppState: ObservableObject {
                 self.hotspotPhase = .joined
             case .failed(let why):
                 let hint = self.hotspot.locationStatus == .denied
-                    ? "Join \(net.ssid) in the Wi-Fi menu (Location is off for FoldSync)"
+                    ? "Join \(net.ssid) in the Wi-Fi menu (Location is off for Bridge)"
                     : "Join failed: \(why)"
                 self.hotspotPhase = .onNotJoined(hint)
             }

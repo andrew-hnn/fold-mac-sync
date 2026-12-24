@@ -125,7 +125,7 @@ enum VirtualDisplayHelper {
         let forTouchBar = args.contains("--touch-bar-display")
         let descriptor = CGVirtualDisplayDescriptor()
         descriptor.queue = DispatchQueue(label: "foldsync.virtual-display")
-        descriptor.name = forTouchBar ? "Fold Sync Touch Bar" : "Galaxy Z Fold (FoldSync)"
+        descriptor.name = forTouchBar ? "Bridge Touch Bar" : "Galaxy Z Fold (Bridge)"
         descriptor.maxPixelsWide = UInt32(plan.maxPixels.w)
         descriptor.maxPixelsHigh = UInt32(plan.maxPixels.h)
         let d = Double(max(dpi, 100))

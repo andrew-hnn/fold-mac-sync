@@ -1,4 +1,6 @@
-# fold-mac-sync
+# Bridge (fold-mac-sync)
+
+The app is called Bridge; it was FoldSync, and the code, ids and this repo keep the old name.
 
 Clipboard (v1) and notification (v2) sync between a Galaxy Z Fold 6 and a Mac, over BLE with an
 on-demand LAN fallback. Built to coexist with Quick Share <-> AirDrop, which KDE Connect breaks.

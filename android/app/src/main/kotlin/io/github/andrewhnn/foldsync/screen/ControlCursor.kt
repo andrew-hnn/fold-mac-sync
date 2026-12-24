@@ -83,7 +83,7 @@ object ControlCursor {
                 gravity = Gravity.TOP or Gravity.START
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                 windowAnimations = 0
-                title = "FoldSync pointer"
+                title = "Bridge pointer"
                 x = p.x.toInt() + 1
                 y = p.y.toInt() + 1
             }

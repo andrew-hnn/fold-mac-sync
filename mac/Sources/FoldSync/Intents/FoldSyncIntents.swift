@@ -21,13 +21,13 @@ enum FoldIntentError: Error, CustomLocalizedStringResourceConvertible {
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
-        case .notRunning: return "FoldSync didn't start. Open FoldSync and try again."
-        case .notPaired: return "FoldSync isn't paired with a phone yet."
-        case .notConnected: return "Your Fold isn't connected. Check that its Bluetooth is on and FoldSync is running on it."
+        case .notRunning: return "Bridge didn't start. Open Bridge and try again."
+        case .notPaired: return "Bridge isn't paired with a phone yet."
+        case .notConnected: return "Your Fold isn't connected. Check that its Bluetooth is on and Bridge is running on it."
         case .emptyClipboard: return "There's no text on the clipboard."
         case .tooLarge: return "That's too much text to send (the limit is 32 KB)."
-        case .transfersUnavailable: return "Your Fold can't receive files right now. Update FoldSync on the phone or check Wi-Fi."
-        case .unreadableFile: return "FoldSync couldn't read that file."
+        case .transfersUnavailable: return "Your Fold can't receive files right now. Update Bridge on the phone or check Wi-Fi."
+        case .unreadableFile: return "Bridge couldn't read that file."
         }
     }
 }
@@ -149,7 +149,7 @@ struct GetFoldStatusIntent: AppIntent {
         let summary: String
         switch state.pairing {
         case .unpaired, .waitingForPhone:
-            summary = "FoldSync isn't paired with a phone."
+            summary = "Bridge isn't paired with a phone."
         case .paired(let name):
             // Just launched: give the link a moment so the answer isn't "not connected" for no reason.
             let connected = await state.waitUntilConnected(seconds: 4)

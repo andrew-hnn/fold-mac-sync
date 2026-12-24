@@ -250,7 +250,7 @@ class MainActivity : ComponentActivity() {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 CardTitle("Shortcuts and automation")
                 Text(
-                    "Long-press the FoldSync icon for Mac display, Mirror on Mac, Stop sharing and Clipboard to Mac. " +
+                    "Long-press the Bridge icon for Mac display, Mirror on Mac, Stop sharing and Clipboard to Mac. " +
                         "Tasker or Modes and Routines can start the activity " +
                         "io.github.andrewhnn.foldsync/.assistant.AutomationAction with the action " +
                         "io.github.andrewhnn.foldsync.action.USE_AS_MAC_DISPLAY, MIRROR_ON_MAC, STOP_SCREEN_SHARING, " +
@@ -262,7 +262,7 @@ class MainActivity : ComponentActivity() {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(
                         onClick = {
-                            val clip = android.content.ClipData.newPlainText("FoldSync automation key",
+                            val clip = android.content.ClipData.newPlainText("Bridge automation key",
                                 MacActions.automationKey(this@MainActivity))
                             getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
                         },
@@ -301,7 +301,7 @@ class MainActivity : ComponentActivity() {
             if (result < 0) {
                 Toast.makeText(
                     this,
-                    "Add FoldSync AirPlay from the Quick Settings edit screen",
+                    "Add Bridge AirPlay from the Quick Settings edit screen",
                     Toast.LENGTH_LONG,
                 ).show()
             }
@@ -496,7 +496,7 @@ class MainActivity : ComponentActivity() {
                 if (!allGranted) {
                     Text(
                         "Grant over adb: adb shell pm grant $packageName android.permission.READ_PHONE_STATE " +
-                            "(and READ_CALL_LOG, ANSWER_PHONE_CALLS, READ_CONTACTS), then reopen FoldSync.",
+                            "(and READ_CALL_LOG, ANSWER_PHONE_CALLS, READ_CONTACTS), then reopen Bridge.",
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -704,7 +704,7 @@ class MainActivity : ComponentActivity() {
 
                 Text(
                     "Fold → Mac: automatic with Shizuku; otherwise add the \"Send clipboard\" Quick Settings " +
-                        "tile, or share text to FoldSync.\n" +
+                        "tile, or share text to Bridge.\n" +
                         "Mac → Fold: clips from the Mac are written to the clipboard automatically.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
