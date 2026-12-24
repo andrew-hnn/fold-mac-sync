@@ -7,9 +7,9 @@ import org.json.JSONObject
 import java.text.Normalizer
 
 /**
- * Walks a small model through an order or a ride. Code knows what comes next and what is still missing. The model only says
- * which kind of page is showing and which line fits one question, each time without memory of earlier screens. The steps are
- * those of any app for that kind of task, so nothing here names an app. [ask] is the model: rules and situation in, JSON out.
+ * Walks a small model through a task. Code knows what comes next and what is still missing. The model only says where it is
+ * and which line fits one question, each time without memory of earlier screens. An order and a ride have the steps that any
+ * app for them has. For every other goal the model wrote the steps itself, into the plan's form. Nothing here names an app. [ask] is the model: rules and situation in, JSON out.
  */
 class Walk(private val plan: Plan, private val ask: (rules: String, situation: String) -> String, private val say: (String) -> Unit) {
     sealed interface Move {
@@ -59,7 +59,11 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
 
     /** What to do on [screen]. Changes only what this walk remembers, so saved screens can be tried without an app. */
     fun choose(screen: Screen): Move {
-        val move = if (plan.kind == Plan.Kind.RIDE) ride(screen) else order(screen)
+        val move = when (plan.kind) {
+            Plan.Kind.RIDE -> ride(screen)
+            Plan.Kind.ORDER -> order(screen)
+            Plan.Kind.OTHER -> other(screen)
+        }
         if (move is Move.Tap) taps.merge(move.item.label, 1, Int::plus)
         return move
     }
@@ -150,7 +154,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
 
     // An order
 
-    private val options = (plan.filled.optString("options").trim('[', ']').split(',').map { it.trim(' ', '"') }.filter { it.isNotEmpty() && it != "null" }).toMutableList()
+    private val options = list("options").toMutableList()
     private var found: Screen.Item? = null
 
     private fun order(s: Screen): Move {
@@ -186,6 +190,37 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
         return hand(s, JSONObject().put("choice", found?.let(::first) ?: want("item")).put("shop", want("shop"))
             .put("price", Plan.prices(button.label).firstOrNull() ?: found?.let { Plan.prices(it.label).firstOrNull() } ?: 0)
             .put("minutes", found?.let { minutes(it.label) } ?: 0))
+    }
+
+    // Anything else
+
+    private val steps = list("steps")
+    private var at = 0
+    private var lastTap = ""
+
+    private fun other(s: Screen): Move {
+        if (steps.isEmpty()) return Move.End(stuck("I couldn't work out the steps"))
+        // Steps that are done aren't offered again, so it can only stay or go on.
+        val left = steps.drop(at).mapIndexed { i, step -> "${at + i + 1}: $step" }.joinToString("\n")
+        val answer = Plan.json(ask("""You follow a list of steps in a phone app and say which one comes next. You see the lines on its screen.
+Reply with one JSON object and nothing else: {"next": <the number of the next step, "popup" or "done">}
+popup: an advert, an offer or a notice on top has to be closed first.
+done: the screen already shows this: ${want("outcome")}""",
+            "Steps:\n$left\n\nLast tap: ${lastTap.ifEmpty { "none yet" }}\n\nLines:\n${s.text(dead, 2_500)}\n\nWhat comes next?"))?.optString("next").orEmpty().trim().lowercase()
+        say("Next: $answer")
+        if (answer == "popup") tap(s, CLOSE)?.let { return it }
+        if (answer == "done") return Move.End("Done: ${want("outcome")}")
+        // One step further at most: a small model likes to skip ahead.
+        answer.toIntOrNull()?.let { at = (it - 1).coerceIn(at, minOf(at + 1, steps.lastIndex)) }
+        val step = steps[at]
+        val line = pick(s.items.filter { !Guard.never(it, s) }, "Which line is the one for this step: $step?")
+            ?: return if (scrolls++ < 3) Move.Scroll else lost(s)
+        if (Guard.last(line, s)) return Move.End("Ready: ${s.items.firstOrNull { !it.field && it != line }?.let(::first).orEmpty()}. Tap \"${line.label}\" yourself.")
+        lastTap = line.label
+        if (!line.field) return Move.Tap(line)
+        val text = Plan.json(ask("You fill in a text field in a phone app. Reply with one JSON object and nothing else: {\"text\": <what to type>}",
+            "Goal: ${want("outcome")}\nStep: $step\nField: ${line.label}"))?.optString("text").orEmpty().trim()
+        return if (text.isEmpty()) Move.Tap(line) else Move.Type(line, text)
     }
 
     // Questions
@@ -240,6 +275,7 @@ Answer the question with one JSON object and nothing else: {"ids": [<the numbers
     private fun stuckAt(where: String) = Move.End(stuck("I don't know how to go on from $where"))
     private fun stuck(why: String) = "I got stuck: $why. Gemini may manage it."
 
+    private fun list(name: String): List<String> = plan.filled.optJSONArray(name)?.let { a -> (0 until a.length()).map { a.optString(it).trim() } }.orEmpty().filter { it.isNotEmpty() }
     private fun want(name: String) = plan.filled.optString(name).trim().let { if (it == "null") "" else it }
     private fun first(i: Screen.Item) = i.label.substringBefore(',').trim()
     private fun head(i: Screen.Item) = plain(first(i))

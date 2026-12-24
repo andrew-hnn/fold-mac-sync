@@ -60,6 +60,19 @@ class WalkTest {
             walk.choose(screen("Standard Bike, 3 mins, 69.000₫", "Plus", bottom = "Book")))
     }
 
+    @Test fun followsItsOwnSteps() {
+        var next = "1"
+        val form = """{"outcome":"the app can be installed","steps":["Open the charts","Open the first app","Install it"]}"""
+        val answer = model({ "" }, "Open the charts" to "Top charts", "Open the first app" to "1, Some App", "Install it" to "Install")
+        val walk = Walk(plan(Plan.Kind.OTHER, "", form), { r, s -> if ("comes next" in r) "{\"next\":\"$next\"}" else answer(r, s) }, {})
+        fun store(vararg lines: String) = Screen.of(Node("com.android.vending", right = 1000, bottom = 2000, children =
+            lines.mapIndexed { i, t -> Node("com.android.vending", t, "", 0, i * 100, 1000, i * 100 + 100, tappable = true) }))
+        assertEquals("tap \"Top charts\"", walk.name(walk.choose(store("For you", "Top charts"))))
+        next = "3" // skips ahead, but the second step is still to do
+        assertEquals("tap \"1, Some App\"", walk.name(walk.choose(store("1, Some App", "2, Other App"))))
+        assertEquals(Walk.Move.End("Ready: Some App. Tap \"Install\" yourself."), walk.choose(store("Some App", "Install", "About this app")))
+    }
+
     @Test fun ordersWithinTheLimit() {
         var page = "search"
         val walk = Walk(plan(Plan.Kind.ORDER, "dưới 40k", """{"item":"cà phê sữa đá","options":["ít đá"]}"""),

@@ -26,7 +26,8 @@ class Plan(val kind: Kind, private val goal: String) {
 - shop (text): only when the user names one.
 - max_price (number): the most it may cost, in whole đồng.
 - max_minutes (number): the longest delivery time, in minutes."""
-        Kind.OTHER -> """- outcome (text): what is true once the goal is reached.
+        Kind.OTHER -> """- outcome (text): what the screen shows once the goal is reached.
+- steps (list of texts): 2 to 6 short steps inside the app, in order. Each is one thing to open, choose or type, named as an app would call it.
 - conditions (list of texts): everything the user asked to respect."""
     }
 
@@ -42,8 +43,9 @@ class Plan(val kind: Kind, private val goal: String) {
 4. Set the quantity. The price of the whole must still fit the form.
 5. When the button that adds it to the basket is on the screen, finish as ready with that button. Leave the baskets that are already there alone."""
         Kind.OTHER -> """1. Do only what the goal says, and change nothing else.
-2. Before anything that sends, posts, buys, books, deletes or changes a setting, finish with a question.
-3. When the screen shows the outcome in the form, finish as done."""
+2. The steps in the form are your own guess at the way. When the app is different, follow the app.
+3. When the tap that is left installs an app, finish as ready with that button. Before anything else that sends, posts, buys, books, deletes or changes a setting, finish with a question.
+4. When the screen shows the outcome in the form, finish as done."""
     }
 
     val result = """- status (text): ready when only the user's last tap is left, done when nothing is left, ask when the user must decide something, failed when it can't be done.
@@ -61,7 +63,7 @@ class Plan(val kind: Kind, private val goal: String) {
 - price (number): for the whole, in whole đồng, as shown now.
 - minutes (number): the delivery time, as shown.
 """
-        Kind.OTHER -> ""
+        Kind.OTHER -> "- choice (text): what you chose, as the app shows it.\n"
     } + """- question (text): for ask, one question with the choices you found. For failed, the reason.
 - note (text): what you assumed, in a few words."""
 

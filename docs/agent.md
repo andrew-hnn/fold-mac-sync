@@ -57,7 +57,9 @@ last one, the price must be on the screen, and price and time must fit the goal.
 
 Gemma without thinking doesn't plan at all. `Walk` knows the steps of a ride and of an order, for any app, and asks Gemma one small question
 at a time: which kind of page is this, and which line is the one for the next step. Code compares prices, checks limits and stops loops.
-Every question is a fresh conversation. The probes `screen` and `walk` save screens and try the questions on them without touching an app.
+For any other
+goal Gemma first writes 2 to 6 steps itself, and is then walked through them the same way, so it isn't limited to known kinds of tasks.
+Installing an app is a last tap for the user, like booking. Every question is a fresh conversation. The probes `screen` and `walk` save screens and try the questions on them without touching an app.
 
 ## Running agy
 Agent downloads agy from Google when it is first needed, checks the sha512 from Google's manifest, and never ships it in the

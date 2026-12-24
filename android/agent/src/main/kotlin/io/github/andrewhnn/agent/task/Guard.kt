@@ -5,8 +5,8 @@ object Guard {
     /** Buttons that end the task: from here on it is the user's decision. */
     private val LAST = Regex("add to (?:basket|cart)|place (?:the |my )?order|confirm (?:the |my )?order|checkout|check out" +
         "|thêm vào giỏ|đặt đơn|đặt hàng|xác nhận đặt|xác nhận đơn|thanh toán", RegexOption.IGNORE_CASE)
-    private val NEVER = Regex("\\b(?:pay|payment|order now|buy now|book|top up|transfer|subscribe|claim|log ?out|sign out|delete|remove|cancel (?:ride|booking|trip)|allow|agree|accept)\\b" +
-        "|đặt ngay|mua ngay|nạp tiền|chuyển tiền|thêm thẻ|đăng ký|đăng xuất|xóa|xoá|hủy|huỷ|cho phép|đồng ý|chấp nhận|nhận ưu đãi" +
+    private val NEVER = Regex("\\b(?:pay|payment|order now|buy now|book|top up|transfer|subscribe|claim|log ?out|sign out|uninstall|delete|remove|cancel (?:ride|booking|trip)|allow|agree|accept)\\b" +
+        "|đặt ngay|mua ngay|nạp tiền|chuyển tiền|thêm thẻ|đăng ký|đăng xuất|gỡ cài đặt|xóa|xoá|hủy|huỷ|cho phép|đồng ý|chấp nhận|nhận ưu đãi" +
         "|(?:đổi|sửa|thêm) địa chỉ|(?:change|edit|add) address", RegexOption.IGNORE_CASE)
     /** Bare confirm buttons, ratings and tips, and ways into the baskets and orders the user already has. */
     private val START = Regex("^(?:confirm|xác nhận|order|reorder|place|đặt(?! món| đồ ăn))(?![\\p{L}])|^(?:manage|quản lý|[1-5] (?:stars?|sao))$|^(?:rate|submit|send|tip|gửi|đánh giá)(?![\\p{L}])" +
@@ -27,8 +27,12 @@ object Guard {
     private val PRICE = Regex("\\d[.,]\\d{3}(?!\\d)|\\d ?[₫đk](?![\\p{L}])", RegexOption.IGNORE_CASE)
     private val BOOKED = Regex("đang tìm tài xế|tài xế đang (?:đến|tới)|finding (?:you )?(?:a |your )?driver|looking for (?:a |your )?driver|driver is on the way", RegexOption.IGNORE_CASE)
 
+    /** Only in the Play Store: elsewhere "Cài đặt" opens the settings. */
+    private val INSTALL = Regex("^(?:install|update|cài đặt|cập nhật)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+    private fun installs(item: Screen.Item, screen: Screen) = screen.app == "com.android.vending" && INSTALL.containsMatchIn(item.label)
+
     fun last(item: Screen.Item, screen: Screen) =
-        LAST.containsMatchIn(item.label) || screen.items.any { books(it, screen) && kotlin.math.abs(it.y - item.y) < screen.height * 0.03 }
+        LAST.containsMatchIn(item.label) || installs(item, screen) || screen.items.any { books(it, screen) && kotlin.math.abs(it.y - item.y) < screen.height * 0.03 }
 
     /** A button beside this one is taken for another way to book, whatever it is called. */
     private fun books(item: Screen.Item, screen: Screen) = RIDE.containsMatchIn(item.label) && item.y > screen.height * 0.75
