@@ -14,6 +14,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.andrewhnn.agent.Actions
 import io.github.andrewhnn.agent.Gemma
+import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /** Works on one task inside another app, with Gemma on the phone, while a notification shows it and can stop it. */
 class TaskService : Service() {
@@ -54,18 +56,29 @@ class TaskService : Service() {
     private suspend fun work(goal: String, small: Boolean): String {
         val (label, packageName) = Actions.appIn(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
         Phone.problem()?.let { return it }
-        say("Loading Gemma")
-        val loaded = Gemma.open(this, file = if (small) Gemma.small(this) else Gemma.model(this))
-        try {
-            say("Loaded on ${loaded.backend} in ${loaded.loadMs} ms")
-            return Phone.use(this) { phone ->
+        return Phone.use(this) { phone ->
+            // Before the model: loading it makes Android close other apps, so it must not be for nothing.
+            Screen.of(Node.parse(JSONObject(phone.screen())))
+            say("Loading Gemma")
+            val loaded = Gemma.open(this, file = if (small) Gemma.small(this) else Gemma.model(this))
+            try {
+                say("Loaded on ${loaded.backend} in ${loaded.loadMs} ms")
                 // The app opens where the user left it, so nothing of theirs is closed.
                 startActivity(packageManager.getLaunchIntentForPackage(packageName)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 say("Opened $label")
-                delay(6_000)
+                waitFor(phone, packageName)
                 Task(goal, packageName, phone, { rules, situation -> Gemma.decide(loaded.engine, rules, situation) }, ::say).run()
-            }
-        } finally { loaded.engine.close() }
+            } finally { loaded.engine.close() }
+        }
+    }
+
+    /** Until the app is in front and has filled its first screen, for at most 20 s. */
+    private suspend fun waitFor(phone: IPhoneService, app: String) {
+        repeat(10) {
+            delay(2_000)
+            val screen = runCatching { Screen.of(Node.parse(JSONObject(phone.screen()))) }.getOrNull()
+            if (screen?.app == app && screen.items.size >= 5) { delay(2_000); return }
+        }
     }
 
     override fun onDestroy() { scope.cancel() }

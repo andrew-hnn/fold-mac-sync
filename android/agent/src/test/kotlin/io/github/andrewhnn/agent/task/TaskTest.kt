@@ -31,8 +31,8 @@ class TaskTest {
 
     @Test fun neverTapsTheUsersButtons() {
         for (label in listOf("Đặt đơn", "Place Order", "Thanh toán", "Checkout", "ĐẶT HÀNG • 35.000đ", "Add to Basket - 45.000", "Thêm vào giỏ hàng")) assertEquals(label, true, Guard.last(label))
-        for (label in listOf("Pay now", "Order now", "Cho phép", "Đồng ý", "Xóa", "Đổi địa chỉ", "Confirm", "Xác nhận", "Đặt", "Đặt GrabCar", "Order", "Order Again", "Đặt lại", "Cart", "Xem giỏ hàng")) assertEquals(label, true, Guard.never(label))
-        for (label in listOf("Đặt món", "Cà phê sữa đá", "Đồ uống", "PayDay Coffee", "Food", "Tìm món")) assertEquals(label, false, Guard.last(label) || Guard.never(label))
+        for (label in listOf("Pay now", "Order now", "Cho phép", "Đồng ý", "Xóa", "Đổi địa chỉ", "Confirm", "Xác nhận", "Đặt", "Đặt GrabCar", "Order", "Order Again", "Đặt lại", "Rate your order", "5 sao", "Gửi", "Cart", "Xem giỏ hàng")) assertEquals(label, true, Guard.never(label))
+        for (label in listOf("Đặt món", "Cộng Cà Phê, 4.8, đánh giá 100+", "Cà phê sữa đá", "Đồ uống", "PayDay Coffee", "Food", "Tìm món")) assertEquals(label, false, Guard.last(label) || Guard.never(label))
     }
 
     @Test fun readsTheChoice() {

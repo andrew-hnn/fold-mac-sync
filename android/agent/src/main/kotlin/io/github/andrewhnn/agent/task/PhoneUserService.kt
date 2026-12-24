@@ -4,6 +4,9 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.HandlerThread
+import android.os.Looper
+import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import dalvik.system.PathClassLoader
 import io.github.andrewhnn.agent.IPhoneService
@@ -16,20 +19,36 @@ import kotlin.system.exitProcess
  * and fails on apps with moving banners.
  */
 class PhoneUserService : IPhoneService.Stub() {
-    private var wrapper: Any? = null
+    private var disconnect: () -> Unit = {}
 
     private val automation: UiAutomation by lazy {
-        val type = PathClassLoader("/system/framework/uiautomator.jar", javaClass.classLoader)
-            .loadClass("com.android.uiautomator.core.UiAutomationShellWrapper")
-        val w = type.getConstructor().newInstance()
-        // With the flag, the user's own accessibility services keep running.
-        type.getMethod("connect", Int::class.javaPrimitiveType).invoke(w, UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
-        wrapper = w
-        (type.getMethod("getUiAutomation").invoke(w) as UiAutomation).apply {
+        (runCatching { direct() }.getOrElse { Log.w("AgentProbe", "Reading the direct way failed", it); wrapped() }).apply {
             serviceInfo = serviceInfo.apply {
                 flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
             }
         }
+    }
+
+    /** Hidden from apps but open to the shell. With the flag, the user's own accessibility services keep running. */
+    private fun direct(): UiAutomation {
+        val looper = HandlerThread("screen").apply { start() }.looper
+        val connection = Class.forName("android.app.UiAutomationConnection").getDeclaredConstructor().newInstance()
+        val made = UiAutomation::class.java.getDeclaredConstructor(Looper::class.java, Class.forName("android.app.IUiAutomationConnection"))
+            .apply { isAccessible = true }.newInstance(looper, connection)
+        UiAutomation::class.java.getDeclaredMethod("connect", Int::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(made, UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        disconnect = { UiAutomation::class.java.getDeclaredMethod("disconnect").apply { isAccessible = true }.invoke(made) }
+        return made
+    }
+
+    /** The way the `uiautomator` command does it. It pauses the user's accessibility services until it disconnects. */
+    private fun wrapped(): UiAutomation {
+        val type = PathClassLoader("/system/framework/uiautomator.jar", javaClass.classLoader)
+            .loadClass("com.android.uiautomator.core.UiAutomationShellWrapper")
+        val wrapper = type.getConstructor().newInstance()
+        type.getMethod("connect").invoke(wrapper)
+        disconnect = { type.getMethod("disconnect").invoke(wrapper) }
+        return type.getMethod("getUiAutomation").invoke(wrapper) as UiAutomation
     }
 
     // Only a few exception types cross to the app's process, IllegalStateException is one.
@@ -69,7 +88,7 @@ class PhoneUserService : IPhoneService.Stub() {
     override fun key(code: Int) = input("keyevent", code)
 
     override fun destroy() {
-        runCatching { wrapper?.let { it.javaClass.getMethod("disconnect").invoke(it) } }
+        runCatching { disconnect() }
         exitProcess(0)
     }
 
