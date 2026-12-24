@@ -120,7 +120,7 @@ class Plan(val kind: Kind, val goal: String) {
         }
         if (r.optString("status") != "ready") return null
         val button = number(r, "button")?.let(screen::item) ?: return "Give the id of the button for the last tap, from the newest screen."
-        if (!Guard.last(button, screen)) return "\"${button.label}\" isn't the last tap. Go on until that button is on the screen."
+        if (!Guard.last(button, screen, kind)) return "\"${button.label}\" isn't the last tap. Go on until that button is on the screen."
         if (kind == Kind.OTHER) return null
         val price = number(r, "price") ?: return "Give the price that the screen shows."
         val shown = screen.items.flatMap { prices(it.label) }

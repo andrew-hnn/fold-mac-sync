@@ -25,10 +25,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -41,6 +44,7 @@ class TaskService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
     @Volatile private var agy: Process? = null
+    @Volatile private var tools: PhoneTools? = null
 
     @Volatile private var ended = false
     /** A finished app waits on the hidden display. */
@@ -61,6 +65,7 @@ class TaskService : Service() {
             say("Stopped.")
             if (job != null && !ended && !stopped) {
                 stopped = true
+                tools?.stop()
                 // Stopping while the finished app waits doesn't undo its result.
                 Work.update { it.copy(outcome = it.outcome?.takeIf { _ -> it.parked } ?: Outcome.STOPPED, ask = null, parked = false) }
                 History.add(this, Work.now.value)
@@ -84,15 +89,23 @@ class TaskService : Service() {
             return START_NOT_STICKY
         }
         val goal = intent?.getStringExtra(GOAL).orEmpty()
-        if (job == null) Work.update { Work(goal) }
+        // A finished app that waits on the hidden display makes room: the new task can be the answer to its question.
+        val old = job?.takeIf { waiting || ended }
+        val fresh = job == null || old != null
+        if (old != null && Work.now.value.parked) History.add(this, Work.now.value.copy(parked = false))
+        if (fresh) { waiting = false; ended = false; dismissed = false; Work.update { Work(goal) } }
         startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        if (job != null) return START_NOT_STICKY
+        if (!fresh) return START_NOT_STICKY
+        while (opened.tryReceive().isSuccess) { /* A tap on Open was for the last task. */ }
         val small = intent?.getBooleanExtra(SMALL, false) ?: false
         val thinking = intent?.getIntExtra(THINKING, 0) ?: 0
         val npu = intent?.getBooleanExtra(NPU, false) ?: false
         val gemini = intent?.getStringExtra(GEMINI)
+        old?.cancel()
         job = scope.launch {
-            val result = try { byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu) } catch (e: Exception) { if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
+            // It closes its app first.
+            old?.join()
+            val result = try { byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu) } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
             if (stopped) return@launch // Another task can be running by now.
             say(result)
             Work.update { it.copy(outcome = Outcome.of(result), ask = null) }
@@ -166,7 +179,7 @@ class TaskService : Service() {
             check(!stopped)
             Work.update { it.copy(options = done.options) }
             when {
-                Watch.asked(Work.now.value.goal) && Outcome.of(done.text) !is Outcome.Failed -> {
+                Watch.asked(Work.now.value.goal) && Outcome.of(done.text).let { it !is Outcome.Failed && it !is Outcome.Question } -> {
                     if (display == 0) phone.key(0, KEY_HOME) // An app can't be on two displays, so the watch opens its own.
                     WatchService.start(this, Work.now.value.goal, if (display == 0) -1 else display)
                     display = 0
@@ -188,7 +201,13 @@ class TaskService : Service() {
         dismissed = false
         Work.update { it.copy(outcome = Outcome.of(done.text), parked = true) }
         show()
-        try { return handOver(phone, display, component, app, done) } finally { waiting = false; if (!stopped) Work.update { it.copy(parked = false) } }
+        try { return handOver(phone, display, component, app, done) } finally {
+            // Otherwise these belong to the task that took its place.
+            if (currentCoroutineContext().isActive) {
+                waiting = false
+                if (!stopped) Work.update { it.copy(parked = false) }
+            }
+        }
     }
 
     private suspend fun handOver(phone: IPhoneService, display: Int, component: String, app: String, done: Done): String {
@@ -197,7 +216,7 @@ class TaskService : Service() {
             // Nothing may be tapped in an app that the user is using.
             if (phone.changed(display, 0) == IPhoneService.GONE) return "Stopped, because you opened the app yourself. ${done.text}"
             when (phone.show(display)) {
-                IPhoneService.MOVED -> if (intact(DisplayHands(phone, web = Actions.web(this, app)), app, done)) return done.text else break
+                IPhoneService.MOVED -> if (intact(DisplayHands(phone, web = Actions.web(this, app)), app, done)) return done.text + priceNow(phone, app, done) else break
                 IPhoneService.LOCKED -> say("Unlock the phone, then tap Open again.")
                 IPhoneService.RESTARTED -> break
                 else -> { phone.leave(display); phone.launch(0, component); break }
@@ -208,8 +227,13 @@ class TaskService : Service() {
         val hands = DisplayHands(phone, web = Actions.web(this, app))
         waitFor(hands, app)
         Replay(done.acts, app, hands, ::say).run()?.let { return "I need you: $it" }
-        return done.text + Replay.priceChange(Work.now.value.options.firstOrNull { it.chosen }, Screen.of(Node.parse(JSONObject(hands.screen()))))?.let { "\n$it" }.orEmpty()
+        return done.text + priceNow(phone, app, done)
     }
+
+    /** What changed in the price while the app waited, or nothing. */
+    private fun priceNow(phone: IPhoneService, app: String, done: Done): String = runCatching {
+        Replay.priceChange(done.options.firstOrNull { it.chosen }, DisplayHands(phone, web = Actions.web(this, app)).read())
+    }.getOrNull()?.let { "\n$it" }.orEmpty()
 
     /** After the move the page can still load again, when the phone was folded meanwhile for example. */
     private suspend fun intact(hands: Hands, app: String, done: Done): Boolean {
@@ -253,11 +277,12 @@ class TaskService : Service() {
             tools.look("")
             tools.ended?.let { return@inApp Done(it) }
             step("Gemini is working in $label")
+            this.tools = tools
             val prompt = "${PhoneTools.RULES}\n\nGoal: ${Profile.with(this, goal)}\n\nThe app is open."
             val args = arrayOf("-p", prompt, "--output-format", "json", "--mode", "default") +
                 if (model.isEmpty()) emptyArray() else arrayOf("--model", model)
             val r = McpServer(tools).use { server ->
-                Agy.withPhone(this, server.url, server.token) { Agy.run(this, 300, *args) { agy = it } }
+                Agy.withPhone(this, server.url, server.token) { check(!stopped); Agy.run(this, 300, *args) { agy = it } }
             }
             val reply = runCatching { JSONObject(r.out) }.getOrNull()
             say("Gemini took ${r.ms} ms in all, exit ${r.code}. ${r.err.take(300)}")

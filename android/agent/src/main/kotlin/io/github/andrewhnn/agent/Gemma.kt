@@ -11,6 +11,8 @@ import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ExperimentalApi
+import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import java.io.File
@@ -120,6 +122,7 @@ object Gemma {
         val engine = Engine(EngineConfig(
             modelPath = file.path,
             backend = Backend.NPU(nativeLibraryDir = libs),
+            maxNumImages = 4.takeIf { vision.isNotEmpty() },
             visionBackend = when (vision) { "npu" -> Backend.NPU(nativeLibraryDir = libs); "gpu" -> Backend.GPU(); "cpu" -> Backend.CPU(); else -> null },
             audioBackend = Backend.CPU(),
             maxNumTokens = DEFAULT_TOKENS,
@@ -141,11 +144,15 @@ object Gemma {
         return engine.createConversation(config).use { it.sendMessage(Contents.of(*parts.toTypedArray())).toString().trim() }
     }
 
+    /** How many tokens one picture takes. Read when an engine opens and at every question, so set it before both. */
+    @OptIn(ExperimentalApi::class)
+    fun pictureTokens(n: Int) { ExperimentalFlags.visualTokenBudget = n }
+
     /**
      * One decision, after at most [thinking] tokens of thought. Each step is a fresh conversation, so old screens don't
      * fill the context.
      */
-    fun decide(engine: Engine, rules: String, situation: String, thinking: Int = 0, picture: ByteArray? = null): String {
+    fun decide(engine: Engine, rules: String, situation: String, thinking: Int = 0, pictures: List<ByteArray> = emptyList()): String {
         val config = ConversationConfig(
             systemInstruction = Contents.of(rules),
             samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 1.0),
@@ -153,7 +160,7 @@ object Gemma {
             maxOutputToken = 350 + thinking,
         )
         return engine.createConversation(config).use {
-            val reply = it.sendMessage(Contents.of(*listOfNotNull(picture?.let(Content::ImageBytes), Content.Text(situation)).toTypedArray()))
+            val reply = it.sendMessage(Contents.of(*(pictures.map { Content.ImageBytes(it) } + Content.Text(situation)).toTypedArray()))
             val answer = reply.toString().trim()
             Log.i("AgentProbe", "Thought ${reply.channels["thought"]?.length ?: 0} characters, answered ${answer.length}")
             answer

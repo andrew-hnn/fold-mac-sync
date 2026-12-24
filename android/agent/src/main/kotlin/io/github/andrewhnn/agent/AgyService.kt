@@ -114,7 +114,7 @@ class AgyService : Service() {
     private fun ask(prompt: String) {
         mutable.update { it.copy(answer = "") }
         // "default" mode: agy skips any action that would need approval instead of taking it.
-        val r = Agy.run(this, 300, "-p", prompt, "--output-format", "json", "--mode", "default") { process = it }
+        val r = Agy.alone { Agy.run(this, 300, "-p", prompt, "--output-format", "json", "--mode", "default") { process = it } }
         val reply = runCatching { JSONObject(r.out) }.getOrNull()
         val answer = reply?.optString("response").orEmpty()
         check(answer.isNotBlank()) { reply?.optString("error")?.ifBlank { null } ?: "agy gave no answer (exit ${r.code})" }

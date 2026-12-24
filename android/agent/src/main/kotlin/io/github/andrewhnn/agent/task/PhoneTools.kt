@@ -86,9 +86,10 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
             "tap" -> when {
                 target == null -> "That line isn't on the screen."
                 looking && (Guard.changes(target) || Guard.last(target, now)) -> "\"${target.label}\" can change something, and this goal only looks. Find another way."
-                Guard.last(target, now) -> "\"${target.label}\" is the user's tap. Call finish with status ready and that button."
+                Guard.last(target, now, plan.kind) -> "\"${target.label}\" is the user's tap. Call finish with status ready and that button."
                 Guard.never(target, now) -> "Tapping \"${target.label}\" isn't allowed."
-                else -> { acts += Act.Tap(target.label); phone.tap(target.x, target.y); look("Tapped \"${target.label}\".") }
+                phone.touch(target, app) -> { acts += Act.Tap(target.label); look("Tapped \"${target.label}\".") }
+                else -> look("\"${target.label}\" moved or is gone, so nothing was tapped.")
             }
             "type" -> when {
                 target?.field != true -> "That line isn't a text field."
@@ -155,6 +156,9 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         return "$did$changed The screen now:\n${now.text(limit = 8_000)}"
     }
 
+    /** The user tapped Stop. */
+    fun stop() { ended = "The user stopped it." }
+
     private fun end(why: String): String { ended = why; return "The task is over: $why Tell the user in one sentence." }
 
     private fun tool(name: String, description: String, vararg fields: Pair<String, String>) = JSONObject()
@@ -208,6 +212,18 @@ suspend fun Hands.settle(before: String, ms: Long) {
         last = now
         delay(minOf(250, (end - System.currentTimeMillis()).coerceAtLeast(0)))
     }
+}
+
+/** Taps [item] of [app] where it is now, because the page can have moved while the model was thinking. False when it isn't there any more. */
+fun Hands.touch(item: Screen.Item, app: String): Boolean {
+    val now = runCatching { read() }.getOrNull()?.takeIf { it.app == app } ?: return false
+    fun words(i: Screen.Item) = i.label.replace(Regex("\\d+"), "#")
+    val same = now.items.filter { words(it) == words(item) && it.field == item.field }
+        // Of several with one name, only the one in the same place.
+        .let { all -> if (all.size > 1) all.filter { kotlin.math.abs(it.y - item.y) < now.height / 20 && kotlin.math.abs(it.x - item.x) < now.width / 10 } else all }
+    val it = same.singleOrNull() ?: return false
+    tap(it.x, it.y)
+    return true
 }
 
 fun Hands.scroll(s: Screen, from: Double, to: Double) =

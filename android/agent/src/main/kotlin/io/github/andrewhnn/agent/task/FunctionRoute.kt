@@ -33,8 +33,8 @@ A ? marks an argument you leave out when the request doesn't say it. Never guess
             is FunctionResult.Done -> if (picked.level == Level.READ && !picked.function.name.startsWith("show")) answer(goal, result.output, label(picked.function.app)) else "Done with ${label(picked.function.app)}: ${words(picked.function.name)}."
             is FunctionResult.Failed -> {
                 say("The function failed: ${if (result.private) "private" else result.why}")
-                // With a code, the app itself said no, so nothing happened and its screens can still be tried.
-                if (picked.level == Level.READ || "(code " in result.why) null else "That may not have worked, please check ${label(picked.function.app)}."
+                // Something that changes a thing may have worked all the same, and must not be done again on the screen.
+                if (picked.level == Level.READ) null else "That may not have worked, please check ${label(picked.function.app)}."
             }
             else -> null
         }

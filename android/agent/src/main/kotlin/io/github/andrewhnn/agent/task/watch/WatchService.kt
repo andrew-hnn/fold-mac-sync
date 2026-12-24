@@ -78,7 +78,9 @@ class WatchService : Service() {
             STOP -> {
                 // Their displays end with the watching, so a tap on the result has to open the app the usual way.
                 watches.values.filter { it.found }.forEach { tell(it.id, "Found it in ${it.label}", "Tap to open the app.", it.watch.app) }
+                val displays = watches.values.map { it.display }.filter { it >= 0 }
                 watches.clear()
+                phone?.let { p -> scope.launch { displays.forEach { d -> runCatching { p.leave(d) } } } }
             }
         }
         if (watches.isEmpty()) stopSelf() else if (session?.isActive != true) session = scope.launch { run() }
@@ -90,7 +92,7 @@ class WatchService : Service() {
         val app = Actions.appIn(this, goal)
         val problem = when {
             app == null -> "Name the app to watch in your request."
-            watches.values.count { !it.found } >= MOST -> "I'm watching $MOST things already. Stop those first."
+            watches.size >= MOST -> "I'm watching $MOST things already. Stop those first."
             else -> Phone.problem()
         }
         if (problem != null) {
@@ -168,7 +170,7 @@ class WatchService : Service() {
         val found = try { w.watch.see(screen) } catch (e: Exception) { return end(phone, w, e.message ?: e.toString()) }
         if (found != null && watches[w.id] === w) {
             w.found = true
-            w.until = maxOf(w.until, System.currentTimeMillis() + KEEP_MS)
+            w.until = System.currentTimeMillis() + KEEP_MS
             tell(w.id, "Found it in ${w.label}", found, open = service(OPEN, w.id))
             refresh()
         }

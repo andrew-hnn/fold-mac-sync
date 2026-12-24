@@ -140,7 +140,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         val field = roots.firstNotNullOfOrNull(::find)
         field != null && field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
             Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }).also {
-            field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            // Enter would send what stood there before.
+            if (it) field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
         }
     } catch (e: Exception) { error("Typing failed: $e") }
 

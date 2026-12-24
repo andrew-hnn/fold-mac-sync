@@ -72,12 +72,12 @@ class Task(
                 }
                 "tap" -> done += when {
                     target == null -> "tried to tap [${choice.id}], which isn't on the screen"
-                    Guard.last(target, screen) -> "tried to tap \"${target.label}\". That tap is the user's. Use finish with status ready"
+                    Guard.last(target, screen, plan.kind) -> "tried to tap \"${target.label}\". That tap is the user's. Use finish with status ready"
                     Guard.never(target, screen) || plan.kind == Plan.Kind.LOOKUP && Guard.changes(target) -> "tried to tap \"${target.label}\", which isn't allowed"
                     target.label in dead -> "tried \"${target.label}\" again, which does nothing here"
                     taps.getOrDefault(target.label, 0) >= 2 -> "tried \"${target.label}\" a third time, which isn't allowed. Choose something else"
+                    !phone.touch(target, app) -> "tried to tap \"${target.label}\", which moved or is gone"
                     else -> {
-                        phone.tap(target.x, target.y)
                         tapped = target.label
                         val again = taps.merge(target.label, 1, Int::plus)!! > 1
                         "tapped \"${target.label}\"" + if (again) " again, which may have switched it off" else ""

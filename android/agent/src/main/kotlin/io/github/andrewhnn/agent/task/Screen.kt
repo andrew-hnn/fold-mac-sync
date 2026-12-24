@@ -82,8 +82,12 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         val said = if (row) words(n).distinct().joinToString(", ") else clean(n.text).takeIf { it !in above }.orEmpty()
         val icon = row && !n.field && said.isEmpty()
         val label = if (icon) n.name.replace('_', ' ') else said
-        if (label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), x, y, n.field, if (row) on(n) else n.on, icon, switch(n), label.take(TEXT) + if (row) state(n) else "", row)
-        if (row) buttons(n).forEach { walk(it) } else shown(n).forEach { walk(it, said.ifEmpty { above }) }
+        val inside = if (row) buttons(n) else emptyList()
+        // The middle of a row can lie on a button of its own, which the row's words don't name.
+        val at = if (inside.none { x in it.left..it.right && y in it.top..it.bottom }) x
+            else listOf(1, 7, 2, 6, 3, 5).map { n.left + (n.right - n.left) * it / 8 }.firstOrNull { p -> p in 0 until width && inside.none { p in it.left..it.right && y in it.top..it.bottom } }
+        if (at != null && label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), at ?: x, y, n.field, if (row) on(n) else n.on, icon, switch(n), label.take(TEXT) + if (row) state(n) else "", row)
+        if (row) inside.forEach { walk(it) } else shown(n).forEach { walk(it, said.ifEmpty { above }) }
     }
 
     /** What is inside [n], without what a page drawn on top of it hides. */

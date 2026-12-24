@@ -108,4 +108,29 @@ class TaskTest {
         assertEquals("tap" to 3, c?.action to c?.id)
         assertEquals(null, Task.Choice.parse("I would tap 3"))
     }
+
+    private fun item(label: String, text: String = label, field: Boolean = false, switch: Boolean = false) = Screen.Item(1, label, 500, 500, field, false, false, switch, text, true)
+    private val page = Screen.of(Node("app", right = 1000, bottom = 2000))
+
+    @Test fun blocksWhatReachesOthersOrCantBeUndoneInAnyApp() {
+        for (l in listOf("Confirm pickup and book", "Xác nhận điểm đón và đặt xe", "Call", "Gọi", "Post", "Đăng", "Buy", "Install", "Erase all data", "Send", "Gửi", "Transfer", "Share", "Reset settings"))
+            assertEquals(l, true, Guard.never(item(l), page))
+        for (l in listOf("Confirm pickup", "Xác nhận điểm đón", "Confirm pick-up point", "Gọi món", "Call of Duty, 4.5", "Postal codes", "Mua sắm", "Settings", "Đăng nhập", "About phone"))
+            assertEquals(l, false, Guard.never(item(l), page))
+        assertEquals(true, Guard.never(item("A long row", "A long row, Delete"), page))
+    }
+
+    @Test fun leavesSwitchesAndMessagesToTheUser() {
+        assertEquals(true, Guard.last(item("Wi-Fi", switch = true), page, Plan.Kind.OTHER))
+        assertEquals(true, Guard.last(item("Turn off"), page, Plan.Kind.OTHER))
+        assertEquals(false, Guard.last(item("Large", switch = true), page, Plan.Kind.ORDER))
+        assertEquals(true, Guard.usersOwn(item("Message", field = true)))
+        assertEquals(false, Guard.usersOwn(item("Search messages", field = true)))
+    }
+
+    @Test fun tapsARowBesideTheButtonInsideIt() {
+        val row = Node("app", "Alarm 06:00", right = 1000, bottom = 200, tappable = true, children = listOf(Node("app", "Delete", left = 400, right = 1000, bottom = 200, tappable = true)))
+        val screen = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(row)))
+        assertEquals(true, screen.items.first { "Alarm" in it.label }.x < 400)
+    }
 }

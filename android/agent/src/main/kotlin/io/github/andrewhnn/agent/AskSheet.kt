@@ -180,7 +180,8 @@ private class Asker(
     /** Agent's own page keeps the [request] until the user comes back to it. This card isn't among the recent apps. */
     private fun open(page: String, request: String?) {
         onClose()
-        ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(MainActivity.PAGE, page).putExtra(MainActivity.REQUEST, request))
+        MainActivity.request = request
+        ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(MainActivity.PAGE, page))
     }
 
     /** The steps and Stop are in a notification. A no doesn't keep the task from starting. */

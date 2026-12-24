@@ -1,6 +1,8 @@
 package io.github.andrewhnn.agent.task
 
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.Normalizer
@@ -65,6 +67,8 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
             before = now
             val t0 = System.currentTimeMillis()
             val move = choose(screen)
+            // Stop can have been tapped while the model was thinking.
+            currentCoroutineContext().ensureActive()
             say("Step $step: ${name(move)}, chosen in ${System.currentTimeMillis() - t0} ms")
             when (move) {
                 is Move.Tap -> acts += Act.Tap(move.item.label)
@@ -75,7 +79,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
                 Move.Wait, is Move.End -> {}
             }
             when (move) {
-                is Move.Tap -> phone.tap(move.item.x, move.item.y)
+                is Move.Tap -> phone.touch(move.item, app)
                 is Move.Type -> if (!phone.type(move.item.x, move.item.y, move.text)) phone.tap(move.item.x, move.item.y)
                 Move.Scroll -> phone.scroll(screen, 0.7, 0.3)
                 Move.Up -> phone.scroll(screen, 0.3, 0.7)
@@ -100,7 +104,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
         if (move == Move.Scroll && atEnd && !(plan.kind == Plan.Kind.RIDE && list.isNotEmpty())) return lost(screen)
         // Each question leaves these out already. This is the one place that every tap goes through.
         val barred = when (move) {
-            is Move.Tap -> move.item.takeIf { Guard.last(it, screen) || Guard.never(it, screen) || looking && Guard.changes(it) }
+            is Move.Tap -> move.item.takeIf { Guard.last(it, screen, plan.kind) || Guard.never(it, screen) || looking && Guard.changes(it) }
             is Move.Type -> move.item.takeIf { Guard.usersOwn(it) || looking && Guard.changes(it) }
             else -> null
         }
@@ -294,7 +298,7 @@ Use 0 when none is clearly what the user wants. A wrong ride is worse than 0."""
             note = "check that this is \"$item\""
             return Move.Tap(other)
         }
-        s.items.firstOrNull { it.field }?.let { typed = true; return Move.Type(it, listOf(item, want("shop")).filter { w -> w.isNotEmpty() }.joinToString(" ")) }
+        s.items.filter { it.field && !Guard.usersOwn(it) }.let { all -> all.firstOrNull(Guard::searches) ?: all.firstOrNull() }?.let { typed = true; return Move.Type(it, listOf(item, want("shop")).filter { w -> w.isNotEmpty() }.joinToString(" ")) }
         return when (page(s, ORDER_PAGES)) {
             "popup" -> tap(s, CLOSE) ?: Move.Back
             "home" -> tap(s, "Which line opens ordering food and drinks?")
@@ -360,11 +364,11 @@ done: the screen already shows this: $outcome""",
         if (FIRST.containsMatchIn(step) && !A_LIST.containsMatchIn(step)) s.items.firstOrNull { it.label.startsWith("1, ") && fresh(it) }?.let { lastTap = it.label; tappedAt = at; return Move.Tap(it) }
         if (!looking && s.app == "com.android.vending" && s.items.none { Guard.last(it, s) } && s.items.any { Regex("(?i)uninstall|gỡ cài đặt").matches(it.label) })
             return Move.End("Done: ${lastTap.split(", ").firstOrNull { p -> p.any { it.isLetter() } }.orEmpty()} is installed already.")
-        val lines = s.items.filter { !Guard.never(it, s) && !(looking && (Guard.changes(it) || Guard.last(it, s))) }
+        val lines = s.items.filter { (!Guard.never(it, s) || Guard.last(it, s)) && !(looking && (Guard.changes(it) || Guard.last(it, s))) }
         val line = pick(if (looking) lines.filter { it.tappable }.ifEmpty { lines } else lines, "Which line is the one for this step: $step?")
             // The page can show the answer already, whatever the steps say.
             ?: return if (scrolls++ < 3 && !atEnd) Move.Scroll else if (looking) read(s) else lost(s)
-        if (Guard.last(line, s)) return Move.End("Ready: ${s.items.firstOrNull { !it.field && it != line }?.let(::first).orEmpty()}. Tap \"${line.label}\" yourself.")
+        if (Guard.last(line, s, plan.kind)) return Move.End("Ready: ${s.items.firstOrNull { !it.field && it != line }?.let(::first).orEmpty()}. Tap \"${line.label}\" yourself.")
         lastTap = line.label
         tappedAt = at
         if (!line.field) return Move.Tap(line)

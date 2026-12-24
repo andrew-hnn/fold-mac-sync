@@ -11,6 +11,9 @@ object Guard {
     /** Bare confirm buttons, ratings and tips, and ways into the baskets and orders the user already has. */
     private val START = Regex("^(?:confirm|xác nhận|order|reorder|place|đặt(?! món| đồ ăn))(?![\\p{L}])|^(?:manage|quản lý|[1-5] (?:stars?|sao))$|^(?:rate|submit|send|tip|gửi|đánh giá)(?![\\p{L}])" +
         "|order again|\\b(?:cart|basket)\\b|giỏ hàng", RegexOption.IGNORE_CASE)
+    /** Reaches somebody else, spends money, or can't be undone, in any app. */
+    private val ACTS = Regex("^(?:call(?! of)|gọi(?! món| đồ| xe)|post|publish|đăng(?! nhập)|share|chia sẻ|reply|trả lời|donate|buy|mua(?! sắm)|install|follow|theo dõi|block|chặn|report|báo cáo|format|reset|restore|khôi phục|đặt lại)(?![\\p{L}])" +
+        "|\\b(?:erase|wipe|factory reset|send|buy)\\b|(?:khôi phục|xoá|xóa) (?:cài đặt|dữ liệu)|(?:mua|gửi) (?:ngay|đi)", RegexOption.IGNORE_CASE)
     /** Saving a place changes the user's account, and a note reaches the driver. */
     private val SAVE = Regex("^(?:save|lưu)(?![\\p{L}])|\\b(?:save|add) (?:this |a |new )?(?:place|location|home|work)\\b|(?:lưu|thêm) (?:địa điểm|địa chỉ|nhà|nơi làm việc)", RegexOption.IGNORE_CASE)
     private val NOTE = Regex("pick-?up details|chi tiết điểm đón|\\bnotes?\\b.*\\b(?:driver|pick-?up)\\b|\\b(?:driver|pick-?up)\\b.*\\bnotes?\\b|(?:ghi chú|lời nhắn|nhắn).*(?:tài xế|điểm đón)", RegexOption.IGNORE_CASE)
@@ -23,13 +26,13 @@ object Guard {
     /** Books a ride when it is the big button at the bottom. Higher up it can be a menu tile, which [never] blocks too. */
     private val RIDE = Regex("^(?:book|đặt)(?! món| đồ ăn)(?![\\p{L}])|$NOW", RegexOption.IGNORE_CASE)
     /** Only a step on the map while no price is shown. With a price it can be the booking itself. */
-    private val PLACE = Regex("^(?:confirm|xác nhận) (?:the |your )?(?:điểm đón|điểm đến|vị trí|pick-?up|drop-?off|destination|location)", RegexOption.IGNORE_CASE)
+    private val PLACE = Regex("^(?:confirm|xác nhận) (?:the |your )?(?:điểm đón|điểm đến|vị trí|pick-?up|drop-?off|destination|location)(?: (?:point|location|này))?", RegexOption.IGNORE_CASE)
     private val PRICE = Regex("\\d[.,]\\d{3}(?!\\d)|\\d ?[₫đk](?![\\p{L}])", RegexOption.IGNORE_CASE)
     private val BOOKED = Regex("đang tìm tài xế|tài xế đang (?:đến|tới)|finding (?:you )?(?:a |your )?driver|looking for (?:a |your )?driver|driver is on the way", RegexOption.IGNORE_CASE)
 
     /** Only in the Play Store: elsewhere "Cài đặt" opens the settings. A paid app has its price on the button. */
     private val INSTALL = Regex("^(?:install|update|pre-?register|cài đặt|cập nhật|đăng ký trước|mua)(?![\\p{L}])|\\bbuy\\b|^[₫đ$€] ?\\d[\\d.,]*$|^\\d[\\d.,]* ?(?:[₫đ$€]|vnd)$", RegexOption.IGNORE_CASE)
-    private fun installs(item: Screen.Item, screen: Screen) = screen.app == "com.android.vending" && INSTALL.containsMatchIn(item.label)
+    private fun installs(item: Screen.Item, screen: Screen) = screen.app == "com.android.vending" && INSTALL.containsMatchIn(item.text)
 
     /** Leaves an advert or a notice. */
     private val CLOSES = Regex("(?:dismiss|close|not now|no,? thanks|maybe later|skip|đóng|bỏ qua|để sau|lúc khác|không,? cảm ơn)", RegexOption.IGNORE_CASE)
@@ -37,24 +40,31 @@ object Guard {
 
     // Adverts put a way out right next to a button that books.
     fun last(item: Screen.Item, screen: Screen) = !closes(item.label) && (
-        LAST.containsMatchIn(item.label) || installs(item, screen) || screen.items.any { books(it, screen) && kotlin.math.abs(it.y - item.y) < screen.height * 0.03 })
+        LAST.containsMatchIn(item.text) || installs(item, screen) || screen.items.any { books(it, screen) && kotlin.math.abs(it.y - item.y) < screen.height * 0.03 })
 
     /** A button beside this one is taken for another way to book, whatever it is called. */
-    private fun books(item: Screen.Item, screen: Screen) = RIDE.containsMatchIn(item.label) && item.y > screen.height * 0.75
+    private fun books(item: Screen.Item, screen: Screen) = RIDE.containsMatchIn(item.text) && item.y > screen.height * 0.75
 
+    // The whole line counts: a label is cut, and what it does can stand at its end.
     fun never(item: Screen.Item, screen: Screen): Boolean {
-        if (PLACE.containsMatchIn(item.label) && screen.items.none { PRICE.containsMatchIn(it.label) }) return false
-        return NEVER.containsMatchIn(item.label) || START.containsMatchIn(item.label) || RIDE.containsMatchIn(item.label) || SAVE.containsMatchIn(item.label) || NOTE.containsMatchIn(item.label) || item.icon && ICON.containsMatchIn(item.label)
+        val said = item.text
+        if (listOf(NEVER, ACTS, RIDE, SAVE, NOTE).any { it.containsMatchIn(said) } || item.icon && ICON.containsMatchIn(said)) return true
+        return START.containsMatchIn(said) && !(PLACE.matches(said) && screen.items.none { PRICE.containsMatchIn(it.text) })
     }
 
     private val SEARCHES = Regex("search|find|tìm", RegexOption.IGNORE_CASE)
     private val DOES = Regex("^(?:optimi[sz]e|clean|clear|reset|turn|enable|disable|restart|start|stop|connect|disconnect|download|create|add|new|edit|update now|tối ưu|dọn|đặt lại|bật|tắt|khởi động|kết nối|tải|tạo|thêm|sửa)(?![\\p{L}])", RegexOption.IGNORE_CASE)
-    private val WRITES = Regex("message|chat|comment|nhắn|bình luận", RegexOption.IGNORE_CASE)
+    private val WRITES = Regex("message|chat|comment|reply|e-?mail|subject|nhắn|bình luận|trả lời|thư", RegexOption.IGNORE_CASE)
     /** What could change something while the user only wants to know something. Typing presses Enter, which sends a message. */
     fun changes(item: Screen.Item) = item.switch || DOES.containsMatchIn(item.label) || item.field && (!SEARCHES.containsMatchIn(item.label) || WRITES.containsMatchIn(item.label))
 
-    /** Text fields that stay the user's own. */
-    fun usersOwn(field: Screen.Item) = NOTE.containsMatchIn(field.label)
+    private val SETS = Regex("^(?:turn|enable|disable|restart|start|stop|connect|disconnect|download|update|optimi[sz]e|clean|clear|bật|tắt|khởi động|kết nối|ngắt|tải|cập nhật|tối ưu|dọn)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+    /** The last tap of [kind]. In an app that Agent knows no rules for, a switch and a button that sets something off are the user's too. */
+    fun last(item: Screen.Item, screen: Screen, kind: Plan.Kind) = last(item, screen) || kind == Plan.Kind.OTHER && !item.field && !closes(item.label) && (item.switch || SETS.containsMatchIn(item.label))
+
+    /** Text fields that stay the user's own: Enter would send what is in them. */
+    fun usersOwn(field: Screen.Item) = NOTE.containsMatchIn(field.text) || WRITES.containsMatchIn(field.text) && !SEARCHES.containsMatchIn(field.text)
+    fun searches(field: Screen.Item) = SEARCHES.containsMatchIn(field.text)
 
     /** A login or a security check, or null. */
     fun locked(screen: Screen): String? = "The app asks for a login or a security check. Only you can do that."

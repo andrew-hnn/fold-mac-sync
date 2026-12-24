@@ -24,7 +24,7 @@ sealed interface Outcome {
     companion object {
         /** The user stopped it, so nothing went wrong. */
         val STOPPED = Failed("Stopped.")
-        private val BUTTON = Regex("Tap \"(.+)\" yourself\\.$")
+        private val BUTTON = Regex("Tap \"(.+)\" yourself\\.$", RegexOption.MULTILINE)
 
         /** From the sentence that a task ends with, see [Plan.summary]. */
         fun of(text: String): Outcome = when {

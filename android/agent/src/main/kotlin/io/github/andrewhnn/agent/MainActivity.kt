@@ -66,7 +66,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-/** Agent's own pages. An intent with a `probe` runs a phone test on the tests page. */
+/** Agent's own pages. An intent with a `probe` runs a phone test on the tests page, when it came through the alias `.Probe`, which only the shell can start. */
 class MainActivity : ComponentActivity() {
     private val latest by lazy { mutableStateOf(intent) }
 
@@ -84,8 +84,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** The extra that names the page to open. */
         const val PAGE = "page"
-        /** The extra with a request that waits until the user is back on the first page. */
-        const val REQUEST = "request"
+        /** A request that waits until the user is back on the first page. Not an extra: any app can send those, and a simple command runs at once. */
+        var request: String? = null
         const val HOME = "home"
         const val TASK = "task"
         const val ABOUT = "about"
@@ -108,11 +108,11 @@ private fun Pages(intent: Intent) {
     var request by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(intent) {
-        if (intent.hasExtra("probe")) page = MainActivity.TESTS
+        if (intent.hasExtra("probe") && intent.component?.className.orEmpty().endsWith(".Probe")) page = MainActivity.TESTS
         intent.getStringExtra(MainActivity.PAGE)?.let {
             page = it
             asking = false
-            request = intent.getStringExtra(MainActivity.REQUEST)
+            request = MainActivity.request.also { MainActivity.request = null }
             intent.removeExtra(MainActivity.PAGE)
         }
     }

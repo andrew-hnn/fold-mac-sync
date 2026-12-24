@@ -8,6 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 
 /**
@@ -89,6 +90,19 @@ object Agy {
      * run without a screen, asking means no.
      */
     fun <T> withPhone(ctx: Context, url: String, token: String, block: () -> T): T {
+        check(turn.tryLock(60, TimeUnit.SECONDS)) { "Gemini is still answering a question. Try again when it's done." }
+        try { return offering(ctx, url, token, block) } finally { turn.unlock() }
+    }
+
+    /** For a run that must not get the phone tools: agy reads them from a file that all its runs share. */
+    fun <T> alone(block: () -> T): T {
+        check(turn.tryLock()) { "Gemini is working on a task. Ask again when it's done." }
+        try { return block() } finally { turn.unlock() }
+    }
+
+    private val turn = ReentrantLock()
+
+    private fun <T> offering(ctx: Context, url: String, token: String, block: () -> T): T {
         val gemini = File(home(ctx), ".gemini")
         val servers = File(gemini, "config/mcp_config.json").apply { parentFile?.mkdirs() }
         servers.writeText(JSONObject().put("mcpServers", JSONObject().put("phone", JSONObject().put("serverUrl", url)
