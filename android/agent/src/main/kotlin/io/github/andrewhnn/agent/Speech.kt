@@ -21,7 +21,8 @@ import kotlin.coroutines.resumeWithException
 /** Short commands to text with a recogniser that has the language on the phone. Needs the microphone permission. */
 object Speech {
     const val VIETNAMESE = "vi-VN"
-    private val LANGUAGES = listOf(VIETNAMESE, "en-US")
+    /** Any regional pack of these will do: the Fold comes with British English only. */
+    private val LANGUAGES = listOf("vi", "en")
     private const val WAV_HEADER = 44
 
     private fun request(language: String) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -40,12 +41,12 @@ object Speech {
         val found = listOf(true, false).flatMap { onDevice ->
             val name = if (onDevice) "On-device recogniser" else "Default recogniser"
             val support = runCatching { support(ctx, onDevice) }.getOrElse { say("$name: ${it.message ?: it}"); null } ?: return@flatMap emptyList()
-            fun ours(all: List<String>) = all.filter { it.startsWith("vi") || it.startsWith("en") }
+            fun ours(all: List<String>) = all.filter { it.substringBefore('-') in LANGUAGES }
             say("$name: on the phone ${ours(support.installedOnDeviceLanguages)}, downloading ${ours(support.pendingOnDeviceLanguages)}, " +
                 "can download ${ours(support.supportedOnDeviceLanguages)}, online ${ours(support.onlineLanguages)}")
-            LANGUAGES.filter { it in support.installedOnDeviceLanguages }.map { Voice(it, onDevice) }
+            LANGUAGES.mapNotNull { l -> support.installedOnDeviceLanguages.firstOrNull { it.substringBefore('-') == l } }.map { Voice(it, onDevice) }
         }
-        return found.distinctBy { it.language }
+        return found.distinctBy { it.language.substringBefore('-') }
     }
 
     private suspend fun support(ctx: Context, onDevice: Boolean): RecognitionSupport? = withContext(Dispatchers.Main) {
@@ -54,7 +55,7 @@ object Speech {
         try {
             withTimeout(10_000) {
                 suspendCancellableCoroutine { cont ->
-                    recognizer.checkRecognitionSupport(request(LANGUAGES.first()), ctx.mainExecutor, object : RecognitionSupportCallback {
+                    recognizer.checkRecognitionSupport(request(VIETNAMESE), ctx.mainExecutor, object : RecognitionSupportCallback {
                         override fun onSupportResult(support: RecognitionSupport) { if (cont.isActive) cont.resume(support) }
                         override fun onError(error: Int) { if (cont.isActive) cont.resumeWithException(IllegalStateException("support check failed ($error)")) }
                     })
