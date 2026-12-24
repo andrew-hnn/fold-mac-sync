@@ -201,18 +201,27 @@ suspend fun Hands.look(app: String, say: (String) -> Unit): Screen? {
     return other
 }
 
-/** Waits after an action until the screen isn't [before] any more and stands still, at most [ms]. */
-suspend fun Hands.settle(before: String, ms: Long) {
-    val end = System.currentTimeMillis() + ms
+/**
+ * Waits after an action until the screen isn't [before] any more and stands still, at most [ms]. A new screen that is [known] needn't
+ * stand still. With [same] the action may change nothing that can be read, so after a moment the old screen will do too.
+ */
+suspend fun Hands.settle(before: String, ms: Long, same: Boolean = false, known: (Screen) -> Boolean = { false }) {
+    val start = System.currentTimeMillis()
     var last = ""
-    delay(400)
-    while (System.currentTimeMillis() < end) {
-        val now = runCatching { read() }.getOrNull()?.takeIf { it.items.isNotEmpty() && !it.loading }?.outline().orEmpty()
-        if (now.isNotEmpty() && now == last && now != before) return
+    delay(CHECK_MS)
+    while (System.currentTimeMillis() - start < ms) {
+        val screen = runCatching { read() }.getOrNull()?.takeIf { it.items.isNotEmpty() && !it.loading }
+        val now = screen?.outline().orEmpty()
+        if (screen != null && now != before && known(screen)) return
+        if (now.isNotEmpty() && now == last && (now != before || same && System.currentTimeMillis() - start >= SAME_MS)) return
         last = now
-        delay(minOf(250, (end - System.currentTimeMillis()).coerceAtLeast(0)))
+        delay(CHECK_MS)
     }
 }
+private const val SAME_MS = 500L
+
+/** Between two looks at a screen that is changing. */
+const val CHECK_MS = 150L
 
 /** Taps [item] of [app] where it is now, because the page can have moved while the model was thinking. False when it isn't there any more. */
 fun Hands.touch(item: Screen.Item, app: String): Boolean {

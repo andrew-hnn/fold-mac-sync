@@ -37,6 +37,19 @@ class WalkTest {
         assertEquals(Walk.Move.End("Ready: Saver Bike, to trường, 52,000₫, 3 min. Tap \"Book\" yourself."), walk.choose(list))
     }
 
+    @Test fun knowsTheNextTapWithoutTheModel() {
+        val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"Some Mall","vehicle":"bike"}"""), { _, _ -> error("no question needed") }, {})
+        val home = screen("Food", "Bike", "Car")
+        assertEquals(true, walk.knows(home))
+        assertEquals("tap \"Bike\"", walk.name(walk.choose(home)))
+        // The page it just left can still be there.
+        assertEquals(false, walk.knows(home))
+        assertEquals("tap \"Where to?\"", walk.name(walk.choose(screen("Where to?", "Ride later"))))
+        assertEquals("tap \"Some Mall, 1 Some street\"", walk.name(walk.choose(screen("field:Where to?", "Some Mall, 1 Some street"))))
+        // All rides have to be there before one is chosen.
+        assertEquals(false, walk.knows(list))
+    }
+
     @Test fun asksWhenThePlaceIsUnclear() {
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"trường"}"""), model({ "places" }), {})
         assertEquals(true, walk.name(walk.choose(screen("field:Where to?", "University A", "University B"))) == "end")

@@ -88,7 +88,8 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
                 is Move.End -> return move.message
             }
             last = move
-            phone.settle(now, SETTLE_MS)
+            // Selecting a ride often shows nothing that can be read.
+            phone.settle(now, SETTLE_MS, same = switched, known = ::knows)
         }
         return stuck("this takes too many steps")
     }
@@ -109,9 +110,14 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
             else -> null
         }
         if (barred != null) { dead += barred.label; return lost(screen) }
+        tapped = (move as? Move.Tap)?.item?.label.orEmpty()
         if (move is Move.Tap) taps.merge(move.item.label, 1, Int::plus)
         return move
     }
+
+    private var tapped = ""
+    /** The next tap on [s] is clear without the model, so nobody needs to wait for the rest of the page. The line tapped last can still stand there. */
+    fun knows(s: Screen): Boolean = plan.kind == Plan.Kind.RIDE && Guard.stop(s) == null && clear(s)?.let { it.label != tapped } == true
 
     /** Adverts that name their way out need no model. A sheet without one closes with Back. */
     private fun close(s: Screen): Move? =
@@ -137,19 +143,31 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
     private var typed = false
     private var from = "request"
 
+    /** The line for the next step of a ride that code can tell by its words. On a list of rides there is none: all of it has to be there first. */
+    private fun clear(s: Screen): Screen.Item? {
+        if (offers(s).isNotEmpty() || s.items.any { Guard.last(it, s) }) return null
+        if (s.items.none { it.field }) s.items.firstOrNull { WHERE.containsMatchIn(it.label) && fresh(it) }?.let { return it }
+        s.items.firstOrNull { PICKUP.containsMatchIn(it.label) && fresh(it) && !Guard.never(it, s) }?.let { return it }
+        named(s)?.let { return it }
+        // Once is enough: further on the same word can be a filter.
+        return if (inside) null else s.items.firstOrNull { !it.field && plain(it.label) in SERVICES.getValue(vehicle) && fresh(it) }
+    }
+    private var inside = false
+    /** The destination by its own name. */
+    private fun named(s: Screen) = plain(want("destination")).takeIf { it.isNotEmpty() }?.let { to -> s.items.firstOrNull { !it.field && plain(it.label.substringBefore(',')) == to && fresh(it) } }
+
     private fun ride(s: Screen): Move {
         plan.at = 1
         // An advert can have a button that books too, but no list of rides with prices.
         if (s.items.any { Guard.last(it, s) } && offers(s).isNotEmpty()) return rides(s)
         // The button to book can come later than the list.
         if (offers(s).count { kind(it) != null } >= 2) return Move.Wait
-        val field = s.items.any { it.field }
-        if (!field) s.items.firstOrNull { WHERE.containsMatchIn(it.label) && fresh(it) }?.let { return Move.Tap(it) }
-        s.items.firstOrNull { PICKUP.containsMatchIn(it.label) && fresh(it) && !Guard.never(it, s) }?.let { return Move.Tap(it) }
-        return when (page(s, RIDE_PAGES)) {
+        val clear = clear(s)
+        if (clear != null && clear != named(s)) { inside = true; return Move.Tap(clear) }
+        return when (if (clear != null) "places" else page(s, RIDE_PAGES)) {
             "popup" -> tap(s, CLOSE) ?: Move.Back
-            // A line that is just the vehicle's name needs no question, and a ride for later isn't what was asked.
-            "home" -> (s.items.firstOrNull { plain(it.label) in SERVICES.getValue(vehicle) && fresh(it) } ?: pick(s.items.filterNot { LATER.containsMatchIn(it.label) }, "Which line opens the service for $vehicle rides?", s))?.let { Move.Tap(it) }
+            // A ride for later isn't what was asked.
+            "home" -> (pick(s.items.filterNot { LATER.containsMatchIn(it.label) }, "Which line opens the service for $vehicle rides?", s))?.let { Move.Tap(it) }
             "start" -> tap(s, "Which line is where the user enters the place to go to?")
             "places" -> place(s)
             "pickup" -> { plan.at = 2; tap(s, "Which line keeps the pickup point shown here and goes on?") }
@@ -159,7 +177,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
 
     private fun place(s: Screen): Move? {
         val to = want("destination").ifEmpty { return Move.End("I need you: Where do you want to go?") }
-        s.items.firstOrNull { !it.field && plain(it.label.substringBefore(',')) == plain(to) && fresh(it) }?.let {
+        named(s)?.let {
             // A saved place in another city is probably an old one. Then a recent place can still fit.
             val far = Regex("(\\d+)(?:[.,]\\d+)? ?km").find(it.label)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { km -> km > FAR_KM && plain(to) in PERSONAL }
             if (far == null) { from = if (saved) "saved" else "request"; return Move.Tap(it) }

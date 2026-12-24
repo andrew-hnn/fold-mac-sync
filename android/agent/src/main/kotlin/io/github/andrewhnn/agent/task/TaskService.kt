@@ -21,9 +21,13 @@ import io.github.andrewhnn.agent.task.watch.Watch
 import io.github.andrewhnn.agent.task.watch.WatchService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -33,8 +37,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Works on one task inside another app, while a notification shows it and can stop it. Either Gemma does it on the phone, or
@@ -128,15 +135,23 @@ class TaskService : Service() {
         val app = Actions.appIn(this, goal)?.second
         return Phone.use(this) { phone ->
             val functions = try { Functions(phone.functions(), phone::call) } catch (e: Exception) { say("${e.message}"); return@use null }
-            if (functions.offer().none { app == null || it.function.app == app }) return@use null
+            val offers = functions.offer().filter { app == null || it.function.app == app }
+            if (FunctionMatch.choose(goal, offers, app != null, ::trust) == FunctionMatch.Choice.Screen) return@use null
             Work.update { it.copy(route = Route.FUNCTION) }
             step("Looking for a way without the screen")
-            val loaded = Gemma.openNpu(this, small = true)
+            // Only loaded for a question.
+            val loaded = lazy { Gemma.openNpu(this, small = true) }
             try {
-                FunctionRoute(functions, { rules, situation -> Gemma.decide(loaded.engine, rules, situation) }, ::confirm, ::say).run(goal, app, ::label)
-            } finally { loaded.engine.close() }
+                FunctionRoute(functions, { rules, situation -> Gemma.decide(loaded.value.engine, rules, situation) }, ::confirm, ::say, ::trust, ::learn).run(goal, app, ::label)
+            } finally { if (loaded.isInitialized()) loaded.value.engine.close() }
         }
     }
+
+    // How often each function worked and failed on this phone.
+    private val counts by lazy { getSharedPreferences("functions", MODE_PRIVATE) }
+    private fun key(function: Fn, worked: Boolean) = "${function.app}/${function.id}/${if (worked) "worked" else "failed"}"
+    private fun trust(function: Fn) = FunctionMatch.trust(function, counts.getInt(key(function, true), 0), counts.getInt(key(function, false), 0))
+    private fun learn(function: Fn, worked: Boolean) = key(function, worked).let { counts.edit().putInt(it, counts.getInt(it, 0) + 1).apply() }
 
     private fun label(app: String) = runCatching { packageManager.getApplicationInfo(app, 0).loadLabel(packageManager).toString() }.getOrDefault(app)
 
@@ -156,7 +171,7 @@ class TaskService : Service() {
     private class Done(val text: String, val acts: List<Act> = emptyList(), val options: List<Option> = emptyList())
 
     /** Runs [block] in the app, on a hidden display when the phone allows one and else on the real one, and gives back the app. */
-    private suspend fun inApp(label: String, app: String, block: suspend (Hands) -> Done): String = Phone.use(this) { phone ->
+    private suspend fun inApp(label: String, app: String, known: (Screen) -> Boolean = { false }, block: suspend (Hands) -> Done): String = Phone.use(this) { phone ->
         this.app = app
         val component = packageManager.getLaunchIntentForPackage(app)!!.component!!.flattenToString()
         var display = if (hidden(this)) phone.hide().coerceAtLeast(0) else 0
@@ -175,7 +190,7 @@ class TaskService : Service() {
             @Suppress("DEPRECATION")
             val awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "agent:task")
             if (display != 0) awake.acquire(AWAKE_MS)
-            val done = try { waitFor(hands, app); block(hands) } finally { if (awake.isHeld) awake.release() }
+            val done = try { waitFor(hands, app, known); block(hands) } finally { if (awake.isHeld) awake.release() }
             check(!stopped)
             Work.update { it.copy(options = done.options) }
             when {
@@ -246,24 +261,42 @@ class TaskService : Service() {
         return false
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun work(goal: String, small: Boolean, thinking: Int, npu: Boolean): String {
         val (label, packageName) = Actions.appIn(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
         Phone.problem()?.let { return it }
-        return inApp(label, packageName) { hands ->
-            step("Loading Gemma")
-            val loaded = if (npu) Gemma.openNpu(this, small) else Gemma.open(this, file = if (small) Gemma.small(this) else Gemma.model(this))
-            try {
+        val about = Profile.with(this, goal)
+        val model = AtomicReference<Gemma.Loaded?>()
+        fun close() { model.getAndSet(null)?.engine?.close() }
+        fun ask(thinking: Int) = { rules: String, situation: String -> Gemma.decide(checkNotNull(model.get()) { "Gemma was closed." }.engine, rules, situation, thinking) }
+        return supervisorScope {
+            // The model loads and plans while the app opens, which takes about as long.
+            val planned = async {
+                val loaded = if (npu) Gemma.openNpu(this@TaskService, small) else Gemma.open(this@TaskService, file = if (small) Gemma.small(this@TaskService) else Gemma.model(this@TaskService))
+                model.set(loaded)
                 say("Loaded on ${loaded.backend} in ${loaded.loadMs} ms")
-                val about = Profile.with(this, goal)
-                val plan = Plan.make(goal, label, about) { rules, situation -> Gemma.decide(loaded.engine, rules, situation) }
+                val plan = Plan.make(goal, label, about, ask(0))
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
-                plan.onStep = ::progress
-                step("Working in $label")
-                val think = { rules: String, situation: String -> Gemma.decide(loaded.engine, rules, situation, thinking) }
                 // Without thinking, a small model loses its way when it has to plan and act at once.
-                if (thinking == 0) Walk(plan, think, ::say).let { Done(it.run(packageName, hands), it.acts, it.options) }
-                else Done(Task(about, packageName, hands, plan, think, ::say).run())
-            } finally { loaded.engine.close() }
+                plan to if (thinking == 0) Walk(plan, ask(0), ::say) else null
+            }
+            fun known(s: Screen) = planned.isCompleted && runCatching { planned.getCompleted().second?.knows(s) }.getOrNull() == true
+            try {
+                inApp(label, packageName, ::known) { hands ->
+                    try {
+                        val (plan, walk) = planned.await()
+                        plan.onStep = ::progress
+                        step("Working in $label")
+                        if (walk != null) walk.run(packageName, hands).let { Done(it, walk.acts, walk.options) }
+                        else Done(Task(about, packageName, hands, plan, ask(thinking), ::say).run())
+                        // Before the app waits for the user, which can take minutes. Never while the model still works.
+                    } finally { if (planned.isCompleted) close() }
+                }
+            } finally {
+                // It can't stop in the middle of a question or while it loads.
+                withContext(NonCancellable) { planned.cancelAndJoin() }
+                close()
+            }
         }
     }
 
@@ -291,22 +324,26 @@ class TaskService : Service() {
     }
 
     /** Waits at most 20 s, or 44 s for a web app, for the app's first screen. */
-    private suspend fun waitFor(hands: Hands, app: String) {
+    private suspend fun waitFor(hands: Hands, app: String, known: (Screen) -> Boolean = { false }) {
         // A web app starts its browser first.
         val end = System.currentTimeMillis() + if (HiddenScreen.web(app)) 44_000 else 20_000
-        var ready = 0
+        // Since when the app shows a page, and since when that page is the same.
+        var ready = 0L
+        var still = 0L
         var before = ""
-        // Still for a second, or ready for two: adverts never stop moving.
-        var still = 0
-        while (System.currentTimeMillis() < end && still < 2 && ready < 4) {
-            delay(500)
+        while (System.currentTimeMillis() < end) {
+            delay(CHECK_MS)
             check(hands.alive()) { LOST }
             val screen = runCatching { hands.read() }.getOrNull()?.takeIf { it.app == app && it.items.size >= 5 && !it.loading }
-            if (screen == null) { ready = 0; still = 0; before = ""; continue }
-            ready++
+            if (screen == null) { ready = 0; before = ""; continue }
+            if (known(screen)) return
+            val time = System.currentTimeMillis()
             val now = screen.outline()
-            still = if (now == before) still + 1 else 0
+            if (ready == 0L) ready = time
+            if (now != before) still = time
             before = now
+            // Adverts never stop moving.
+            if (time - still >= 1_000 || time - ready >= 2_000) return
         }
     }
 

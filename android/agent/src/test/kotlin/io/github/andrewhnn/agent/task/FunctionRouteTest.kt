@@ -12,40 +12,50 @@ class FunctionRouteTest {
         {"app":"$clock","id":"${ids}updateAlarm","parameters":[]},{"app":"$clock","id":"${ids}findAlarms","parameters":[]}]""") { _, id, _ -> ran += id.substringAfter('_'); output }
     private var output = """{"androidAppfunctionsReturnValue":[{"time":["07:00"]}]}"""
     private var yes = true
+    private val learned = mutableListOf<Boolean>()
 
-    private fun route(id: Int) = runBlocking {
-        FunctionRoute(functions, { rules, _ -> if ("choose the one" in rules) "{\"id\":$id}" else if ("You answer" in rules) "{\"answer\":\"At 7\"}" else "{\"x\":1}" }, { yes }, {})
-            .run("x", clock) { "Clock" }
+    private fun route(goal: String, id: Int = 0, answer: String = "At 7") = runBlocking {
+        FunctionRoute(functions, { rules, _ -> if ("You decide how" in rules) "{\"id\":$id}" else if ("You answer" in rules) "{\"answer\":\"$answer\"}" else "{\"x\":1}" }, { yes }, {}, learn = { _, worked -> learned += worked })
+            .run(goal, clock) { "Clock" }
     }
 
     @Test fun runsWhatIsAllowed() {
-        assertEquals("Done with Clock: create alarm.", route(1))
-        // Deleting isn't offered, so the second one is the update, and that needs a yes.
+        assertEquals("Done with Clock: create alarm.", route("set an alarm", 1))
+        // Deleting isn't offered, and a change needs a yes.
         yes = false
-        assertEquals("Done. I didn't run it.", route(2))
+        assertEquals("Done. I didn't run it.", route("turn off my alarm", 1))
         yes = true
-        assertEquals("Done with Clock: update alarm.", route(2))
-        assertEquals("Done: At 7", route(3))
-        output = """{ "androidAppfunctionsReturnValue": [] }"""
-        assertEquals("Done: I couldn't find any. Please check Clock, because it doesn't always tell.", route(3))
-        assertEquals(null, route(0))
-        assertEquals(listOf("createAlarm", "updateAlarm", "findAlarms", "findAlarms"), ran)
+        assertEquals("Done with Clock: update alarm.", route("turn off my alarm", 1))
+        // Sure enough to run without the first question.
+        assertEquals("Done: At 7", route("what's my next alarm"))
+        assertEquals(listOf(true, true, true), learned)
+        assertEquals(listOf("createAlarm", "updateAlarm", "findAlarms"), ran)
+        assertEquals(null, route("turn off my alarm", 0))
     }
 
-    @Test fun readsAlarmsAsLinesAndAsksForAllOfThem() {
-        var data = ""
+    @Test fun looksAtTheScreenWhenAFunctionGivesNoAnswer() {
+        assertEquals(null, route("what's my next alarm", answer = ""))
+        output = """{ "androidAppfunctionsReturnValue": [] }"""
+        assertEquals(null, route("what's my next alarm"))
+        assertEquals(listOf(false, false), learned)
+    }
+
+    @Test fun writesWhatComesBackAsLines() {
+        assertEquals("time: 07:05, dayPattern: 2026-12-25, alarmStatus: SCHEDULED\ntime: 06:00, alarmStatus: DISMISSED",
+            FunctionRoute.lines("""{"androidAppfunctionsReturnValue":[{"time":[{"hours":[7],"minutes":[5]}],"dayPattern":["2026-12-25"],"alarmStatus":["SCHEDULED"],"label":[""]},{"time":{"hours":6},"alarmStatus":"DISMISSED"}]}"""))
+        assertEquals("name: Plan, tags: a / b", FunctionRoute.lines("""{"androidAppfunctionsReturnValue":[{"name":"Plan","tags":["a","b"],"size":null}]}"""))
+        assertEquals("", FunctionRoute.lines("""{"androidAppfunctionsReturnValue":[]}"""))
+        assertEquals("", FunctionRoute.lines("{}"))
+    }
+
+    @Test fun asksForAllAlarms() {
         var asked = ""
-        val all = Functions("""[{"app":"$clock","id":"${ids}findAlarms","schema":"findAlarms","parameters":[]}]""") { _, _, arguments -> asked = arguments
-            """{"androidAppfunctionsReturnValue":[{"time":[{"hours":[7],"minutes":[5]}],"dayPattern":["2026-12-25"],"alarmStatus":["SCHEDULED"],"label":[""]},{"time":{"hours":6},"alarmStatus":"DISMISSED"}]}""" }
-        runBlocking {
-            FunctionRoute(all, { rules, situation -> if ("choose the one" in rules) "{\"id\":1}" else if ("You answer" in rules) { data = situation.substringAfter("Data:\n"); "{\"answer\":\"x\"}" } else """{"findAlarmsParams":{"alarmStatus":"SCHEDULED"}}""" },
-                { true }, {}).run("x", clock) { "Clock" }
-        }
+        val all = Functions("""[{"app":"$clock","id":"${ids}findAlarms","schema":"findAlarms","parameters":[]}]""") { _, _, arguments -> asked = arguments; output }
+        runBlocking { FunctionRoute(all, { rules, _ -> if ("You answer" in rules) "{\"answer\":\"x\"}" else """{"findAlarmsParams":{"alarmStatus":"SCHEDULED"}}""" }, { true }, {}).run("my alarms", clock) { "Clock" } }
         assertEquals("""{"findAlarmsParams":{"alarmStatus":"SCHEDULED","maxCount":100}}""", asked)
-        assertEquals("07:05, 2026-12-25, on\n06:00, dismissed for now", data)
     }
 
     @Test fun leavesOtherAppsToTheirScreens() = runBlocking {
-        assertEquals(null, FunctionRoute(functions, { _, _ -> error("no question needed") }, { true }, {}).run("x", "com.grab") { it })
+        assertEquals(null, FunctionRoute(functions, { _, _ -> error("no question needed") }, { true }, {}).run("my alarms", "com.grab") { it })
     }
 }
