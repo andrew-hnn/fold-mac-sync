@@ -19,7 +19,8 @@ playServicesWearable = "19.0.0"
 anthropic = "3.23.0"
 mlkitPrompt = "1.0.0"
 mlkitSpeech = "1.0.0-beta1"
-litertlm = "latest.release" # Gemma 4 .litertlm files need runtime >= 0.20.0
+# Gemma 4 needs litertlm 0.20 or later. litertNpu must match it, so move both together.
+litertlm = "0.21.0"
 litertNpu = "2.5.0"
 qnn = "2.53.0"
 # Gemini (and other assistants) call FoldSync through AppFunctions; needs compileSdk 37 and AGP 9.1+.

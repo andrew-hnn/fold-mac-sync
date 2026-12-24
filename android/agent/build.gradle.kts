@@ -44,7 +44,7 @@ android {
             useLegacyPackaging = true
             // Keep only the runtime for the Fold's NPU (Hexagon v75).
             excludes += setOf("**/libQnnHtpPrepare.so", "**/libQnnDsp*.so", "**/libQnnGpu.so",
-                "**/libQnnHtpV68*.so", "**/libQnnHtpV69*.so", "**/libQnnHtpV73*.so", "**/libQnnHtpV79*.so", "**/libQnnHtpV81*.so")
+                "**/libQnnHtpV68*.so", "**/libQnnHtpV69*.so", "**/libQnnHtpV73*.so", "**/libQnnHtpV79*.so", "**/libQnnHtpV81*.so", "**/libQnnHtpV85*.so", "**/libLiteRtCompilerPlugin_Qualcomm.so")
         }
     }
 }

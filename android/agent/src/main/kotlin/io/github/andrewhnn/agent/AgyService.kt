@@ -103,7 +103,7 @@ class AgyService : Service() {
         }
         reader.join(2_000)
         check(Agy.signedIn(this)) {
-            // agy gives up by itself after about 5 minutes without a code.
+            // agy stopped by itself after about 5 minutes without a code when tested.
             if (codeSent) "Google didn't accept the sign-in. Try again with a new code."
             else "Sign-in ended before a code was entered. It allows about 5 minutes. Try again."
         }
