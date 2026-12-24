@@ -22,6 +22,8 @@ sealed interface Outcome {
     data class Failed(override val text: String) : Outcome
 
     companion object {
+        /** The user stopped it, so nothing went wrong. */
+        val STOPPED = Failed("Stopped.")
         private val BUTTON = Regex("Tap \"(.+)\" yourself\\.$")
 
         /** From the sentence that a task ends with, see [Plan.summary]. */

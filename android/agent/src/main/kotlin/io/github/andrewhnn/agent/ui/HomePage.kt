@@ -107,7 +107,12 @@ private fun EntryRow(entry: Entry, selected: Boolean, first: Boolean, last: Bool
         Arrangement.spacedBy(14.dp),
     ) {
         val soft = if (selected) look.onMint else look.soft
-        Icon(work.icon(), null, Modifier.size(22.dp), tint = if (work.outcome is Outcome.Failed) look.bad else if (selected) look.onMint else look.main)
+        Icon(work.icon(), null, Modifier.size(22.dp), tint = when {
+            work.outcome == Outcome.STOPPED -> soft
+            work.outcome is Outcome.Failed -> look.bad
+            selected -> look.onMint
+            else -> look.main
+        })
         Column(Modifier.weight(1f)) {
             Words(work.goal, Type.strong, maxLines = 3)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -122,6 +127,7 @@ private fun Work.icon(): ImageVector = when (outcome) {
     is Outcome.Answer -> Icons.Check
     is Outcome.HandOff -> Icons.Pointer
     is Outcome.Question -> Icons.Person
+    Outcome.STOPPED -> Icons.Stop
     is Outcome.Failed, null -> Icons.Alert
 }
 
