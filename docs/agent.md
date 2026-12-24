@@ -28,8 +28,8 @@ the whole task to Google's `agy` CLI on the user's personal plan. It also hosts 
 ## Calling other apps' AppFunctions
 | Route | Status |
 | --- | --- |
-| Default assistant role | Android 16 source grants `EXECUTE_APP_FUNCTIONS` only to preinstalled assistants. The Fold's Android 17 rules are not checked yet. |
-| Declared permission on 37.2 | The 37.2 SDK lists it as a normal permission, so declaring it may be enough. The Fold's version is not checked, and an agent allowlist may still apply. |
+| Default assistant role | Does not work. Checked on the Fold (Android 17, API 37.0): `EXECUTE_APP_FUNCTIONS` is `internal\|privileged\|knownSigner` and is not part of the assistant role. |
+| Declared permission on API 37.2 | The SDK lists it as a normal permission there. Agent declares it already; API 37.0 refuses it. Check again if Samsung ships 37.2. |
 | Shizuku (shell) | The shell can run other apps' functions; verified over adb on the Fold. Shizuku stops at each reboot. |
 | Bound service with a signature permission | Our own apps only. No privileged permission, survives reboots. Use this for Helm and Recap. |
 
