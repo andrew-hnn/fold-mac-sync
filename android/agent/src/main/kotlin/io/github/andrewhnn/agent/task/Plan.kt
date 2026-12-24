@@ -18,7 +18,7 @@ class Plan(val kind: Kind, val goal: String) {
     val form = when (kind) {
         Kind.RIDE -> """- destination (text): where to, in the user's own words.
 - vehicle (text): bike or car.
-- tier (text): normal, premium or cheapest.
+- tier (text): normal, premium or cheapest. For another kind of ride, the user's own words.
 - max_price (number): the most it may cost, in whole đồng.
 - max_minutes (number): the longest wait for the driver, in minutes."""
         Kind.ORDER -> """- item (text): what to buy, without the shop and the limits.
@@ -35,7 +35,7 @@ class Plan(val kind: Kind, val goal: String) {
     val rules = when (kind) {
         Kind.RIDE -> """1. Set the destination first. Use what the user told you about themselves, then a place saved in the app under that name. Look at the saved places before you search. When the saved one is over 30 km away and a recent place fits too, take the recent one and say so in the note. Without a saved one, take a recent place only if it is the one that clearly fits. If several fit or none does, finish with a question.
 2. Keep the pickup point the app proposes, for a ride now. Never write to the driver.
-3. Read the whole list of rides before you choose, and stay with the vehicle in the form. Normal is the standard kind. Premium is a better version of the same vehicle, which can be an option inside the standard kind. Cheapest is the lowest price for that vehicle.
+3. Know every ride before you choose: read_all shows the whole list, and some choices are hidden until you tap a ride that is selected already. Stay with the vehicle in the form. Normal is the standard kind. Premium is a better version of the same vehicle, often hidden inside the standard kind. Cheapest is the lowest price for that vehicle.
 4. Check the price and the wait against the form. If nothing fits, finish with a question.
 5. Select the ride. When the button that books it is on the screen, finish as ready with that button."""
         Kind.ORDER -> """1. Search for the item, and for the shop if the form has one.

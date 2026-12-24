@@ -26,6 +26,7 @@ class PhoneTools(private val app: String, private val phone: IPhoneService, priv
         .put(tool("read_screen", "Reads the screen as a numbered list."))
         .put(tool("tap", "Taps a line of the newest screen.", "id" to "integer"))
         .put(tool("type", "Replaces the text of a text field and presses Enter.", "id" to "integer", "text" to "string"))
+        .put(tool("read_all", "Reads a long page down to its end as one list, without ids, and goes back up. For comparing before you choose."))
         .put(tool("scroll_down", "Shows what is further down."))
         .put(tool("scroll_up", "Shows what is further up."))
         .put(tool("back", "Goes back one screen."))
@@ -82,11 +83,29 @@ class PhoneTools(private val app: String, private val phone: IPhoneService, priv
                 phone.type(target.x, target.y, args.optString("text")) -> look("Typed.")
                 else -> "The app didn't take the text. Tap the field first."
             }
+            "read_all" -> all(now)
             "scroll_down" -> { phone.scroll(now, 0.7, 0.3); look("Scrolled down.") }
             "scroll_up" -> { phone.scroll(now, 0.3, 0.7); look("Scrolled up.") }
             "back" -> { phone.key(KEY_BACK); look("Went back.") }
             else -> "There is no tool called $name."
         }
+    }
+
+    private fun all(first: Screen): String {
+        val lines = linkedSetOf<String>()
+        var now = first
+        var down = 0
+        while (true) {
+            val more = lines.addAll(now.items.map { it.label }.filter { it.isNotEmpty() })
+            if (!more || down == 5) break
+            phone.scroll(now, 0.7, 0.3)
+            down++
+            look("")
+            if (ended != null) return "The task is over: $ended"
+            now = screen ?: break
+        }
+        repeat(down) { phone.scroll(now, 0.3, 0.7); Thread.sleep(300) }
+        return "The whole page:\n${lines.joinToString("\n").take(6_000)}\n\n${look("")}"
     }
 
     /** agy may send an object as text, or its fields without the object around them. */

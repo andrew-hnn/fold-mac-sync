@@ -16,6 +16,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
         data class Tap(val item: Screen.Item) : Move
         data class Type(val item: Screen.Item, val text: String) : Move
         data object Scroll : Move
+        data object Up : Move
         data object Back : Move
         data object Wait : Move
         data class End(val message: String) : Move
@@ -26,6 +27,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
     private val taps = mutableMapOf<String, Int>()
     private var scrolls = 0
     private var backs = 0
+    private var ups = 0
     /** The last scroll moved nothing, so another one won't either. */
     private var atEnd = false
     private var note = ""
@@ -52,6 +54,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
                 is Move.Tap -> phone.tap(move.item.x, move.item.y)
                 is Move.Type -> if (!phone.type(move.item.x, move.item.y, move.text)) phone.tap(move.item.x, move.item.y)
                 Move.Scroll -> phone.scroll(screen, 0.7, 0.3)
+                Move.Up -> phone.scroll(screen, 0.3, 0.7)
                 Move.Back -> phone.key(KEY_BACK)
                 Move.Wait -> {}
                 is Move.End -> return move.message
@@ -69,7 +72,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
             Plan.Kind.ORDER -> order(screen)
             Plan.Kind.OTHER -> other(screen)
         }
-        if (move == Move.Scroll && atEnd) return lost(screen)
+        if (move == Move.Scroll && atEnd && !(plan.kind == Plan.Kind.RIDE && list.isNotEmpty())) return lost(screen)
         if (move is Move.Tap) taps.merge(move.item.label, 1, Int::plus)
         return move
     }
@@ -94,9 +97,6 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
     private var recent = false
     private var typed = false
     private var from = "request"
-    private var chosen: String? = null
-    private var better: String? = null
-    private var reopened = false
 
     private fun ride(s: Screen): Move {
         // An advert can have a button that books too, but no list of rides with prices.
@@ -140,56 +140,86 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
         return Move.Tap(guess)
     }
 
-    /** The list of rides, with the button that books one. */
+    /** One way to ride. [inside] is the ride it is a choice of: apps hide such choices until that ride is opened. */
+    private data class Offer(val name: String, val price: Int?, val minutes: Int?, val inside: String? = null) {
+        override fun toString() = listOfNotNull(name, price?.let { "%,d₫".format(java.util.Locale.ROOT, it) }, minutes?.let { "$it min" }, inside?.let { "a choice inside $it" }).joinToString(", ")
+    }
+
+    private val list = linkedMapOf<String, Offer>()
+    private var listed = false
+    /** What the screen showed before a ride was opened. What is new after that was hidden. */
+    private var closed: Set<String>? = null
+    private var opening = 0
+    private var chosen: Offer? = null
+    private var switched = false
+
+    /** The list of rides, with the button that books one: reads all of it first, then chooses from one clean list. */
     private fun rides(s: Screen): Move {
-        val name = chosen
-        if (name == null) {
-            val offers = offers(s)
-            val fit = offers.filter { kind(it) == vehicle }.ifEmpty { pickAll(offers.filter { kind(it) == null }, "Which lines are $vehicle rides? Leave out rides in any other vehicle.") }
-            val row = when {
-                fit.isEmpty() -> null
-                tier == "cheapest" -> fit.minBy { Plan.price(it.label)!! }
-                tier == "premium" -> fit.firstOrNull { BETTER.containsMatchIn(it.label) }?.also { better = "" } ?: standard(fit)
-                else -> standard(fit)
-            } ?: return if (scrolls++ < 2) Move.Scroll else Move.End("I need you: I can't find a fitting $vehicle ride. Which one do you want?")
-            chosen = head(row)
+        val goal = chosen ?: run {
+            if (!listed) {
+                val rows = offers(s)
+                val fit = rows.filter { kind(it) == vehicle }.ifEmpty { pickAll(rows.filter { kind(it) == null }, "Which lines are $vehicle rides? Leave out rides in any other vehicle.") }
+                fit.forEach { list.putIfAbsent(head(it), Offer(first(it), Plan.price(it.label), minutes(it.label))) }
+                // The list goes on when it ends in a ride that counts, or none was found yet.
+                if ((fit.isEmpty() || rows.last() == fit.last()) && scrolls++ < 3 && !atEnd) return Move.Scroll
+                listed = true
+            }
+            closed?.let { before ->
+                val parent = usual() ?: return@let
+                s.items.filter { !it.field && !Guard.last(it, s) && Plan.price(it.label) == null && line(it) !in before && it.label.any(Char::isLetter) && kind(it) != other(vehicle) }
+                    .forEach { list.putIfAbsent(head(it), Offer(first(it), null, null, parent.name)) }
+            }
+            say("Rides: ${list.values}")
+            choice() ?: run {
+                val parent = usual()?.let { row(s, it.name) }
+                // The first tap may only select the ride, and the second one opens it.
+                if (parent != null && opening++ < 2) { closed = closed ?: s.items.map(::line).toSet(); return Move.Tap(parent) }
+                return Move.End("I need you: " + if (list.isEmpty()) "I can't find a $vehicle ride here. Which one do you want?" else "Which ride do you want? There is ${list.values.joinToString("; ")}.")
+            }
+        }.also { chosen = it }
+        val row = row(s, goal.inside ?: goal.name) ?: return if (ups++ < 4) Move.Up else stuckAt("the list of rides")
+        if (!switched) {
+            switched = true
+            val target = if (goal.inside == null) row else s.items.firstOrNull { head(it) == plain(goal.name) } ?: return stuckAt("the choices of ${goal.inside}")
             // Tapping a ride that is selected already can open its details.
-            if (!row.on) return Move.Tap(row)
-            return rides(s)
+            if (!target.on) return Move.Tap(target)
         }
-        val row = s.items.firstOrNull { head(it) == name && Plan.prices(it.label).isNotEmpty() }
         // Some apps show which ride is selected. Then it has to be this one, or the last tap would book another.
-        if (row != null && !row.on && better.isNullOrEmpty() && s.items.any { it.on && it != row && Plan.prices(it.label).isNotEmpty() }) return if (fresh(row)) Move.Tap(row) else stuckAt("the list of rides")
-        if (tier == "premium" && better == null) {
-            // The better version can be a choice inside the standard ride.
-            // A row with its own price is another ride, unless it names the vehicle.
-            val inside = s.items.filter { it != row && !it.field && !Guard.last(it, s) && if (Plan.price(it.label) == null) kind(it) != other(vehicle) else kind(it) == vehicle }
-            val option = inside.firstOrNull { BETTER.containsMatchIn(it.label) && fresh(it) }
-            // Its choices can be hidden until the ride is tapped once more.
-            if (option == null && row != null && !reopened) { reopened = true; return Move.Tap(row) }
-            val switch = option ?: pick(inside, "Which line switches the chosen $vehicle ride to a better version, such as premium or plus?", s)
-                ?: return Move.End("I need you: There is no premium $vehicle ride here. Take \"${row?.label ?: name}\"?")
-            better = head(switch)
-            return Move.Tap(switch)
-        }
-        if (row == null) return if (scrolls++ < 2) Move.Scroll else stuckAt("the list of rides")
+        if (goal.inside == null && !row.on && s.items.any { it.on && it != row && Plan.price(it.label) != null }) return if (fresh(row)) Move.Tap(row) else stuckAt("the list of rides")
         return hand(s, JSONObject().put("destination", want("destination")).put("place_from", from)
-            .put("choice", listOf(first(row), better.orEmpty()).filter { it.isNotEmpty() }.joinToString(" "))
+            .put("choice", listOfNotNull(goal.inside, goal.name).joinToString(" "))
             .put("price", Plan.price(row.label)).put("minutes", minutes(row.label) ?: 0))
     }
+
+    /** The ride for the tier in the form. The usual words are matched in code, and Gemma reads the clean list for any others. */
+    private fun choice(): Offer? = when (tier) {
+        "", "normal" -> usual()
+        "cheapest" -> list.values.filter { it.price != null }.minByOrNull { it.price!! }
+        else -> list.values.firstOrNull { tier == "premium" && BETTER.containsMatchIn(it.name) } ?: ask("""You choose a ride from a list. Answer with one JSON object and nothing else: {"id": <its number>}
+Use 0 when none is clearly what the user wants. A wrong ride is worse than 0.""",
+            "The user wants: $tier\n\n${list.values.mapIndexed { i, o -> "[${i + 1}] $o" }.joinToString("\n")}").let { answer ->
+                say("Asked: which ride. Answer: ${answer.take(120)}")
+                Plan.json(answer)?.optString("id")?.toIntOrNull()?.let { list.values.toList().getOrNull(it - 1) }
+            }
+    }
+
+    private fun usual(): Offer? = list.values.filter { it.inside == null }.let { all ->
+        all.singleOrNull() ?: all.filter { STANDARD.containsMatchIn(it.name) }.singleOrNull() ?: all.filter { !BETTER.containsMatchIn(it.name) && !SAVER.containsMatchIn(it.name) }.singleOrNull()
+    }
+    private fun row(s: Screen, name: String) = s.items.firstOrNull { head(it) == plain(name) && Plan.price(it.label) != null }
+    private fun line(i: Screen.Item) = i.label.replace(Regex("\\d+"), "#")
 
     private fun other(vehicle: String) = if (vehicle == "car") "motorbike" else "car"
     private fun offers(s: Screen) = s.items.filter { !it.field && !Guard.last(it, s) && Plan.price(it.label) != null }
     /** The vehicle named in a line, or null. The model leaves some of these out of a list. */
     private fun kind(i: Screen.Item) = if (BIKE.containsMatchIn(i.label)) "motorbike" else if (CAR.containsMatchIn(i.label)) "car" else null
 
-    private fun standard(rows: List<Screen.Item>) = rows.singleOrNull() ?: rows.filter { STANDARD.containsMatchIn(it.label) }.singleOrNull() ?: pick(rows, "Which line is the standard, ordinary $vehicle ride? Not a saver, a premium or a shared one.")
-
     // An order
 
     /** Only what the user said: a small model fills in options by itself. */
     private val options = list("options").filter { plain(plan.goal).contains(plain(it)) }.toMutableList()
     private var found: Screen.Item? = null
+    private var reads = 0
 
     private fun order(s: Screen): Move {
         val item = want("item").ifEmpty { return Move.End("I need you: What do you want to order?") }
@@ -225,7 +255,12 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
         val name = found?.let(::head) ?: plain(want("item"))
         if (s.items.none { plain(it.label).contains(name) || plain(it.label).contains(plain(want("item"))) }) return Move.End("I need you: This isn't the page of \"${want("item")}\". Please check it.")
         while (options.isNotEmpty()) {
-            val option = options.removeAt(0)
+            val option = options.first()
+            s.items.firstOrNull { !it.field && !Guard.last(it, s) && plain(it.label).contains(plain(option)) && plain(want("item")) !in plain(it.label) }?.let { options.removeAt(0); if (!it.on) return Move.Tap(it) else null } ?: Unit
+            if (options.firstOrNull() != option) continue
+            // The page can be longer than the screen.
+            if (reads++ < 4 && !atEnd) return Move.Scroll
+            options.removeAt(0)
             pick(s.items.filter { !it.field && !it.on && !Guard.last(it, s) }, "Which line selects \"$option\"? Use 0 when the page doesn't offer it.", s)?.let { return Move.Tap(it) }
             note += (if (note.isEmpty()) "" else ", ") + "check \"$option\""
         }
@@ -347,6 +382,7 @@ Answer the question with one JSON object and nothing else: {"ids": [<the numbers
         private val BIKE = Regex("bike|(?<![\\p{L}])(?:xe máy|xe ôm|moto)", RegexOption.IGNORE_CASE)
         private val CAR = Regex("(?<![\\p{L}])(?:car|taxi|ô tô|xe hơi|suv|ev|electric vehicle|xe điện)(?![\\p{L}])|grabcar|\\d[ -]?(?:seater|chỗ)", RegexOption.IGNORE_CASE)
         private val BETTER = Regex("(?<![\\p{L}])(?:plus|premium|cao cấp)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+        private val SAVER = Regex("saver|tiết kiệm|share|ghép", RegexOption.IGNORE_CASE)
         private val STANDARD = Regex("(?<![\\p{L}])(?:standard|tiêu chuẩn|thường)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private const val CLOSE = "Which line closes this without accepting or opening anything?"
         private val PERSONAL = setOf("trường", "trường học", "trường tôi", "trường mình", "nhà", "nhà tôi", "nhà mình", "công ty", "cơ quan", "chỗ làm", "văn phòng",
