@@ -53,8 +53,8 @@ data class UnlockState(
 )
 
 /**
- * GATT server the Mac connects to. It advertises in the background and does nothing else until the Mac
- * connects. All state lives on the main thread; Bluetooth callbacks are posted there.
+ * GATT server the Mac connects to. It advertises while the watch is unlocked, because a locked watch could only
+ * refuse, and does nothing else until the Mac connects. All state lives on the main thread; Bluetooth callbacks are posted there.
  */
 @SuppressLint("MissingPermission") // started only once the Bluetooth permissions are granted
 class UnlockService : Service() {
@@ -87,6 +87,18 @@ class UnlockService : Service() {
         }
     }
 
+    private val lockState = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = refreshAdvertising()
+    }
+
+    /** In case a broadcast is missed. Doesn't wake the watch. */
+    private val checkLockState = object : Runnable {
+        override fun run() {
+            refreshAdvertising()
+            main.postDelayed(this, LOCK_CHECK_MS)
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -100,6 +112,14 @@ class UnlockService : Service() {
             },
         )
         registerReceiver(adapterState, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
+        registerReceiver(
+            lockState,
+            IntentFilter(Intent.ACTION_USER_PRESENT).apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            },
+        )
+        main.postDelayed(checkLockState, LOCK_CHECK_MS)
         update { it.copy(running = true, paired = mac.key != null) }
     }
 
@@ -118,6 +138,7 @@ class UnlockService : Service() {
     override fun onDestroy() {
         instance = null
         unregisterReceiver(adapterState)
+        unregisterReceiver(lockState)
         main.removeCallbacksAndMessages(null)
         close()
         state.value = UnlockState(paired = mac.key != null)
@@ -162,7 +183,9 @@ class UnlockService : Service() {
     private fun advertise() {
         val advertiserService = bluetooth.adapter?.bluetoothLeAdvertiser ?: return
         if (advertising) advertiserService.stopAdvertising(advertiser)
-        advertising = true
+        advertising = shouldAdvertise()
+        Log.i(TAG, if (advertising) "advertising" else "not advertising: the watch is locked")
+        if (!advertising) return
         advertiserService.startAdvertising(
             AdvertiseSettings.Builder()
                 .setAdvertiseMode(if (state.value.pairing) AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY else AdvertiseSettings.ADVERTISE_MODE_BALANCED)
@@ -174,9 +197,16 @@ class UnlockService : Service() {
         )
     }
 
+    private fun shouldAdvertise() = state.value.pairing || !getSystemService(KeyguardManager::class.java).isDeviceLocked
+
+    private fun refreshAdvertising() {
+        if (server != null && advertising != shouldAdvertise()) advertise()
+    }
+
     private val advertiser = object : AdvertiseCallback() {
         override fun onStartFailure(errorCode: Int) {
             Log.w(TAG, "advertising failed: $errorCode")
+            if (errorCode != ADVERTISE_FAILED_ALREADY_STARTED) advertising = false // the next check tries again
         }
     }
 
@@ -186,6 +216,8 @@ class UnlockService : Service() {
         }
 
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
+            // Without this a dozing watch can take longer to answer than the Mac waits.
+            if (newState == BluetoothProfile.STATE_CONNECTED) wakeLock.acquire(10_000)
             main.post {
                 if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     if (device == subscribed) subscribed = null
@@ -256,6 +288,7 @@ class UnlockService : Service() {
             }
             null -> send(Wire.refused(Wire.Refusal.FAILED))
         }
+        refreshAdvertising() // it may have locked since the last check
     }
 
     private fun refusal(verified: (ByteArray) -> Boolean): Wire.Refusal? {
@@ -374,6 +407,7 @@ class UnlockService : Service() {
         private const val QUIET = "running"
         private const val ASK = "ask"
         private const val ASK_ID = 2
+        private const val LOCK_CHECK_MS = 15_000L
         private const val PAIRING_MS = 120_000L
         private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
         val PERMISSIONS = arrayOf(

@@ -46,9 +46,11 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private static let service = CBUUID(string: WatchUnlock.serviceUUID)
     private static let request = CBUUID(string: WatchUnlock.requestUUID)
     private static let reply = CBUUID(string: WatchUnlock.replyUUID)
-    /// Connecting, discovery and subscribing.
+    /// For each step: connecting, discovery, subscribing, answering.
     private static let connectTimeout: TimeInterval = 6
     private static let retryAfter: TimeInterval = 3
+    /// After several failures in a row, so an unreachable watch isn't woken all the time.
+    private static let maxRetryAfter: TimeInterval = 30
     /// A watch that is off the wrist would otherwise be woken again and again.
     private static let attachRetryAfter: TimeInterval = 60
     private static let signalInterval: TimeInterval = 3
@@ -60,6 +62,7 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var timeout: DispatchWorkItem?
     private var signalTimer: DispatchWorkItem?
     private var notBefore: [UUID: Date] = [:]
+    private var failures = 0
     private var filters: [UUID: SignalFilter] = [:]
 
     private var nonce: Data?
@@ -90,6 +93,7 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         drop()
         notBefore = [:]
         filters = [:]
+        failures = 0
         guard manager != nil else {
             manager = CBCentralManager(delegate: self, queue: nil)
             return // centralManagerDidUpdateState starts the scan
@@ -131,7 +135,8 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private func giveUp(_ reason: String) {
         appLog.notice("Watch unlock: \(reason, privacy: .public)")
         let wasPairing = codeShown, wasAsking = isAsking
-        var pause = Self.retryAfter
+        failures = wasPairing || wasAsking ? 0 : failures + 1
+        var pause = min(Self.retryAfter * pow(2, Double(max(0, failures - 2))), Self.maxRetryAfter)
         if case .attach = job, !isAttached { pause = Self.attachRetryAfter }
         if let p = peripheral { notBefore[p.identifier] = Date().addingTimeInterval(pause) }
         drop()
@@ -301,6 +306,8 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
 
     func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {
         guard p === peripheral else { return }
+        appLog.notice("Watch unlock: connected")
+        arm(Self.connectTimeout, "finding the service timed out")
         p.discoverServices([Self.service])
     }
 
@@ -319,6 +326,7 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
         guard p === peripheral else { return }
         guard let service = p.services?.first(where: { $0.uuid == Self.service }) else { return giveUp("no service") }
+        arm(Self.connectTimeout, "finding the characteristics timed out")
         p.discoverCharacteristics([Self.request, Self.reply], for: service)
     }
 
@@ -328,6 +336,7 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         guard requestChar != nil, let reply = service.characteristics?.first(where: { $0.uuid == Self.reply }) else {
             return giveUp("no characteristics")
         }
+        arm(Self.connectTimeout, "subscribing timed out")
         p.setNotifyValue(true, for: reply)
     }
 
