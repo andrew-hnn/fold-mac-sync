@@ -36,7 +36,8 @@ data class Setup(
     val geminiBusy: Boolean = false,
     val model: Boolean = false,
     val modelNews: String = "",
-    val sideKey: Boolean = false,
+    val assistant: Boolean = false,
+    val wake: Boolean = false,
     val history: Boolean = false,
 )
 
@@ -49,7 +50,8 @@ interface SetupActions {
     fun hidden(on: Boolean)
     fun gemini()
     fun model()
-    fun sideKey()
+    fun assistant()
+    fun wake(on: Boolean)
     fun clearHistory()
     fun tests()
 }
@@ -76,7 +78,10 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
                 Line("Notifications", "Show the steps and a Stop button") { State(setup.notifications, "On", "Allow", on::notifications) }
             }
             Group("Optional") {
-                Line("Side key", "Hold it to talk to Agent. Choose Agent as the assistant app.") { State(setup.sideKey, "On", "Set", on::sideKey) }
+                Line("Assistant app", "Hold the side key to talk to Agent, over any app. It takes Gemini’s place there.") { State(setup.assistant, "On", "Choose", on::assistant) }
+                Line("“Okay Agent”", if (setup.assistant) "Or “Hello Agent”. Listens while the phone is unlocked, with the green microphone dot, and uses some battery." else "Choose Agent as the assistant app first") {
+                    if (setup.assistant) Switch(setup.wake, on::wake)
+                }
                 Line("Gemma on this phone", setup.modelNews.ifEmpty { "3.5 GB. For recaps, and for watching an app without Gemini." }) { State(setup.model.takeIf { setup.modelNews.isEmpty() }, "Ready", "Download", on::model) }
             }
             Group("This phone") {

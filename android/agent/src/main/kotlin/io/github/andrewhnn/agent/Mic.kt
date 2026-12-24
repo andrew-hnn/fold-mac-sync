@@ -6,6 +6,8 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -15,6 +17,9 @@ import kotlin.math.sqrt
 /** Records a request until the user stops talking. */
 object Mic {
     const val RATE = 16_000
+    /** True while [listen] records, so that nothing else does. */
+    val busy: StateFlow<Boolean> get() = recording
+    private val recording = MutableStateFlow(false)
 
     /**
      * A WAV clip, or null when nobody spoke. [level] gets the loudness, 0 to 1, about ten times a second. [enough] is true once the
@@ -24,6 +29,7 @@ object Mic {
     suspend fun listen(level: (Float) -> Unit, enough: () -> Boolean): ByteArray? = withContext(Dispatchers.IO) {
         val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), RATE * 2)
         val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
+        recording.value = true
         try {
             recorder.startRecording()
             val pcm = ByteArrayOutputStream()
@@ -43,7 +49,10 @@ object Mic {
                 over = pause.after(loud)
             }
             if (pause.spoke || enough()) wav(pcm.toByteArray()) else null
-        } finally { recorder.release() }
+        } finally {
+            recorder.release()
+            recording.value = false
+        }
     }
 
     /** [pcm] is 16 kHz, mono and 16-bit. */

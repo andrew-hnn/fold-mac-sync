@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import io.github.andrewhnn.agent.assistant.WakeService
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.task.TaskService
@@ -151,6 +152,9 @@ private fun Pages(intent: Intent) {
     val back = { page = if (page == MainActivity.SIGN_IN && request == null || page == MainActivity.TESTS) MainActivity.SETUP else MainActivity.HOME }
     BackHandler(page != MainActivity.HOME) { back() }
 
+    var then by remember { mutableStateOf({}) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { then() }
+
     val current = work.takeIf { it.goal.isNotEmpty() && (!it.over || it.outcome is Outcome.Question) }
     val chosen = entries?.firstOrNull { it.time == shown }
     val home = Home(current, agy.working == AgyService.ASKING, watching, entries)
@@ -183,7 +187,11 @@ private fun Pages(intent: Intent) {
         }
         if (asking) {
             BackHandler { asking = false }
-            key(typed) { AskSheet(typed, { asking = false }) { asking = false; on.showWork(); if (AgyService.state.value.working != null) page = MainActivity.HOME } }
+            key(typed) { AskSheet(
+                typed, onClose = { asking = false },
+                onStarted = { asking = false; on.showWork(); if (AgyService.state.value.working != null) page = MainActivity.HOME },
+                askPermission = { name, next -> then = next; permission.launch(name) },
+            ) }
         }
     }
 }
@@ -206,7 +214,8 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
                 mic = has(Manifest.permission.RECORD_AUDIO), contacts = has(Manifest.permission.READ_CONTACTS), notifications = has(Manifest.permission.POST_NOTIFICATIONS),
                 shizukuRuns = Phone.running(), screenControl = Phone.problem() == null,
                 model = news.first, modelNews = news.second?.let { "Downloading, %.1f of 3.5 GB".format(it / 1e9) }.orEmpty(),
-                sideKey = ctx.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT),
+                wake = WakeService.wanted(ctx) && has(Manifest.permission.RECORD_AUDIO),
+                assistant = ctx.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT),
             )
             delay(2_000)
         }
@@ -225,7 +234,12 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
         override fun hidden(on: Boolean) { TaskService.setHidden(ctx, on); setup = setup.copy(hidden = on) }
         override fun gemini() = open(MainActivity.SIGN_IN)
         override fun model() = Gemma.download(ctx)
-        override fun sideKey() = ctx.go(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+        override fun assistant() = ctx.go(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+        override fun wake(on: Boolean) {
+            if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return mic()
+            WakeService.set(ctx, on)
+            setup = setup.copy(wake = on)
+        }
         override fun clearHistory() = History.clear(ctx)
         override fun tests() = open(MainActivity.TESTS)
     }

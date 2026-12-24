@@ -47,7 +47,9 @@ android {
             useLegacyPackaging = true
             // Keep only the runtime for the Fold's NPU (Hexagon v75).
             excludes += setOf("**/libQnnHtpPrepare.so", "**/libQnnDsp*.so", "**/libQnnGpu.so",
-                "**/libQnnHtpV68*.so", "**/libQnnHtpV69*.so", "**/libQnnHtpV73*.so", "**/libQnnHtpV79*.so", "**/libQnnHtpV81*.so", "**/libQnnHtpV85*.so", "**/libLiteRtCompilerPlugin_Qualcomm.so")
+                "**/libQnnHtpV68*.so", "**/libQnnHtpV69*.so", "**/libQnnHtpV73*.so", "**/libQnnHtpV79*.so", "**/libQnnHtpV81*.so", "**/libQnnHtpV85*.so", "**/libLiteRtCompilerPlugin_Qualcomm.so",
+                // The wake words only need the Java half of sherpa-onnx.
+                "**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
         }
     }
 }
@@ -65,6 +67,8 @@ dependencies {
     // NPU test build of Gemma: LiteRT's Qualcomm bridge and Qualcomm's runtime. The bridge must match LiteRT-LM's version.
     implementation(libs.litert.npu.qualcomm)
     implementation(libs.qnn.runtime)
+    // Hears "Okay Agent". Its model is in assets/wake (sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01, Apache 2.0).
+    implementation(libs.sherpa.onnx)
     // Reads and touches other apps' screens as the shell user.
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
