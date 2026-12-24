@@ -46,22 +46,23 @@ class TaskService : Service() {
         val goal = intent?.getStringExtra(GOAL).orEmpty()
         val small = intent?.getBooleanExtra(SMALL, false) ?: false
         val thinking = intent?.getIntExtra(THINKING, 0) ?: 0
+        val npu = intent?.getBooleanExtra(NPU, false) ?: false
         job = scope.launch {
-            val result = try { work(goal, small, thinking) } catch (e: Exception) { "Failed: ${e.message ?: e}" }
+            val result = try { work(goal, small, thinking, npu) } catch (e: Exception) { "Failed: ${e.message ?: e}" }
             say(result)
             stopSelf()
         }
         return START_NOT_STICKY
     }
 
-    private suspend fun work(goal: String, small: Boolean, thinking: Int): String {
+    private suspend fun work(goal: String, small: Boolean, thinking: Int, npu: Boolean): String {
         val (label, packageName) = Actions.appIn(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
         Phone.problem()?.let { return it }
         return Phone.use(this) { phone ->
             // Before the model: loading it makes Android close other apps, so it must not be for nothing.
             Screen.of(Node.parse(JSONObject(phone.screen())))
             say("Loading Gemma")
-            val loaded = Gemma.open(this, file = if (small) Gemma.small(this) else Gemma.model(this))
+            val loaded = if (npu) Gemma.openNpu(this, small) else Gemma.open(this, file = if (small) Gemma.small(this) else Gemma.model(this))
             try {
                 say("Loaded on ${loaded.backend} in ${loaded.loadMs} ms")
                 // The app opens where the user left it, so nothing of theirs is closed.
@@ -107,6 +108,7 @@ class TaskService : Service() {
         private const val STOP = "stop"
         private const val GOAL = "goal"
         private const val SMALL = "small"
+        private const val NPU = "npu"
         private const val THINKING = "thinking"
         private const val CHANNEL = "tasks"
         private const val NOTIFICATION = 2
@@ -116,7 +118,7 @@ class TaskService : Service() {
         val state: StateFlow<String> = mutable.asStateFlow()
 
         /** [thinking] is how many tokens the model may think before each step. */
-        fun start(ctx: Context, goal: String, small: Boolean = false, thinking: Int = 0) = ContextCompat.startForegroundService(ctx,
-            Intent(ctx, TaskService::class.java).putExtra(GOAL, goal).putExtra(SMALL, small).putExtra(THINKING, thinking))
+        fun start(ctx: Context, goal: String, small: Boolean = false, thinking: Int = 0, npu: Boolean = false) = ContextCompat.startForegroundService(ctx,
+            Intent(ctx, TaskService::class.java).putExtra(GOAL, goal).putExtra(SMALL, small).putExtra(THINKING, thinking).putExtra(NPU, npu))
     }
 }
