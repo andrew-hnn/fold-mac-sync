@@ -11,8 +11,8 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 
 /**
- * The watch's signing key, in the Android Keystore. It only signs while the watch is unlocked, and a watch
- * with a PIN locks when it comes off the wrist, so a signature means "on the wrist of whoever entered the PIN".
+ * The watch's signing key, in the Android Keystore. It only signs while the watch is unlocked. That it is also on
+ * the wrist is checked by [Wrist].
  */
 object WatchKey {
     private const val ALIAS = "mac-unlock"
