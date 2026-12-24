@@ -60,18 +60,22 @@ object LiveNotice {
             .createNotificationChannel(NotificationChannel(CHANNEL, "Tasks", NotificationManager.IMPORTANCE_LOW))
         val words = words(work)
         val running = work.outcome == null
-        // All a locked phone shows: the goal, the app and the options can be private.
+        // All a locked phone may show: the goal, the app, the steps and the options can be private. How far it is isn't.
         val public = Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(if (running) "Agent is working" else "Agent has finished")
-            .build()
+            .setOngoing(running)
+        if (running) {
+            promote(public, words)
+            if (work.at > 0) public.setContentText("Step ${work.at} of ${work.plan.size}").setStyle(style(work, words))
+        }
         val builder = Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(words.title)
             .setContentText(words.line)
             .setStyle(style(work, words))
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setPublicVersion(public)
+            .setPublicVersion(public.build())
             .setOnlyAlertOnce(true)
             .setOngoing(running)
             .setAutoCancel(!running)
@@ -80,14 +84,24 @@ object LiveNotice {
         if (running) {
             builder.setCategory(Notification.CATEGORY_PROGRESS)
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-                .addExtras(Bundle().apply { putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true) })
                 .addAction(action("Stop", stop))
-            if (Build.VERSION.SDK_INT >= 36) builder.setShortCriticalText(words.chip)
+            promote(builder, words)
         } else if (work.outcome is Outcome.HandOff || work.outcome is Outcome.Question) {
             builder.addAction(action("Open", open))
         }
         return builder.build()
     }
+
+    /** Asks to be a Live Update. */
+    private fun promote(builder: Notification.Builder, words: Words) {
+        builder.addExtras(Bundle().apply {
+            putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true)
+            putBoolean(SAMSUNG, true)
+        })
+        if (Build.VERSION.SDK_INT >= 36) builder.setShortCriticalText(words.chip)
+    }
+    /** Not documented: One UI then shows a Live Update from an app that isn't on Samsung's own list. */
+    private const val SAMSUNG = "android.ongoingActivityNoti.automation"
 
     private fun action(title: String, intent: PendingIntent) = Notification.Action.Builder(null as Icon?, title, intent).build()
 
