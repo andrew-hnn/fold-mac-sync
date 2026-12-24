@@ -54,11 +54,13 @@ class Plan(val kind: Kind, val goal: String) {
 """ + when (kind) {
         Kind.RIDE -> """- destination (text): as the app shows it.
 - place_from (text): request, profile, saved or recent.
+- found (list of texts): every ride for that vehicle that you compared, each as "name, price".
 - choice (text): the kind of ride, as the app shows it.
 - price (number): in whole đồng, as shown now.
 - minutes (number): the wait, as shown now.
 """
         Kind.ORDER -> """- choice (text): the item, as the app shows it.
+- found (list of texts): the items you compared, each as "name, price".
 - shop (text): as the app shows it.
 - options (list of texts): what is selected.
 - price (number): for the whole, in whole đồng, as shown now.

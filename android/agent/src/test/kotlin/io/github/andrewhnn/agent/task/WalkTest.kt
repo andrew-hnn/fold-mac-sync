@@ -57,6 +57,15 @@ class WalkTest {
         assertEquals("tap \"Saver Bike, 52.000₫\"", walk.name(walk.choose(screen("Saver Bike, 52.000₫", "Saver Car, 104.000₫", bottom = "Book"))))
     }
 
+    @Test fun keepsWhatItFound() {
+        val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","vehicle":"bike","tier":"cheapest"}"""), model({ "" }), {})
+        walk.choose(list)
+        assertEquals(listOf(Option("Saver Bike", "52,000₫, 3 min", true), Option("Standard Bike", "58,000₫, 3 min")), walk.options)
+        val end = walk.choose(list) as Walk.Move.End
+        assertEquals(Outcome.HandOff(end.message, "Book"), Outcome.of(end.message))
+        assertEquals(true, Outcome.of("I need you: Which one?") is Outcome.Question && Outcome.of("I got stuck: x") is Outcome.Failed)
+    }
+
     @Test fun leavesAFarSavedPlace() {
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"trường"}"""), model({ "places" }, "saved places" to "Saved", "recently" to "Recent", "clearly that place" to "University"), {})
         assertEquals("tap \"Saved\"", walk.name(walk.choose(screen("field:Where to?", "Recent", "Saved"))))

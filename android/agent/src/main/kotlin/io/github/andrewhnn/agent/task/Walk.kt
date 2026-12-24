@@ -31,6 +31,12 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
     private var atEnd = false
     private var note = ""
 
+    /** What was done, to repeat it on another screen. */
+    val acts = mutableListOf<Act>()
+    /** What there was to choose from. */
+    var options: List<Option> = emptyList()
+        private set
+
     suspend fun run(app: String, phone: Hands): String {
         var before = ""
         var last: Move? = null
@@ -49,6 +55,14 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
             val t0 = System.currentTimeMillis()
             val move = choose(screen)
             say("Step $step: ${name(move)}, chosen in ${System.currentTimeMillis() - t0} ms")
+            when (move) {
+                is Move.Tap -> acts += Act.Tap(move.item.label)
+                is Move.Type -> acts += Act.Type(move.item.label, move.text)
+                Move.Scroll -> acts += Act.Down
+                Move.Up -> acts += Act.Up
+                Move.Back -> acts += Act.Back
+                Move.Wait, is Move.End -> {}
+            }
             when (move) {
                 is Move.Tap -> phone.tap(move.item.x, move.item.y)
                 is Move.Type -> if (!phone.type(move.item.x, move.item.y, move.text)) phone.tap(move.item.x, move.item.y)
@@ -176,6 +190,7 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
                 return Move.End("I need you: " + if (list.isEmpty()) "I can't find a $vehicle ride here. Which one do you want?" else "Which ride do you want? There is ${list.values.joinToString("; ")}.")
             }
         }.also { chosen = it }
+        options = list.values.map { Option(it.name, listOfNotNull(it.price?.let { p -> "%,d₫".format(java.util.Locale.ROOT, p) }, it.minutes?.let { m -> "$m min" }).joinToString(", "), it == goal) }
         val row = row(s, goal.inside ?: goal.name) ?: return if (ups++ < 4) Move.Up else stuckAt("the list of rides")
         if (!switched) {
             switched = true
@@ -216,7 +231,7 @@ Use 0 when none is clearly what the user wants. A wrong ride is worse than 0."""
     // An order
 
     /** Only what the user said: a small model fills in options by itself. */
-    private val options = list("options").filter { plain(plan.goal).contains(plain(it)) }.toMutableList()
+    private val wanted = list("options").filter { plain(plan.goal).contains(plain(it)) }.toMutableList()
     private var found: Screen.Item? = null
     private var reads = 0
 
@@ -253,13 +268,13 @@ Use 0 when none is clearly what the user wants. A wrong ride is worse than 0."""
     private fun ordering(s: Screen): Move {
         val name = found?.let(::head) ?: plain(want("item"))
         if (s.items.none { plain(it.label).contains(name) || plain(it.label).contains(plain(want("item"))) }) return Move.End("I need you: This isn't the page of \"${want("item")}\". Please check it.")
-        while (options.isNotEmpty()) {
-            val option = options.first()
-            s.items.firstOrNull { !it.field && !Guard.last(it, s) && plain(it.label).contains(plain(option)) && plain(want("item")) !in plain(it.label) }?.let { options.removeAt(0); if (!it.on) return Move.Tap(it) else null } ?: Unit
-            if (options.firstOrNull() != option) continue
+        while (wanted.isNotEmpty()) {
+            val option = wanted.first()
+            s.items.firstOrNull { !it.field && !Guard.last(it, s) && plain(it.label).contains(plain(option)) && plain(want("item")) !in plain(it.label) }?.let { wanted.removeAt(0); if (!it.on) return Move.Tap(it) else null } ?: Unit
+            if (wanted.firstOrNull() != option) continue
             // The page can be longer than the screen.
             if (reads++ < 4 && !atEnd) return Move.Scroll
-            options.removeAt(0)
+            wanted.removeAt(0)
             pick(s.items.filter { !it.field && !it.on && !Guard.last(it, s) }, "Which line selects \"$option\"? Use 0 when the page doesn't offer it.", s)?.let { return Move.Tap(it) }
             note += (if (note.isEmpty()) "" else ", ") + "check \"$option\""
         }

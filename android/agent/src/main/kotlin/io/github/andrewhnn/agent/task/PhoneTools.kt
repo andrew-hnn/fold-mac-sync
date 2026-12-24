@@ -12,6 +12,11 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
     /** Set once the user takes over. No tool works after that. */
     @Volatile var ended: String? = null
         private set
+    /** What was done, to repeat it on another screen. */
+    val acts = mutableListOf<Act>()
+    /** What there was to choose from, as the model reports it at the end. */
+    var options: List<Option> = emptyList()
+        private set
     private var plan: Plan? = null
     private var started = false
     private var screen: Screen? = null
@@ -64,7 +69,10 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         val now = screen ?: return look("")
         if (name == "finish") {
             val r = form(args, "result") ?: return "The result must be a JSON object, as text, with the fields from classify."
-            return plan.problem(r, now) ?: end(plan.summary(r, now))
+            plan.problem(r, now)?.let { return it }
+            options = r.optJSONArray("found")?.let { a -> (0 until minOf(a.length(), 12)).map { a.optString(it) } }.orEmpty().filter { it.isNotBlank() }
+                .map { Option(it.substringBefore(", ").take(40), it.substringAfter(", ", "").take(40), it.substringBefore(", ").equals(r.optString("choice").trim(), ignoreCase = true)) }
+            return end(plan.summary(r, now))
         }
         val target = args.optString("id").toIntOrNull()?.let(now::item)
         tapped = target?.label.orEmpty()
@@ -74,18 +82,18 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
                 target == null -> "That line isn't on the screen."
                 Guard.last(target, now) -> "\"${target.label}\" is the user's tap. Call finish with status ready and that button."
                 Guard.never(target, now) -> "Tapping \"${target.label}\" isn't allowed."
-                else -> { phone.tap(target.x, target.y); look("Tapped \"${target.label}\".") }
+                else -> { acts += Act.Tap(target.label); phone.tap(target.x, target.y); look("Tapped \"${target.label}\".") }
             }
             "type" -> when {
                 target?.field != true -> "That line isn't a text field."
                 Guard.usersOwn(target) -> "Typing into \"${target.label}\" isn't allowed."
-                phone.type(target.x, target.y, args.optString("text")) -> look("Typed.")
+                phone.type(target.x, target.y, args.optString("text")) -> { acts += Act.Type(target.label, args.optString("text")); look("Typed.") }
                 else -> "The app didn't take the text. Tap the field first."
             }
             "read_all" -> all(now)
-            "scroll_down" -> { phone.scroll(now, 0.7, 0.3); look("Scrolled down.") }
-            "scroll_up" -> { phone.scroll(now, 0.3, 0.7); look("Scrolled up.") }
-            "back" -> { phone.key(KEY_BACK); look("Went back.") }
+            "scroll_down" -> { acts += Act.Down; phone.scroll(now, 0.7, 0.3); look("Scrolled down.") }
+            "scroll_up" -> { acts += Act.Up; phone.scroll(now, 0.3, 0.7); look("Scrolled up.") }
+            "back" -> { acts += Act.Back; phone.key(KEY_BACK); look("Went back.") }
             else -> "There is no tool called $name."
         }
     }

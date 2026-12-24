@@ -18,6 +18,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -27,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -48,6 +51,7 @@ import io.github.andrewhnn.agent.task.Plan
 import io.github.andrewhnn.agent.task.Screen
 import io.github.andrewhnn.agent.task.TaskService
 import io.github.andrewhnn.agent.task.Walk
+import io.github.andrewhnn.agent.task.Work
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -263,14 +267,22 @@ private fun AboutYou() {
 private fun Tasks() {
     val ctx = LocalContext.current
     val state by TaskService.state.collectAsState()
+    val work by Work.now.collectAsState()
     var goal by rememberSaveable { mutableStateOf("") }
     Text("Tasks", style = MaterialTheme.typography.titleLarge)
     Text("Gemma or Gemini works inside the app you name, for example \"đặt một ly cà phê sữa trên Grab\". You place the order yourself.", style = MaterialTheme.typography.bodyMedium)
     TextButton(onClick = { Phone.askPermission() }) { Text("Allow screen control") }
+    var hidden by remember { mutableStateOf(TaskService.hidden(ctx)) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Switch(hidden, { hidden = it; TaskService.setHidden(ctx, it) })
+        Text("Work out of sight, and show the app when it's ready", style = MaterialTheme.typography.bodyMedium)
+    }
     OutlinedTextField(goal, { goal = it }, label = { Text("What should it do?") }, modifier = Modifier.fillMaxWidth())
     Button(onClick = { TaskService.start(ctx, goal.trim(), small = Gemma.npuReady(ctx) || Gemma.small(ctx).exists(), npu = Gemma.npuReady(ctx)) }, enabled = goal.isNotBlank()) { Text("Start with Gemma") }
     Button(onClick = { TaskService.startGemini(ctx, goal.trim()) }, enabled = goal.isNotBlank()) { Text("Start with Gemini") }
     Text("With Gemini, the text on each screen of that app goes to Google. That can include your address.", style = MaterialTheme.typography.bodySmall)
+    if (work.steps.isNotEmpty()) Text(work.steps.joinToString("\n") { "• $it" }, style = MaterialTheme.typography.bodyMedium)
+    if (work.options.isNotEmpty()) Text(work.options.joinToString("\n") { "${if (it.chosen) "✓" else "–"} ${it.name}  ${it.detail}" }, style = MaterialTheme.typography.bodyMedium)
     if (state.isNotEmpty()) SelectionContainer { Text(state, style = MaterialTheme.typography.bodyMedium) }
 }
 

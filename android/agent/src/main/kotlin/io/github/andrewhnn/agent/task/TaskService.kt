@@ -1,32 +1,31 @@
 package io.github.andrewhnn.agent.task
 
-import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.drawable.Icon
 import android.os.IBinder
 import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.andrewhnn.agent.Actions
 import io.github.andrewhnn.agent.Agy
 import io.github.andrewhnn.agent.Gemma
+import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.Profile
-import io.github.andrewhnn.agent.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /**
@@ -38,6 +37,11 @@ class TaskService : Service() {
     private var job: Job? = null
     @Volatile private var agy: Process? = null
 
+    @Volatile private var ended = false
+    @Volatile private var app: String? = null
+    /** Completed when the user taps Open. */
+    private val opened = Channel<Unit>(Channel.CONFLATED)
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -46,9 +50,15 @@ class TaskService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        startForeground(NOTIFICATION, notification("Starting"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        if (job != null) return START_NOT_STICKY
+        if (intent?.action == OPEN) {
+            opened.trySend(Unit)
+            if (job == null) stopSelf()
+            return START_NOT_STICKY
+        }
         val goal = intent?.getStringExtra(GOAL).orEmpty()
+        if (job == null) Work.update { Work(goal) }
+        startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        if (job != null) return START_NOT_STICKY
         val small = intent?.getBooleanExtra(SMALL, false) ?: false
         val thinking = intent?.getIntExtra(THINKING, 0) ?: 0
         val npu = intent?.getBooleanExtra(NPU, false) ?: false
@@ -56,30 +66,82 @@ class TaskService : Service() {
         job = scope.launch {
             val result = try { if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu) } catch (e: Exception) { if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
             say(result)
+            Work.update { it.copy(outcome = Outcome.of(result)) }
+            ended = true
+            // The result stays in the notification after the service has ended.
+            stopForeground(STOP_FOREGROUND_DETACH)
+            show()
             stopSelf()
         }
         return START_NOT_STICKY
     }
 
+    /** What a model did in the app, and what there was to choose from. */
+    private class Done(val text: String, val acts: List<Act> = emptyList(), val options: List<Option> = emptyList())
+
+    /** Runs [block] in the app, on a hidden display when the phone allows one and else on the real one, and gives back the app. */
+    private suspend fun inApp(label: String, app: String, block: suspend (Hands) -> Done): String = Phone.use(this) { phone ->
+        this.app = app
+        val component = packageManager.getLaunchIntentForPackage(app)!!.component!!.flattenToString()
+        var display = if (hidden(this)) phone.hide().coerceAtLeast(0) else 0
+        if (display != 0 && phone.launch(display, component) != IPhoneService.OPENED) {
+            phone.leave(display)
+            display = 0
+        }
+        if (display == 0) phone.launch(0, component)
+        Work.update { it.copy(app = label, route = if (display == 0) Route.REAL else Route.HIDDEN) }
+        step("Opened $label")
+        val hands = DisplayHands(phone, display)
+        try {
+            waitFor(hands, app)
+            val done = block(hands)
+            Work.update { it.copy(options = done.options) }
+            when {
+                display == 0 -> done.text
+                phone.changed(display, 0) == IPhoneService.GONE -> "Stopped, because you opened $label."
+                else -> giveBack(phone, display, component, app, done)
+            }
+        } finally { if (display != 0 && phone.asBinder().isBinderAlive) phone.leave(display) }
+    }
+
+    /** Waits for the user to tap Open, then brings the app to the real screen, at the same place. */
+    private suspend fun giveBack(phone: IPhoneService, display: Int, component: String, app: String, done: Done): String {
+        say(done.text)
+        Work.update { it.copy(outcome = Outcome.of(done.text)) }
+        show()
+        while (true) {
+            withTimeoutOrNull(KEEP_MS) { opened.receive() } ?: return "${done.text}\nIt waited ${KEEP_MS / 60_000} minutes, so I closed the app again."
+            when (phone.show(display)) {
+                IPhoneService.MOVED -> return done.text
+                IPhoneService.LOCKED -> say("Unlock the phone, then tap Open again.")
+                IPhoneService.RESTARTED -> break
+                else -> { phone.leave(display); phone.launch(0, component); break }
+            }
+        }
+        Work.update { it.copy(route = Route.REAL, outcome = null) }
+        step("Doing the same steps again on your screen")
+        val hands = DisplayHands(phone)
+        waitFor(hands, app)
+        Replay(done.acts, app, hands, ::say).run()?.let { return "I need you: $it" }
+        return done.text + Replay.priceChange(Work.now.value.options.firstOrNull { it.chosen }, Screen.of(Node.parse(JSONObject(hands.screen()))))?.let { "\n$it" }.orEmpty()
+    }
+
     private suspend fun work(goal: String, small: Boolean, thinking: Int, npu: Boolean): String {
         val (label, packageName) = Actions.appIn(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
         Phone.problem()?.let { return it }
-        return Phone.use(this) { service ->
-            val phone = DisplayHands(service)
-            // Before the model: loading it makes Android close other apps, so it must not be for nothing.
-            phone.read()
-            say("Loading Gemma")
+        return inApp(label, packageName) { hands ->
+            step("Loading Gemma")
             val loaded = if (npu) Gemma.openNpu(this, small) else Gemma.open(this, file = if (small) Gemma.small(this) else Gemma.model(this))
             try {
                 say("Loaded on ${loaded.backend} in ${loaded.loadMs} ms")
-                open(phone, label, packageName)
                 val about = Profile.with(this, goal)
                 val plan = Plan.make(goal, label, about) { rules, situation -> Gemma.decide(loaded.engine, rules, situation) }
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
+                step("Working in $label")
                 val think = { rules: String, situation: String -> Gemma.decide(loaded.engine, rules, situation, thinking) }
                 // Without thinking, a small model loses its way when it has to plan and act at once.
-                if (thinking == 0) Walk(plan, think, ::say).run(packageName, phone)
-                else Task(about, packageName, phone, plan, think, ::say).run()
+                if (thinking == 0) Walk(plan, think, ::say).let { Done(it.run(packageName, hands), it.acts, it.options) }
+                else Done(Task(about, packageName, hands, plan, think, ::say).run())
             } finally { loaded.engine.close() }
         }
     }
@@ -89,13 +151,11 @@ class TaskService : Service() {
         val (label, packageName) = Actions.appIn(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
         Phone.problem()?.let { return it }
         if (!Agy.signedIn(this)) return "Sign in to Gemini in Agent first."
-        return Phone.use(this) { service ->
-            val phone = DisplayHands(service)
-            open(phone, label, packageName)
-            val tools = PhoneTools(packageName, phone, goal, ::say)
+        return inApp(label, packageName) { hands ->
+            val tools = PhoneTools(packageName, hands, goal, ::say)
             tools.look("")
-            tools.ended?.let { return@use it }
-            say("Asking Gemini")
+            tools.ended?.let { return@inApp Done(it) }
+            step("Gemini is working in $label")
             val prompt = "${PhoneTools.RULES}\n\nGoal: ${Profile.with(this, goal)}\n\nThe app is open."
             val args = arrayOf("-p", prompt, "--output-format", "json", "--mode", "default") +
                 if (model.isEmpty()) emptyArray() else arrayOf("--model", model)
@@ -104,18 +164,16 @@ class TaskService : Service() {
             }
             val reply = runCatching { JSONObject(r.out) }.getOrNull()
             say("Gemini took ${r.ms} ms in all, exit ${r.code}. ${r.err.take(300)}")
-            tools.ended ?: reply?.optString("response")?.ifBlank { null } ?: "Gemini gave no answer. ${reply?.optString("error").orEmpty()}"
+            Done(tools.ended ?: reply?.optString("response")?.ifBlank { null } ?: "Gemini gave no answer. ${reply?.optString("error").orEmpty()}", tools.acts, tools.options)
         }
     }
 
-    /** Opens the app where the user left it, so nothing of theirs is closed. Waits at most 20 s for its first screen. */
-    private suspend fun open(phone: Hands, label: String, app: String) {
-        startActivity(packageManager.getLaunchIntentForPackage(app)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        say("Opened $label")
+    /** Waits at most 20 s for the app's first screen. */
+    private suspend fun waitFor(hands: Hands, app: String) {
         repeat(10) {
             delay(2_000)
-            check(phone.alive()) { LOST }
-            val screen = runCatching { phone.read() }.getOrNull()
+            check(hands.alive()) { LOST }
+            val screen = runCatching { hands.read() }.getOrNull()
             if (screen?.app == app && screen.items.size >= 5) { delay(2_000); return }
         }
     }
@@ -128,35 +186,44 @@ class TaskService : Service() {
     private fun say(line: String) {
         Log.i("AgentProbe", line)
         mutable.value = line
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(line))
     }
 
-    private fun notification(text: String): Notification {
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, "Tasks", NotificationManager.IMPORTANCE_LOW))
-        val stop = PendingIntent.getService(this, 2, Intent(this, TaskService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("Agent is working")
-            .setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text))
-            .addAction(Notification.Action.Builder(null as Icon?, "Stop", stop).build())
-            .build()
+    /** A step the notification shows, so nothing private. */
+    private fun step(line: String) {
+        say(line)
+        Work.update { it.copy(steps = it.steps + line) }
+        show()
     }
+
+    private fun show() = getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
+
+    /** While the app waits on the hidden display, Open brings it over. After that it only opens the app. */
+    private fun notification() = LiveNotice.build(this, Work.now.value, button(STOP, 2), if (ended) launcher() ?: button(OPEN, 3) else button(OPEN, 3))
+
+    private fun launcher() = app?.let { packageManager.getLaunchIntentForPackage(it) }?.let { PendingIntent.getActivity(this, 4, it, PendingIntent.FLAG_IMMUTABLE) }
+
+    private fun button(action: String, code: Int) =
+        PendingIntent.getService(this, code, Intent(this, TaskService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE)
 
     companion object {
         private const val STOP = "stop"
+        private const val OPEN = "open"
+        /** How long a finished app waits on the hidden display. */
+        private const val KEEP_MS = 10 * 60_000L
         private const val GOAL = "goal"
         private const val SMALL = "small"
         private const val NPU = "npu"
         private const val GEMINI = "gemini"
         private const val THINKING = "thinking"
-        private const val CHANNEL = "tasks"
         private const val NOTIFICATION = 2
 
         private val mutable = MutableStateFlow("")
         /** The latest line about the running or last task. */
         val state: StateFlow<String> = mutable.asStateFlow()
+
+        /** Whether tasks run on a hidden display. */
+        fun hidden(ctx: Context) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).getBoolean("hidden", true)
+        fun setHidden(ctx: Context, on: Boolean) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).edit().putBoolean("hidden", on).apply()
 
         /** Gives the task to Gemini. An empty [model] is agy's own choice. */
         fun startGemini(ctx: Context, goal: String, model: String = "") = ContextCompat.startForegroundService(ctx,

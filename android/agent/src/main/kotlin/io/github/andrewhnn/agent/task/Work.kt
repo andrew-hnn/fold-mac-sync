@@ -20,6 +20,18 @@ sealed interface Outcome {
     data class HandOff(override val text: String, val button: String = "") : Outcome
     data class Question(override val text: String) : Outcome
     data class Failed(override val text: String) : Outcome
+
+    companion object {
+        private val BUTTON = Regex("Tap \"(.+)\" yourself\\.$")
+
+        /** From the sentence that a task ends with, see [Plan.summary]. */
+        fun of(text: String): Outcome = when {
+            text.startsWith("Ready: ") -> HandOff(text, BUTTON.find(text)?.groupValues?.get(1).orEmpty())
+            text.startsWith("Done") -> HandOff(text)
+            text.startsWith("I need you: ") -> Question(text)
+            else -> Failed(text)
+        }
+    }
 }
 
 /** Everything the notification and Agent's own screen show about the running or last task. */
