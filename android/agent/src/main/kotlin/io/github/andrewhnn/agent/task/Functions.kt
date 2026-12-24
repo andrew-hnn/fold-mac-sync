@@ -111,10 +111,13 @@ class Functions(private val listed: String, private val call: (app: String, id: 
         }
 
         /**
-         * ASSUMED argument shapes for schema functions, which the phone lists without parameters. Not checked on the
-         * phone: correct them from the errors of the first real calls.
+         * ASSUMED argument shapes for schema functions, which the phone lists without parameters. Each takes one object
+         * named after the schema. What is inside is not checked on the phone: correct it from the errors of real calls.
          */
         private val ASSUMED = mapOf(
+            // These two ran on the phone with nothing filled in.
+            "findAlarms" to "findAlarmsParams: {}",
+            "findTimers" to "findTimersParams: {}",
             "createAlarm" to "createAlarmParams: {hour: int, minute: int, label?: string}",
             "createTimer" to "createTimerParams: {durationMillis: long, label?: string}",
             "createNote" to "createNoteParams: {title: string, content: string}",
