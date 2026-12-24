@@ -50,6 +50,7 @@ service. Still to watch:
 - helper programs agy unpacks and runs: probably blocked too. Commands in `/system/bin` are not affected.
 
 ## Known risks
-E4B loaded on the Fold in 23 s with a 4,096-token context. At 16,384 on the GPU Recap was killed and Play services
+E4B in Agent on the Fold (GPU, 4,096 tokens, one minute of audio): 20 s to load, 15 s to answer, 4.6 GB at peak, and
+Android closed 57 background processes to make room. So plain code handles simple commands, and Gemma loads only when needed. At 16,384 on the GPU Recap was killed and Play services
 crashed, so stay at 8,192 or less; 8,192 itself is untested. 4,096 tokens hold about 2.5 minutes of audio, so longer
 recordings are summarised in parts. If E4B can't stay resident during normal use, offline tasks need a smaller model. Shizuku needs a restart after reboot.

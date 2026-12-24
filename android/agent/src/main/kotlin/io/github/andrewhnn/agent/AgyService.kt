@@ -81,6 +81,7 @@ class AgyService : Service() {
     /** Shows Google's page address, then waits for [submitCode]. The code and address are never logged. */
     private fun signIn() {
         if (Agy.signedIn(this)) return
+        codeSent = false
         val login = Agy.start(this, "login", "--no-browser").also { process = it }
         val reader = thread {
             val text = StringBuilder()
@@ -101,7 +102,11 @@ class AgyService : Service() {
             error("Sign-in took longer than 10 minutes. Try again.")
         }
         reader.join(2_000)
-        check(Agy.signedIn(this)) { "Google didn't accept the sign-in. Try again with a new code." }
+        check(Agy.signedIn(this)) {
+            // agy gives up by itself after about 5 minutes without a code.
+            if (codeSent) "Google didn't accept the sign-in. Try again with a new code."
+            else "Sign-in ended before a code was entered. It allows about 5 minutes. Try again."
+        }
     }
 
     private fun ask(prompt: String) {
@@ -144,6 +149,7 @@ class AgyService : Service() {
         @Volatile private var job: Thread? = null
         @Volatile private var process: Process? = null
         @Volatile private var stopped = false
+        @Volatile private var codeSent = false
 
         fun install(ctx: Context) = send(ctx, INSTALL)
         fun signIn(ctx: Context) = send(ctx, SIGN_IN)
@@ -153,6 +159,7 @@ class AgyService : Service() {
         /** Hands the code from Google's page to agy. */
         fun submitCode(code: String) {
             val p = process ?: return
+            codeSent = true
             thread { runCatching { p.outputStream.apply { write((code.trim() + "\n").toByteArray()); flush() } } }
         }
 
