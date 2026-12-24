@@ -49,6 +49,9 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     /// For each step: connecting, discovery, subscribing, answering.
     private static let connectTimeout: TimeInterval = 6
     private static let retryAfter: TimeInterval = 3
+    /// A watch whose app is frozen with the screen off answers as soon as the screen wakes, so waiting on the open
+    /// connection is quicker than trying again. Bluetooth itself gives up after 30 s.
+    private static let subscribeTimeout: TimeInterval = 25
     /// After several failures in a row, so an unreachable watch isn't woken all the time.
     private static let maxRetryAfter: TimeInterval = 30
     /// A watch that is off the wrist would otherwise be woken again and again.
@@ -63,6 +66,7 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var signalTimer: DispatchWorkItem?
     private var notBefore: [UUID: Date] = [:]
     private var failures = 0
+    private var weakLoggedAt = Date.distantPast
     private var filters: [UUID: SignalFilter] = [:]
 
     private var nonce: Data?
@@ -136,7 +140,7 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         appLog.notice("Watch unlock: \(reason, privacy: .public)")
         let wasPairing = codeShown, wasAsking = isAsking
         failures = wasPairing || wasAsking ? 0 : failures + 1
-        var pause = min(Self.retryAfter * pow(2, Double(max(0, failures - 2))), Self.maxRetryAfter)
+        var pause = failures == 1 ? 0 : min(Self.retryAfter * pow(2, Double(max(0, failures - 2))), Self.maxRetryAfter)
         if case .attach = job, !isAttached { pause = Self.attachRetryAfter }
         if let p = peripheral { notBefore[p.identifier] = Date().addingTimeInterval(pause) }
         drop()
@@ -209,6 +213,7 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         case (.challenge(let pairing, _), .proof(let signature)):
             guard isAsking, verify(.unlock, signature, pairing) else { return giveUp("bad proof") }
             isAsking = false
+            appLog.notice("Watch unlock: confirmed on the watch")
             job = .attach(pairing)
             attached()
             onProof?()
@@ -292,7 +297,14 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         switch job {
         case .measure: return
         // Connecting takes a moment, so it starts at the first strong reading; asking waits for a steady signal.
-        case .challenge(_, let minRSSI): guard rssi >= minRSSI else { return }
+        case .challenge(_, let minRSSI):
+            guard rssi >= minRSSI else {
+                if weakLoggedAt.timeIntervalSinceNow < -10 {
+                    weakLoggedAt = Date()
+                    appLog.notice("Watch unlock: seen at \(rssi) dBm, needs \(minRSSI)")
+                }
+                return
+            }
         case .pair, .attach: break
         }
         if let date = notBefore[p.identifier], date > Date() { return }
@@ -336,7 +348,7 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         guard requestChar != nil, let reply = service.characteristics?.first(where: { $0.uuid == Self.reply }) else {
             return giveUp("no characteristics")
         }
-        arm(Self.connectTimeout, "subscribing timed out")
+        arm(Self.subscribeTimeout, "subscribing timed out")
         p.setNotifyValue(true, for: reply)
     }
 

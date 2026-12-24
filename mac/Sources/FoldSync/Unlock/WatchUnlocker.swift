@@ -92,6 +92,7 @@ final class WatchUnlocker: ObservableObject {
         central.onLockRequested = { [weak self] in
             guard let self, !self.locked else { return }
             self.lastResult = "Locked from the watch"
+            appLog.notice("Watch unlock: Lock Mac on the watch")
             self.lockedByWatch = true
             LockScreen.lock()
         }
@@ -210,6 +211,7 @@ final class WatchUnlocker: ObservableObject {
         // Someone using the Mac keeps it open: the watch's battery may just have run out.
         guard leave.sample(rssi: signalFilter.level(at: now), near: Int(minRSSI), at: now), LockScreen.sinceInput > 10 else { return }
         lastResult = "Locked because the watch left"
+        appLog.notice("Watch unlock: the watch left, locking")
         LockScreen.lock()
     }
 
