@@ -67,33 +67,36 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         return items.mapIndexed { i, item -> (if (i > 0 && item.y - items[i - 1].y > wide) "\n" else "") + item.text + if (item.tappable && !item.field) " [button]" else "" }.joinToString("\n")
     }
 
-    /** The page as Markdown: what stands on one line stays together, a gap starts a section, and its first plain line is the heading. */
-    fun markdown(): String {
+    /** One line of the page with all that stands on it. [heading]: plain text over a group of lines. [menu]: only things to tap, by their names. */
+    data class Row(val text: String, val heading: Boolean, val menu: Boolean) {
+        val markdown get() = if (heading) "## $text" else text
+    }
+
+    /** The page line by line, which Gemma reads better than one item after another. */
+    fun rows(): List<Row> {
         val rows = mutableListOf<MutableList<Item>>()
-        for (i in items.sortedBy { it.y }) {
+        for (i in items.filter { it.text.any(Char::isLetterOrDigit) || it.field }.sortedBy { it.y }) {
             val row = rows.lastOrNull()
             if (row != null && i.y - row[0].y < height / 100) row += i else rows += mutableListOf(i)
         }
-        val gaps = rows.zipWithNext { a, b -> b[0].y - a[0].y }.sorted()
+        fun gap(n: Int) = rows[n + 1][0].y - rows[n][0].y
+        val gaps = (0 until rows.lastIndex).map(::gap).sorted()
         val wide = (gaps.getOrNull(gaps.size / 2) ?: 0) * 3 / 2
-        val out = StringBuilder()
-        rows.forEachIndexed { n, row ->
-            val first = n == 0 || row[0].y - rows[n - 1][0].y > wide
-            val last = n == rows.lastIndex || rows[n + 1][0].y - row[0].y > wide
-            val line = row.sortedBy { it.x }.joinToString(" | ") { i ->
-                when {
-                    i.field -> "`${i.text.ifEmpty { "empty field" }}`"
-                    i.text.endsWith(" (on)") -> "[x] " + i.text.removeSuffix(" (on)")
-                    i.text.endsWith(" (off)") -> "[ ] " + i.text.removeSuffix(" (off)")
-                    i.on -> "**${i.text}** (selected)"
-                    i.tappable && i.text.length < 30 -> "[${i.text}]"
-                    else -> i.text
-                }
-            }
-            if (first && n > 0) out.append('\n')
-            out.append(if (first && !last && row.size == 1 && !row[0].tappable && line.length < 60) "## " else "- ").append(line).append('\n')
+        return rows.mapIndexed { n, row ->
+            val text = left(row.sortedBy { it.x }.joinToString(" | ") { if (it.field) "field: ${it.text}" else it.text + if (it.on && !it.text.endsWith(')')) " (selected)" else "" })
+            // Not the first one: while scrolling, that can be any line.
+            val heading = n in 1 until rows.lastIndex && gap(n - 1) > wide && gap(n) <= wide && row.size == 1 && !row[0].tappable && text.length < 60
+            Row(text, heading, row.all { it.tappable && it.text.none(Char::isDigit) && it.text.split(' ').size < 6 })
         }
-        return out.toString().trim()
+    }
+
+    fun markdown() = rows().joinToString("\n") { if (it.heading) "\n## ${it.text}" else "- ${it.text}" }
+
+    /** Says what is left of "162.3 GB / 256 GB", because a small model can't subtract. */
+    private fun left(line: String) = USED.replace(line) { m ->
+        val (used, unit, all, same) = m.destructured
+        val rest = (all.replace(',', '.').toDoubleOrNull() ?: 0.0) - (used.replace(',', '.').toDoubleOrNull() ?: 0.0)
+        if (rest < 0 || unit.isNotEmpty() && !unit.equals(same, true)) m.value else "${m.value} (${"%.1f".format(java.util.Locale.ROOT, rest).removeSuffix(".0")} $same left)"
     }
 
     /** [above] is the text of what holds [n]: web pages give a row once whole and once in parts. */
@@ -154,6 +157,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     companion object {
         private const val LABEL = 90
         private const val TEXT = 400
+        private val USED = Regex("(\\d+(?:[.,]\\d+)?) ?(GB|TB|)(?: used)? ?(?:/|of) ?(\\d+(?:[.,]\\d+)?) ?(GB|TB)", RegexOption.IGNORE_CASE)
         private val LOADING = Regex("(?:loading|please wait|đang tải|vui lòng (?:đợi|chờ))[ .…]*", RegexOption.IGNORE_CASE)
         /** Some apps leave a picture's name from the code where its description belongs. It would come before the real name of a row. */
         private val ICON_NAME = Regex("[A-Za-z]*[a-z]Icon(?:Button)?|[a-z_]+_icon")

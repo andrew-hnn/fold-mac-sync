@@ -173,6 +173,14 @@ class Plan(val kind: Kind, val goal: String) {
         fun now(at: LocalDateTime = LocalDateTime.now()): String = at.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH)) +
             at.plusDays(1).format(DateTimeFormatter.ofPattern("' (tomorrow is 'EEEE, d MMMM')'", Locale.ENGLISH))
 
+        /** [text] with the date behind words such as "tomorrow", because a small model looks at the wrong day otherwise. */
+        fun dated(text: String, at: LocalDateTime = LocalDateTime.now()): String {
+            val date = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)
+            return DAYS.entries.fold(text) { said, (days, words) -> words.replace(said) { "${it.value} (${at.plusDays(days).format(date)})" } }
+        }
+        private fun day(words: String) = Regex("(?<![\\p{L}])(?:$words)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+        private val DAYS = mapOf(-1L to day("yesterday|hôm qua"), 0L to day("today|tonight|hôm nay|tối nay"), 1L to day("(?<!day after )tomorrow|ngày mai|sáng mai|chiều mai|tối mai"), 2L to day("day after tomorrow|ngày kia"))
+
         fun kind(name: String) = Kind.entries.firstOrNull { it.name.equals(name.trim().takeWhile { c -> c.isLetter() }, ignoreCase = true) }
 
         fun json(answer: String): JSONObject? = runCatching { JSONObject(answer.substring(answer.indexOf('{'), answer.lastIndexOf('}') + 1)) }.getOrNull()

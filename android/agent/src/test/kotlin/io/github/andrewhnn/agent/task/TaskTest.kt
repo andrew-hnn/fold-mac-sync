@@ -135,10 +135,18 @@ class TaskTest {
     }
 
     @Test fun writesAPageAsMarkdown() {
-        fun line(text: String, top: Int, left: Int = 0, right: Int = 1000, tappable: Boolean = false, switch: Boolean = false, on: Boolean = false) =
-            Node("app", text, left = left, top = top, right = right, bottom = top + 40, tappable = tappable, switch = switch, on = on)
+        fun line(text: String, top: Int, left: Int = 0, right: Int = 1000, tappable: Boolean = false, switch: Boolean = false) =
+            Node("app", text, left = left, top = top, right = right, bottom = top + 40, tappable = tappable, switch = switch)
         val screen = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(line("Today", 100), line("Class A", 150, right = 500), line("18:00", 150, left = 500),
-            line("Join", 200, tappable = true), line("Alarms", 500), line("06:00", 550, tappable = true, switch = true))))
-        assertEquals("## Today\n- Class A | 18:00\n- [Join]\n\n## Alarms\n- [ ] 06:00", screen.markdown())
+            line("Join", 200, tappable = true), line("Alarms", 500), line("06:00", 550, tappable = true, switch = true), line("162.3 GB / 256 GB", 600), line("3 of 10 sessions", 650))))
+        assertEquals("- Today\n- Class A | 18:00\n- Join\n\n## Alarms\n- 06:00 (off)\n- 162.3 GB / 256 GB (93.7 GB left)\n- 3 of 10 sessions", screen.markdown())
+        assertEquals(listOf("Join"), screen.rows().filter { it.menu }.map { it.text })
+    }
+
+    @Test fun putsDatesIntoTheQuestion() {
+        val at = java.time.LocalDateTime.of(2026, 12, 25, 2, 9)
+        assertEquals("Rain tomorrow (Saturday 26 December)?", Plan.dated("Rain tomorrow?", at))
+        assertEquals("lịch hôm nay (Friday 25 December)", Plan.dated("lịch hôm nay", at))
+        assertEquals("the day after tomorrow (Sunday 27 December)", Plan.dated("the day after tomorrow", at))
     }
 }
