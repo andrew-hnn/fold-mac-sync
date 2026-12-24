@@ -17,33 +17,49 @@ class ShellFunctions(private val run: (List<String>) -> String = ::exec) {
      * nothing needs them, and all of them may be too much for one call between processes.
      */
     fun list(): String {
-        val out = run(listOf("cmd", "app_function", "list-app-functions", "--user", USER))
-        val found = JSONArray()
-        collect(JSONTokener(out).nextValue(), "", found)
-        return found.toString()
+        // IllegalStateException is one of the few exceptions that cross to Agent's process.
+        try {
+            val out = run(listOf("cmd", "app_function", "list-app-functions", "--user", USER))
+            val found = linkedMapOf<Pair<String, String>, JSONObject>()
+            collect(JSONTokener(out).nextValue(), "", found)
+            return JSONArray(found.values.map { it.apply { if (!has("enabled")) put("enabled", !optBoolean("off")) }.apply { remove("off") } }).toString()
+        } catch (e: Exception) { error("The app functions can't be listed: ${e.message}") }
     }
 
     fun call(app: String, id: String, arguments: String): String {
         // A value starting with "-" would be read as an option.
         require(PACKAGE.matches(app) && ID.matches(id) && arguments.startsWith("{")) { "Not a function call." }
-        val out = run(listOf("cmd", "app_function", "execute-app-function", "--user", USER,
-            "--package", app, "--function", id, "--parameters", arguments))
+        val command = mutableListOf("cmd", "app_function", "execute-app-function", "--user", USER,
+            "--package", app, "--function", id, "--parameters", arguments)
+        // A "show" function only returns a PendingIntent. Without this the command opens nothing.
+        if (Fn(app, id).name.startsWith("show")) command += listOf("--pending-intent-path", "property/androidAppfunctionsReturnValue")
+        val out = try { run(command).trim() } catch (e: Exception) { error(e.message ?: "The command failed.") }
+        // Errors and "Timed out" come as plain text, a result as JSON.
+        check(out.startsWith("{")) { out.take(300).ifEmpty { "No answer." } }
         // The whole answer goes through Binder, which fails near 1 MB.
         return out.take(MAX_RESULT)
     }
 
     /**
-     * Finds every object with a function id, wherever it sits, because the layout of the listing differs between
-     * Android versions. A package comes from the object itself or from the key or object around it.
+     * Finds every object with a function id, wherever it sits, because the layout of the listing may differ between
+     * Android versions. A package comes from the object itself or from the key around it. A function can appear
+     * twice, as what the app declares and as its current state, so the two are merged.
      */
-    private fun collect(v: Any?, app: String, into: JSONArray) {
+    private fun collect(v: Any?, app: String, into: MutableMap<Pair<String, String>, JSONObject>) {
         if (v is JSONArray) (0 until v.length()).forEach { collect(v.opt(it), app, into) }
         if (v !is JSONObject) return
         val here = text(v, "packageName", "package") ?: app
         val id = text(v, "functionIdentifier", "functionId", "id")
         if (id != null && ID.matches(id) && PACKAGE.matches(here) && !v.has("dataType")) {
-            val enabled = listOf("enabled", "isEnabled", "enabledByDefault").firstNotNullOfOrNull { single(v.opt(it)) as? Boolean }
-            into.put(JSONObject().put("app", here).put("id", id).put("enabled", enabled ?: true).put("parameters", parameters(v)))
+            val f = into.getOrPut(here to id) { JSONObject().put("app", here).put("id", id).put("parameters", JSONArray()) }
+            // Current state, which wins over the default. The numbers are assumed: 1 on, 2 off, 0 the default.
+            when (val now = single(v.opt("enabled") ?: v.opt("isEnabled"))) {
+                is Boolean -> f.put("enabled", now)
+                is Number -> if (now.toInt() != 0) f.put("enabled", now.toInt() == 1)
+            }
+            if (single(v.opt("enabledByDefault")) == false) f.put("off", true)
+            parameters(v).takeIf { it.length() > 0 }?.let { f.put("parameters", it) }
+            text(v, "schemaName")?.let { f.put("schema", it) }
             return
         }
         v.keys().forEach { k -> collect(v.opt(k), if ('.' in k && PACKAGE.matches(k)) k else here, into) }
@@ -55,7 +71,8 @@ class ShellFunctions(private val run: (List<String>) -> String = ::exec) {
         for (i in 0 until list.length()) {
             val p = list.optJSONObject(i) ?: continue
             val name = text(p, "name") ?: continue
-            val type = text(p, "type") ?: p.optJSONObject("dataType")?.let { text(it, "type") }
+            val data = single(p.opt("dataType") ?: p.opt("dataTypeMetadata")) as? JSONObject
+            val type = text(p, "type") ?: data?.let { text(it, "type") ?: TYPES[(single(it.opt("type")) as? Number)?.toInt()] }
             out.put(JSONObject().put("name", name).put("type", type.orEmpty())
                 .put("required", (single(p.opt("isRequired") ?: p.opt("required")) as? Boolean) ?: false))
         }
@@ -72,6 +89,8 @@ class ShellFunctions(private val run: (List<String>) -> String = ::exec) {
         /** The main user. The phone has another profile that Agent must never use. */
         const val USER = "0"
         const val MAX_RESULT = 100_000
+        /** The type numbers seen on the phone. */
+        val TYPES = mapOf(8 to "string", 10 to "list", 11 to "object")
         val PACKAGE = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
         val ID = Regex("[A-Za-z][A-Za-z0-9_.$#]*")
 
@@ -84,14 +103,14 @@ class ShellFunctions(private val run: (List<String>) -> String = ::exec) {
                 thread { out = process.inputStream.bufferedReader().readText() },
                 thread { errors = process.errorStream.bufferedReader().readText() },
             )
+            // The command gives up after 30 s by itself.
             if (!process.waitFor(40, TimeUnit.SECONDS)) {
                 process.destroyForcibly()
                 error("No answer in 40 s.")
             }
             readers.forEach { it.join(5_000) }
-            // Some shell commands report a failure only as text on the error stream.
-            check(process.exitValue() == 0 && out.isNotBlank()) { errors.ifBlank { out }.trim().take(300).ifEmpty { "No answer." } }
-            return out
+            // A failure may be only on the error stream.
+            return out.ifBlank { errors }
         }
     }
 }

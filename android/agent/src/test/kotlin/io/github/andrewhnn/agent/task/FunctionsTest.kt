@@ -75,15 +75,27 @@ class FunctionsTest {
         assertTrue(functions("broken").offer().isEmpty())
     }
 
-    @Test fun listingIsReadInEitherLayout() {
-        val flat = """[{"packageName":"com.example.one","id":"com.example.Service#get","description":"long",
-            "parameters":[{"name":"q","isRequired":true,"dataType":{"type":"string"}}]}]"""
-        val grouped = """{"com.example.one":[{"functionId":["com.example.Service#get"],"enabled":[false]}]}"""
-        val a = ShellFunctions { flat }.list()
-        val b = ShellFunctions { grouped }.list()
-        assertFalse(a.contains("long"))
-        assertTrue(a.contains(""""name":"q"""") && a.contains(""""type":"string"""") && a.contains(""""required":true"""))
-        assertTrue(b.contains(""""app":"com.example.one"""") && b.contains(""""enabled":false"""))
+    @Test fun listingAsThePhonePrintsIt() {
+        val pkg = "com.example.one"
+        val listed = """{"$pkg":[
+            {"AppFunctionStaticMetadata-$pkg":{"functionId":["com.example.Service#get"],"enabledByDefault":[true],"description":["long"],
+                "parameters":[{"name":["q"],"isRequired":[true],"dataTypeMetadata":[{"type":[8]}]}]}},
+            {"AppFunctionRuntimeMetadata-$pkg":{"functionId":["com.example.Service#get"],"enabled":[2]}},
+            {"AppFunctionStaticMetadata-$pkg":{"functionId":["com.example.Service#createNote"],"schemaName":["createNote"],"enabledByDefault":[false]}}]}"""
+        val out = ShellFunctions { listed }.list()
+        assertFalse(out.contains("long"))
+        assertEquals(2, org.json.JSONArray(out).length())
+        val first = org.json.JSONArray(out).getJSONObject(0)
+        assertEquals(pkg, first.getString("app"))
+        assertFalse(first.getBoolean("enabled"))
+        assertEquals("string", first.getJSONArray("parameters").getJSONObject(0).getString("type"))
+        assertFalse(org.json.JSONArray(out).getJSONObject(1).getBoolean("enabled"))
+    }
+
+    @Test fun aSchemaFunctionGetsTheAssumedShape() {
+        val f = clock("createAlarm")
+        val line = functions("""[{"app":"${f.app}","id":"${f.id}","parameters":[],"schema":"createAlarm"}]""").offer().single().line
+        assertTrue(line, line.startsWith("createAlarm(createAlarmParams: {hour"))
     }
 
     @Test fun shellGetsSeparateArgumentsForUserZero() {
@@ -92,6 +104,16 @@ class FunctionsTest {
         shell.call(call.app, call.id, """{"a":"; rm -rf /"}""")
         assertEquals(listOf("cmd", "app_function", "execute-app-function", "--user", "0", "--package", call.app,
             "--function", call.id, "--parameters", """{"a":"; rm -rf /"}"""), command)
+        shell.call(contacts.app, contacts.id.replace("findPersons", "showPerson"), "{}")
+        assertTrue("--pending-intent-path" in command)
         assertTrue(runCatching { shell.call("--user", call.id, "{}") }.isFailure)
+    }
+
+    @Test fun plainTextFromTheCommandIsAFailure() {
+        for (out in listOf("Timed out", "Error executing app function: x (code 1001)", "")) {
+            val shell = ShellFunctions { out }
+            val result = Functions("[]", shell::call).run(contacts, "{}")
+            assertTrue(out, result is FunctionResult.Failed && result.private)
+        }
     }
 }

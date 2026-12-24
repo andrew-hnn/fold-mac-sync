@@ -31,7 +31,8 @@ sealed interface FunctionResult {
     data class NeedsConfirm(val ask: Confirmation) : FunctionResult
     /** Agent never runs this one. It can open the function's app instead. */
     data class Refused(val why: String) : FunctionResult
-    data class Failed(val why: String) : FunctionResult
+    /** [why] can quote the app, so it is as private as a result. */
+    data class Failed(val why: String, val private: Boolean = false) : FunctionResult
 }
 
 /**
@@ -58,7 +59,7 @@ class Functions(private val listed: String, private val call: (app: String, id: 
         return try {
             FunctionResult.Done(call(function.app, function.id, final), level, private(function))
         } catch (e: Exception) {
-            FunctionResult.Failed("${function.name} failed: ${e.message}")
+            FunctionResult.Failed("${function.name} failed: ${e.message}", private(function))
         }
     }
 
@@ -70,7 +71,10 @@ class Functions(private val listed: String, private val call: (app: String, id: 
             val f = Fn(o.optString("app"), o.optString("id"))
             val level = level(f)
             if (level == Level.BLOCKED || !o.optBoolean("enabled", true)) null
-            else Offer(f, level, parameters(o.optJSONArray("parameters")), private(f))
+            else {
+                val known = parameters(o.optJSONArray("parameters"))
+                Offer(f, level, known.ifEmpty { ASSUMED[o.optString("schema")].orEmpty() }, private(f))
+            }
         }.distinctBy { it.function }
     }
 
@@ -105,6 +109,16 @@ class Functions(private val listed: String, private val call: (app: String, id: 
             is Number -> JSONObject.numberToString(v)
             else -> v.toString()
         }
+
+        /**
+         * ASSUMED argument shapes for schema functions, which the phone lists without parameters. Not checked on the
+         * phone: correct them from the errors of the first real calls.
+         */
+        private val ASSUMED = mapOf(
+            "createAlarm" to "createAlarmParams: {hour: int, minute: int, label?: string}",
+            "createTimer" to "createTimerParams: {durationMillis: long, label?: string}",
+            "createNote" to "createNoteParams: {title: string, content: string}",
+        )
 
         private const val CIDER = "com.cidercollective.cider"
         private const val CLOCK = "com.sec.android.app.clockpackage"
