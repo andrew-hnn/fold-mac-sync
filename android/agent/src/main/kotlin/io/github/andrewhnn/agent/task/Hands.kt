@@ -11,6 +11,8 @@ interface Hands {
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Int)
     fun type(x: Int, y: Int, text: String): Boolean
     fun key(code: Int)
+    /** The user doesn't see this display. */
+    val hidden: Boolean get() = false
     /** Shizuku's process still runs. */
     fun alive(): Boolean
 }
@@ -22,6 +24,7 @@ class DisplayHands(private val phone: IPhoneService, val display: Int = 0, priva
     override fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Int) = phone.swipe(display, x1, y1, x2, y2, ms)
     override fun type(x: Int, y: Int, text: String) = phone.type(display, x, y, text)
     override fun key(code: Int) = phone.key(display, code)
+    override val hidden get() = display != 0
     override fun alive() = phone.asBinder().isBinderAlive
 }
 

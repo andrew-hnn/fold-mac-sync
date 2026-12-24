@@ -43,7 +43,17 @@ class Walk(private val plan: Plan, private val ask: (rules: String, situation: S
         var same = 0
         for (step in 1..if (looking) 30 else MAX_STEPS) {
             val screen = phone.look(app, say) ?: return if (phone.alive()) "I couldn't read the screen." else LOST
-            if (screen.app != app) return "Stopped, because another app came to the front."
+            if (screen.app != app) {
+                // A link can lead out of the app. On the hidden display nobody else can have opened something.
+                val link = (last as? Move.Tap)?.item?.label
+                if (!looking || !phone.hidden || link == null || away++ == 2) return "Stopped, because another app came to the front."
+                taps[link] = 2
+                tappedAt = -1
+                last = Move.Back
+                phone.key(KEY_BACK)
+                delay(SETTLE_MS)
+                continue
+            }
             Guard.stop(screen)?.let { return it }
             if (screen.loading) return "The page didn't load."
             val now = screen.outline()
@@ -371,6 +381,7 @@ done: the screen already shows this: $outcome""",
     /** How often to scroll back up after a page without the answer. */
     private var rewind = 0
     private var missed = 0
+    private var away = 0
 
     private fun lines(s: Screen) = s.items.map { it.text }.filter { l -> l.any(Char::isLetterOrDigit) }
 

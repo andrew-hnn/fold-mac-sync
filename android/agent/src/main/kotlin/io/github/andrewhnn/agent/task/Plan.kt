@@ -170,7 +170,8 @@ class Plan(val kind: Kind, val goal: String) {
         }
 
         /** A model doesn't know the date. */
-        fun now(): String = LocalDateTime.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH))
+        fun now(at: LocalDateTime = LocalDateTime.now()): String = at.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH)) +
+            at.plusDays(1).format(DateTimeFormatter.ofPattern("' (tomorrow is 'EEEE, d MMMM')'", Locale.ENGLISH))
 
         fun kind(name: String) = Kind.entries.firstOrNull { it.name.equals(name.trim().takeWhile { c -> c.isLetter() }, ignoreCase = true) }
 

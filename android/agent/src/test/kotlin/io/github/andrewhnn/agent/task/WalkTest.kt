@@ -136,6 +136,14 @@ class WalkTest {
         assertEquals(true, asked.last().startsWith("Today\n07:30\nClass A\nMenu\n15:40"))
     }
 
+    @Test fun knowsTheDayAndWhatIsOff() {
+        assertEquals("Friday, 25 December 2026, 02:09 (tomorrow is Saturday, 26 December)", Plan.now(java.time.LocalDateTime.of(2026, 12, 25, 2, 9)))
+        fun alarm(top: Int, time: String, on: Boolean) = Node("app", time, "", 0, top, 1000, top + 100, tappable = true, children = listOf(Node("app", "", "", 800, top, 900, top + 100, tappable = true, on = on, switch = true)))
+        val clock = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(alarm(0, "06:00", true), alarm(100, "08:35", false))))
+        assertEquals(listOf("06:00 (on)", "08:35 (off)"), clock.items.map { it.text })
+        assertEquals(listOf("06:00", "08:35"), clock.items.map { it.label })
+    }
+
     @Test fun waitsForThePage() {
         assertEquals(listOf(true, true, false), listOf("Loading...", "Đang tải…", "Loading dock").map { screen("Home", it).loading })
     }

@@ -75,7 +75,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         val said = if (row) words(n).distinct().joinToString(", ") else clean(n.text).takeIf { it !in above }.orEmpty()
         val icon = row && !n.field && said.isEmpty()
         val label = if (icon) n.name.replace('_', ' ') else said
-        if (label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), x, y, n.field, if (row) on(n) else n.on, icon, switch(n), label.take(TEXT), row)
+        if (label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), x, y, n.field, if (row) on(n) else n.on, icon, switch(n), label.take(TEXT) + if (row) state(n) else "", row)
         if (row) buttons(n).forEach { walk(it) } else shown(n).forEach { walk(it, said.ifEmpty { above }) }
     }
 
@@ -100,6 +100,12 @@ class Screen private constructor(val app: String, val width: Int, val height: In
 
     /** A row with a switch or a tick box in it: tapping it can change a setting. */
     private fun switch(n: Node): Boolean = n.switch || n.children.any { !it.tappable && !it.field && switch(it) }
+
+    /** " (on)" or " (off)" for a row with one switch in it. Many apps only draw that. */
+    private fun state(n: Node): String {
+        fun all(m: Node): List<Node> = (if (m.switch) listOf(m) else emptyList()) + m.children.flatMap(::all)
+        return all(n).singleOrNull()?.let { if (it.on) " (on)" else " (off)" }.orEmpty()
+    }
 
     private fun buttons(n: Node): List<Node> = n.children.flatMap { if (it.tappable || it.field) listOf(it) else buttons(it) }
 
