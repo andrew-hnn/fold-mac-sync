@@ -219,27 +219,39 @@ private fun gemma(ctx: Context, open: () -> Gemma.Loaded, say: (String) -> Unit,
     } finally { loaded.engine.close() }
 }
 
-/** Speech to text in each language, then simple matching. Vietnamese wins when both match. */
-private suspend fun understand(ctx: Context, wav: ByteArray, apps: List<String>, voices: List<Speech.Voice>, feed: Speech.Feed, say: (String) -> Unit): Command? {
+/** The language that matched last, tried first next time. */
+private var lastLanguage = Speech.VIETNAMESE
+
+/** Speech to text, then simple matching, one language at a time until one matches. [all] tries every language, for tests. */
+private suspend fun understand(ctx: Context, wav: ByteArray, apps: List<String>, hints: List<String>, voices: List<Speech.Voice>, say: (String) -> Unit, all: Boolean = false): Command? {
     var found: Command? = null
-    for (voice in voices) {
+    for (voice in voices.sortedByDescending { it.language == lastLanguage }) {
         val t0 = System.currentTimeMillis()
-        val heard = Speech.recognize(ctx, wav, voice, feed) { Log.d("AgentProbe", "  $feed $it") }
+        val heard = Speech.recognize(ctx, wav, voice, hints)
         val command = heard.firstNotNullOfOrNull { Commands.match(it, apps) }
-        say("${voice.language} $feed in ${System.currentTimeMillis() - t0} ms: ${heard.firstOrNull() ?: "nothing"} -> ${command ?: "no match"}")
-        if (found == null) found = command
+        say("${voice.language} in ${System.currentTimeMillis() - t0} ms: ${heard.firstOrNull() ?: "nothing"} -> ${command ?: "no match"}")
+        if (found == null && command != null) { found = command; lastLanguage = voice.language }
+        if (found != null && !all) break
     }
     return found
 }
 
-/** Tries every way of handing over the audio on each saved clip, without acting on the commands. */
+/** What the recogniser should listen for: app and contact names, alone and in the usual phrases. They stay on the phone. */
+private fun hints(ctx: Context, apps: List<String>): List<String> {
+    val people = Actions.people(ctx)
+    return apps + people + apps.flatMap { listOf("mở $it", "open $it") } + people.flatMap { listOf("gọi cho $it", "call $it") }
+}
+
+/** Speech to text and matching on each saved clip, without and with hints, without acting on the commands. */
 private suspend fun speech(ctx: Context, say: (String) -> Unit) {
     val voices = Speech.voices(ctx, say).ifEmpty { return say("No speech language is on the phone.") }
     val apps = Actions.apps(ctx)
-    say("Using $voices. ${apps.size} apps. ${memory(ctx)}")
+    val hints = hints(ctx, apps)
+    say("Using $voices. ${apps.size} apps, ${hints.size} hints. ${memory(ctx)}")
     savedClips(ctx).forEachIndexed { i, wav ->
-        say("Clip ${i + 1}")
-        for (feed in Speech.Feed.entries) try { understand(ctx, wav, apps, voices, feed, say) } catch (e: Exception) { say("$feed: ${e.message ?: e}") }
+        for ((name, use) in listOf("no hints" to emptyList(), "hints" to hints)) try {
+            understand(ctx, wav, apps, use, voices, { say("Clip ${i + 1}, $name, $it") }, all = true)
+        } catch (e: Exception) { say("Clip ${i + 1}, $name: ${e.message ?: e}") }
     }
     say(memory(ctx))
 }
@@ -251,7 +263,7 @@ private suspend fun quick(ctx: Context, say: (String) -> Unit) {
     say("Speak now")
     val wav = record(4)
     val apps = Actions.apps(ctx)
-    val matched = try { understand(ctx, wav, apps, voices, Speech.Feed.WHOLE, say) } catch (e: Exception) { say("Speech to text failed: ${e.message ?: e}"); null }
+    val matched = try { understand(ctx, wav, apps, hints(ctx, apps), voices, say) } catch (e: Exception) { say("Speech to text failed: ${e.message ?: e}"); null }
     matched?.let { Actions.run(ctx, it) }?.let { return say(it) }
 
     if (!Gemma.small(ctx).exists()) return say("I didn't catch a simple command.")

@@ -29,7 +29,8 @@ object Commands {
     }
 
     private val OPEN = Regex("(?:mở|vào|bật|khởi động|open|launch|start|go to)(?: ứng dụng| app| the)? (.+?)(?: app| lên)?")
-    private val CALL = Regex("(?:gọi điện cho|gọi điện|gọi cho|gọi|call|phone|ring) (.+)")
+    // "họ cho" is how the Fold hears "gọi cho". Calls stop at the dialer, so a wrong guess does no harm.
+    private val CALL = Regex("(?:gọi điện cho|gọi điện|gọi cho|họ cho|gọi|call|phone|ring) (.+)")
 
     private const val LIGHT = "(?:đèn pin|đèn flash|(?:the |my )?(?:flashlight|torch))"
     private val LIGHT_ON = Regex("(?:bật|mở|turn on|switch on) $LIGHT|turn $LIGHT on")
@@ -98,8 +99,13 @@ object Commands {
 
     // App names
 
-    /** The one installed app the user can mean, or null when none or several fit. */
-    fun app(said: String, apps: Collection<String>): String? {
+    private val MAKER = Regex("(?i)^(?:google|samsung|microsoft) ")
+
+    /** The one installed app the user can mean, or null when none or several fit. "Google Maps" also finds "Maps". */
+    fun app(said: String, apps: Collection<String>): String? =
+        named(said, apps) ?: said.replace(MAKER, "").takeIf { it != said }?.let { short -> apps.distinct().filter { key(it) == key(short) }.singleOrNull() }
+
+    private fun named(said: String, apps: Collection<String>): String? {
         val key = key(said).ifEmpty { return null }
         val labels = apps.distinct()
         labels.filter { key(it) == key }.let { if (it.isNotEmpty()) return it.singleOrNull() }

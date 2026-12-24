@@ -52,7 +52,12 @@ class CommandsTest {
         "turn the flashlight on" to Flashlight(true),
     )
 
-    @Test fun calls() = check("Gọi cho Mom" to Call("mom"), "gọi mẹ" to Call("mẹ"), "call Mom" to Call("mom"))
+    @Test fun makerNames() {
+        assertEquals(OpenApp("Maps"), Commands.match("open Google Maps", listOf("Maps", "Google", "Grab")))
+        assertEquals(null, Commands.match("open Google Drive", listOf("Maps", "Google")))
+    }
+
+    @Test fun calls() = check("họ cho chị Lan" to Call("chị lan"), "Gọi cho Mom" to Call("mom"), "gọi mẹ" to Call("mẹ"), "call Mom" to Call("mom"))
 
     /** These must go on to Gemma or Gemini. */
     @Test fun leavesTheRest() = check(

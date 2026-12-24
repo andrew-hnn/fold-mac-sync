@@ -58,9 +58,26 @@ object Actions {
 
     private fun start(ctx: Context, intent: Intent) = ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
-    /** The one contact with this name, or null when none or several fit. */
+    /** Names of people with a phone number, favourites first, for the recogniser to listen for. */
+    fun people(ctx: Context, limit: Int = 200): List<String> {
+        if (!mayReadContacts(ctx)) return emptyList()
+        val names = linkedSetOf<String>()
+        ctx.contentResolver.query(Phone.CONTENT_URI, arrayOf(Phone.DISPLAY_NAME), null, null, "${Phone.STARRED} DESC, ${Phone.DISPLAY_NAME}")?.use { c ->
+            while (c.moveToNext() && names.size < limit) c.getString(0)?.takeIf { it.isNotBlank() }?.let(names::add)
+        }
+        return names.toList()
+    }
+
+    private fun mayReadContacts(ctx: Context) = ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+
+    /** The one contact with this name, or null when none or several fit. "Mum" and "Mom" are the same person. */
     private fun number(ctx: Context, name: String): Pair<String, String>? {
-        if (ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
+        if (!mayReadContacts(ctx)) return null
+        val other = when (name.lowercase()) { "mum" -> "mom"; "mom" -> "mum"; else -> null }
+        return find(ctx, name) ?: other?.let { find(ctx, it) }
+    }
+
+    private fun find(ctx: Context, name: String): Pair<String, String>? {
         val uri = Uri.withAppendedPath(Phone.CONTENT_FILTER_URI, Uri.encode(name))
         val found = mutableListOf<Triple<Long, String, String>>()
         ctx.contentResolver.query(uri, arrayOf(Phone.CONTACT_ID, Phone.DISPLAY_NAME, Phone.NUMBER), null, null, "${Phone.IS_SUPER_PRIMARY} DESC")?.use { c ->
