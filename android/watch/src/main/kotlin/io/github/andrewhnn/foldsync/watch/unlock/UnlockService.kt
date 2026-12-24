@@ -322,12 +322,10 @@ class UnlockService : Service() {
         val notification = Notification.Builder(this, ASK)
             .setSmallIcon(R.drawable.ic_unlock)
             .setContentTitle("Mac is locked")
-            .setCategory(Notification.CATEGORY_CALL)
-            .setFullScreenIntent(openApp(), true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setContentIntent(openApp())
             .addAction(action("Unlock", true))
             .addAction(action("Not now", false))
+            .extend(Notification.WearableExtender().setContentAction(0)) // Unlock right on the card
             .build()
         notifications.notify(ASK_ID, notification)
     }
@@ -396,7 +394,10 @@ class UnlockService : Service() {
     private fun action(title: String, yes: Boolean): Notification.Action {
         val intent = Intent(this, AnswerReceiver::class.java).putExtra("yes", yes)
         val pending = PendingIntent.getBroadcast(this, if (yes) 1 else 2, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        return Notification.Action.Builder(null, title, pending).setAuthenticationRequired(yes).build()
+        return Notification.Action.Builder(null, title, pending)
+            .setAuthenticationRequired(yes)
+            .extend(Notification.Action.WearableExtender().setHintDisplayActionInline(true))
+            .build()
     }
 
     private fun openApp(): PendingIntent =
