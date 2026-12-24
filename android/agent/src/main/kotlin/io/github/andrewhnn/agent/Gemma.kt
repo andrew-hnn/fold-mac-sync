@@ -144,7 +144,7 @@ object Gemma {
             systemInstruction = Contents.of(rules),
             samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 1.0),
             thinkingConfig = ThinkingConfig(enableThinking = thinking > 0, thinkingTokenBudget = thinking),
-            maxOutputToken = 200 + thinking,
+            maxOutputToken = 350 + thinking,
         )
         return engine.createConversation(config).use {
             val reply = it.sendMessage(Contents.of(Content.Text(situation)))

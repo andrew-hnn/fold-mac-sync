@@ -64,22 +64,34 @@ class TaskTest {
         assertEquals(listOf(true, true, false), screen.items.map(Guard::usersOwn))
     }
 
-    @Test fun findsTheKindOfTask() {
-        for ((goal, kind) in listOf("Đặt GrabBike thường đến trường trên Grab" to "RIDE", "Đặt xe máy rẻ nhất đến trường trên Grab" to "RIDE",
-            "Order a coffee on Grab under 40k" to "ORDER", "Đặt cà phê sữa đá trên Grab" to "ORDER", "Đặt xe đi uống cà phê" to "ANY", "Mở Grab" to "ANY"))
-            assertEquals(goal, kind, Plan.of(goal).kind.name)
-        assertEquals("RIDE", Plan.of("Get me to school on Grab") { _, _ -> "```json\n{\"kind\": \"ride\"}\n```" }.kind.name)
-        assertEquals("ANY", Plan.of("Get me to school on Grab") { _, _ -> "a ride" }.kind.name)
-        assertEquals(false, Plan.of("Đặt cà phê").rules.contains("ride"))
-        assertEquals(false, Plan.of("Gọi xe").rules.contains("basket"))
+    @Test fun showsOnlyTheRulesForTheKind() {
+        val asked = mutableListOf<String>()
+        val plan = Plan.make("Đặt xe máy đến trường dưới 60k", "about") { rules, _ ->
+            asked += rules
+            if (asked.size == 1) "```json\n{\"kind\": \"ride\"}\n```" else "{\"destination\": \"trường\", \"max_minutes\": 5}"
+        }
+        assertEquals("RIDE", plan.kind.name)
+        assertEquals("trường", plan.filled.optString("destination"))
+        assertEquals(60_000, plan.maxPrice())
+        assertEquals(false, asked[0].contains("destination"))
+        assertEquals(false, (plan.rules + plan.form + plan.result).contains("basket"))
+        assertEquals("OTHER", Plan.make("x", "x") { _, _ -> "a ride" }.kind.name)
+        for ((goal, limit) in listOf("cà phê dưới 40k" to 40_000, "coffee under 40.000đ" to 40_000, "không quá 40 nghìn" to 40_000,
+            "coffee under 30 minutes" to null, "giao dưới 30 phút" to null, "max 35000" to 35_000)) assertEquals(goal, limit, Plan(Plan.Kind.ORDER, goal).maxPrice())
     }
 
-    @Test fun checksThePriceLimit() {
-        for ((goal, limit) in listOf("cà phê dưới 40k" to 40_000, "coffee under 40.000đ" to 40_000, "không quá 40 nghìn" to 40_000,
-            "coffee under 30 minutes" to null, "giao dưới 30 phút" to null, "max 35000" to 35_000)) assertEquals(goal, limit, Plan.of(goal).limit)
-        assertEquals(true, Plan.of("dưới 40k").tooExpensive("Add to Basket - 47.000") != null)
-        for (label in listOf("Add to Basket - 40.000", "Book")) assertEquals(null, Plan.of("dưới 40k").tooExpensive(label))
-        assertEquals(null, Plan.of("cà phê").tooExpensive("Add to Basket - 47.000"))
+    @Test fun checksTheResult() {
+        val screen = Screen.of(node(0, 2000, inside = arrayOf(node(100, 200, "Saver Bike, 52.000₫"), node(200, 300, "Standard Bike, 58.000₫", tappable = true), node(1800, 1900, "Book", tappable = true))))
+        fun check(goal: String, result: String) = Plan(Plan.Kind.RIDE, goal).also { it.filled = JSONObject("{\"max_minutes\": 5}") }.problem(JSONObject(result), screen)
+        assertEquals(null, check("đi học", "{\"status\":\"ready\",\"button\":3,\"price\":58000,\"minutes\":3}"))
+        assertEquals(null, check("đi học", "{\"status\":\"ready\",\"button\":3,\"price\":\"58.000₫\",\"minutes\":\"3 mins\"}"))
+        assertEquals(true, check("dưới 55k", "{\"status\":\"ready\",\"button\":3,\"price\":58000,\"minutes\":3}")?.contains("at most 55000"))
+        assertEquals(true, check("đi học", "{\"status\":\"ready\",\"button\":3,\"price\":49000,\"minutes\":3}")?.contains("doesn't show"))
+        assertEquals(true, check("đi học", "{\"status\":\"ready\",\"button\":3,\"price\":58000,\"minutes\":9}")?.contains("9 minutes"))
+        assertEquals(true, check("đi học", "{\"status\":\"ready\",\"button\":2,\"price\":58000,\"minutes\":3}")?.contains("isn't the last tap"))
+        assertEquals(true, check("đi học", "{\"status\":\"ask\"}") != null)
+        val done = Plan(Plan.Kind.RIDE, "").summary(JSONObject("{\"status\":\"ready\",\"button\":3,\"price\":58000,\"choice\":\"Standard Bike\",\"destination\":\"Trường\"}"), screen)
+        assertEquals("Ready: Standard Bike, to Trường, 58,000₫. Tap \"Book\" yourself.", done)
     }
 
     @Test fun readsTheChoice() {

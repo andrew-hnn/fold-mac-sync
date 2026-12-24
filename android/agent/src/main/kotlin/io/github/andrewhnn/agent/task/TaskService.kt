@@ -73,9 +73,10 @@ class TaskService : Service() {
             try {
                 say("Loaded on ${loaded.backend} in ${loaded.loadMs} ms")
                 open(phone, label, packageName)
-                val plan = Plan.of(goal) { rules, situation -> Gemma.decide(loaded.engine, rules, situation) }
-                say("Kind of task: ${plan.kind}, limit ${plan.limit}")
-                Task(Profile.with(this, goal), packageName, phone, plan, { rules, situation -> Gemma.decide(loaded.engine, rules, situation, thinking) }, ::say).run()
+                val about = Profile.with(this, goal)
+                val plan = Plan.make(goal, about) { rules, situation -> Gemma.decide(loaded.engine, rules, situation) }
+                say("Task: ${plan.kind}, at most ${plan.maxPrice()}")
+                Task(about, packageName, phone, plan, { rules, situation -> Gemma.decide(loaded.engine, rules, situation, thinking) }, ::say).run()
             } finally { loaded.engine.close() }
         }
     }
@@ -87,13 +88,11 @@ class TaskService : Service() {
         if (!Agy.signedIn(this)) return "Sign in to Gemini in Agent first."
         return Phone.use(this) { phone ->
             open(phone, label, packageName)
-            val plan = Plan.of(goal)
-            say("Kind of task: ${plan.kind}, limit ${plan.limit}")
-            val tools = PhoneTools(packageName, phone, plan, ::say)
-            val first = tools.look("")
+            val tools = PhoneTools(packageName, phone, goal, ::say)
+            tools.look("")
             tools.ended?.let { return@use it }
             say("Asking Gemini")
-            val prompt = "${PhoneTools.rules(plan.rules)}\n\nGoal: ${Profile.with(this, goal)}\n\nThe app is open.$first"
+            val prompt = "${PhoneTools.RULES}\n\nGoal: ${Profile.with(this, goal)}\n\nThe app is open."
             val args = arrayOf("-p", prompt, "--output-format", "json", "--mode", "default") +
                 if (model.isEmpty()) emptyArray() else arrayOf("--model", model)
             val r = McpServer(tools).use { server ->

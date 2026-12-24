@@ -4,63 +4,137 @@ import org.json.JSONObject
 import java.text.Normalizer
 
 /**
- * What a goal is about, found before the task starts. The model then gets only the rules for that kind of task: rules for other
- * kinds leak into its choices, and cost a small model room. What was found is also checked in plain code, see [tooExpensive].
+ * One task, in the order a model works on it: it names the [kind] of task, fills in [form] from the goal, works by [rules], and
+ * ends with [result]. It sees nothing about a kind before it has chosen one, because rules for other kinds leak into its choices.
+ * Code compares the result with the form and the screen, see [problem].
  */
-class Plan(val kind: Kind, val limit: Int? = null) {
-    /** [ANY] is a goal that fits neither, or both. Its rules cover everything. */
-    enum class Kind { ORDER, RIDE, ANY }
+class Plan(val kind: Kind, goal: String) {
+    enum class Kind { ORDER, RIDE, OTHER }
 
-    val rules: String = listOfNotNull(
-        "You never pay, and never change an address or payment method.",
-        ORDER.takeIf { kind != Kind.RIDE },
-        RIDE.takeIf { kind != Kind.ORDER },
-        "The user takes over there: Agent stops that last tap.",
-        PLACE.takeIf { kind != Kind.ORDER },
-    ).joinToString("\n")
+    /** What the goal asks for, as the model understood it. */
+    var filled = JSONObject()
 
-    /** Why the button [label] breaks the goal's price limit, or null. Only a button that shows its own price can be checked. */
-    fun tooExpensive(label: String): String? {
-        val price = PRICE.findAll(label).lastOrNull()?.value?.filter { it.isDigit() }?.toIntOrNull() ?: return null
-        return if (limit != null && price > limit) "This costs $price, and the goal allows at most $limit. Choose something else, or ask the user." else null
+    val form = when (kind) {
+        Kind.RIDE -> """- destination (text): where to, in the user's own words.
+- vehicle (text): bike or car.
+- tier (text): normal, premium or cheapest.
+- max_price (number): the most it may cost, in whole đồng.
+- max_minutes (number): the longest wait for the driver, in minutes."""
+        Kind.ORDER -> """- item (text): what to buy, without the shop and the limits.
+- options (list of texts): size, ice, sugar, toppings and the like.
+- quantity (number): 1 when not said.
+- shop (text): only when the user names one.
+- max_price (number): the most it may cost, in whole đồng.
+- max_minutes (number): the longest delivery time, in minutes."""
+        Kind.OTHER -> """- outcome (text): what is true once the goal is reached.
+- conditions (list of texts): everything the user asked to respect."""
+    }
+
+    val rules = when (kind) {
+        Kind.RIDE -> """1. Set the destination first. Use what the user told you about themselves, then a place saved in the app under that name. Look at the saved places before you search. Without one, take a recent place only if it is the one that clearly fits. If several fit or none does, finish with a question.
+2. Keep the pickup point the app proposes, for a ride now. Never write to the driver.
+3. Read the whole list of rides before you choose, and stay with the vehicle in the form. Normal is the standard kind. Premium is a better version of the same vehicle, which can be an option inside the standard kind. Cheapest is the lowest price for that vehicle.
+4. Check the price and the wait against the form. If nothing fits, finish with a question.
+5. Select the ride. When the button that books it is on the screen, finish as ready with that button."""
+        Kind.ORDER -> """1. Search for the item, and for the shop if the form has one.
+2. Choose the item itself, not a set or something that only sounds like it. Check its price and delivery time against the form. If nothing fits, finish with a question.
+3. Open the item and choose the options in the form. For a choice the app requires and the form leaves open, keep what is selected, or take the plainest, and say so in the note.
+4. Set the quantity. The price of the whole must still fit the form.
+5. When the button that adds it to the basket is on the screen, finish as ready with that button. Leave the baskets that are already there alone."""
+        Kind.OTHER -> """1. Do only what the goal says, and change nothing else.
+2. Before anything that sends, posts, buys, books, deletes or changes a setting, finish with a question.
+3. When the screen shows the outcome in the form, finish as done."""
+    }
+
+    val result = """- status (text): ready when only the user's last tap is left, done when nothing is left, ask when the user must decide something, failed when it can't be done.
+- button (number): for ready, the id of the button for that last tap.
+""" + when (kind) {
+        Kind.RIDE -> """- destination (text): as the app shows it.
+- place_from (text): request, profile, saved or recent.
+- choice (text): the kind of ride, as the app shows it.
+- price (number): in whole đồng, as shown now.
+- minutes (number): the wait, as shown now.
+"""
+        Kind.ORDER -> """- choice (text): the item, as the app shows it.
+- shop (text): as the app shows it.
+- options (list of texts): what is selected.
+- price (number): for the whole, in whole đồng, as shown now.
+- minutes (number): the delivery time, as shown.
+"""
+        Kind.OTHER -> ""
+    } + """- question (text): for ask, one question with the choices you found. For failed, the reason.
+- note (text): what you assumed, in a few words."""
+
+    private val limit = limit(goal)
+    fun maxPrice(): Int? = limit ?: number(filled, "max_price")
+
+    /** Why [r] can't stand, or null. A price limit in the goal is read by code, because a model can overlook it. */
+    fun problem(r: JSONObject, screen: Screen): String? {
+        if (r.optString("status") !in listOf("ready", "done", "ask", "failed")) return "The status must be ready, done, ask or failed."
+        if (r.optString("status") == "ask" && r.optString("question").isBlank()) return "Put your question in the result."
+        if (r.optString("status") != "ready") return null
+        val button = number(r, "button")?.let(screen::item) ?: return "Give the id of the button for the last tap, from the newest screen."
+        if (!Guard.last(button, screen)) return "\"${button.label}\" isn't the last tap. Go on until that button is on the screen."
+        if (kind == Kind.OTHER) return null
+        val price = number(r, "price") ?: return "Give the price that the screen shows."
+        val shown = screen.items.flatMap { prices(it.label) }
+        if (price !in shown) return "The screen doesn't show the price $price."
+        // The price on the button counts the options and the quantity. An old, crossed-out price comes second.
+        val real = prices(button.label).firstOrNull() ?: price
+        maxPrice()?.let { if (real > it) return "This costs $real, and the goal allows at most $it. Choose something else, or finish with a question." }
+        val most = number(filled, "max_minutes")
+        val minutes = number(r, "minutes")
+        if (most != null && minutes == null) return "The goal has a time limit. Give the minutes that the screen shows."
+        if (most != null && minutes!! > most) return "This takes $minutes minutes, and the goal allows at most $most. Choose something else, or finish with a question."
+        return null
+    }
+
+    /** What the user reads at the end. */
+    fun summary(r: JSONObject, screen: Screen): String {
+        val note = text(r, "note").let { if (it.isEmpty()) "" else " ($it)" }
+        return when (r.optString("status")) {
+            "ask" -> "I need you: ${text(r, "question")}$note"
+            "failed" -> "That didn't work: ${text(r, "question")}$note"
+            "done" -> "Done.$note"
+            else -> {
+                val found = listOf(text(r, "choice"), text(r, "destination").let { if (it.isEmpty()) "" else "to $it" }, text(r, "shop"), text(r, "options").trim('[', ']').replace("\"", ""),
+                    number(r, "price")?.let { "%,d₫".format(java.util.Locale.ROOT, it) }.orEmpty(), number(r, "minutes")?.let { "$it min" }.orEmpty())
+                "Ready: ${found.filter { it.isNotEmpty() }.joinToString(", ")}$note. Tap \"${number(r, "button")?.let(screen::item)?.label}\" yourself."
+            }
+        }
     }
 
     companion object {
-        /** Finds the kind with fixed patterns, or with [ask], a model, when they don't settle it. */
-        fun of(goal: String, ask: ((rules: String, situation: String) -> String)? = null): Plan {
-            val s = Normalizer.normalize(goal, Normalizer.Form.NFC).lowercase()
-            val ride = RIDES.containsMatchIn(s)
-            val kind = when {
-                ride != ORDERS.containsMatchIn(s) -> if (ride) Kind.RIDE else Kind.ORDER
-                else -> ask?.let { kind(it(DETECT, "Request: $goal")) } ?: Kind.ANY
-            }
-            return Plan(kind, limit(s))
+        const val KINDS = "ride: a person is taken somewhere. order: food, drinks or goods are bought. other: anything else, or unclear."
+        const val HOW_TO_FILL = "Fill it in from the goal and what the user told you about themselves. Leave out what neither of them says. Never guess."
+
+        /** The two calls a small model gets before it sees the screen. A goal it can't classify is treated with the most care. */
+        fun make(goal: String, about: String, ask: (rules: String, situation: String) -> String): Plan {
+            val answer = json(ask("Decide what a request to a phone assistant is about. Reply with one JSON object and nothing else: {\"kind\": \"ride\", \"order\" or \"other\"}\n$KINDS", "Request: $goal"))
+            val plan = Plan(kind(answer?.optString("kind").orEmpty()) ?: Kind.OTHER, goal)
+            json(ask("Turn a request into a form. $HOW_TO_FILL\nReply with one JSON object and nothing else. Its fields:\n${plan.form}", about))?.let { plan.filled = it }
+            return plan
         }
 
-        private fun kind(answer: String): Kind? = runCatching {
-            Kind.valueOf(JSONObject(answer.substring(answer.indexOf('{'), answer.lastIndexOf('}') + 1)).getString("kind").uppercase())
-        }.getOrNull()
+        fun kind(name: String) = Kind.entries.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+
+        fun json(answer: String): JSONObject? = runCatching { JSONObject(answer.substring(answer.indexOf('{'), answer.lastIndexOf('}') + 1)) }.getOrNull()
+
+        private fun text(o: JSONObject, name: String) = o.optString(name).trim().let { if (it == "null") "" else it }
+
+        /** A model writes 40000, "40.000₫" or "3 mins" for a number. Zero means that there is none. */
+        private fun number(o: JSONObject, name: String): Int? = Regex("\\d{1,3}(?:[.,]\\d{3})+|\\d+").find(text(o, name))?.value?.filter { it.isDigit() }?.toIntOrNull()?.takeIf { it > 0 }
+
+        private fun prices(label: String) = PRICE.findAll(label).mapNotNull { m -> m.value.filter { it.isDigit() }.toIntOrNull() }.toList()
 
         /** "dưới 40k", "at most 40.000", "không quá 40 nghìn". A number without a sign of money can be minutes, so it doesn't count. */
-        private fun limit(s: String): Int? {
-            val m = LIMIT.find(s) ?: return null
+        private fun limit(goal: String): Int? {
+            val m = LIMIT.find(Normalizer.normalize(goal, Normalizer.Form.NFC).lowercase()) ?: return null
             val number = m.groupValues[1].filter { it.isDigit() }.toIntOrNull() ?: return null
             return if (m.groupValues[2].isNotEmpty()) number * 1_000 else number.takeIf { it >= 1_000 }
         }
 
-        private fun word(words: String) = Regex("(?<![\\p{L}\\p{N}])(?:$words)(?![\\p{L}\\p{N}])")
-        private val RIDES = word("đặt xe|gọi xe|bắt xe|xe ôm|xe máy|chuyến xe|grabbike|grabcar|bike|ride|taxi|cab")
-        private val ORDERS = word("đồ ăn|đồ uống|món|cà phê|cafe|coffee|trà|trà sữa|nước ép|cơm|phở|bún|bánh mì|pizza|food|drink|lunch|dinner|giao hàng")
         private val LIMIT = Regex("(?:dưới|không quá|tối đa|under|below|at most|no more than|less than|max)\\s*(\\d{1,3}(?:[.,]\\d{3})+|\\d+)\\s*(k(?![\\p{L}])|nghìn|ngàn)?")
-        private val PRICE = Regex("\\d{1,3}(?:[.,]\\d{3})+")
-
-        private const val DETECT = """Decide what a request to a phone assistant is about. Reply with one JSON object and nothing else: {"kind": <kind>}
-Kinds:
-- order: food, drinks or goods.
-- ride: being driven somewhere.
-- any: everything else, or both."""
-        private const val ORDER = "For an order, open the right item, check it against the goal, and tap the button that adds it to the basket."
-        private const val RIDE = "For a ride, set the destination, choose the kind of ride that matches the goal, and tap the button that books it. In your last sentence, name the destination, the kind of ride and the price."
-        private const val PLACE = "When the goal names a place only the user knows, such as home, work or school, use what the user told you about themselves, or a place saved in the app under that name. Look at the saved places before you search. Without one, take a recent place only if it is the one that clearly fits, and say that you assumed it. If several fit or none does, ask which place they mean."
+        private val PRICE = Regex("(?<!\\d)\\d{1,3}(?:[.,]\\d{3})+")
     }
 }
