@@ -111,6 +111,13 @@ final class WatchUnlocker: ObservableObject {
             self?.pairState = .searching
         }
 
+        // Started while the Mac is already locked, such as after an update: no notification comes for that.
+        if LockScreen.isLocked {
+            locked = true
+            lockedAt = Date()
+            displayOnAt = Date()
+        }
+
         // Keychain reads can wait for a macOS prompt.
         Task.detached {
             let stored = Keychain.load(account: Keys.pairing).flatMap { try? JSONDecoder().decode(StoredPairing.self, from: $0) }
