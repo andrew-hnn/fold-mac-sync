@@ -137,7 +137,7 @@ class WalkTest {
         when {
             "comes next" in rules -> "{\"next\":\"A\"}"
             "look for the answer" in rules -> situation.substringAfter("Lines:\n").let { text -> sees(text)
-                "{\"ids\":${text.lines().filter { Regex(proof).containsMatchIn(it) }.map { it.substringAfter("[").substringBefore("]") }},\"answer\":\"$answer\"}" }
+                "{\"ids\":${text.lines().filter { Regex(proof).containsMatchIn(it.substringAfter(": ")) }.map { it.substringAfter("L").substringBefore(":") }},\"answer\":\"$answer\"}" }
             "check an answer" in rules -> "{\"yes\":true}"
             else -> model({ "" }, "for this step" to "Schedule")(rules, situation)
         }
@@ -153,7 +153,7 @@ class WalkTest {
         assertEquals(Walk.Move.Scroll, walk.choose(screen("Today", "15:45", "Class B", bottom = "Menu")))
         // The same again is the end of the page.
         assertEquals(Walk.Move.End("Answer: 07:30 Class A, 15:45 Class B"), walk.choose(screen("Today", "15:45", "Class B", bottom = "Menu")))
-        assertEquals(true, read.startsWith("[1] Today\n[2] 07:30\n[3] Class A\n[4] Menu\n[5] 15:40"))
+        assertEquals(true, read.startsWith("L1: Today\nL2: 07:30\nL3: Class A\nL4: Menu\nL5: 15:40"))
     }
 
     @Test fun readsALongPageInParts() {
@@ -186,6 +186,7 @@ class WalkTest {
         val clock = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(alarm(0, "06:00", true), alarm(100, "08:35", false))))
         assertEquals(listOf("06:00 (on)", "08:35 (off)"), clock.items.map { it.text })
         assertEquals(listOf("06:00", "08:35"), clock.items.map { it.label })
+        assertEquals(listOf("[1]{switch} 06:00 (on)", "[2]{switch} 08:35 (off)"), clock.items.map { it.line() })
     }
 
     @Test fun waitsForThePage() {

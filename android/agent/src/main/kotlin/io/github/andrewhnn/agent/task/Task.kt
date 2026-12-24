@@ -52,7 +52,7 @@ class Task(
             val answer = think(rules(plan), buildString {
                 append("Goal: $goal\n\nWhat you did so far:\n")
                 append(done.takeLast(8).ifEmpty { listOf("nothing yet") }.joinToString("\n") { "- $it" })
-                append("\n\nThe screen now:\n${screen.text(dead)}")
+                append("\n\nThe screen now:\n${screen.text(dead, all = true)}")
             })
             val choice = Choice.parse(answer)
             say("Step $step: ${screen.items.size} items in ${now.length} characters, read in ${t1 - t0} ms, decided in ${System.currentTimeMillis() - t1} ms: ${answer.take(400)}")

@@ -41,7 +41,17 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         /** The line as the user sees it, for reading. [label] and [text] can hold words that are only spoken, so limits go by those. */
         val shown: String = text,
         /** The list entry that it belongs to, or 0. */
-        val entry: Int = 0, val heading: Boolean = false)
+        val entry: Int = 0, val heading: Boolean = false) {
+        val target get() = tappable || field
+        private val type get() = if (field) "field" else if (switch) "switch" else if (icon) "icon" else if (tappable) "button" else if (heading) "heading" else "text"
+
+        /** The line for a model that has to act, see [LEGEND]. Only what can be tapped has a number, unless [numbered]. */
+        fun line(numbered: Boolean = target): String {
+            val state = STATE.find(text)?.value.orEmpty()
+            val more = (if (on && state.isEmpty()) " (selected)" else "") + (if (state.isNotEmpty() && !label.endsWith(state)) state else "") + if (field && label.isEmpty()) " (empty)" else ""
+            return (if (numbered) "[$id]" else "") + "{$type} $label".trimEnd() + more
+        }
+    }
 
     val items = mutableListOf<Item>()
     /** The app asks for a password. */
@@ -57,12 +67,12 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     /** To see whether the screen changed. Countdowns and prices change by themselves, so numbers don't count. */
     fun outline() = text().replace(Regex("\\d+"), "#")
 
-    /** Leaves out the labels in [without]. At most [limit] characters, so it fits the model. */
-    fun text(without: Set<String> = emptySet(), limit: Int = 4_500): String {
+    /** Leaves out the labels in [without]. At most [limit] characters, so it fits the model. [all] gives every line a number: some apps don't say what can be tapped. */
+    fun text(without: Set<String> = emptySet(), limit: Int = 4_500, all: Boolean = false): String {
         val out = StringBuilder()
         for (i in items) {
             if (i.label in without) continue
-            val line = "[${i.id}] " + (if (i.field) "text field: ${i.label.ifEmpty { "empty" }}" else i.label) + if (i.on) " (selected)" else ""
+            val line = i.line(all || i.target)
             if (out.length + line.length > limit) { out.append("(there is more, scroll down)"); break }
             out.append(line).append('\n')
         }
@@ -196,6 +206,9 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     private fun clean(s: String) = s.trim().let { if (it.count { c -> c == '\n' } > 1) it.replace(Regex("\\s*\\n\\s*"), ", ") else it }.replace(Regex("\\s+"), " ").replace(HINT, "")
 
     companion object {
+        /** What the brackets in [Item.line] mean. */
+        const val LEGEND = "[n] is the number of a line that can be tapped. {...} says what the line is. (...) is extra information, such as (selected) or (on)."
+        private val STATE = Regex(" \\((?:on|off)\\)$")
         private const val LABEL = 90
         private const val TEXT = 400
         /** What a screen reader adds to a row. */

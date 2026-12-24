@@ -17,8 +17,8 @@ class TaskTest {
             node(300, 400, "Quán gần bạn"),
             node(300, 400, "Next card", left = 1100, right = 1900)))
         val screen = Screen.of(Node.parse(JSONObject(root.json().toString())))
-        assertEquals("[1] text field: Tìm món\n[2] Cà phê sữa đá, 29.000đ\n[3] add button\n[4] Quán gần bạn", screen.text())
-        assertEquals("[1] text field: Tìm món\n[2] Cà phê sữa đá, 29.000đ\n[4] Quán gần bạn", screen.text(setOf("add button")))
+        assertEquals("[1]{field} Tìm món\n[2]{button} Cà phê sữa đá, 29.000đ\n[3]{icon} add button\n{text} Quán gần bạn", screen.text())
+        assertEquals("[1]{field} Tìm món\n[2]{button} Cà phê sữa đá, 29.000đ\n{text} Quán gần bạn", screen.text(setOf("add button")))
         assertEquals(950, screen.item(3)?.x)
         assertEquals(listOf(false, false, true, false), screen.items.map { Guard.never(it, screen) })
     }
