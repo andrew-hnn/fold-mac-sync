@@ -1,6 +1,7 @@
 package io.github.andrewhnn.agent.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,7 +12,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Checkbox
@@ -83,10 +86,11 @@ fun WorkCard(work: Work, on: TaskActions, modifier: Modifier = Modifier, live: B
                         work.route == Route.HIDDEN -> "Working in $app, out of sight"
                         else -> "Working in $app"
                     }, Type.strong)
-                    Words(work.steps.lastOrNull() ?: "Starting", Type.small, look.soft)
+                    Words(work.plan.getOrNull(work.at - 1) ?: work.steps.lastOrNull() ?: "Starting", Type.small, look.soft)
                 }
                 Pill("Stop", on::stop, kind = Kind.SOFT)
             }
+            if (work.at > 0) Progress(work.at, work.plan.size)
         }
         live && outcome is Outcome.HandOff && outcome.button.isNotEmpty() -> TurnCard("Your turn", outcome.said(), spoken) {
             Words("Check it in $app. The last tap is yours: “${outcome.button}”.", Type.body, look.onTurn)
@@ -137,20 +141,36 @@ fun Options(options: List<Option>) = Group("What I found") {
     }
 }
 
-/** The steps, joined by a line. While the task runs, the last one is still going on. */
+/** What Agent did, then the plan it works by, joined by a line. While the task runs, the steps still to come are empty circles. */
 @Composable
-fun Steps(steps: List<String>, running: Boolean) {
+fun Steps(work: Work) {
     val look = LocalLook.current
+    val now = work.now()
+    val lines = work.lines()
     Column(Modifier.padding(horizontal = 8.dp)) {
-        steps.forEachIndexed { i, step ->
-            val last = i == steps.lastIndex
+        lines.forEachIndexed { i, step ->
+            val last = i == lines.lastIndex
             Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(14.dp)) {
                 Box(Modifier.width(28.dp).fillMaxHeight(), Alignment.TopCenter) {
                     if (!last) Box(Modifier.padding(top = 28.dp).width(2.dp).fillMaxHeight().background(look.line))
-                    Mark(28.dp, turn = last && running)
+                    if (i > now) Box(Modifier.size(28.dp).padding(2.dp).border(2.dp, look.line, CircleShape))
+                    else Mark(28.dp, turn = i == now && work.running)
                 }
-                Words(step, if (last && running) Type.strong else Type.body, modifier = Modifier.weight(1f).padding(top = 3.dp, bottom = if (last) 0.dp else 18.dp))
+                Words(
+                    step, if (i == now && work.running) Type.strong else Type.body, if (i > now) look.soft else look.ink,
+                    Modifier.weight(1f).padding(top = 3.dp, bottom = if (last) 0.dp else 18.dp),
+                )
             }
         }
     }
+}
+
+/** A task that has ended shows only the part of its plan that it reached. */
+private fun Work.lines() = if (plan.isEmpty()) steps else steps.take(1) + if (running) plan else plan.take(at)
+private fun Work.now() = if (plan.isEmpty()) steps.lastIndex else at
+
+/** One piece for each step of the plan, filled up to the one that runs. */
+@Composable
+private fun Progress(at: Int, of: Int) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
+    for (i in 1..of) Box(Modifier.weight(1f).height(6.dp).background(if (i <= at) LocalLook.current.main else LocalLook.current.mint, CircleShape))
 }

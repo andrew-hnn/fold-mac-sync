@@ -293,6 +293,7 @@ class TaskService : Service() {
 
     /** The steps in the notification are the ones the model works by. */
     private fun progress(plan: Plan) {
+        if (stopped) return
         Work.update { it.copy(plan = plan.steps, at = plan.at) }
         show()
     }

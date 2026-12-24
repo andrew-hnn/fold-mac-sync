@@ -32,7 +32,7 @@ fun TaskPage(work: Work, on: TaskActions, onBack: (() -> Unit)?, onRemove: (() -
             }
             WorkCard(work, on, live = onRemove == null)
             if (work.options.isNotEmpty()) Options(work.options)
-            if (work.steps.isNotEmpty()) Steps(work.steps, work.running)
+            if (work.steps.isNotEmpty()) Steps(work)
         }
         if (work.over) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
             onRemove?.let { Pill("Remove", it, Modifier.weight(1f), Kind.PAGE) }

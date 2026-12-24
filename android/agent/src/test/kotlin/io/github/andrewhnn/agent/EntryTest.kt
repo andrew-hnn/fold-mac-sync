@@ -12,7 +12,7 @@ import org.junit.Test
 class EntryTest {
     @Test fun survivesBeingSaved() {
         for (end in listOf(Outcome.Answer("Timer set"), Outcome.HandOff("Ready: x. Tap \"Book\" yourself.", "Book"), Outcome.Question("Which one?"), Outcome.Failed("Stopped."))) {
-            val entry = Entry(7, Work("xe máy \"thường\"", "Grab", Route.HIDDEN, listOf("Opened Grab"), listOf(Option("GrabBike", "18.000đ", true)), end))
+            val entry = Entry(7, Work("xe máy \"thường\"", "Grab", Route.HIDDEN, listOf("Opened Grab"), listOf("Search", "Choose"), 1, listOf(Option("GrabBike", "18.000đ", true)), end))
             assertEquals(entry, Entry.of(JSONObject(entry.json().toString())))
         }
     }
