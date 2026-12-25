@@ -106,7 +106,7 @@ class Plan(val kind: Kind, val goal: String) {
 
     /** The goal with the lines that fit this kind of task. What code fills in by itself isn't shown. */
     private fun with(about: List<About>): String {
-        told = about.filter { kind in it.type.kinds && kind != Kind.RIDE }.map { it.line }
+        told = about.filter { kind in it.type.kinds && kind != Kind.RIDE && (kind == Kind.ORDER || About.needed(it.line, goal)) }.map { it.line }
         return if (told.isEmpty()) goal else "$goal\n\nWhat the user told you about themselves, for what the goal leaves open:\n${told.joinToString("\n")}"
     }
 
@@ -136,9 +136,11 @@ class Plan(val kind: Kind, val goal: String) {
             "done" -> "Give the answer.".takeIf { text(r, "answer").isEmpty() }
             else -> null
         }
+        if (r.optString("status") == "done" && (kind == Kind.RIDE || kind == Kind.ORDER)) return "The last tap is the user's, so finish as ready with that button."
         if (r.optString("status") == "done" && kind == Kind.OTHER) {
             wish.switch(screen)?.takeIf { wish.on != null && it.on != wish.on }?.let { return "\"${it.label}\" isn't as wanted yet. That switch is the user's tap, so finish as ready with it." }
-            return if (screen.items.any { text(r, "choice").let { c -> c.isNotEmpty() && Wish.has(it.text, c) } }) null else "Give as choice the words on the screen that show that the goal is reached."
+            if (wish.on != null && wish.switch(screen) != null || wish.shown(screen) != null || Walk.opens(goal) && screen.items.any { !it.target && Wish.same(it.label, wish.thing) }) return null
+            return "The screen doesn't show that the goal is reached. When one tap of the user is left, finish as ready with it. Otherwise finish as ask, and say what to check."
         }
         if (r.optString("status") != "ready") return null
         val button = number(r, "button")?.let(screen::item) ?: return "Give the id of the button for the last tap, from the newest screen."
@@ -181,7 +183,9 @@ class Plan(val kind: Kind, val goal: String) {
             val answer = json(ask("Decide what a request is about.\n$KINDS\nShape: {\"kind\": \"ride\", \"order\", \"lookup\" or \"other\"}", "Request: $goal",
                 Shape.all("kind" to Shape.names(Kind.entries.map { it.name.lowercase() }))))
             val plan = Plan(kind(answer?.optString("kind").orEmpty()) ?: Kind.OTHER, goal)
-            plan.fill(ask, about)
+            // A line about the user can explain a word in the request, which only the model can put together.
+            val simple = if (plan.kind != Kind.LOOKUP && plan.kind != Kind.OTHER || about.any { plan.kind in it.type.kinds && About.needed(it.line, goal) }) null else Wish.read(goal, app, plan.kind == Kind.LOOKUP)
+            if (simple != null) plan.filled = simple else plan.fill(ask, about)
             about.forEach { it.fill(plan) }
             // A small model takes the app for the shop.
             if (plan.filled.optString("shop").trim().equals(app, ignoreCase = true)) plan.filled.put("shop", "")

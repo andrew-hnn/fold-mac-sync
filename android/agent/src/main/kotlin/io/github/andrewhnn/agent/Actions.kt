@@ -42,7 +42,7 @@ object Actions {
     /** Whether an app is known to show nothing private, so that Gemini may go on in it without being asked for. A kind of app that nobody thought of isn't. */
     fun open(ctx: Context, app: String) = !personal(ctx, app) && (OPEN.containsMatchIn(app) ||
         runCatching { ctx.packageManager.getApplicationInfo(app, 0).category }.getOrNull() in setOf(ApplicationInfo.CATEGORY_MAPS, ApplicationInfo.CATEGORY_NEWS, ApplicationInfo.CATEGORY_GAME, ApplicationInfo.CATEGORY_VIDEO, ApplicationInfo.CATEGORY_AUDIO))
-    private val OPEN = Regex("^com\\.(?:android\\.settings|android\\.vending|google\\.android\\.(?:apps\\.maps|youtube|deskclock|calculator)|sec\\.android\\.app\\.(?:clockpackage|popupcalculator)|samsung\\.android\\.lool|grabtaxi\\.)|weather")
+    private val OPEN = Regex("^com\\.(?:android\\.settings|android\\.vending|google\\.android\\.(?:apps\\.maps|youtube|deskclock|calculator)|sec\\.android\\.app\\.(?:clockpackage|popupcalculator)|samsung\\.android\\.lool|grabtaxi|sec\\.android\\.daemonapp|google\\.android\\.apps\\.weather)(?:$|\\.)")
 
     /**
      * Whether an app shows what should stay on the phone, so that Gemini never works in it: calendar, mail, messages, contacts, calls,

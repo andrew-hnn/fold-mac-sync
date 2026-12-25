@@ -22,13 +22,17 @@ data class Node(
     val does: String = "",
     /** The app says that only accessibility tools may see it. */
     val guarded: Boolean = false,
+    /** The app calls it a button, so it does something, where a row or a tab opens a page. */
+    val button: Boolean = false,
+    /** One choice of several, which counts as soon as it is tapped. */
+    val choice: Boolean = false,
 ) {
     /** The same page without what says [words], for tests: the answer to a question about it is then that it isn't there. */
     fun without(words: String): Node = copy(children = children.filter { !it.text.contains(words, ignoreCase = true) }.map { it.without(words) })
 
     fun json(): JSONObject = JSONObject().put("a", app).put("t", if (secret) "" else text).put("n", name).apply { if (does.isNotEmpty()) put("d", does) }
         .put("b", "$left $top $right $bottom")
-        .put("f", (if (tappable) "t" else "") + (if (field) "f" else "") + (if (on) "o" else "") + (if (secret) "s" else "") + (if (switch) "w" else "") + (if (spoken) "d" else "") + (if (heading) "h" else "") + (if (entry) "r" else "") + (if (spins) "l" else "") + (if (filled) "u" else "") + (if (guarded) "g" else ""))
+        .put("f", (if (tappable) "t" else "") + (if (field) "f" else "") + (if (on) "o" else "") + (if (secret) "s" else "") + (if (switch) "w" else "") + (if (spoken) "d" else "") + (if (heading) "h" else "") + (if (entry) "r" else "") + (if (spins) "l" else "") + (if (filled) "u" else "") + (if (guarded) "g" else "") + (if (button) "b" else "") + (if (choice) "c" else ""))
         .put("c", JSONArray().also { a -> children.forEach { a.put(it.json()) } })
 
     companion object {
@@ -37,7 +41,7 @@ data class Node(
             val f = o.getString("f")
             val c = o.getJSONArray("c")
             return Node(o.getString("a"), o.getString("t"), o.getString("n"), l, t, r, b, 't' in f, 'f' in f, 'o' in f, 's' in f, 'w' in f,
-                (0 until c.length()).map { parse(c.getJSONObject(it)) }, 'd' in f, 'h' in f, 'r' in f, 'l' in f, 'u' in f, o.optString("d"), 'g' in f)
+                (0 until c.length()).map { parse(c.getJSONObject(it)) }, 'd' in f, 'h' in f, 'r' in f, 'l' in f, 'u' in f, o.optString("d"), 'g' in f, 'b' in f, 'c' in f)
         }
     }
 }
@@ -56,7 +60,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         /** A text field with the user's own text in it, not a search. */
         val draft: Boolean = false,
         /** See [Node.does] and [Node.guarded]. */
-        val does: String = "", val guarded: Boolean = false) {
+        val does: String = "", val guarded: Boolean = false, val button: Boolean = false, val choice: Boolean = false) {
         val target get() = tappable || field
         private val type get() = if (field) "field" else if (switch) "switch" else if (icon) "icon" else if (tappable) "button" else if (heading) "heading" else "text"
 
@@ -182,7 +186,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         val at = if (inside.none { x in it.left..it.right && y in it.top..it.bottom }) x
             else listOf(1, 7, 2, 6, 3, 5).map { n.left + (n.right - n.left) * it / 8 }.firstOrNull { p -> p in 0 until width && inside.none { p in it.left..it.right && y in it.top..it.bottom } }
         if (at != null && label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), at ?: x, y, n.field, if (row) on(n) else n.on, icon, switch(n), label.take(TEXT) + if (row) state(n) else "", row,
-            shown = if (quiet) "" else (if (icon) label else if (row) once(seen(n)).joinToString(", ") else said(n, said)).take(TEXT) + if (row) state(n) else "", entry = entry, heading = n.heading, draft = n.field && n.filled && !n.name.contains("search", ignoreCase = true), does = n.does, guarded = n.guarded)
+            shown = if (quiet) "" else (if (icon) label else if (row) once(seen(n)).joinToString(", ") else said(n, said)).take(TEXT) + if (row) state(n) else "", entry = entry, heading = n.heading, draft = n.field && n.filled && !TARGET.containsMatchIn(n.name), does = n.does, guarded = n.guarded, button = n.button, choice = choice(n))
         // The switch of a row that says its state already has nothing to add.
         if (row) inside.forEach { walk(it, inEntry = entry, quiet = it.switch && state(n).isNotEmpty() && seen(it.copy(spoken = false, text = if (it.spoken) "" else it.text)).isEmpty()) } else shown(n).forEach { walk(it, said.ifEmpty { above }, entry) }
     }
@@ -220,6 +224,8 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     /** A row with a switch or a tick box in it: tapping it can change a setting. */
     private fun switch(n: Node): Boolean = n.switch || n.children.any { !it.tappable && !it.field && switch(it) }
 
+    private fun choice(n: Node): Boolean = n.choice || n.children.any { !it.tappable && !it.field && choice(it) }
+
     /** " (on)" or " (off)" for a row with one switch in it. Many apps only draw that. */
     private fun state(n: Node): String {
         fun all(m: Node): List<Node> = (if (m.switch) listOf(m) else emptyList()) + m.children.flatMap(::all)
@@ -236,6 +242,8 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         const val LEGEND = "[n] is the number of a line that can be tapped. {...} says what the line is. (...) is extra information, such as (selected) or (on)."
         private val STATE = Regex(" \\((?:on|off)\\)$")
         private const val LABEL = 90
+        /** Names in the code for the field of a search or of a place, whose old text may go. */
+        private val TARGET = Regex("search|query|dest|drop|address|location|place|poi", RegexOption.IGNORE_CASE)
         private const val TEXT = 400
         /** What a screen reader adds to a row. */
         private val HINT = Regex("(?:[ ,.]+|^)double[- ]tap to [^,.]*\\.?", RegexOption.IGNORE_CASE)

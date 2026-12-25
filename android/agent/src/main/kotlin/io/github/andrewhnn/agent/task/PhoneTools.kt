@@ -62,7 +62,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
             val first = plan == null
             val p = Plan(kind, goal).also { plan = it; it.onStep = onStep }
             // Once only, or the model could collect the lines for every kind.
-            val told = (if (first) about(kind) else emptyList()).let { if (it.isEmpty()) "" else "\n\nWhat the user told you about themselves. Use it where the goal leaves something open:\n${it.joinToString("\n")}" }
+            val told = (if (first) about(kind) else emptyList()).filter { kind == Plan.Kind.RIDE || kind == Plan.Kind.ORDER || About.needed(it, goal) }.let { if (it.isEmpty()) "" else "\n\nWhat the user told you about themselves. Use it where the goal leaves something open:\n${it.joinToString("\n")}" }
             return "Rules:\n${p.rules}\n\nGoal form, for fill_in. ${Plan.HOW_TO_FILL}\n${p.form}\n\nResult form, for finish. Leave out what the screen doesn't show:\n${p.result}$told"
         }
         val plan = plan ?: return "Call classify first."
@@ -100,7 +100,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
             }
             "type" -> when {
                 target?.field != true -> "That line isn't a text field."
-                Guard.usersOwn(target) || looking && Guard.changes(target) -> "Typing into \"${target.label}\" isn't allowed."
+                !Guard.types(target, plan.kind) -> "Typing into \"${target.label}\" isn't allowed."
                 phone.find(target, app) { i, _ -> Guard.types(i, plan.kind) }?.let { phone.type(it.x, it.y, args.optString("text"), Guard.enters(it, plan.kind)) } == true -> { acts += Act.Type(target.label, args.optString("text")); look("Typed.") }
                 else -> "The app didn't take the text. Tap the field first."
             }
@@ -238,9 +238,11 @@ private const val SPIN_MS = 4_000L
 /** Between two looks at a screen that is changing. */
 const val CHECK_MS = 150L
 
+private val CHANGING = Regex("\\d{1,3}(?:[.,]\\d{3})+|\\d+(?= ?(?:[₫đk%]|vnd|min(?:ute)?s?|phút|k?m)(?![\\p{L}]))", RegexOption.IGNORE_CASE)
+
 /** Prices and waits change while the line stays the same. In any other line a new number makes it another one, such as a later time. */
 fun sameLine(a: Screen.Item, b: Screen.Item): Boolean {
-    fun words(i: Screen.Item) = if (Plan.price(i.text) != null) i.label.replace(Regex("\\d+"), "#") else i.label
+    fun words(i: Screen.Item) = i.label.replace(CHANGING, "#")
     return words(a) == words(b)
 }
 

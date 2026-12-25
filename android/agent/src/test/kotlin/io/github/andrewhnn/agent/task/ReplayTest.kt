@@ -24,7 +24,7 @@ class ReplayTest {
         override fun alive() = true
     }
 
-    private fun replay(hands: Fake, vararg acts: Act) = runBlocking { Replay(acts.toList(), "app", hands, {}, settleMs = 0).run() }
+    private fun replay(hands: Fake, vararg acts: Act) = runBlocking { Replay(acts.toList(), "app", hands, {}, kind = Plan.Kind.RIDE, settleMs = 0).run() }
 
     private fun screen(vararg lines: String, bottom: String = "") = Screen.of(node(*lines, bottom = bottom))
     private val option = Option("Saver Bike", "52,000₫, 3 min", chosen = true)

@@ -181,7 +181,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
 
     /** Adverts that name their way out need no model. A sheet without one closes with Back. */
     private fun close(s: Screen): Move? =
-        s.items.firstOrNull { Guard.closes(it.label) && fresh(it) }?.let { Move.Tap(it) }
+        s.items.firstOrNull { Guard.closes(it.label) && fresh(it) && !Guard.rings(s) }?.let { Move.Tap(it) }
             ?: Move.Back.takeIf { s.items.size <= 6 && s.items.any { it.icon && "bottom sheet" in it.label } }
 
     fun name(move: Move) = when (move) {
@@ -446,10 +446,10 @@ Shape: {"id": <the number of the ride, or 0>}""",
         // Only the page itself proves that nothing is left to do. A model calls too much done.
         if (wish.on != null) wish.switch(s)?.let { return end(it, s) }
         wish.shown(s)?.let { plan.at = plan.steps.size; return Move.End("Done: ${it.label}") }
-        if (tried.isNotEmpty() && wish.on == null && (wish.wanted.isEmpty() || OPENS.matches(wish.wanted)) && s.items.any { !it.target && Wish.same(it.label, wish.thing) }) return Move.End("Done: ${wish.thing} is open.")
+        if (tried.isNotEmpty() && wish.on == null && opens(plan.goal) && (wish.wanted.isEmpty() || OPENS.matches(wish.wanted)) && s.items.any { !it.target && Wish.same(it.label, wish.thing) }) return Move.End("Done: ${wish.thing} is open.")
         val line = if (tried.size == FAR) null else leads(s.items.filter { it.label !in tried && (Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) || Guard.last(it, s, plan.kind)) }, wish.what) ?: searchable(s)
         if (line == null) return if (atEnd || tried.size == FAR || scrolls++ == 3) leave() else Move.Scroll
-        if (!Guard.last(line, s, plan.kind) && !wish.chooses(line, s)) return onward(line, s)
+        if (!Guard.last(line, s, plan.kind)) return onward(line, s)
         plan.at = plan.steps.size - 1
         for (detail in wish.missing(s).filter { it !in given }) {
             given += detail
@@ -465,8 +465,11 @@ Shape: {"id": <the number of the ride, or 0>}""",
         if (line.switch && wish.on == line.on) {
             val now = "${Wish.name(line)} is ${if (line.on) "on" else "off"}"
             // In another language the model can have found the right one, and only the user can tell.
+            // Whose switch it is, only a heading or plain text says.
             return Move.End(if (check.isEmpty() && Wish.same(Wish.name(line), wish.thing)) "Done: $now." else "I need you: $now already$check. Is that what you want?")
         }
+        // A choice that says something else than what was asked for.
+        if (wish.wanted.isNotEmpty() && line.choice && !Wish.has(line.label, wish.wanted)) return Move.End("I need you: I don't see \"${wish.wanted}\" here. Is \"${line.label}\" what you want?")
         return Move.End("Ready: ${wish.what}$check. Tap \"${line.label}\" yourself.")
     }
 
@@ -778,6 +781,7 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
             val found = asked.count { it in there }
             return found > 0 && found * 2 >= asked.size && asked.filter { it[0].isDigit() }.all { it in there }
         }
+        fun opens(goal: String) = OPENS.matches(goal.trim())
         /** The page itself is what the user wants. */
         private val OPENS = Regex("(?:open|show|see|view|go to|mở|xem|vào)(?: .*)?", RegexOption.IGNORE_CASE)
 

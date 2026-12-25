@@ -47,7 +47,7 @@ class Replay(
                     // An empty field and a filled one read differently, so a lone field is taken for the one, unless it says that it is for something else.
                     match(act.field, fields).ifEmpty { fields.takeIf { it.size == 1 && (it[0].label.isBlank() || act.text in it[0].label || act.field.isBlank() || Guard.searches(it[0])) }.orEmpty() }
                 }
-                if (Guard.usersOwn(field)) throw Stop("I stopped at \"${field.label}\". Only you write there.")
+                if (!Guard.types(field, kind)) throw Stop("I stopped at \"${field.label}\". Only you write there.")
                 say("Typing again")
                 if (!hands.type(field.x, field.y, act.text, Guard.enters(field, kind))) {
                     hands.tap(field.x, field.y)

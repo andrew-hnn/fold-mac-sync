@@ -253,7 +253,7 @@ class WalkTest {
         fun allowed(s: Screen, kind: Plan.Kind) = s.items.filter { Guard.taps(it, s, kind) }.map { it.label }
         val priced = page("Continue", "goTile", "Bike, 52.000₫")
         for (kind in listOf(Plan.Kind.RIDE, Plan.Kind.LOOKUP, Plan.Kind.OTHER)) assertEquals("$kind", listOf("Bike, 52.000₫"), allowed(priced, kind))
-        assertEquals(listOf("Continue", "go Tile"), allowed(page("Continue", "goTile"), Plan.Kind.LOOKUP))
+        assertEquals(listOf("go Tile"), allowed(page("Continue", "goTile"), Plan.Kind.LOOKUP))
     }
 
     @Test fun waitsForThePage() {
@@ -335,7 +335,7 @@ class WalkTest {
         assertEquals(true, "Opened so far: Top charts" in asked.last())
         assertEquals(Walk.Move.End("Ready: most popular app, get. Tap \"Install\" yourself."), walk.choose(store("Some App", "Install", "About this app")))
         // A goal can be reached on the first page, and a page that leads nowhere is left again.
-        fun other(shows: String) = Walk(plan(Plan.Kind.OTHER, "make the font large", """{"thing":"font","wanted":"large"}"""), chooser("Display", shows), {})
+        fun other(shows: String) = Walk(plan(Plan.Kind.OTHER, "make the font size large", """{"thing":"font size","wanted":"large"}"""), chooser("Display", shows), {})
         assertEquals(Walk.Move.End("Done: Font size: large"), other("large").choose(screen("Font size: large", "Display")))
         val lost = other("nothing").also { it.choose(screen("Display", "Sound")) }
         assertEquals(listOf("Scroll", "Scroll", "Scroll", "Back"), (1..4).map { lost.name(lost.choose(screen("Colour", "Size"))) })
@@ -456,8 +456,9 @@ class WalkTest {
         fun field(text: String, name: String = "", filled: Boolean = false) = Screen.of(Node(app = "a", right = 1000, bottom = 2000, children = listOf(
             Node(app = "a", text = text, name = name, right = 1000, top = 100, bottom = 200, tappable = true, field = true, filled = filled)))).items.single()
         assertEquals(true, Guard.enters(field("Search settings"), Plan.Kind.OTHER))
-        for (f in listOf(field("Search or type a message"), field("find my keys", filled = true), field("Say something"), field("Nhập tin nhắn"), field("Address"))) assertEquals(f.text, false, Guard.enters(f, Plan.Kind.OTHER))
-        for (f in listOf(field("Search or type a message"), field("find my keys", filled = true), field("Say something"), field("Aa"))) assertEquals(f.text, false, Guard.types(f, Plan.Kind.OTHER))
+        for (f in listOf(field("Search or type a message"), field("find my keys", filled = true), field("Say something"), field("Nhập tin nhắn"), field("Tìm hoặc nhập nội dung"), field("Search or message"), field("Address"))) assertEquals(f.text, false, Guard.enters(f, Plan.Kind.OTHER))
+        for (f in listOf(field("Search or type a message"), field("find my keys", filled = true), field("Say something"), field("Aa"), field("Display name"), field("Bio"))) assertEquals(f.text, false, Guard.types(f, Plan.Kind.OTHER))
+        assertEquals(false, Guard.types(field("I'll be downstairs", filled = true), Plan.Kind.ORDER))
         assertEquals(true, Guard.enters(field("Where to?"), Plan.Kind.RIDE))
     }
 
@@ -476,11 +477,58 @@ class WalkTest {
         }
     }
 
+    @Test fun onlyTapsWhatOpensAPage() {
+        fun rows(vararg nodes: Node) = Screen.of(Node(app = "com.android.settings", right = 1000, bottom = 2000, children = nodes.mapIndexed { i, n -> n.copy(app = "com.android.settings", right = 1000, top = i * 100, bottom = i * 100 + 90, tappable = true) }))
+        // Names of pages, although they start like something to do.
+        val menu = listOf("Lưu trữ", "Set up", "Import contacts", "Print settings", "Switch access", "Hide apps", "Thích ứng độ sáng", "OK Google settings", "Storage", "Sign in options")
+        for (kind in listOf(Plan.Kind.LOOKUP, Plan.Kind.OTHER)) {
+            assertEquals(menu, allowed(rows(*menu.map { Node(text = it) }.toTypedArray()), kind))
+            for (l in listOf("Close account", "Forget network", "Unpair", "Trash", "Bin", "Swap", "Bỏ theo dõi", "Chốt đơn", "Nhận quà", "Hẹn lịch", "Log in", "Add", "Create", "Continue", "Next", "Purchase", "Discard draft"))
+                assertEquals(l, emptyList<String>(), allowed(rows(Node(text = l)), kind))
+            // What the app calls a button does something, unless it says where it leads.
+            assertEquals(listOf("See all", "Search"), allowed(rows(Node(text = "See all", button = true), Node(text = "Try it", button = true), Node(text = "Search", button = true)), kind))
+            assertEquals(emptyList<String>(), allowed(rows(Node(text = "5 minutes", choice = true)), kind))
+        }
+        for (l in listOf("Yes", "Archive", "Apply", "Join", "Leave group")) assertEquals(l, emptyList<String>(), allowed(rows(Node(text = l)), Plan.Kind.ORDER))
+        // Closing a ringing alarm ends it.
+        val alarm = rows(Node(text = "Snooze"), Node(text = "Dismiss"), Node(text = "7:00"))
+        assertEquals(false, "Dismiss" in allowed(alarm, Plan.Kind.LOOKUP))
+        assertEquals(false, plan(Plan.Kind.LOOKUP, "x", "{}").let { Walk(it, { _, _, _ -> "{}" }, {}).choose(alarm) } is Walk.Move.Tap)
+        assertEquals(emptyList<String>(), allowed(page("Lưu trữ"), Plan.Kind.OTHER))
+        // The user gets what Agent may not tap.
+        assertEquals(true, rows(Node(text = "Delete this draft")).let { Guard.last(it.items.single(), it, Plan.Kind.OTHER) })
+    }
+
+    @Test fun readsSimpleRequestsWithoutTheModel() {
+        fun read(goal: String, app: String = "Settings", looks: Boolean = false) = Wish.read(goal, app, looks)?.let { Wish.of(it, goal, looks) }?.let { Triple(it.thing, it.wanted, it.on) }
+        assertEquals(Triple("dark mode", "", true), read("Please turn on dark mode in Settings"))
+        assertEquals(Triple("Wi-Fi", "", false), read("tắt Wi-Fi trong Settings"))
+        assertEquals(Triple("Do not disturb", "", true), read("turn Do not disturb on"))
+        assertEquals(Triple("screen timeout", "2 minutes", null), read("Set the screen timeout to 2 minutes"))
+        assertEquals(Triple("cỡ chữ", "lớn", null), read("đổi cỡ chữ thành lớn"))
+        assertEquals(Triple("Signal", "install", null), read("install Signal from Play Store", "Play Store"))
+        assertEquals(Triple("battery level", "", null), read("What's my battery level in Settings?", looks = true))
+        assertEquals(Triple("dung lượng pin", "", null), read("xem dung lượng pin", looks = true))
+        // Anything else is Gemma's to read.
+        for (goal in listOf("turn on dark mode and make the font large", "book a table for 4 at Quán Ngon", "đừng tắt Wi-Fi", "make it nicer")) assertEquals(goal, null, read(goal))
+    }
+
+    @Test fun findsLimitsAndNamesInBothLanguages() {
+        assertEquals(listOf("under 50k", "19:30"), wish("a table at 19:30 under 50k", """{"thing":"table"}""").details.sortedDescending())
+        assertEquals(emptyList<String>(), wish("turn on không làm phiền", """{"thing":"không làm phiền"}""").details)
+        assertEquals(listOf("7:00"), wish("alarm for 7:00", """{"thing":"alarm"}""").details)
+        assertEquals(true, Wish.has("Wi-Fi, connected", "wifi"))
+        assertEquals(emptyList<String>(), wish("class on thứ hai tuần sau", """{"thing":"class","day":"thứ hai tuần sau"}""").missing(page("x").let { Screen.of(Node(app = "a", right = 1000, bottom = 2000, children = listOf(Node(app = "a", text = "Thứ hai tuần sau", right = 1000, top = 10, bottom = 90)))) }))
+        fun shown(line: String) = wish("set the screen timeout to 2 minutes", """{"thing":"screen timeout","wanted":"2 minutes"}""").shown(Screen.of(Node(app = "a", right = 1000, bottom = 2000, children = listOf(Node(app = "a", text = line, right = 1000, top = 10, bottom = 90, tappable = true)))))?.label
+        assertEquals(listOf("Screen timeout, 2 minutes", null, null), listOf("Screen timeout, 2 minutes", "Lock after screen timeout, 2 minutes", "A screen timeout of 2 minutes uses more battery").map(::shown))
+    }
+
     @Test fun aNewNumberIsAnotherLine() {
         val s = page("20:30", "Bike, 53.000₫")
         fun like(text: String) = page(text).items.single()
         assertEquals(true, s.items.none { sameLine(it, like("19:30")) })
         assertEquals(true, s.items.any { sameLine(it, like("Bike, 52.000₫")) })
+        assertEquals(false, sameLine(like("Room 2, 500.000₫"), like("Room 3, 500.000₫")))
     }
 
     @Test fun doneNeedsProof() {
