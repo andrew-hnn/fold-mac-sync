@@ -94,6 +94,19 @@ that aren't a search are blocked for both models. An installed web app (WebAPK) 
 
 Every question is a fresh conversation. The probes `screen` and `walk` save screens and try the questions on them without touching an app.
 
+## Chat
+`chat/` takes a message and finds out who answers it (`Follow.way`, plain code):
+- A simple command runs at once (`Commands`).
+- A question about the calendar stays on the phone, and so does "and on Friday?" after one.
+- A ride, a watch or anything in a named app goes through the card for a new request, which says what Google gets. "What is Spotify?" asks about
+  the app itself, so it isn't one of these.
+- Everything else goes to Gemini, one question at a time. agy keeps the conversation by its id, so follow-ups work. It only ever has
+  Gemini's own turns: nothing that was answered on the phone, and not "About you".
+
+`Stream` shows the answer while agy writes it. Each answer says who gave it. "New chat" and clearing the history in Setup delete the chat from
+the phone; Google keeps what it got by its own rules. agy can't open web pages in this mode, because that needs an approval that nobody can give.
+Not run on the phone yet. Questions about the screen's memory come once that part is merged, and stay on the phone as well.
+
 ## Running agy
 Agent downloads agy from Google when it is first needed, checks the sha512 from Google's manifest, and never ships it in the
 APK. It is a native Android binary (about 221 MB) and needs no Node. Node would only serve MCP plugins that use `npx`; if we

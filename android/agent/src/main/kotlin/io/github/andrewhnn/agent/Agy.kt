@@ -71,9 +71,9 @@ object Agy {
 
     class Result(val code: Int, val out: String, val err: String, val ms: Long)
 
-    /** Runs agy to the end. [Result.code] is -1 when it was stopped after [timeoutSec]. */
-    fun run(ctx: Context, timeoutSec: Long, vararg args: String, onStart: (Process) -> Unit = {}): Result =
-        exec(ctx, command(ctx, args), timeoutSec, onStart)
+    /** Runs agy to the end. [Result.code] is -1 when it was stopped after [timeoutSec]. [onLine] gets each line as agy writes it, on another thread. */
+    fun run(ctx: Context, timeoutSec: Long, vararg args: String, onLine: (String) -> Unit = {}, onStart: (Process) -> Unit = {}): Result =
+        exec(ctx, command(ctx, args), timeoutSec, onLine, onStart)
 
     /** Starts agy and leaves its input open, with errors merged into the output. The caller ends it. */
     fun start(ctx: Context, vararg args: String): Process = builder(ctx, command(ctx, args)).redirectErrorStream(true).start()
@@ -122,21 +122,21 @@ object Agy {
         }
     }
 
-    private fun exec(ctx: Context, command: List<String>, timeoutSec: Long, onStart: (Process) -> Unit = {}): Result {
+    private fun exec(ctx: Context, command: List<String>, timeoutSec: Long, onLine: (String) -> Unit = {}, onStart: (Process) -> Unit = {}): Result {
         val t0 = System.currentTimeMillis()
         val process = builder(ctx, command).start()
         onStart(process)
         process.outputStream.close()
-        var out = ""
+        val out = StringBuffer()
         var err = ""
         val readers = listOf(
-            thread { runCatching { out = process.inputStream.bufferedReader().readText() } },
+            thread { runCatching { process.inputStream.bufferedReader().forEachLine { out.append(it).append('\n'); onLine(it) } } },
             thread { runCatching { err = process.errorStream.bufferedReader().readText() } },
         )
         val finished = process.waitFor(timeoutSec, TimeUnit.SECONDS)
         if (!finished) process.destroyForcibly()
         readers.forEach { it.join(2_000) }
-        return Result(if (finished) process.exitValue() else -1, out.trim(), err.trim(), System.currentTimeMillis() - t0)
+        return Result(if (finished) process.exitValue() else -1, out.toString().trim(), err.trim(), System.currentTimeMillis() - t0)
     }
 
     private fun open(url: String) = (URL(url).openConnection() as HttpURLConnection).apply {

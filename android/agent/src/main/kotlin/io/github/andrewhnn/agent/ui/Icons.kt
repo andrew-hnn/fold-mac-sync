@@ -20,6 +20,10 @@ object Icons {
     val Cloud = line("M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9.500 4.300 4.300 0 0 1 17.500 18z")
     val Eye = line("M2.500 12s3.500-6.500 9.500-6.500 9.500 6.500 9.500 6.500-3.500 6.500-9.500 6.500S2.500 12 2.500 12z", "M12 9.200a2.800 2.800 0 1 0 0 5.600a2.800 2.800 0 1 0 0-5.600z")
     val Stop = line("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z", "M9.500 9.500h5v5h-5z")
+    val Chat = line("M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z")
+    val Phone = line("M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M11 18h2")
+    val Send = line("M12 19V5M6 11l6-6 6 6")
+    val New = line("M12 5v14M5 12h14")
     val Alert = line("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z", "M12 7.500v5M12 16.200v.1")
 
     val Pointer = ImageVector.Builder("pointer", 24.dp, 24.dp, 34f, 34f).addPath(

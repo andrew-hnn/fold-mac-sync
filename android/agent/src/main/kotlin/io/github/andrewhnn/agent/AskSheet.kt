@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.task.Agenda
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Phone
@@ -51,7 +52,7 @@ import kotlinx.coroutines.withContext
 
 /** Leads one request from the words to a done command or a started task. */
 private class Asker(
-    private val ctx: Context, private val scope: CoroutineScope, private val onClose: () -> Unit, private val onStarted: () -> Unit,
+    private val ctx: Context, private val scope: CoroutineScope, private val onClose: () -> Unit, private val onStarted: (String) -> Unit,
     private val askPermission: ((String, () -> Unit) -> Unit)?,
 ) : AskActions {
     var asking by mutableStateOf<Asking>(Asking.Thinking)
@@ -150,7 +151,7 @@ private class Asker(
         }
     }
 
-    private fun begin(text: String) = withNotifications { TaskService.begin(ctx, text); onStarted() }
+    private fun begin(text: String) = withNotifications { TaskService.begin(ctx, text); onStarted(text) }
 
     private fun start(text: String, now: Asking.Task) {
         run {
@@ -174,7 +175,8 @@ private class Asker(
         run {
             val text = now.text.trim()
             if (!signedIn()) return@run trouble(text, Missing.SIGN_IN, "Sign in to Gemini first", "It answers questions like this one.", "Sign in")
-            withNotifications { AgyService.ask(ctx, text); onStarted() }
+            // The answer comes in the chat, where the user can ask on.
+            withNotifications { Chat.ask(ctx, text); open(MainActivity.CHAT, null) }
         }
     }
 
@@ -234,10 +236,10 @@ const val GEMINI = "gemini-4-hydrogen-low"
 
 /**
  * The card for a new request, over what is on the screen. It listens, unless [typed] has the words already. [askPermission] asks Android
- * for a permission and then goes on. It is null in the assistant's overlay, which can't ask.
+ * for a permission and then goes on. It is null in the assistant's overlay, which can't ask. [onStarted] gets the words of the task that began.
  */
 @Composable
-fun AskSheet(typed: String?, onClose: () -> Unit, onStarted: () -> Unit, askPermission: ((String, () -> Unit) -> Unit)?) {
+fun AskSheet(typed: String?, onClose: () -> Unit, onStarted: (String) -> Unit, askPermission: ((String, () -> Unit) -> Unit)?) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val asker = remember { Asker(ctx, scope, onClose, onStarted, askPermission) }

@@ -1,0 +1,88 @@
+package io.github.andrewhnn.agent.chat
+
+import io.github.andrewhnn.agent.task.Agenda
+import io.github.andrewhnn.agent.task.Outcome
+import io.github.andrewhnn.agent.task.Work
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+
+class ChatTest {
+    private fun way(text: String, app: String? = null) = Follow.way(text, app, Agenda.asks(text), task = false)
+
+    @Test fun `general questions go to Gemini`() {
+        for (s in listOf("why is the sky blue?", "thủ đô của Úc là gì", "write a birthday wish for my mum")) assertEquals(s, Way.GEMINI, way(s))
+    }
+
+    @Test fun `the calendar stays on the phone`() {
+        for (s in listOf("what's on my calendar tomorrow", "ngày mai mình có lịch gì?")) assertEquals(s, Way.CALENDAR, way(s))
+    }
+
+    @Test fun `something in an app goes through its card`() {
+        for ((s, app) in listOf("find a bike to school on Grab" to "Grab", "how much is in my Momo" to "Momo", "what is the cheapest ride on Grab" to "Grab", "tìm quán phở trên Grab" to "Grab", "what are my unread messages in Zalo" to "Zalo"))
+            assertEquals(s, Way.APP, way(s, app))
+    }
+
+    @Test fun `a question about an app itself goes to Gemini`() {
+        for ((s, app) in listOf("what is Spotify" to "Spotify", "Grab là gì" to "Grab", "why does Chrome use so much memory?" to "Chrome")) assertEquals(s, Way.GEMINI, way(s, app))
+    }
+
+    @Test fun `a ride or a watch needs the card even without an app`() = assertEquals(Way.APP, Follow.way("xe máy tới trường", null, calendar = false, task = true))
+
+    @Test fun `a day after a calendar question is one too`() {
+        val today = LocalDate.of(2026, 12, 25) // A Friday.
+        for ((s, day) in listOf("and tomorrow?" to 26, "What about Sunday?" to 27, "còn thứ hai thì sao?" to 28, "ngày kia" to 27)) {
+            val goal = Follow.up(s)!!
+            assertTrue(goal, Agenda.asks(goal))
+            assertEquals(s, LocalDate.of(2026, 12, day), Agenda.days(goal, today).first)
+        }
+        for (s in listOf("and the weather tomorrow?", "thanks", "why?", "and in Hanoi?", "")) assertNull(s, Follow.up(s))
+    }
+
+    @Test fun `the answer grows and the last event has all of it`() {
+        val s = Stream()
+        assertFalse(s.read("""{"event":"init","init":{"conversation_id":"c1","tools":[]}}"""))
+        assertEquals("c1", s.conversation)
+        assertTrue(s.read("""{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"Let me look."}}"""))
+        assertTrue(s.read("""{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"search"}}"""))
+        assertTrue(s.looking)
+        s.read("""{"event":"step_update","step_update":{"step_index":3,"state":"ACTIVE","step_type":"agent_response","text_delta":"It is "}}""")
+        s.read("""{"event":"step_update","step_update":{"step_index":3,"state":"ACTIVE","step_type":"agent_response","text_delta":"sunny."}}""")
+        assertEquals("It is sunny.", s.text)
+        assertFalse(s.looking)
+        assertFalse(s.read("not json"))
+        s.read("""{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"It is sunny.\n"}}""")
+        assertEquals("It is sunny.", s.text)
+        assertNull(s.error)
+    }
+
+    @Test fun `an error keeps what was written`() {
+        val s = Stream()
+        s.read("""{"event":"step_update","step_update":{"step_index":1,"step_type":"agent_response","text_delta":"Half"}}""")
+        s.read("""{"event":"result","result":{"status":"ERROR","response":"","error":"quota"}}""")
+        assertEquals("Half", s.text)
+        assertEquals("quota", s.error)
+    }
+
+    @Test fun `the chat is the same after a restart`() {
+        val talk = Talk(listOf(
+            Turn(1, "why?", "Because.", done = true),
+            Turn(2, "and now?", trouble = "Stopped.", done = true),
+            Turn(3, "timer", done = true, work = Work("timer", outcome = Outcome.Answer("Timer set"))),
+        ), "c1")
+        assertEquals(talk, Talk.of(JSONObject(talk.json().toString())))
+    }
+
+    @Test fun `what was still going on has ended after a restart`() {
+        val talk = Talk.of(JSONObject(Talk(listOf(Turn(1, "why?", "Bec"), Turn(2, "bike", work = Work("bike", "Grab")))).json().toString()))
+        assertFalse(talk.waiting)
+        assertNull(talk.conversation)
+        assertEquals("Bec", talk.turns[0].text)
+        assertTrue(talk.turns[0].trouble!!.isNotEmpty())
+        assertTrue(talk.turns[1].work!!.outcome is Outcome.Failed)
+    }
+}
