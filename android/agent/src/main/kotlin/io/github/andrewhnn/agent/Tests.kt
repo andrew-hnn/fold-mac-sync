@@ -229,7 +229,7 @@ internal fun pages(ctx: Context, vision: String, width: Int, only: String, say: 
             val question = asked[0].trim()
             val node = Node.parse(JSONObject(File(folder, "$case.json").readText()))
             val screen = Screen.of(node)
-            fun walk(ask: Ask, newer: Boolean = false) = Walk(Plan(Plan.Kind.LOOKUP, question).also { it.filled = JSONObject().put("question", question) }, ask, say, newer)
+            fun walk(ask: Ask, wording: Walk.Wording = Walk.Wording.TODAY) = Walk(Plan(Plan.Kind.LOOKUP, question).also { it.filled = JSONObject().put("question", question) }, ask, say, wording)
             val think = Ask { rules, situation, shape -> Gemma.decide(loaded.engine, rules, situation, shape) }
             val free = Ask { rules, situation, _ -> Gemma.decide(loaded.engine, rules, situation) }
             // Further lines, such as "without: 31%", take the answer off the page. Then the only right answer is none.
@@ -240,17 +240,19 @@ internal fun pages(ctx: Context, vision: String, width: Int, only: String, say: 
                 time("marks") { walk(think).lineOn(screen, line) }
                 if (bare != null) time("marks, not there") { walk(think).lineOn(bare, line) }
                 time("marks, free shape") { walk(free).lineOn(screen, line) }
-                time("no marks") { walk { rules, situation, shape -> think(rules.replace(Screen.LEGEND, "Each line that can be tapped has a number in brackets."), situation.replace(Regex("\\{[a-z]+\\}"), ""), shape) }.lineOn(screen, line) }
+                time("no marks") { walk(Ask { rules, situation, shape -> think(rules.replace(Screen.LEGEND, "Each line that can be tapped has a number in brackets."), situation.replace(Regex("\\{[a-z]+\\}"), ""), shape) }).lineOn(screen, line) }
                 continue
             }
             if (only.isEmpty() || "real" in only.split(',')) time("real") { walk(think).answerOn(screen) }
             if (bare != null && (only.isEmpty() || "real" in only.split(','))) time("real, not there") { walk(think).answerOn(bare) }
-            // The newer instructions on the same page, and what each set opens when the answer isn't there.
-            if ("newer" in only.split(',')) {
-                time("newer") { walk(think, true).answerOn(screen) }
-                if (bare != null) time("newer, not there") { walk(think, true).answerOn(bare) }
+            // The newer sets of instructions on the same page, and what each set opens when the answer isn't there.
+            for (wording in listOf(Walk.Wording.FORM, Walk.Wording.SHORT)) {
+                val name = wording.name.lowercase()
+                if (name !in only.split(',')) continue
+                time(name) { walk(think, wording).answerOn(screen) }
+                if (bare != null) time("$name, not there") { walk(think, wording).answerOn(bare) }
             }
-            if ("way" in only.split(',')) for (newer in listOf(false, true)) time("way, " + if (newer) "newer" else "today's") { walk(think, newer).wayOn(bare ?: screen) }
+            if ("way" in only.split(',')) for (wording in Walk.Wording.entries) time("way, ${wording.name.lowercase()}") { walk(think, wording).wayOn(bare ?: screen) }
             if (only.isEmpty() || "free" in only.split(',')) time("real, free shape") { walk(free).answerOn(screen) }
             val picture = File(folder, "$case.png").takeIf { it.exists() }?.let { listOf(picture(it, width)) }.orEmpty()
             val pieces = File(folder, "$case.png").takeIf { it.exists() }?.let(::pieces).orEmpty()

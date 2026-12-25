@@ -222,7 +222,7 @@ class WalkTest {
             "line to open next" in rules -> """{"page":"x","offers":"y","leads":"$leads","id":3}"""
             "state what is wanted" in rules -> """{"page":"x","about":"y","match":"$match","ids":[2],"answer":"it runs"}"""
             else -> """{"subject":"a","value":"b"}"""
-        } }, {}, newer = true)
+        } }, {}, wording = Walk.Wording.FORM)
         assertEquals(listOf("it runs", null), listOf("same", "different").map { walk("no", it).answerOn(page) })
         assertEquals(listOf("Alarm", null), listOf("yes", "no").map { walk(it, "same").wayOn(page) })
     }

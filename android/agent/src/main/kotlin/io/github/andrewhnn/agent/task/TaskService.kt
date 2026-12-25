@@ -68,8 +68,8 @@ class TaskService : Service() {
     @Volatile private var app: String? = null
     /** Nothing may come to the user's screen, because they are using it. */
     @Volatile private var quiet = false
-    /** Tries the newer instructions, see [Walk]. */
-    @Volatile private var newer = false
+    /** Which set of instructions to try, see [Walk.Wording]. */
+    @Volatile private var wording = Walk.Wording.TODAY
     /** Completed when the user taps Open. */
     private val opened = Channel<Unit>(Channel.CONFLATED)
 
@@ -117,7 +117,7 @@ class TaskService : Service() {
         val npu = intent?.getBooleanExtra(NPU, false) ?: false
         val gemini = intent?.getStringExtra(GEMINI)
         quiet = intent?.getBooleanExtra(QUIET, false) ?: false
-        newer = intent?.getBooleanExtra(NEWER, false) ?: false
+        wording = Walk.Wording.entries.firstOrNull { it.name.equals(intent?.getStringExtra(WORDING), ignoreCase = true) } ?: Walk.Wording.TODAY
         val saved = intent?.getStringExtra(PAGES)
         old?.cancel()
         job = scope.launch {
@@ -321,7 +321,7 @@ class TaskService : Service() {
                 toEvent(plan, ask)
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
                 // Without thinking, a small model loses its way when it has to plan and act at once.
-                plan to if (thinking == 0) Walk(plan, ask, ::say, newer) else null
+                plan to if (thinking == 0) Walk(plan, ask, ::say, wording) else null
             }
             fun known(s: Screen) = planned.isCompleted && runCatching { planned.getCompleted().second?.knows(s) }.getOrNull() == true
             try {
@@ -454,8 +454,8 @@ class TaskService : Service() {
         private const val GEMINI = "gemini"
         /** For phone tests: `am start-foreground-service -n <package>/.task.TaskService --es goal "..." --ez small true --ez npu true --ez quiet true`. */
         private const val QUIET = "quiet"
-        private const val NEWER = "newer"
-        /** Asks about the saved pages instead, as the `pages` probe does: `--es pages real,newer,way`. */
+        private const val WORDING = "wording"
+        /** Asks about the saved pages instead, as the `pages` probe does: `--es pages real,form,short,way`. */
         private const val PAGES = "pages"
         private const val THINKING = "thinking"
         private const val NOTIFICATION = 2

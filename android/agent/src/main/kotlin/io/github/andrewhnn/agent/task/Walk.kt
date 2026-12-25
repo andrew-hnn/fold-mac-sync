@@ -12,7 +12,7 @@ import java.text.Normalizer
  * and which line fits one question, each time without memory of earlier screens. An order and a ride have the steps that any
  * app for them has. For every other goal the model wrote the steps itself, into the plan's form. Nothing here names an app. [ask] is the model: rules, situation and the shape of the answer in, JSON out.
  */
-class Walk(private val plan: Plan, private val ask: Ask, private val say: (String) -> Unit, private val newer: Boolean = false) {
+class Walk(private val plan: Plan, private val ask: Ask, private val say: (String) -> Unit, private val wording: Wording = Wording.TODAY) {
     sealed interface Move {
         data class Tap(val item: Screen.Item) : Move
         data class Type(val item: Screen.Item, val text: String) : Move
@@ -485,7 +485,7 @@ Shape: {"id": <the number of the ride, or 0>}""",
         plan.at = minOf(tried.size + 1, plan.steps.size)
         val lines = s.items.filter { it.label !in tried && Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) }
         val hint = if (steps.isEmpty()) "" else " It may be under: ${steps.joinToString(", then ")}."
-        val line = if (tried.size == FAR) null else if (newer) leads(lines) else pick(lines, "The user wants to know: ${want("question").ifEmpty { plan.goal }}.$hint Which line opens the page with the answer?")
+        val line = if (tried.size == FAR) null else if (wording != Wording.TODAY) leads(lines) else pick(lines, "The user wants to know: ${want("question").ifEmpty { plan.goal }}.$hint Which line opens the page with the answer?")
         if (line != null) {
             tried += line.label
             depth++
@@ -497,7 +497,10 @@ Shape: {"id": <the number of the ride, or 0>}""",
         return if (scrolls++ < 3 && !WHOLE.containsMatchIn(plan.goal)) Move.Scroll else read(s)
     }
 
-    // The newer instructions, on trial against the ones above on the same pages. One set goes when the other wins.
+    // Two newer sets of instructions, on trial against the ones above on the same pages. The best set stays and the others go.
+
+    /** [FORM] lets the model say what a page is before it chooses. [SHORT] asks for the numbers only, and code writes the answer from the lines. */
+    enum class Wording { TODAY, FORM, SHORT }
 
     /** What the request is about and what to know about it, so that each question can name it. */
     private val aim: Pair<String, String> by lazy {
@@ -516,6 +519,17 @@ Form: {"subject": <text>, "value": <text>}""", "Request: ${Plan.dated(plan.goal)
         val (text, seen) = fitting(lines) { it.target || !marked }
         val offered = seen.filter { it.target || !marked }
         if (offered.isEmpty()) return null
+        if (wording == Wording.SHORT) {
+            val answer = ask("""Choose one numbered line that opens the requested destination, starts the relevant search or selects the requested object.
+${Screen.LEGEND}
+Match the action and the object. A named object needs its identity established by the line and its context.
+Use 0 for missing, ambiguous or merely similar choices.
+Return one field, id, an integer.""", "Goal: ${Plan.dated(plan.goal)}\nAlready opened: ${tried.joinToString(", then ").ifEmpty { "nothing" }}\nScreen:\n$text\nNext objective: open the page that shows ${aim.second} of ${aim.first}",
+                Shape.all("id" to Shape.numbers(listOf(0) + offered.map { it.id })))
+            say("Asked: what leads there. Answer: ${answer.take(300)}")
+            val id = NUMBER_ANY.find(Plan.json(answer)?.optString("id").orEmpty())?.value?.toIntOrNull()
+            return offered.firstOrNull { it.id == id }
+        }
         val answer = ask("""Task: choose the line to open next. ${Screen.LEGEND}
 - page (text): what this page is, in at most 8 words.
 - offers (text): the kind of thing its lines are, such as services, places, settings or results.
@@ -532,6 +546,17 @@ Form: {"page": <text>, "offers": <text>, "leads": "yes" or "no", "id": <number>}
 
     /** What the lines say, and which ones, or null when the page is about something else. */
     private fun states(text: String, proofs: List<Int>): JSONObject? {
+        if (wording == Wording.SHORT) {
+            val answer = ask("""Find the rows that state the requested fact.
+Each L number identifies a row. ## gives the heading that the rows below it belong to.
+Match the subject, day and property together.
+An explicit zero, negative state or empty result is evidence.
+Headings and navigation labels give context.
+For a missing fact, a different subject or an uncertain match, return an empty list.
+Return one field, ids, an array of integer row numbers.""", "Current time: ${Plan.now()}\nQuestion: ${Plan.dated(plan.goal)}\nRows:\n$text", Shape.all("ids" to Shape.list(proofs.map { it + 1 })))
+            say("Asked: what states it. Answer: ${answer.take(400)}")
+            return Plan.json(answer)
+        }
         val answer = ask("""Task: find the lines of a page that state what is wanted. Each line starts with its number, such as L3, and "##" marks the heading of the lines below it.
 - page (text): what this page is, in at most 8 words.
 - about (text): the thing and the day that its values belong to, as the page names them.
@@ -621,7 +646,7 @@ Form: {"page": <text>, "about": <text>, "match": "same" or "different", "ids": [
             .ifEmpty { shown.indices.filter { it !in off && shown[it] !in menu && !shown[it].startsWith("## ") } }
         if (proofs.isEmpty()) return null
         val text = shown.indices.filter { it !in off }.joinToString("\n") { (if (shown[it].startsWith("## ")) "\n" else "") + "L${it + 1}: ${shown[it]}" }
-        val reply = (if (newer) states(text, proofs) else Plan.json(ask("""Find the lines on a page of a phone app that answer a question. Each line starts with its number, such as L3, and "##" marks the heading of the lines below it.
+        val reply = (if (wording != Wording.TODAY) states(text, proofs) else Plan.json(ask("""Find the lines on a page of a phone app that answer a question. Each line starts with its number, such as L3, and "##" marks the heading of the lines below it.
 - An answer line says what the user wants to know: a time, an amount, a name, or that there is nothing, such as "No events today".
 - It is about the day and the thing in the question. In a list with (on) and (off), (on) is what is active.
 - The name of a page, a tab or a button belongs to the way there.
