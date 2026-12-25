@@ -118,8 +118,8 @@ private class Asker(
         asking = Asking.Task(text, app(text), Watch.asked(text), first = !prefs.getBoolean("explained", false), here = TaskService.here(ctx, text), local = Gemma.npuReady(ctx), calendar = TaskService.calendar(ctx, text), photos = TaskService.photos(ctx, text))
     }
 
-    /** Photos are looked for in Google Photos, also when the request doesn't say so. */
-    private fun app(text: String) = if (TaskService.photos(ctx, text)) "Google Photos" else Actions.appIn(ctx, text)?.first
+    /** Photos are looked for in Google Photos and mails in Gmail, also when the request doesn't say so. */
+    private fun app(text: String) = if (TaskService.photos(ctx, text)) "Google Photos" else if (TaskService.mails(ctx, text)) "Gmail" else Actions.appIn(ctx, text)?.first
 
     override fun edit(text: String) {
         asking = when (val now = asking) {

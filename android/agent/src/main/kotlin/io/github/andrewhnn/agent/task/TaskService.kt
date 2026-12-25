@@ -129,7 +129,7 @@ class TaskService : Service() {
         job = scope.launch {
             // It closes its app first.
             old?.join()
-            val result = try { if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else byCalendar(goal) ?: byPhotos(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
+            val result = try { if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
             if (stopped) return@launch // Another task can be running by now.
             say(result)
             Work.update { it.copy(outcome = Outcome.of(result), ask = null) }
@@ -191,6 +191,20 @@ class TaskService : Service() {
         return inApp(label(Photos.APP), Photos.APP) { hands ->
             step("Searching your photos")
             Done(search.search(hands, Photos.APP, ::say).text, again = { real -> search.search(real, Photos.APP, ::say).let { end -> end.text.takeIf { !end.found && !it.startsWith("Answer: ") } } })
+        }
+    }
+
+    /** Looks for the user's mails in Gmail. Only Gemma, on the phone, reads any of it. Null for any other goal. */
+    private suspend fun byMails(goal: String): String? {
+        if (!mails(this, goal)) return null
+        Phone.problem()?.let { return it }
+        val loaded = lazy { check(Gemma.npuReady(this)) { "Choosing among your mails needs Gemma, which isn't on this phone." }; Gemma.openNpu(this, small = true) }
+        return inApp(label(Mails.APP), Mails.APP) { hands ->
+            step("Looking through your mails")
+            try {
+                // The list stays as it is, so there is nothing to repeat.
+                Done(Mails(goal).find(hands, Mails.APP, ::say) { Ask { rules, situation, shape -> Gemma.decide(loaded.value.engine, rules, situation, shape) } }, again = { null })
+            } finally { if (loaded.isInitialized()) loaded.value.engine.close() }
         }
     }
 
@@ -512,18 +526,22 @@ class TaskService : Service() {
         fun hidden(ctx: Context) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).getBoolean("hidden", true)
         fun setHidden(ctx: Context, on: Boolean) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).edit().putBoolean("hidden", on).apply()
 
-        /** Whether [goal] stays on the phone, whatever happens: it is about the calendar or the user's photos, or names an app of [Actions.personal]. */
+        /** Whether [goal] stays on the phone, whatever happens: it is about the calendar or the user's photos or mails, or names an app of [Actions.personal]. */
         fun here(ctx: Context, goal: String): Boolean = own(ctx, goal) || Actions.appsIn(ctx, goal).any { Actions.personal(ctx, it.second) }
 
         /** Whether Agent answers [goal] from the calendar itself: no app is named, or only the calendar app. */
-        fun calendar(ctx: Context, goal: String) = !photos(ctx, goal) && Agenda.asks(goal) && !Watch.asked(goal) && Actions.appIn(ctx, goal)?.let { Actions.calendar(ctx, it.second) } != false
+        fun calendar(ctx: Context, goal: String) = !photos(ctx, goal) && !mails(ctx, goal) && Agenda.asks(goal) && !Watch.asked(goal) && Actions.appIn(ctx, goal)?.let { Actions.calendar(ctx, it.second) } != false
 
         /** Whether Agent searches Google Photos for [goal]: it asks for the user's own photos, and names no other app. */
         fun photos(ctx: Context, goal: String) = Photos.asks(goal) && !Watch.asked(goal) && ctx.packageManager.getLaunchIntentForPackage(Photos.APP) != null &&
             Actions.appsIn(ctx, goal).none { (label, app) -> app != Photos.APP && !label.equals("Camera", ignoreCase = true) }
 
+        /** Whether Agent looks through Gmail for [goal]: it asks for mails that the user has, and names no other app. */
+        fun mails(ctx: Context, goal: String) = Mails.asks(goal) && !photos(ctx, goal) && !Watch.asked(goal) && ctx.packageManager.getLaunchIntentForPackage(Mails.APP) != null &&
+            Actions.appsIn(ctx, goal).all { it.second == Mails.APP }
+
         /** Whether Agent answers [goal] in a way of its own, without a model working in an app. None of it goes to Gemini. */
-        fun own(ctx: Context, goal: String) = photos(ctx, goal) || calendar(ctx, goal)
+        fun own(ctx: Context, goal: String) = photos(ctx, goal) || mails(ctx, goal) || calendar(ctx, goal)
 
         /** Starts the task with Gemma on the phone. Gemini only gets it when Gemma finds nothing, or isn't on this phone. */
         fun begin(ctx: Context, goal: String) {

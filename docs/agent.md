@@ -103,7 +103,15 @@ Only requests with a sign that the photos are the user's own count: a day, "of m
 or taking a photo is another task. `Past` works out the days: "Tuesday" is the last one, and a date without a year the latest that has been.
 
 Not tried on the phone yet: the names of the search entry and field, whether "me" works there, whether a range of days does, and how long an
-answer takes. The backup is to ask the Gemini app, which has its own connection to Google Photos.
+answer takes. The Gemini app has its own connection to Google Photos, but the user doesn't want Agent to go through it.
+
+## Mails
+"What did the school send me last Tuesday" is answered from the lists of the Gmail app, with whatever account is in it (`Mails`). Agent
+opens Gmail on the hidden screen and searches for the days. Google documents `after:` and `before:` only for its own accounts, so code
+checks the days in the list, and goes through the inbox when they don't fit. Gemma on the phone picks the mails, and only when the request says
+more than a day. Code writes the answer from the list. Agent never opens a mail, because that would mark it as read.
+
+Not tried on the phone yet: how Gmail's lists read, which account it opens with, and how far back it gets.
 
 ## Running agy
 Agent downloads agy from Google when it is first needed, checks the sha512 from Google's manifest, and never ships it in the
