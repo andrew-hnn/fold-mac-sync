@@ -66,6 +66,10 @@ object Guard {
     fun usersOwn(field: Screen.Item) = NOTE.containsMatchIn(field.text) || WRITES.containsMatchIn(field.text) && !SEARCHES.containsMatchIn(field.text)
     fun searches(field: Screen.Item) = SEARCHES.containsMatchIn(field.text)
 
+    /** Whether a task of [kind] may tap [item], or type into it, on this page. */
+    fun taps(item: Screen.Item, screen: Screen, kind: Plan.Kind) = !(kind == Plan.Kind.LOOKUP && changes(item)) && !last(item, screen, kind) && !never(item, screen)
+    fun types(item: Screen.Item, kind: Plan.Kind) = !usersOwn(item) && !(kind == Plan.Kind.LOOKUP && changes(item))
+
     /** A login or a security check, or null. */
     fun locked(screen: Screen): String? = "The app asks for a login or a security check. Only you can do that."
         .takeIf { screen.secret || screen.items.any { CHECK.containsMatchIn(it.label) } }

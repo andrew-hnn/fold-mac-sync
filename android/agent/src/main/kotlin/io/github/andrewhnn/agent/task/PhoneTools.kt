@@ -58,8 +58,10 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         if (name == "classify") {
             val kind = Plan.kind(args.optString("kind")) ?: return "The kind must be ride, order, lookup or other."
             if (started) return "The task has started already."
+            val first = plan == null
             val p = Plan(kind, goal).also { plan = it; it.onStep = onStep }
-            val told = about(kind).let { if (it.isEmpty()) "" else "\n\nWhat the user told you about themselves. Use it where the goal leaves something open:\n${it.joinToString("\n")}" }
+            // Once only, or the model could collect the lines for every kind.
+            val told = (if (first) about(kind) else emptyList()).let { if (it.isEmpty()) "" else "\n\nWhat the user told you about themselves. Use it where the goal leaves something open:\n${it.joinToString("\n")}" }
             return "Rules:\n${p.rules}\n\nGoal form, for fill_in. ${Plan.HOW_TO_FILL}\n${p.form}\n\nResult form, for finish. Leave out what the screen doesn't show:\n${p.result}$told"
         }
         val plan = plan ?: return "Call classify first."
@@ -91,13 +93,13 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
                 looking && (Guard.changes(target) || Guard.last(target, now)) -> "\"${target.label}\" can change something, and this goal only looks. Find another way."
                 Guard.last(target, now, plan.kind) -> "\"${target.label}\" is the user's tap. Call finish with status ready and that button."
                 Guard.never(target, now) -> "Tapping \"${target.label}\" isn't allowed."
-                phone.touch(target, app) -> { acts += Act.Tap(target.label); look("Tapped \"${target.label}\".") }
+                phone.touch(target, app) { i, s -> Guard.taps(i, s, plan.kind) } -> { acts += Act.Tap(target.label); look("Tapped \"${target.label}\".") }
                 else -> look("\"${target.label}\" moved or is gone, so nothing was tapped.")
             }
             "type" -> when {
                 target?.field != true -> "That line isn't a text field."
                 Guard.usersOwn(target) || looking && Guard.changes(target) -> "Typing into \"${target.label}\" isn't allowed."
-                phone.type(target.x, target.y, args.optString("text")) -> { acts += Act.Type(target.label, args.optString("text")); look("Typed.") }
+                phone.find(target, app) { i, _ -> Guard.types(i, plan.kind) }?.let { phone.type(it.x, it.y, args.optString("text")) } == true -> { acts += Act.Type(target.label, args.optString("text")); look("Typed.") }
                 else -> "The app didn't take the text. Tap the field first."
             }
             "read_all" -> all(now)
@@ -142,7 +144,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
             if (next.app != app) { newest = next; continue }
             val still = newest?.outline() == next.outline()
             newest = next
-            if (still && !next.loading) break
+            if (still && !next.loading && !next.spins) break
         }
         val now = newest ?: return "$did The screen can't be read right now."
         screen = now
@@ -200,7 +202,7 @@ suspend fun Hands.look(app: String, say: (String) -> Unit): Screen? {
         if (time >= 20_000 || time >= 6_000 && other?.loading != true) return other
         runCatching { read() }
             // Some apps close and open again by themselves, so another app in front may only be passing.
-            .onSuccess { if (it.app != app || it.loading) other = it else if (it.items.isNotEmpty()) return it }
+            .onSuccess { if (it.app != app || it.loading) other = it else if (it.items.isNotEmpty()) return it else other = null }
             .onFailure { e -> if (e.message != failed) say("Reading the screen failed: ${e.message}"); failed = e.message.orEmpty() }
         delay(LOOK_MS)
     }
@@ -208,39 +210,46 @@ suspend fun Hands.look(app: String, say: (String) -> Unit): Screen? {
 private const val LOOK_MS = 300L
 
 /**
- * Waits after an action until the screen isn't [before] any more and stands still, at most [ms]. A new screen that is [known] needn't
+ * Waits after an action until the screen isn't [before] any more and stands still, at most [ms], or [SPIN_MS] while something on it still loads. A new screen that is [known] needn't
  * stand still. With [same] the action may change nothing that can be read, so after a moment the old screen will do too. Returns the screen it ended on, or null when the time ran out.
  */
 suspend fun Hands.settle(before: String, ms: Long, same: Boolean = false, known: (Screen) -> Boolean = { false }): Screen? {
     val start = System.currentTimeMillis()
     var last = ""
+    var spins = false
     delay(CHECK_MS)
-    while (System.currentTimeMillis() - start < ms) {
+    while (System.currentTimeMillis() - start < if (spins) maxOf(ms, SPIN_MS) else ms) {
         val screen = runCatching { read() }.getOrNull()?.takeIf { it.items.isNotEmpty() && !it.loading }
         val now = screen?.outline().orEmpty()
         if (screen != null && now != before && known(screen)) return screen
         if (now.isNotEmpty() && now == last && screen?.spins != true && (now != before || same && System.currentTimeMillis() - start >= SAME_MS)) return screen
         last = now
+        spins = screen?.spins == true
         delay(CHECK_MS)
     }
     return null
 }
 private const val SAME_MS = 500L
+private const val SPIN_MS = 4_000L
 
 /** Between two looks at a screen that is changing. */
 const val CHECK_MS = 150L
 
-/** Taps [item] of [app] where it is now, because the page can have moved while the model was thinking. False when it isn't there any more. */
-fun Hands.touch(item: Screen.Item, app: String): Boolean {
-    val now = runCatching { read() }.getOrNull()?.takeIf { it.app == app } ?: return false
+/**
+ * Where [item] of [app] is now, because the page can have changed while the model was thinking. Null when it isn't there any more, or
+ * when it isn't [allowed] on the page as it is now: a button that only confirmed a place can book once a price has loaded.
+ */
+fun Hands.find(item: Screen.Item, app: String, allowed: (Screen.Item, Screen) -> Boolean): Screen.Item? {
+    val now = runCatching { read() }.getOrNull()?.takeIf { it.app == app && Guard.stop(it) == null } ?: return null
     fun words(i: Screen.Item) = i.label.replace(Regex("\\d+"), "#")
     val same = now.items.filter { words(it) == words(item) && it.field == item.field }
         // Of several with one name, only the one in the same place.
         .let { all -> if (all.size > 1) all.filter { kotlin.math.abs(it.y - item.y) < now.height / 20 && kotlin.math.abs(it.x - item.x) < now.width / 10 } else all }
-    val it = same.singleOrNull() ?: return false
-    tap(it.x, it.y)
-    return true
+    return same.singleOrNull()?.takeIf { allowed(it, now) }
 }
+
+/** Taps [item] if [find] still finds it. */
+fun Hands.touch(item: Screen.Item, app: String, allowed: (Screen.Item, Screen) -> Boolean): Boolean = find(item, app, allowed)?.also { tap(it.x, it.y) } != null
 
 fun Hands.scroll(s: Screen, from: Double, to: Double) =
     swipe(s.width / 2, (s.height * from).toInt(), s.width / 2, (s.height * to).toInt(), 400)

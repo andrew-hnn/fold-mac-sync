@@ -157,9 +157,10 @@ class Screen private constructor(val app: String, val width: Int, val height: In
             shown(n).forEach { walk(it, above, entry) }
             return
         }
-        if (n.spins) spins = true
         // A tappable row is one item with all its words. A tappable page isn't.
         val row = n.field || n.tappable && n.bottom - n.top < height / 3
+        // What stands inside a row isn't walked through.
+        if (n.spins || row && spinning(n)) spins = true
         val said = if (row) words(n).distinct().joinToString(", ") else clean(n.text).takeIf { it !in above }.orEmpty()
         val icon = row && !n.field && said.isEmpty()
         val label = if (icon) n.name.replace('_', ' ') else said
@@ -172,6 +173,8 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         // The switch of a row that says its state already has nothing to add.
         if (row) inside.forEach { walk(it, inEntry = entry, quiet = it.switch && state(n).isNotEmpty() && seen(it.copy(spoken = false, text = if (it.spoken) "" else it.text)).isEmpty()) } else shown(n).forEach { walk(it, said.ifEmpty { above }, entry) }
     }
+
+    private fun spinning(n: Node): Boolean = n.children.any { it.spins || spinning(it) }
 
     /** What to show for plain text [said]. Its parts are no items of their own when they repeat it, see [walk]. */
     private fun said(n: Node, said: String) = if (!n.spoken) said else {

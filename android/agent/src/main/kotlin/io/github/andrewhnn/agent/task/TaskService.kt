@@ -307,6 +307,10 @@ class TaskService : Service() {
         val (label, packageName) = Actions.appIn(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
         Phone.problem()?.let { return it }
         if (!Agy.signedIn(this)) return "Sign in to Gemini in Agent first."
+        // So that Gemini only gets the lines that fit. The model is gone again before agy starts.
+        if (Profile.unsorted(this) && Gemma.npuReady(this)) runCatching {
+            Gemma.openNpu(this, small = true).engine.use { engine -> Profile.sorted(this, Ask { rules, situation, shape -> Gemma.decide(engine, rules, situation, shape) }) }
+        }.onFailure { say("About you wasn't sorted: ${it.message}") }
         return inApp(label, packageName) { hands ->
             val tools = PhoneTools(packageName, hands, goal, ::progress, { Profile.fitting(this, it) }, ::say)
             tools.look("")
@@ -357,7 +361,8 @@ class TaskService : Service() {
     }
 
     private fun say(line: String) {
-        Log.i("AgentProbe", line)
+        // It can hold an address, so only a test shows it: adb shell setprop log.tag.AgentProbe DEBUG
+        if (Log.isLoggable("AgentProbe", Log.DEBUG)) Log.i("AgentProbe", line)
         mutable.value = line
     }
 

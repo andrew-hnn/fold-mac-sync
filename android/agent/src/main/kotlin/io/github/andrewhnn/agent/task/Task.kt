@@ -76,7 +76,7 @@ class Task(
                     Guard.never(target, screen) || plan.kind == Plan.Kind.LOOKUP && Guard.changes(target) -> "tried to tap \"${target.label}\", which isn't allowed"
                     target.label in dead -> "tried \"${target.label}\" again, which does nothing here"
                     taps.getOrDefault(target.label, 0) >= 2 -> "tried \"${target.label}\" a third time, which isn't allowed. Choose something else"
-                    !phone.touch(target, app) -> "tried to tap \"${target.label}\", which moved or is gone"
+                    !phone.touch(target, app) { i, s -> Guard.taps(i, s, plan.kind) } -> "tried to tap \"${target.label}\", which moved or is gone"
                     else -> {
                         tapped = target.label
                         val again = taps.merge(target.label, 1, Int::plus)!! > 1
@@ -86,7 +86,7 @@ class Task(
                 "type" -> done += when {
                     target?.field != true -> "tried to type, but [${choice.id}] isn't a text field"
                     Guard.usersOwn(target) || plan.kind == Plan.Kind.LOOKUP && Guard.changes(target) -> "tried to type into \"${target.label}\", which isn't allowed"
-                    phone.type(target.x, target.y, choice.text) -> "typed \"${choice.text}\" and pressed Enter"
+                    phone.find(target, app) { i, _ -> Guard.types(i, plan.kind) }?.let { phone.type(it.x, it.y, choice.text) } == true -> "typed \"${choice.text}\" and pressed Enter"
                     else -> "tried to type \"${choice.text}\", but the app didn't take it. Tap the field first"
                 }
                 "scroll_down" -> { phone.scroll(screen, 0.7, 0.3); done += "scrolled down" }

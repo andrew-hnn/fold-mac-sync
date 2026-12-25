@@ -25,7 +25,8 @@ class About(val line: String, val type: Type, private val details: JSONObject = 
             Type.PLACE -> if (same(form.optString("destination"), detail("name"))) form.put("destination", detail("place"))
             Type.RIDE -> {
                 if (detail("vehicle").isNotEmpty() && !Walk.saysVehicle(plan.goal)) form.put("vehicle", detail("vehicle"))
-                if (detail("tier").isNotEmpty() && !Plan.saysTier(plan.goal)) form.put("tier", detail("tier"))
+                // A kind of ride that code doesn't know, such as "electric", counts when the goal has that word.
+                if (detail("tier").isNotEmpty() && !Plan.saysTier(plan.goal) && plain(form.optString("tier")).let { it.isEmpty() || it !in plain(plan.goal) }) form.put("tier", detail("tier"))
             }
             else -> {}
         }
@@ -36,23 +37,25 @@ class About(val line: String, val type: Type, private val details: JSONObject = 
     companion object {
         fun parse(line: String, json: String): About? = runCatching { JSONObject(json).let { About(line, Type.valueOf(it.getString("type")), it.getJSONObject("details")) } }.getOrNull()
 
-        /** Two short questions, the second only for a type that has details. */
-        fun sort(line: String, ask: Ask): About {
+        /** One or two short questions. Null when the model gave no usable answer. */
+        fun sort(line: String, ask: Ask): About? {
             val named = Plan.json(ask("Say what a line about the user is about.\n${Type.entries.joinToString("\n") { "- ${it.name.lowercase()}: ${it.says}" }}\nShape: {\"type\": <one of these names>}",
                 "Line: $line", Shape.all("type" to Shape.names(Type.entries.map { it.name.lowercase() }))))?.optString("type").orEmpty().trim()
             val details = when (val type = Type.entries.firstOrNull { it.name.equals(named, ignoreCase = true) }) {
-                Type.PLACE -> Plan.json(ask("Take a place from a line about the user. Copy the words of the line.\n- `name`: the user's own word for it, such as \"home\".\n- `place`: its real name or its address.\nShape: {\"name\": <text>, \"place\": <text>}",
+                // "Trường: ..." says it already.
+                Type.PLACE -> NAMED.matchEntire(line)?.let { JSONObject().put("name", it.groupValues[1].trim()).put("place", it.groupValues[2].trim()) } ?: Plan.json(ask("Take a place from a line about the user. Copy the words of the line.\n- `name`: the user's own word for it, such as \"home\".\n- `place`: its real name or its address.\nShape: {\"name\": <text>, \"place\": <text>}",
                     "Line: $line", Shape.all("name" to Shape.TEXT, "place" to Shape.TEXT)))
                     // Only the user's own words may end up in a search.
                     ?.takeIf { d -> listOf("name", "place").all { d.optString(it).isNotBlank() && plain(line).contains(plain(d.optString(it))) } }
                 Type.RIDE -> Plan.json(ask("Take the ride that the user likes from a line about them. Include the fields that the line mentions.\n- vehicle: bike or car.\n- tier: normal for the standard kind, premium for a better one, cheapest for the lowest price.\nShape: one object with these fields",
                     "Line: $line", Shape.some("vehicle" to Shape.names(listOf("bike", "car")), "tier" to Shape.names(listOf("normal", "premium", "cheapest")))))
-                null -> null
+                null -> return null
                 else -> return About(line, type)
             }
-            return if (details == null) About(line, Type.OTHER) else About(line, Type.valueOf(named.uppercase()), details)
+            return details?.let { About(line, Type.valueOf(named.uppercase()), it) }
         }
 
+        private val NAMED = Regex("([^:]{1,30}):\\s*(\\S.*)")
         private fun same(a: String, b: String) = plain(a).let { it.isNotEmpty() && (it == plain(b) || it in Walk.SCHOOL && plain(b) in Walk.SCHOOL) }
         private fun plain(s: String) = Normalizer.normalize(s, Normalizer.Form.NFC).lowercase().trim()
     }

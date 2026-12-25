@@ -70,13 +70,16 @@ class TaskTest {
             "Take a place" in rules -> """{"name":"Trường","place":"Some University"}"""
             else -> """{"vehicle":"bike","tier":"normal"}"""
         } }
-        val about = listOf("Trường là Some University", "GrabBike thường, không lấy Plus", "Luôn ít đường", "Trường không có gì").map { About.sort(it, sort) }.map { About.parse(it.line, it.json())!! }
-        // A place that isn't in the line was made up.
-        assertEquals(listOf("PLACE", "RIDE", "FOOD", "OTHER"), about.map { it.type.name })
+        val about = listOf("Trường là Some University", "GrabBike thường, không lấy Plus", "Luôn ít đường", "Trường không có gì").mapNotNull { About.sort(it, sort) }.map { About.parse(it.line, it.json())!! }
+        // A place that isn't in the line was made up, so that line isn't sorted.
+        assertEquals(listOf("PLACE", "RIDE", "FOOD"), about.map { it.type.name })
         fun plan(goal: String, kind: String, form: String, sees: (String) -> Unit = {}) = Plan.make(goal, "Grab", about) { rules, situation, _ -> if ("what a request" in rules) "{\"kind\":\"$kind\"}" else { sees(situation); form } }
         plan("Đặt xe đến trường", "ride", """{"destination":"trường","vehicle":"car"}""") { assertEquals("Đặt xe đến trường", it) }.filled.let {
             assertEquals(listOf("Some University", "bike", "normal"), listOf("destination", "vehicle", "tier").map(it::optString))
         }
+        // A line that says it needs no second question, and a kind of ride that code doesn't know still counts.
+        assertEquals("Lab: 1 Some Street", About.sort("Lab: 1 Some Street", { rules, _, _ -> check("what a line" in rules); "{\"type\":\"place\"}" })?.line)
+        plan("electric bike to the mall", "ride", """{"destination":"mall","vehicle":"bike","tier":"electric"}""").filled.let { assertEquals("electric", it.optString("tier")) }
         // What the user says now wins.
         plan("GrabCar Plus to the mall", "ride", """{"destination":"mall","vehicle":"car","tier":"premium"}""").filled.let {
             assertEquals(listOf("mall", "car", "premium"), listOf("destination", "vehicle", "tier").map(it::optString))

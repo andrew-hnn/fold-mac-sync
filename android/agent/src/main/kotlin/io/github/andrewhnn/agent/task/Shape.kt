@@ -14,10 +14,10 @@ object Shape {
     /** Written the way models write JSON, and without room for endless spaces and line breaks. */
     private const val STYLE = """"x-guidance":{"whitespace_flexible":false,"key_separator":": ","item_separator":", "}"""
 
-    /** The limit makes sure that an answer ends before the tokens do. */
-    const val TEXT = """{"type":"string","maxLength":300}"""
+    /** The limit and the one of [TEXTS] make sure that an answer ends before the tokens do. */
+    const val TEXT = """{"type":"string","maxLength":200}"""
     const val NUMBER = """{"type":"integer"}"""
-    const val TEXTS = """{"type":"array","items":{"type":"string","maxLength":100},"maxItems":6}"""
+    const val TEXTS = """{"type":"array","items":{"type":"string","maxLength":60},"maxItems":6}"""
     /** Any object, for a form that only another app knows. */
     const val ANY = """{$STYLE,"type":"object"}"""
     val YES = all("yes" to """{"type":"boolean"}""")
@@ -33,7 +33,7 @@ object Shape {
     fun list(numbers: Collection<Int>) = """{"type":"array","items":${numbers(numbers)},"maxItems":$MOST}"""
 
     /** More lines than this don't answer one question. */
-    const val MOST = 12
+    const val MOST = 20
 
     private fun fields(fields: List<Pair<String, String>>, required: List<String>) =
         fields.joinToString(",", """{$STYLE,"type":"object","properties":{""", "}") { (name, shape) -> "\"$name\":$shape" } +

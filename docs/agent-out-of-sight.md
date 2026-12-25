@@ -37,6 +37,8 @@ screen, because another phone or a system update can refuse a hidden one.
   A function that needs a yes shows its exact arguments in Agent.
 - `Walk` asks Gemma one small question at a time (`Ask`), each with a JSON schema for its answer (`Shape`), so that it can only name a line
   that is on the screen. Code keeps the state, and a tap that missed is decided again.
+- Every tap and every typing reads the page again first (`Hands.find`) and asks `Guard` about the page as it is then.
+- What a task does is only logged after `adb shell setprop log.tag.AgentProbe DEBUG`, because the lines can hold an address.
 - `TaskService.begin` chooses the model before anything is loaded, so that the card can say who does the task. Gemma does rides, and
   everything in calendar, mail, message and contact apps and installed web apps, whose screens never go to Gemini. Gemini does the rest.
 - `About` sorts each line of "About you" once into place, ride, food or other. Code fills in a ride from it, and a model only gets the

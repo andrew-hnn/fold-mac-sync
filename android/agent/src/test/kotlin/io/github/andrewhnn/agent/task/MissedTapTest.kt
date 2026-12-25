@@ -26,4 +26,23 @@ class MissedTapTest {
         assertEquals(1, taps)
         assertEquals(listOf<Act>(Act.Tap("Some Mall")), walk.acts)
     }
+
+    @Test fun looksAgainBeforeItTaps() {
+        var taps = 0
+        fun hands(vararg lines: String) = object : Hands {
+            override fun screen() = page(*lines).json().toString()
+            override fun tap(x: Int, y: Int) { taps++ }
+            override fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Int) {}
+            override fun type(x: Int, y: Int, text: String) = false
+            override fun key(code: Int) {}
+            override fun alive() = true
+        }
+        val button = hands("Help", "Confirm pickup").read().items.last()
+        fun touch(on: Hands) = on.touch(button, "app") { i, s -> Guard.taps(i, s, Plan.Kind.RIDE) }
+        assertEquals(true, touch(hands("Help", "Confirm pickup")))
+        // With a price on the page, the same button books.
+        assertEquals(false, touch(hands("Bike 25.000đ", "Confirm pickup")))
+        assertEquals(false, touch(hands("Finding a driver", "Confirm pickup")))
+        assertEquals(1, taps)
+    }
 }

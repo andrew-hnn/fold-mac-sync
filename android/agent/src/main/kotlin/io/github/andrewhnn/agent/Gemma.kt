@@ -159,7 +159,7 @@ Write texts in the language of the request."""
      * fill the context. The answer has to fit [shape], a JSON schema, when there is one.
      */
     fun decide(engine: Engine, rules: String, situation: String, shape: String? = null, thinking: Int = 0, pictures: List<ByteArray> = emptyList()): String {
-        if (shape != null && shapes) runCatching { return turn(engine, rules, situation, shape, thinking, pictures) }
+        if (shape != null && shapes) runCatching { return turn(engine, rules, situation, shape, thinking, pictures).also { refused = 0 } }
             // Without it the answer is only asked for in words, which mostly works too.
             .onFailure { Log.w("AgentProbe", "Failed with a schema: ${it.message}") }
         return turn(engine, rules, situation, null, thinking, pictures).also {
@@ -168,7 +168,7 @@ Write texts in the language of the request."""
         }
     }
 
-    /** False once the library refused three schemas, so that the next questions don't try again. */
+    /** False once the library refused three schemas in a row, so that the next questions don't try again. */
     @Volatile private var shapes = true
     @Volatile private var refused = 0
 

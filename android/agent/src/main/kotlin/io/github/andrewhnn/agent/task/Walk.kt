@@ -49,7 +49,8 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         var next: Screen? = null
         // Scrolling through a long page is one step.
         while (step < (if (looking) 30 else MAX_STEPS) && turns++ < MAX_TURNS) {
-            if (!looking || last != Move.Scroll && last != Move.Up) step++
+            // A miss is tried again, and is no step.
+            if (misses == 0 && (!looking || last != Move.Scroll && last != Move.Up)) step++
             // The screen that the last wait ended on needn't be read again.
             val screen = next?.takeIf { it.app == app } ?: phone.look(app, say) ?: return if (phone.alive()) "I couldn't read the screen." else LOST
             if (screen.app != app) {
@@ -66,7 +67,9 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             Guard.stop(screen)?.let { return it }
             if (screen.loading) return "The page didn't load."
             val now = screen.outline()
-            if (now == before) {
+            if (now == before && misses > 0) {
+                // Nothing was done here, so nothing could change.
+            } else if (now == before) {
                 (last as? Move.Tap)?.let { dead += it.item.label }
                 atEnd = last == Move.Scroll
                 if (++same == 3) return stuck("nothing changes any more")
@@ -79,7 +82,8 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             currentCoroutineContext().ensureActive()
             say("Step $step: ${name(move)}, chosen in ${System.currentTimeMillis() - t0} ms")
             // The line has moved or gone since, so nothing was tapped, and the next look decides again.
-            if (move is Move.Tap && !phone.touch(move.item, app)) {
+            val field = (move as? Move.Type)?.let { phone.find(it.item, app) { i, _ -> Guard.types(i, plan.kind) } }
+            if (move is Move.Tap && !phone.touch(move.item, app) { i, s -> Guard.taps(i, s, plan.kind) } || move is Move.Type && field == null) {
                 say("That line isn't there any more")
                 undo()
                 if (++misses == 3) return stuck("the page keeps changing")
@@ -99,7 +103,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             }
             when (move) {
                 is Move.Tap -> {}
-                is Move.Type -> if (!phone.type(move.item.x, move.item.y, move.text)) phone.tap(move.item.x, move.item.y)
+                is Move.Type -> field?.let { if (!phone.type(it.x, it.y, move.text)) phone.tap(it.x, it.y) }
                 Move.Scroll -> phone.scroll(screen, 0.7, 0.3)
                 Move.Up -> phone.scroll(screen, 0.3, 0.7)
                 Move.Back -> phone.key(KEY_BACK)
@@ -124,8 +128,8 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         if (move == Move.Scroll && atEnd && !(plan.kind == Plan.Kind.RIDE && list.isNotEmpty())) return lost(screen)
         // Each question leaves these out already. This is the one place that every tap goes through.
         val barred = when (move) {
-            is Move.Tap -> move.item.takeIf { Guard.last(it, screen, plan.kind) || Guard.never(it, screen) || looking && Guard.changes(it) }
-            is Move.Type -> move.item.takeIf { Guard.usersOwn(it) || looking && Guard.changes(it) }
+            is Move.Tap -> move.item.takeIf { !Guard.taps(it, screen, plan.kind) }
+            is Move.Type -> move.item.takeIf { !Guard.types(it, plan.kind) }
             else -> null
         }
         if (barred != null) { dead += barred.label; return lost(screen) }
@@ -142,7 +146,17 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         val (guesses, opened) = guessed to opening
         val before = closed
         val (step, tap, tapStep) = Triple(at, lastTap, tappedAt)
+        val (offers, all) = list.toMap() to listed
+        val (offer, shown) = chosen to options
+        val (item, tries) = found to reads
+        val (place, far, said) = Triple(from, farAway, note)
+        val scrolled = scrolls
         return {
+            list.clear(); list += offers; listed = all
+            chosen = offer; options = shown
+            found = item; reads = tries
+            from = place; farAway = far; note = said
+            scrolls = scrolled
             taps.clear(); taps += counts
             wanted.clear(); wanted += left
             inside = ride[0]; saved = ride[1]; recent = ride[2]; typed = ride[3]; switched = ride[4]
@@ -519,6 +533,8 @@ Shape: {"yes": true or false}""",
         var room = 5_000
         val shown = lines.takeWhile { room -= it.length + 6; room > 0 }
         val proofs = shown.indices.filter { shown[it] !in menu && !shown[it].startsWith("## ") && (shown[it].any(Char::isDigit) || shown[it].split(' ').size >= 3) }
+            // A page can say it in one word, such as "Offline".
+            .ifEmpty { shown.indices.filter { shown[it] !in menu && !shown[it].startsWith("## ") } }
         if (proofs.isEmpty()) return null
         val reply = Plan.json(ask("""Find the lines on a page of a phone app that answer a question. Each line starts with its number, such as L3, and "##" marks the heading of the lines below it.
 - An answer line says what the user wants to know: a time, an amount, a name, or that there is nothing, such as "No events today".
@@ -558,26 +574,35 @@ Shape: {"page": <one of these names>}""", "Lines:\n${s.text(dead, 2_500)}\n\nWhi
     }
 
     private fun choose(lines: List<Screen.Item>, question: String, numbered: (Screen.Item) -> Boolean): Screen.Item? {
-        if (lines.none(numbered)) return null
+        val (text, seen) = fitting(lines, numbered)
+        if (seen.none(numbered)) return null
         val answer = ask("""Find one line on the screen of a phone app. ${Screen.LEGEND}
 - The right line is what the question asks for.
 - 0 is for a screen that lacks it.
-Shape: {"id": <the number of the line, or 0>}""", "Lines:\n${lines.joinToString("\n") { it.line(numbered(it)) }.take(4_000)}\n\n$question",
-            Shape.all("id" to Shape.numbers(listOf(0) + lines.filter(numbered).map { it.id })))
+Shape: {"id": <the number of the line, or 0>}""", "Lines:\n$text\n\n$question",
+            Shape.all("id" to Shape.numbers(listOf(0) + seen.filter(numbered).map { it.id })))
         say("Asked: ${question.take(80)} Answer: ${answer.take(120)}")
         // Half a JSON object can end in half a number.
         val id = Regex("\\d+").find(Plan.json(answer)?.optString("id") ?: answer.takeIf { '{' !in it }.orEmpty())?.value?.toIntOrNull()
-        return lines.firstOrNull { it.id == id && numbered(it) }
+        return seen.firstOrNull { it.id == id && numbered(it) }
+    }
+
+    /** As many [lines] as fit into one question, as text, and which ones those are. */
+    private fun fitting(lines: List<Screen.Item>, numbered: (Screen.Item) -> Boolean): Pair<String, List<Screen.Item>> {
+        var room = 4_000
+        val texts = lines.map { it.line(numbered(it)) }.takeWhile { room -= it.length + 1; room >= 0 }
+        return texts.joinToString("\n") to lines.take(texts.size)
     }
 
     private fun pickAll(items: List<Screen.Item>, question: String): List<Screen.Item> {
-        if (items.isEmpty()) return items
+        val (text, seen) = fitting(items) { true }
+        if (seen.isEmpty()) return seen
         val answer = ask("""Find all lines on the screen of a phone app that fit a question. ${Screen.LEGEND}
-Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n${items.joinToString("\n") { it.line(true) }.take(4_000)}\n\n$question",
-            Shape.all("ids" to Shape.list(items.map { it.id })))
+Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$question",
+            Shape.all("ids" to Shape.list(seen.map { it.id })))
         say("Asked: ${question.take(80)} Answer: ${answer.take(120)}")
         val ids = Regex("\\d+").findAll(Plan.json(answer)?.optString("ids").orEmpty()).mapNotNull { it.value.toIntOrNull() }.toSet()
-        return items.filter { it.id in ids }
+        return seen.filter { it.id in ids }
     }
 
     private fun fresh(i: Screen.Item) = i.label !in dead && taps.getOrDefault(i.label, 0) < 2
