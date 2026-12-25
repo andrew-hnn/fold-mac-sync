@@ -30,7 +30,9 @@ password has to be typed.
 - The watch's P-256 key is in the Android Keystore with `setUnlockedDeviceRequired`, so it signs only while the
   watch is unlocked. The watch must have a PIN or pattern. Off the wrist it locks once
   its screen turns off, and unlocking it on the charger counts as unlocked, so it can also answer from there. While
-  the watch is locked it doesn't advertise, so the Mac doesn't wake it only to be refused.
+  the watch is locked it doesn't advertise, so the Mac doesn't wake it only to be refused. One UI freezes the watch app about 12 seconds after the screen turns off, foreground service or
+  not. It has to be exempt from battery optimisation to answer then, and the Watch8 has no screen for that, only
+  `adb shell cmd deviceidle whitelist +io.github.andrewhnn.foldsync`.
 - The unlock proof is signed only after the tap, over a fresh 32-byte nonce and the Mac's key.
 - Signal strength is not a distance measurement, and a relay between Mac and watch can defeat it. The tap is
   what stops that: a relayed question still has to be accepted by the wearer.

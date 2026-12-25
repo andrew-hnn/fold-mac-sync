@@ -46,9 +46,11 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private static let service = CBUUID(string: WatchUnlock.serviceUUID)
     private static let request = CBUUID(string: WatchUnlock.requestUUID)
     private static let reply = CBUUID(string: WatchUnlock.replyUUID)
-    /// For each step: connecting, discovery, subscribing, answering.
+    /// For connecting and for each answer.
     private static let connectTimeout: TimeInterval = 6
     private static let retryAfter: TimeInterval = 3
+    /// A dozing watch sometimes falls asleep again before it answers; a new connection wakes it.
+    private static let discoverTimeout: TimeInterval = 3
     /// A watch whose app is frozen with the screen off answers as soon as the screen wakes, so waiting on the open
     /// connection is quicker than trying again. Bluetooth itself gives up after 30 s.
     private static let subscribeTimeout: TimeInterval = 25
@@ -319,7 +321,7 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {
         guard p === peripheral else { return }
         appLog.notice("Watch unlock: connected")
-        arm(Self.connectTimeout, "finding the service timed out")
+        arm(Self.discoverTimeout, "finding the service timed out")
         p.discoverServices([Self.service])
     }
 
@@ -338,7 +340,7 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
         guard p === peripheral else { return }
         guard let service = p.services?.first(where: { $0.uuid == Self.service }) else { return giveUp("no service") }
-        arm(Self.connectTimeout, "finding the characteristics timed out")
+        arm(Self.discoverTimeout, "finding the characteristics timed out")
         p.discoverCharacteristics([Self.request, Self.reply], for: service)
     }
 
