@@ -107,6 +107,9 @@ Every question is a fresh conversation. The probes `screen` and `walk` save scre
 
 `Stream` shows the answer while agy writes it. Each answer says who gave it. "New chat" and clearing the history in Setup delete the chat from
 the phone; Google keeps what it got by its own rules. agy can't open web pages in this mode, because that needs an approval that nobody can give.
+To test Gemini's part without the screen: `adb shell setprop log.tag.AgentProbe DEBUG`, then `am start-foreground-service -n
+io.github.andrewhnn.agent/.AgyService -a ask --es question "..."` and read the log tag `AgentProbe`. `--es conversation <id>` asks on, and `-a stop` stops it.
+Such a test leaves nothing in the chat.
 Not run on the phone yet. Questions about the screen's memory come once that part is merged, and stay on the phone as well.
 
 ## Photos

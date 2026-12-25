@@ -10,6 +10,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.os.IBinder
+import android.os.SystemClock
+import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.chat.Stream
@@ -59,7 +61,6 @@ class AgyService : Service() {
         }
         stopped = false
         mutable.update { it.copy(working = title, error = null) }
-        val prompt = intent?.getStringExtra(PROMPT).orEmpty()
         val conversation = intent?.getStringExtra(CONVERSATION)
         val question = intent?.getStringExtra(QUESTION).orEmpty()
         job = thread(name = "agy-job") {
@@ -70,7 +71,7 @@ class AgyService : Service() {
                 check(!stopped)
                 when (action) {
                     SIGN_IN -> signIn()
-                    ASK -> ask(turn, question, prompt, conversation)
+                    ASK -> ask(turn, question, conversation)
                 }
             }.exceptionOrNull()
             process = null
@@ -121,15 +122,25 @@ class AgyService : Service() {
         }
     }
 
-    /** Asks Gemini and shows the answer in the chat while it is being written. */
-    private fun ask(turn: Long, question: String, prompt: String, conversation: String?) {
+    /** Asks Gemini and shows the answer in the chat while it is being written. Without a [turn] it is a phone test, which leaves nothing in the chat. */
+    private fun ask(turn: Long, question: String, conversation: String?) {
         val stream = Stream()
+        val t0 = SystemClock.elapsedRealtime()
+        var first = true
+        val prompt = Chat.prompt(question, conversation)
         // "default" mode: agy skips any action that would need approval instead of taking it.
         val args = arrayOf("-p", prompt, "--output-format", "stream-json", "--mode", "default", "--model", GEMINI) +
             if (conversation == null) emptyArray() else arrayOf("--conversation", conversation)
         val r = Agy.alone {
-            Agy.run(this, 300, *args, onLine = { if (stream.read(it)) Chat.wrote(turn, stream.text, stream.looking) }) { process = it }
+            Agy.run(this, 300, *args, onLine = {
+                if (stream.read(it)) {
+                    if (stream.looking) say("Looking something up after ${SystemClock.elapsedRealtime() - t0} ms")
+                    else if (first && stream.text.isNotEmpty()) { first = false; say("First words after ${SystemClock.elapsedRealtime() - t0} ms") }
+                    Chat.wrote(turn, stream.text, stream.looking)
+                }
+            }) { process = it }
         }
+        say("Ended after ${r.ms} ms, exit ${r.code}, stopped $stopped, conversation ${stream.conversation}, error ${stream.error}. ${r.err.take(500)}\nAnswer: ${stream.text}")
         if (stopped) return
         val whole = stream.text.isNotBlank() && stream.error == null && r.code == 0
         val trouble = when {
@@ -139,8 +150,11 @@ class AgyService : Service() {
             else -> stream.error ?: "Gemini gave no whole answer (exit ${r.code})."
         }
         Chat.ended(this, turn, stream.text.ifBlank { null }, stream.conversation, trouble)
-        if (whole) History.add(this, Work(question, outcome = Outcome.Answer(stream.text)))
+        if (whole && turn != 0L) History.add(this, Work(question, outcome = Outcome.Answer(stream.text)))
     }
+
+    /** Questions are private, so only a test shows them: adb shell setprop log.tag.AgentProbe DEBUG */
+    private fun say(line: String) { if (Log.isLoggable("AgentProbe", Log.DEBUG)) Log.i("AgentProbe", line) }
 
     private fun notification(title: String): Notification {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -163,7 +177,6 @@ class AgyService : Service() {
         /** [State.working] while Gemini answers a question. */
         const val ASKING = "Asking Gemini"
         private const val STOP = "stop"
-        private const val PROMPT = "prompt"
         private const val TURN = "turn"
         private const val QUESTION = "question"
         private const val CONVERSATION = "conversation"
@@ -183,9 +196,9 @@ class AgyService : Service() {
 
         fun install(ctx: Context) = send(ctx, INSTALL)
         fun signIn(ctx: Context) = send(ctx, SIGN_IN)
-        /** Sends the [prompt] for one turn of the chat, which gets the answer. [conversation] is the one to go on with, or null for a new one. */
-        fun ask(ctx: Context, turn: Long, question: String, prompt: String, conversation: String?) = send(ctx, ASK) {
-            putExtra(TURN, turn).putExtra(QUESTION, question).putExtra(PROMPT, prompt).putExtra(CONVERSATION, conversation)
+        /** Sends the [question] of one turn of the chat, which gets the answer. [conversation] is the one to go on with, or null for a new one. */
+        fun ask(ctx: Context, turn: Long, question: String, conversation: String?) = send(ctx, ASK) {
+            putExtra(TURN, turn).putExtra(QUESTION, question).putExtra(CONVERSATION, conversation)
         }
         fun stop(ctx: Context) { ctx.startService(Intent(ctx, AgyService::class.java).setAction(STOP)) }
 

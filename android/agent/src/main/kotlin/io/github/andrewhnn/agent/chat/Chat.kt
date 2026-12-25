@@ -90,9 +90,12 @@ object Chat {
             val talk = withContext(Dispatchers.IO) {
                 load(app).also { add(app, Turn(id, text, trouble = if (it.waiting) "Gemini is still answering. Ask again when it’s done." else null, done = it.waiting)) }
             }
-            if (!talk.waiting) AgyService.ask(app, id, text, (if (talk.conversation == null) rules() + "\n\n" else "") + "Message: $text", talk.conversation)
+            if (!talk.waiting) AgyService.ask(app, id, text, talk.conversation)
         }
     }
+
+    /** What agy gets for [text]. A new conversation begins with the rules. */
+    fun prompt(text: String, conversation: String?) = (if (conversation == null) rules() + "\n\n" else "") + "Message: $text"
 
     private fun rules() = """You are the chat in Agent, an assistant app on the user's phone. Answer each message yourself, in its language, in a few short sentences or a short list.
 Search the web for whatever can have changed, such as prices, opening hours, news and the weather, and name the source.
