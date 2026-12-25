@@ -395,8 +395,9 @@ Shape: {"id": <the number of the ride, or 0>}""",
             val most = plan.maxPrice()
             val rows = s.items.filter { i -> !i.field && Plan.price(i.label).let { it != null && (most == null || it <= most) } }
             named(rows, item)?.let { found = it; return Move.Tap(it) }
-            // A suggestion with the item's name leads to the results.
-            s.items.firstOrNull { !it.field && Plan.price(it.label) == null && plain(it.label).contains(plain(item)) && fresh(it) && !Guard.never(it, s) }?.let { return Move.Tap(it) }
+            // A suggestion or a shop with the item's name leads to the results. The title above them has the name too, but opens nothing.
+            val marked = s.items.any { it.target && !it.field }
+            s.items.firstOrNull { !it.field && (it.target || !marked) && Plan.price(it.label) == null && plain(it.label).contains(plain(item)) && fresh(it) && !Guard.never(it, s) }?.let { return Move.Tap(it) }
             if (scrolls++ < 3) return Move.Scroll
             // The app may call it something else, in another language for example.
             val other = pick(rows, "Which line is the same thing as \"$item\", perhaps in another language?", s) ?: return Move.End("I need you: I can't find \"$item\"${most?.let { " for at most $it" }.orEmpty()}. What else would you like?")

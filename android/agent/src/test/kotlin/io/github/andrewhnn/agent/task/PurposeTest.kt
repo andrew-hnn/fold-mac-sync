@@ -9,7 +9,7 @@ class PurposeTest {
 
     @Test fun offersTheAppsThatFit() {
         for (goal in listOf("book a bike", "book a bike to school", "get me a taxi", "đặt xe về nhà", "đặt xe máy", "I need a car")) assertEquals(goal, "RIDE [Grab, Xanh SM, be]", of(goal))
-        for (goal in listOf("order a milk tea", "đặt trà sữa ít đường", "gọi cho mình một tô phở")) assertEquals(goal, "FOOD [Grab, be, ShopeeFood]", of(goal))
+        for (goal in listOf("order a milk tea", "đặt trà sữa ít đường", "gọi cho mình một tô phở", "order mì xào")) assertEquals(goal, "FOOD [Grab, be, ShopeeFood]", of(goal))
         for (goal in listOf("search my mails from yesterday", "find my email about the exam", "tìm thư của trường hôm qua")) assertEquals(goal, "MAIL [Gmail, Email]", of(goal))
     }
 

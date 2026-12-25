@@ -390,6 +390,14 @@ class WalkTest {
         assertEquals(Walk.Move.End("Ready: Cà phê sữa đá, 35,000₫, 25 min. Tap \"Add to Basket - 35.000\" yourself."), walk.choose(screen("Cà phê sữa đá", "Ít đá", bottom = "Add to Basket - 35.000")))
     }
 
+    @Test fun leavesTheTitleOfTheResultsAlone() {
+        fun results(vararg lines: Pair<String, Boolean>) = Screen.of(Node("app", right = 1000, bottom = 2000, children = lines.mapIndexed { i, (t, tappable) -> Node("app", t, "", 0, i * 100, 1000, i * 100 + 100, tappable = tappable) }))
+        val walk = Walk(plan(Plan.Kind.ORDER, "order mì xào", """{"item":"mì xào"}"""), model({ "food" }), {})
+        walk.choose(screen("field:Search"))
+        assertEquals("tap \"Quán Mì Xào Bà Tư\"", walk.name(walk.choose(results("Results for mì xào" to false, "Filters" to true, "Quán Mì Xào Bà Tư" to true))))
+        assertEquals("tap \"Mì xào bò, 45.000₫\"", walk.name(walk.choose(results("Mì xào" to false, "Mì xào bò, 45.000₫" to true, "Phở, 40.000₫" to true))))
+    }
+
     @Test fun neverTakesAnotherLineForTheDestination() {
         // Once the destination is asked for, only places can be chosen, whatever the page looks like.
         val names = mutableListOf<String>()
