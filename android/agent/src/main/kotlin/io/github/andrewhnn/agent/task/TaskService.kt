@@ -65,6 +65,8 @@ class TaskService : Service() {
     @Volatile private var dismissed = false
     private val answers = Channel<Boolean>(Channel.CONFLATED)
     @Volatile private var app: String? = null
+    /** Nothing may come to the user's screen, because they are using it. */
+    @Volatile private var quiet = false
     /** Completed when the user taps Open. */
     private val opened = Channel<Unit>(Channel.CONFLATED)
 
@@ -111,6 +113,7 @@ class TaskService : Service() {
         val thinking = intent?.getIntExtra(THINKING, 0) ?: 0
         val npu = intent?.getBooleanExtra(NPU, false) ?: false
         val gemini = intent?.getStringExtra(GEMINI)
+        quiet = intent?.getBooleanExtra(QUIET, false) ?: false
         old?.cancel()
         job = scope.launch {
             // It closes its app first.
@@ -161,7 +164,7 @@ class TaskService : Service() {
         if (Watch.asked(goal) || !Gemma.npuReady(this) || Phone.problem() != null) return null
         val app = Actions.appIn(this, goal)?.second
         return Phone.use(this) { phone ->
-            val functions = try { Functions(phone.functions(), phone::call) } catch (e: Exception) { say("${e.message}"); return@use null }
+            val functions = try { Functions(phone.functions(), !quiet, phone::call) } catch (e: Exception) { say("${e.message}"); return@use null }
             if (FunctionMatch.choose(goal, FunctionRoute.offers(functions, app, learned), app != null, learned::trust) == FunctionMatch.Choice.Screen) return@use null
             Work.update { it.copy(route = Route.FUNCTION) }
             step("Looking for a way without the screen")
@@ -213,6 +216,7 @@ class TaskService : Service() {
             if (answer == IPhoneService.TAKEN) return@use watched(label)
             if (answer != IPhoneService.OPENED) display = 0
         }
+        if (display == 0 && quiet) return@use "Stopped, because $label doesn't open out of sight."
         if (display == 0 && phone.launch(0, component) == IPhoneService.TAKEN) return@use watched(label)
         Work.update { it.copy(app = label, route = if (display == 0) Route.REAL else Route.HIDDEN) }
         step("Opened $label")
@@ -443,6 +447,8 @@ class TaskService : Service() {
         private const val SMALL = "small"
         private const val NPU = "npu"
         private const val GEMINI = "gemini"
+        /** For phone tests: `am start-foreground-service -n <package>/.task.TaskService --es goal "..." --ez small true --ez npu true --ez quiet true`. */
+        private const val QUIET = "quiet"
         private const val THINKING = "thinking"
         private const val NOTIFICATION = 2
 

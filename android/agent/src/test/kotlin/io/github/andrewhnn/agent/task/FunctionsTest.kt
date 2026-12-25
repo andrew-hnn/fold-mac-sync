@@ -112,7 +112,7 @@ class FunctionsTest {
     @Test fun plainTextFromTheCommandIsAFailure() {
         for (out in listOf("Timed out", "Error executing app function: x (code 1001)", "")) {
             val shell = ShellFunctions { out }
-            val result = Functions("[]", shell::call).run(contacts, "{}")
+            val result = Functions("[]", call = shell::call).run(contacts, "{}")
             assertTrue(out, result is FunctionResult.Failed && result.private)
         }
     }

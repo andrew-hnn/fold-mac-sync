@@ -50,7 +50,8 @@
         </service>
         <service android:name=".assistant.WakeService" android:exported="false" android:foregroundServiceType="microphone" />
         <service android:name=".AgyService" android:exported="false" android:foregroundServiceType="dataSync" />
-        <service android:name=".task.TaskService" android:exported="false" android:foregroundServiceType="specialUse">
+        <!-- Only Agent itself and the shell can start it. A phone test does so without coming to the front. -->
+        <service android:name=".task.TaskService" android:exported="true" android:permission="android.permission.DUMP" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Works inside another app on the user's request, with a Stop button" />
         </service>
         <service android:name=".task.watch.WatchService" android:exported="false" android:foregroundServiceType="specialUse">

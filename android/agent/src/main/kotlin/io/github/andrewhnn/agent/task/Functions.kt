@@ -42,8 +42,9 @@ sealed interface FunctionResult {
  * The only way Agent runs another app's function. The level comes from the list below and nothing else:
  * names, descriptions and a model's words are not trusted, because other apps write them.
  * [listed] is [ShellFunctions.list]'s JSON and [call] runs one in the shell process.
+ * [shows] is false when nothing may open on the user's screen.
  */
-class Functions(private val listed: String, private val call: (app: String, id: String, arguments: String) -> String) {
+class Functions(private val listed: String, private val shows: Boolean = true, private val call: (app: String, id: String, arguments: String) -> String) {
     private val pending: MutableSet<Confirmation> = Collections.synchronizedSet(mutableSetOf())
 
     /**
@@ -73,7 +74,7 @@ class Functions(private val listed: String, private val call: (app: String, id: 
             val o = all.optJSONObject(i) ?: return@mapNotNull null
             val f = Fn(o.optString("app"), o.optString("id"))
             val level = level(f)
-            if (level == Level.BLOCKED || !o.optBoolean("enabled", true)) null
+            if (level == Level.BLOCKED || !o.optBoolean("enabled", true) || !shows && f.name.startsWith("show")) null
             else {
                 val known = parameters(o.optJSONArray("parameters"))
                 Offer(f, level, known.ifEmpty { ASSUMED[o.optString("schema")].orEmpty() }, private(f), o.optString("about"))

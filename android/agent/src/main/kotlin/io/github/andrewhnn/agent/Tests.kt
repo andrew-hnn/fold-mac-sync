@@ -142,7 +142,7 @@ fun TestsPage(intent: Intent, modifier: Modifier = Modifier) {
             "pages" -> start { say -> pages(ctx, intent.getStringExtra("vision") ?: "npu", intent.getIntExtra("width", 0), intent.getStringExtra("only").orEmpty(), say) }
             // --es only text|grouped|markdown|picture|pieces|both takes some of them, with commas between.
             // functions: what other apps offer and Agent allows. Runs nothing.
-            "functions" -> start { say -> Phone.use(ctx) { p -> Functions(p.functions(), p::call).offer().forEach { say("${it.level} ${it.function.app} ${it.line}") } } }
+            "functions" -> start { say -> Phone.use(ctx) { p -> Functions(p.functions(), call = p::call).offer().forEach { say("${it.level} ${it.function.app} ${it.line}") } } }
             // hidden: opens --es app <package> on a hidden display, leaves it alone for --ei wait N seconds, and moves it to the real one. No taps.
             "hidden" -> start { say -> hidden(ctx, intent.getStringExtra("app").orEmpty(), intent.getIntExtra("wait", 10), say) }
             "models" -> start { say -> say(Agy.run(ctx, 60, "models").run { "$out $err" }) }
