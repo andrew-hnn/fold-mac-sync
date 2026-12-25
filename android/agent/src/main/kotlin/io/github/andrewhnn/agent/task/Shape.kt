@@ -20,7 +20,7 @@ object Shape {
     /** The limit and the one of [TEXTS] make sure that an answer ends before the tokens do. */
     const val TEXT = """{"type":"string","maxLength":200}"""
     const val NUMBER = """{"type":"integer"}"""
-    const val TEXTS = """{"type":"array","items":{"type":"string","maxLength":60},"maxItems":6}"""
+    const val TEXTS = """{"type":"array","items":{"type":"string","minLength":1,"maxLength":60},"maxItems":6}"""
     /** Any object, for a form that only another app knows. */
     const val ANY = """{$STYLE,"type":"object"}"""
     val YES = all("yes" to """{"type":"boolean"}""")
@@ -46,7 +46,7 @@ object Shape {
         field.optString("type") == "array" -> value is JSONArray && field.optJSONObject("items").let { item -> item == null || (0 until value.length()).all { fits(value.get(it), item) } }
         field.optString("type") == "boolean" -> value.toString().lowercase() in listOf("true", "false")
         field.optString("type") == "integer" -> value.toString().any { it.isDigit() }
-        else -> value !is JSONObject && value !is JSONArray
+        else -> value !is JSONObject && value !is JSONArray && value.toString().trim().length >= field.optInt("minLength")
     }
 
     /** Some of [numbers], or none. */

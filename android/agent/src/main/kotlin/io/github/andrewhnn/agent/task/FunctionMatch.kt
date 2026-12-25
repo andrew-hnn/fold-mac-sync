@@ -62,7 +62,7 @@ object FunctionMatch {
     private const val AHEAD = 0.2
     private const val MOST = 12
     /** Checked by hand on the phone. */
-    private val PROVEN = setOf("findAlarms", "findFiles")
+    private val PROVEN = setOf("findAlarms", "findTimers", "findFiles")
 
     private fun any(words: String) = Regex("(?<![\\p{L}])(?:$words)(?![\\p{L}])")
     private val MORE = any("and then|then|rồi|sau đó")

@@ -213,11 +213,12 @@ class Functions(private val listed: String, private val call: (app: String, id: 
             val alarm = "com.sec.android.app.clockpackage.crossappactions#AlarmCrossAppActions_"
             val timer = "com.sec.android.app.clockpackage.crossappactions#TimerCrossAppFunctions_"
             val watch = "com.sec.android.app.clockpackage.crossappactions#StopwatchCrossAppFunctions_"
-            allow(CLOCK, alarm, Level.READ, "findAlarms", "getAlarms", "showAlarm")
+            allow(CLOCK, alarm, Level.READ, "findAlarms", "showAlarm")
             allow(CLOCK, alarm, Level.UNDOABLE, "createAlarm")
             allow(CLOCK, alarm, Level.CONFIRM, "createAlarms", "updateAlarm")
             allow(CLOCK, alarm, Level.BLOCKED, "deleteAlarms")
-            allow(CLOCK, timer, Level.READ, "findTimers", "getTimers", "showTimer")
+            // getAlarms and getTimers want ids, which a request never has.
+            allow(CLOCK, timer, Level.READ, "findTimers", "showTimer")
             allow(CLOCK, timer, Level.UNDOABLE, "createTimer")
             allow(CLOCK, timer, Level.CONFIRM, "createTimers", "updateTimer")
             allow(CLOCK, timer, Level.BLOCKED, "deleteTimers")

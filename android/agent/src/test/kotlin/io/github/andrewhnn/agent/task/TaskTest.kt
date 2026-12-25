@@ -216,6 +216,7 @@ class TaskTest {
         assertEquals(listOf(true, true, false, false), listOf("""{"ids": [1, 2], "answer": "x"}""", """{"ids": [], "answer": ""}""", """{"ids": [7], "answer": "x"}""", """{"ids": [1]}""").map { Shape.fits(it, lines) })
         val ride = Shape.some("vehicle" to Shape.names(listOf("bike", "car")), "max_price" to Shape.NUMBER)
         assertEquals(listOf(true, true, false), listOf("{}", """{"vehicle": "Bike", "max_price": 40000}""", """{"vehicle": "train"}""").map { Shape.fits(it, ride) })
+        assertEquals(false, Shape.fits("""{"steps": [""]}""", Shape.all("steps" to Shape.TEXTS)))
         assertEquals(listOf(true, false), listOf("""{"yes": true}""", """{"yes": "maybe"}""").map { Shape.fits(it, Shape.YES) })
     }
 
@@ -235,5 +236,10 @@ class TaskTest {
         // The app can give the same name as the spoken text.
         val spoken = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(Node("app", "transportBookButton", right = 900, bottom = 100, tappable = true))))
         assertEquals(false, Guard.taps(spoken.items.first(), spoken, Plan.Kind.RIDE))
+        fun plain(price: Boolean, text: String) = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOfNotNull(Node("app", text, right = 900, bottom = 100, tappable = true),
+            Node("app", "58.000₫", top = 300, right = 900, bottom = 400).takeIf { price }))).let { p -> Guard.taps(p.items.first(), p, Plan.Kind.RIDE) }
+        for (l in listOf("TransportBookButton", "transportBookButton, Loading", "Đang tải transportBookButton", "Request ride", "Find a driver", "Tìm tài xế", "Cash", "Tiền mặt", "Visa •••• 1234")) assertEquals(l, false, plain(false, l))
+        assertEquals(listOf(true, false), listOf(false, true).map { plain(it, "Continue") })
+        for (l in listOf("GrabBike", "iPhone Repair, 2 km", "Visa Application Centre", "Next Tower, 1 Some Street", "PayDay Coffee")) assertEquals(l, true, plain(false, l))
     }
 }

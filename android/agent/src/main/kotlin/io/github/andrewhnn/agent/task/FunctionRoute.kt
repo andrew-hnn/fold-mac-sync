@@ -66,7 +66,12 @@ Shape: {"id": <the number of the function that fits, or 0>}""",
         if (data.isBlank()) return null
         val text = Plan.json(ask("""Answer a request from the data of a phone app.
 - `answer`: one or two sentences with the values from the data. Empty when the data is about something else.
+- Name days and times the way the data does.
 Shape: {"answer": <text>}""", "It is now ${Plan.now()}.\nRequest: ${Plan.dated(goal)}\n\nData:\n${data.take(5_000)}", Shape.all("answer" to Shape.TEXT)))?.optString("answer").orEmpty().trim()
+        // A date or an amount that the data lacks was made up.
+        val known = Regex("\\d{2,}").findAll("$data\n$goal").map { it.value.take(18).toLong() }.toSet()
+        val invented = Regex("\\d{2,}").findAll(text).map { it.value.take(18).toLong() }.filter { it !in known && it + 12 !in known }.toList()
+        if (invented.isNotEmpty()) return null.also { say("The answer had numbers that the data lacks") }
         return if (text.isEmpty() || text == "null") null else "Done: $text"
     }
 

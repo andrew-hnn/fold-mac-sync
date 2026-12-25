@@ -1,6 +1,7 @@
 package io.github.andrewhnn.agent
 
 import android.Manifest
+import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -41,7 +42,9 @@ object Actions {
      * pictures, files and social apps, and installed web apps, because those are usually a school's or a company's own. Android knows
      * no kind for notes, health or banks.
      */
-    fun personal(ctx: Context, app: String) = HiddenScreen.web(app) || PERSONAL.any { isA(ctx, app, it) } || ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_DIAL), 0).any { it.activityInfo.packageName == app } ||
+    fun personal(ctx: Context, app: String) = HiddenScreen.web(app) || PERSONAL.any { isA(ctx, app, it) } ||
+        // Samsung's file app doesn't say that it is one, but it shows the downloads.
+        listOf(Intent.ACTION_DIAL, DownloadManager.ACTION_VIEW_DOWNLOADS).any { action -> ctx.packageManager.queryIntentActivities(Intent(action), 0).any { it.activityInfo.packageName == app } } ||
         runCatching { ctx.packageManager.getApplicationInfo(app, 0).category }.getOrNull() == ApplicationInfo.CATEGORY_SOCIAL
     fun calendar(ctx: Context, app: String) = isA(ctx, app, Intent.CATEGORY_APP_CALENDAR)
     private fun isA(ctx: Context, app: String, category: String) =

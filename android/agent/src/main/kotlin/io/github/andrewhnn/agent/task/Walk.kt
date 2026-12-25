@@ -143,7 +143,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
     private fun memory(): () -> Unit {
         val counts = taps.toMap()
         val left = wanted.toList()
-        val ride = listOf(inside, saved, recent, typed, switched, started)
+        val ride = listOf(inside, saved, recent, typed, switched, started, placed)
         val (guesses, opened) = guessed to opening
         val before = closed
         val (step, tap, tapStep) = Triple(at, lastTap, tappedAt)
@@ -160,7 +160,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             scrolls = scrolled
             taps.clear(); taps += counts
             wanted.clear(); wanted += left
-            inside = ride[0]; saved = ride[1]; recent = ride[2]; typed = ride[3]; switched = ride[4]; started = ride[5]
+            inside = ride[0]; saved = ride[1]; recent = ride[2]; typed = ride[3]; switched = ride[4]; started = ride[5]; placed = ride[6]
             guessed = guesses; opening = opened; closed = before
             at = step; lastTap = tap; tappedAt = tapStep
         }
@@ -206,6 +206,8 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
     private var inside = false
     /** The pickup point is confirmed. */
     private var started = false
+    /** The destination is chosen. */
+    private var placed = false
     private var waits = 0
     /** The destination by its own name. */
     private fun named(s: Screen) = plain(want("destination")).takeIf { it.isNotEmpty() }?.let { to -> s.items.firstOrNull { !it.field && plain(it.label.substringBefore(',')) == to && fresh(it) } }
@@ -220,13 +222,16 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         if (clear != null && clear != named(s)) { inside = true; if (PICKUP.containsMatchIn(clear.label)) started = true; return Move.Tap(clear) }
         // Only the list of rides comes after the pickup point. While it loads, the page can look like any other.
         if (started) return if (waits++ < 10) Move.Wait else stuckAt("the page after the pickup point")
-        return when (if (clear != null) "places" else page(s, RIDE_PAGES)) {
+        val page = if (clear != null) "places" else page(s, RIDE_PAGES)
+        // With a destination there is no way back to the start of a ride, so this is a page that still loads.
+        if (placed && page in listOf("home", "start", "other")) return if (waits++ < 10) Move.Wait else stuckAt("the page after the destination")
+        return when (page) {
             "popup" -> tap(s, CLOSE) ?: Move.Back
             // A ride for later isn't what was asked.
             "home" -> (pick(s.items.filterNot { LATER.containsMatchIn(it.label) }, "Which line opens the service for $vehicle rides?", s))?.let { Move.Tap(it) }
             "start" -> tap(s, "Which line is where the user enters the place to go to?")
-            "places" -> place(s)
-            "pickup" -> { plan.at = 2; tap(s, "Which line keeps the pickup point shown here and goes on?") }
+            "places" -> place(s).also { if (it is Move.Tap && (from != "request" || it.item == named(s) || typed)) placed = true }
+            "pickup" -> { plan.at = 2; tap(s, "Which line keeps the pickup point shown here and goes on?")?.also { started = true } }
             else -> null
         } ?: lost(s)
     }
