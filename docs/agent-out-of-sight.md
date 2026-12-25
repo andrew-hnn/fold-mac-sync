@@ -44,7 +44,9 @@ screen, because another phone or a system update can refuse a hidden one.
   there, or none. After five opened pages the user is asked.
 - Code does what a small model can't: it writes the date behind a weekday, turns milliseconds into times, and quotes the app's own lines
   when Gemma's answer has a number that they lack. Gemma doesn't check its own answers: that turned down right ones and passed wrong ones.
-- In a ride, and on any page with a price, `Guard` never taps a button that shows no words, only a name from the app's code. After the pickup point, `Walk` waits for the list of rides.
+- In a ride, and on any page with a price, `Guard` never taps a button that shows no words, only a name from the app's code. A ride only goes forward: once the destination is asked for,
+  only places can be chosen, and after the pickup point `Walk` waits for the list of rides. The result names the place that was tapped, and
+  without one it is a question.
 - What a task does is only logged after `adb shell setprop log.tag.AgentProbe DEBUG`, because the lines can hold an address.
 - `TaskService.begin` chooses the model before anything is loaded, so that the card can say who does the task. Gemma does rides, and
   everything in calendar, mail, message and contact apps and installed web apps, whose screens never go to Gemini. Gemini does the rest.

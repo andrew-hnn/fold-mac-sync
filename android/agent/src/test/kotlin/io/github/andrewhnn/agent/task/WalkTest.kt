@@ -45,7 +45,7 @@ class WalkTest {
         assertEquals("tap \"Saved\"", walk.name(walk.choose(screen("field:Where to?", "Recent", "Saved", "Some University"))))
         assertEquals("tap \"Trường, 1 Some street\"", walk.name(walk.choose(screen("field:Where to?", "Nhà, 2 Other street", "Trường, 1 Some street"))))
         assertEquals("tap \"${list.items[0].label}\"", walk.name(walk.choose(list)))
-        assertEquals(Walk.Move.End("Ready: Saver Bike, to trường, 52,000₫, 3 min. Tap \"Book\" yourself."), walk.choose(list))
+        assertEquals(Walk.Move.End("Ready: Saver Bike, to Trường, 52,000₫, 3 min. Tap \"Book\" yourself."), walk.choose(list))
     }
 
     @Test fun knowsTheNextTapWithoutTheModel() {
@@ -68,6 +68,7 @@ class WalkTest {
 
     @Test fun handsOverOnlyTheSelectedRide() {
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","tier":"cheapest"}"""), model({ "" }, "are motorbike rides" to "Bike"), {})
+        walk.choose(screen("x"))
         val other = screen("Saver Bike, 52.000₫", "on:Standard Bike, 58.000₫", "Saver Car, 104.000₫", bottom = "Book")
         assertEquals("tap \"Saver Bike, 52.000₫\"", walk.name(walk.choose(other)))
         assertEquals("tap \"Saver Bike, 52.000₫\"", walk.name(walk.choose(other)))
@@ -77,12 +78,14 @@ class WalkTest {
 
     @Test fun readsTheWholeListFirst() {
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","vehicle":"bike","tier":"cheapest"}"""), model({ "" }), {})
+        walk.choose(screen("x"))
         assertEquals(Walk.Move.Scroll, walk.choose(screen("Standard Bike, 58.000₫", bottom = "Book")))
         assertEquals("tap \"Saver Bike, 52.000₫\"", walk.name(walk.choose(screen("Saver Bike, 52.000₫", "Saver Car, 104.000₫", bottom = "Book"))))
     }
 
     @Test fun keepsWhatItFound() {
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","vehicle":"bike","tier":"cheapest"}"""), model({ "" }), {})
+        walk.choose(screen("x"))
         walk.choose(list)
         assertEquals(listOf(Option("Saver Bike", "52,000₫, 3 min", true), Option("Standard Bike", "58,000₫, 3 min")), walk.options)
         val end = walk.choose(list) as Walk.Move.End
@@ -101,6 +104,7 @@ class WalkTest {
     @Test fun looksInsideBeforeItGivesUpOnPremium() {
         // Asked too early, a model takes the nearest thing it sees.
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","vehicle":"bike","tier":"premium"}"""), model({ "" }, "The user wants" to "Saver"), {})
+        walk.choose(screen("x"))
         repeat(2) { assertEquals("tap \"${list.items[1].label}\"", walk.name(walk.choose(list))) }
         assertEquals(true, (walk.choose(list) as Walk.Move.End).message.startsWith("I need you: Which ride"))
     }
@@ -118,7 +122,7 @@ class WalkTest {
         val seen = mutableListOf<Int>()
         plan.onStep = { seen += it.at }
         val walk = Walk(plan, model({ "places" }), {})
-        walk.choose(screen("field:Where to?", "Recent"))
+        walk.choose(screen("field:Where to?", "x"))
         walk.choose(list)
         walk.choose(list)
         plan.at = 2
@@ -290,6 +294,7 @@ class WalkTest {
     @Test fun findsPremiumInsideTheStandardRide() {
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","vehicle":"bike","tier":"premium"}"""),
             model({ "" }, "nothing" to "nothing"), {})
+        walk.choose(screen("x"))
         assertEquals("tap \"${list.items[1].label}\"", walk.name(walk.choose(list)))
         assertEquals("tap \"Standard Bike, 3 mins, 58.000₫\"", walk.name(walk.choose(screen("Standard Bike, 3 mins, 58.000₫", "Saver Bike, 52.000₫", "EV (Electric Vehicle), 1.443.000₫, 3 mins away, •, 4, Plus", "Four wheels, 200.000₫, Plus", bottom = "Book"))))
         assertEquals("tap \"Plus\"", walk.name(walk.choose(screen("Standard Bike, 3 mins, 58.000₫", "Plus", "Premium Car, 194.000₫", bottom = "Book"))))
@@ -326,8 +331,20 @@ class WalkTest {
         assertEquals(Walk.Move.End("Ready: Cà phê sữa đá, 35,000₫, 25 min. Tap \"Add to Basket - 35.000\" yourself."), walk.choose(screen("Cà phê sữa đá", "Ít đá", bottom = "Add to Basket - 35.000")))
     }
 
+    @Test fun neverTakesAnotherLineForTheDestination() {
+        // Once the destination is asked for, only places can be chosen, whatever the page looks like.
+        val names = mutableListOf<String>()
+        val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"trường","vehicle":"bike"}"""), { rules, _, _ -> if ("kind of page" in rules) "{\"page\":\"home\"}".also { names += rules } else "{\"id\":1}" }, {})
+        walk.choose(screen("Where to?", "Bike rides"))
+        assertEquals(false, walk.choose(screen("A Mall, 11.5 km", "Other")) is Walk.Move.Tap)
+        assertEquals(listOf(false, true), listOf("- home:", "- places:").map { it in names.last() })
+        // Without a place that was chosen as the destination there is nothing to book.
+        assertEquals(true, (walk.choose(list) as Walk.Move.End).message.startsWith("I need you: I can't tell where"))
+    }
+
     @Test fun waitsForTheRidesAfterThePickup() {
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"Some Mall","vehicle":"bike"}"""), { _, _, _ -> error("no question needed") }, {})
+        walk.choose(screen("Some Mall"))
         assertEquals("tap \"Choose This Pickup\"", walk.name(walk.choose(screen("Gate 1", "Choose This Pickup"))))
         // Half loaded, this can look like the start page of the app.
         repeat(3) { assertEquals(Walk.Move.Wait, walk.choose(screen("Offers", "Cash"))) }
