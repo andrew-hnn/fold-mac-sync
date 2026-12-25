@@ -196,17 +196,11 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     }
 
     /**
-     * A copy of the real screen in size and density, so that an app doesn't restart when it moves between them. Always upright, because
-     * an app that doesn't fill a wide screen says wrongly where its lines are.
+     * An ordinary phone screen, upright, whatever the real one is. Apps then show one page at a time and fill it. On a wide screen they put
+     * two next to each other, or fill only the middle and say wrongly where their lines are.
      */
     private fun create(context: Context): Int {
-        val info = Class.forName("android.hardware.display.DisplayManagerGlobal").let { type ->
-            type.getMethod("getDisplayInfo", Int::class.javaPrimitiveType).invoke(type.getMethod("getInstance").invoke(null), HiddenScreen.REAL)!!
-        }
-        fun value(name: String) = info.javaClass.getField(name).getInt(info)
-        val sides = listOf(value("logicalWidth"), value("logicalHeight"))
-        val width = sides.min()
-        val height = sides.max()
+        val (width, height) = 1080 to 1920
         val manager = DisplayManager::class.java.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }.newInstance(Shell(context))
         // An app stops drawing when nobody takes its pictures, so they are taken and thrown away.
         val thread = HandlerThread("pictures").apply { start() }
@@ -214,7 +208,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         images.setOnImageAvailableListener({ it.acquireLatestImage()?.close() }, Handler(thread.looper))
         var display: VirtualDisplay? = null
         try {
-            val made = manager.createVirtualDisplay("agent", width, height, value("logicalDensityDpi"), images.surface, FLAGS)
+            val made = manager.createVirtualDisplay("agent", width, height, DENSITY, images.surface, FLAGS)
                 ?: error("refused")
             display = made
             val id = made.display.displayId
@@ -472,6 +466,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     private companion object {
         const val SHELL = "com.android.shell"
         const val IME_HIDE = 2
+        /** Makes the hidden screen about 411 dp wide, as on most phones. */
+        const val DENSITY = 420
         /**
          * Public (accessibility skips private displays), own content only, supports touch, destroy content on removal,
          * trusted, no touch feedback, own focus, and never takes the focus from the user's screen.

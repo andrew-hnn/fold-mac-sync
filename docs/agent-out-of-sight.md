@@ -47,7 +47,7 @@ screen, because another phone or a system update can refuse a hidden one.
   Before the last tap, details that the page doesn't show are set, or named as something to check. After two pages without a way, or five opened
   pages, Gemma has lost its way.
 - Gemma first names the line that comes closest and what that line is about, and then says whether that is what was asked. This found the answer on more saved pages than the two other wordings, and faster. Lines that name another day than the request are no answer (`Plan.otherDay`).
-- The hidden screen is always upright. An app that fills only the middle of a wide screen says wrongly where some of its lines are, so `tap` refuses when lines lie outside their window (`HiddenScreen.shifted`).
+- The hidden screen is an ordinary upright phone screen, 1080 x 1920 at 420 dpi, so apps show one page at a time. On the real screen an app can then start its page again. When that loses the place, `Replay` does the steps again. An app that fills only the middle of a wide screen says wrongly where some of its lines are, so `tap` refuses when lines lie outside their window (`HiddenScreen.shifted`).
 - A destination counts only when half the words of its name, and all its numbers, are in the line.
 - Code does what a small model can't: it writes the date behind a weekday, turns milliseconds into times, and quotes the app's own lines
   when Gemma's answer has a number that they lack. Gemma doesn't check its own answers: that turned down right ones and passed wrong ones.
