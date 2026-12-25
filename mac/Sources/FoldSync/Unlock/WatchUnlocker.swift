@@ -116,7 +116,7 @@ final class WatchUnlocker: ObservableObject {
         if LockScreen.isLocked {
             locked = true
             lockedAt = Date()
-            displayOnAt = Date()
+            if !LockScreen.isDisplayAsleep { displayOnAt = Date() }
         }
 
         // Keychain reads can wait for a macOS prompt.
