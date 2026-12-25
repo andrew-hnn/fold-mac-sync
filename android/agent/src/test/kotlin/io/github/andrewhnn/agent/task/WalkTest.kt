@@ -400,6 +400,22 @@ class WalkTest {
         assertEquals(false, page(below, 200).items.any { it.label.startsWith("Row 0 ") })
     }
 
+    @Test fun tapsAFieldThatOnlyOpensTheSearch() {
+        val home = arrayOf("Food", "Mart", "Rides", "Noodles advert, 45.000₫", "Offers")
+        fun walk() = Walk(plan(Plan.Kind.ORDER, "đặt mì xào trên grab", """{"item":"mì xào"}"""), model({ "home" }, "same thing" to "Fried noodles"), {})
+        val walk = walk()
+        assertEquals("type \"mì xào\"", walk.name(walk.choose(screen("field:", *home))))
+        assertEquals("tap \"mì xào\"", walk.name(walk.choose(screen("field:mì xào", *home))))
+        assertEquals(Walk.Move.Wait, walk.choose(screen("field:mì xào", *home)))
+        assertEquals("type \"mì xào\"", walk.name(walk.choose(screen("field:Search food", "Recent", "Milk tea"))))
+        // The results have it in another language, and the first ones count.
+        assertEquals("tap \"Fried noodles with beef, 55.000₫\"", walk.name(walk.choose(screen("field:mì xào", "All", "A shop", "Fried noodles with beef, 55.000₫", "Milk tea, 30.000₫"))))
+        // A search that worked isn't repeated.
+        val works = walk()
+        works.choose(screen("field:Search", *home))
+        assertEquals("tap \"Mì xào bò, 50.000₫\"", works.name(works.choose(screen("field:mì xào", "All", "Mì xào bò, 50.000₫"))))
+    }
+
     @Test fun leavesTheTitleOfTheResultsAlone() {
         fun results(vararg lines: Pair<String, Boolean>) = Screen.of(Node("app", right = 1000, bottom = 2000, children = lines.mapIndexed { i, (t, tappable) -> Node("app", t, "", 0, i * 100, 1000, i * 100 + 100, tappable = tappable) }))
         val walk = Walk(plan(Plan.Kind.ORDER, "order mì xào", """{"item":"mì xào"}"""), model({ "food" }), {})

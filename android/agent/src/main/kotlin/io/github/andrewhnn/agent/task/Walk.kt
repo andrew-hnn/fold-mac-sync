@@ -124,7 +124,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
 
     /** What to do on [screen]. Changes only what this walk remembers, so saved screens can be tried without an app. */
     fun choose(screen: Screen): Move {
-        val move = close(screen) ?: when (plan.kind) {
+        val move = close(screen) ?: again(screen) ?: when (plan.kind) {
             Plan.Kind.RIDE -> ride(screen)
             Plan.Kind.ORDER -> order(screen)
             Plan.Kind.LOOKUP -> search(screen) ?: lookup(screen)
@@ -138,6 +138,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             else -> null
         }
         if (barred != null) { dead += barred.label; return lost(screen) }
+        if (move is Move.Type && plan.kind != Plan.Kind.RIDE) entered = move.text to lines(screen)
         tapped = (move as? Move.Tap)?.item?.label.orEmpty()
         if (move is Move.Tap) taps.merge(move.item.label, 1, Int::plus)
         return move
@@ -162,7 +163,11 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         val (item, tries) = found to reads
         val (place, far, said) = Triple(from, farAway, note)
         val scrolled = scrolls
+        val texts = Triple(entered, retype, retried)
+        val (seenRows, waited) = compared.toSet() to pauses
         return {
+            entered = texts.first; retype = texts.second; retried = texts.third
+            compared.clear(); compared += seenRows; pauses = waited
             list.clear(); list += offers; listed = all
             chosen = offer; options = shown
             found = item; reads = tries
@@ -176,6 +181,37 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             asked.clear(); asked += seen; missed = misses; searching = open; queries.clear(); queries += asks; results = beside
             tried.clear(); tried += links; depth = deep
         }
+    }
+
+    /** What was typed last, and the other lines that stood there then. */
+    private var entered: Pair<String, List<String>>? = null
+    /** What to type once the page behind a field that only looks like one has opened. */
+    private var retype: String? = null
+    private var retried = false
+    private var pauses = 0
+    private fun lines(s: Screen) = s.items.filter { !it.field }.map { it.label }
+
+    /**
+     * Some fields only open the page with the real one. They take the text, but nothing else on the page changes. Then the field is
+     * tapped, and the text goes into the field that comes. Once is enough: a search can also find nothing.
+     */
+    private fun again(s: Screen): Move? {
+        val (text, before) = entered ?: return null
+        val now = lines(s)
+        // Adverts change by themselves.
+        val same = before.isNotEmpty() && now.count { it in before } * 5 >= maxOf(now.size, before.size) * 4
+        if (retype == null) {
+            val field = if (retried || !same) null else s.items.firstOrNull { it.field && text in it.label && Guard.taps(it, s, plan.kind) }
+            if (field == null) { entered = null; return null }
+            retried = true
+            retype = text
+            return Move.Tap(field)
+        }
+        val field = if (same) null else s.items.filter { it.field && Guard.types(it, plan.kind) }.let { all -> all.firstOrNull(Guard::searches) ?: all.firstOrNull() }
+        if (field == null && pauses++ < 2) return Move.Wait
+        retype = null
+        entered = null
+        return field?.let { Move.Type(it, text) }
     }
 
     private var tapped = ""
@@ -386,6 +422,8 @@ Shape: {"id": <the number of the ride, or 0>}""",
     private val wanted = list("options").filter { said -> (plan.told + plan.goal).any { plain(it).contains(plain(said)) } }.toMutableList()
     private var found: Screen.Item? = null
     private var reads = 0
+    /** Results that were compared with the item already. */
+    private val compared = mutableSetOf<String>()
 
     private fun order(s: Screen): Move {
         plan.at = if (typed) 2 else 1
@@ -398,9 +436,8 @@ Shape: {"id": <the number of the ride, or 0>}""",
             // A suggestion or a shop with the item's name leads to the results. The title above them has the name too, but opens nothing.
             val marked = s.items.any { it.target && !it.field }
             s.items.firstOrNull { !it.field && (it.target || !marked) && Plan.price(it.label) == null && plain(it.label).contains(plain(item)) && fresh(it) && !Guard.never(it, s) }?.let { return Move.Tap(it) }
-            if (scrolls++ < 3) return Move.Scroll
-            // The app may call it something else, in another language for example.
-            val other = pick(rows, "Which line is the same thing as \"$item\", perhaps in another language?", s) ?: return Move.End("I need you: I can't find \"$item\"${most?.let { " for at most $it" }.orEmpty()}. What else would you like?")
+            // The app may call it something else, in another language for example. The best results come first, so each part is asked about before going on.
+            val other = pick(rows.filter { compared.add(it.label) }, "Which line is the same thing as \"$item\", perhaps in another language?", s) ?: return if (scrolls++ < 3) Move.Scroll else Move.End("I need you: I can't find \"$item\"${most?.let { " for at most $it" }.orEmpty()}. What else would you like?")
             found = other
             note = "check that this is \"$item\""
             return Move.Tap(other)
@@ -430,6 +467,8 @@ Shape: {"id": <the number of the ride, or 0>}""",
             // The page can be longer than the screen.
             if (reads++ < 4 && !atEnd) return Move.Scroll
             wanted.removeAt(0)
+            // A habit from About you, such as less sugar, doesn't fit every item.
+            if (!plain(plan.goal).contains(plain(option))) continue
             pick(s.items.filter { !it.field && !it.on && !Guard.last(it, s) }, "Which line selects \"$option\"?", s)?.let { return Move.Tap(it) }
             note += (if (note.isEmpty()) "" else ", ") + "check \"$option\""
         }
