@@ -19,6 +19,7 @@ import io.github.andrewhnn.agent.History
 import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.MainActivity
 import io.github.andrewhnn.agent.Profile
+import io.github.andrewhnn.agent.pages
 import io.github.andrewhnn.agent.task.watch.Watch
 import io.github.andrewhnn.agent.task.watch.WatchService
 import kotlinx.coroutines.CoroutineScope
@@ -67,6 +68,8 @@ class TaskService : Service() {
     @Volatile private var app: String? = null
     /** Nothing may come to the user's screen, because they are using it. */
     @Volatile private var quiet = false
+    /** Tries the newer instructions, see [Walk]. */
+    @Volatile private var newer = false
     /** Completed when the user taps Open. */
     private val opened = Channel<Unit>(Channel.CONFLATED)
 
@@ -114,11 +117,13 @@ class TaskService : Service() {
         val npu = intent?.getBooleanExtra(NPU, false) ?: false
         val gemini = intent?.getStringExtra(GEMINI)
         quiet = intent?.getBooleanExtra(QUIET, false) ?: false
+        newer = intent?.getBooleanExtra(NEWER, false) ?: false
+        val saved = intent?.getStringExtra(PAGES)
         old?.cancel()
         job = scope.launch {
             // It closes its app first.
             old?.join()
-            val result = try { byCalendar(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu) } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
+            val result = try { if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else byCalendar(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu) } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
             if (stopped) return@launch // Another task can be running by now.
             say(result)
             Work.update { it.copy(outcome = Outcome.of(result), ask = null) }
@@ -316,7 +321,7 @@ class TaskService : Service() {
                 toEvent(plan, ask)
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
                 // Without thinking, a small model loses its way when it has to plan and act at once.
-                plan to if (thinking == 0) Walk(plan, ask, ::say) else null
+                plan to if (thinking == 0) Walk(plan, ask, ::say, newer) else null
             }
             fun known(s: Screen) = planned.isCompleted && runCatching { planned.getCompleted().second?.knows(s) }.getOrNull() == true
             try {
@@ -449,6 +454,9 @@ class TaskService : Service() {
         private const val GEMINI = "gemini"
         /** For phone tests: `am start-foreground-service -n <package>/.task.TaskService --es goal "..." --ez small true --ez npu true --ez quiet true`. */
         private const val QUIET = "quiet"
+        private const val NEWER = "newer"
+        /** Asks about the saved pages instead, as the `pages` probe does: `--es pages real,newer,way`. */
+        private const val PAGES = "pages"
         private const val THINKING = "thinking"
         private const val NOTIFICATION = 2
 

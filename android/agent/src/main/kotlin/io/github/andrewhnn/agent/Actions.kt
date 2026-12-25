@@ -25,8 +25,10 @@ object Actions {
     /** The installed app named in [text], as label and package. The longest name wins. */
     fun appIn(ctx: Context, text: String): Pair<String, String>? = launchers(ctx)
         .map { it.loadLabel(ctx.packageManager).toString() to it.activityInfo.packageName }
-        .filter { (label, _) -> Regex("(?i)(?<![\\p{L}\\p{N}])${Regex.escape(label)}(?![\\p{L}\\p{N}])").containsMatchIn(text) }
+        .filter { (label, _) -> Regex("(?i)(?<![\\p{L}\\p{N}])${Regex.escape(label)}(?![\\p{L}\\p{N}])").containsMatchIn("$text ${text.replace(JOINED, " ")}") }
         .maxByOrNull { it.first.length }
+    /** "GrabBike" names Grab. */
+    private val JOINED = Regex("(?<=\\p{Ll})(?=\\p{Lu})")
 
     /** The [app] with another one that shows some of its pages: a browser for an installed web app, Samsung's Device care for Settings. */
     fun web(ctx: Context, app: String): Pair<String, String>? = when {

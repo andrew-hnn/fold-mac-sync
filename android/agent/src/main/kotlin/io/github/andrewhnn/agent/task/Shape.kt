@@ -30,8 +30,8 @@ object Shape {
     /** An object that can leave out any of [fields], because the user doesn't mention everything. */
     fun some(vararg fields: Pair<String, String>) = fields(fields.toList(), emptyList())
 
-    /** An object that needs only the first of [fields]. With no lines to name there is nothing to say about them either. */
-    fun first(vararg fields: Pair<String, String>) = fields(fields.toList(), listOf(fields[0].first))
+    /** An object that can leave out all but [names]. With no lines to name there is nothing to say about them either. */
+    fun needs(names: List<String>, vararg fields: Pair<String, String>) = fields(fields.toList(), names)
 
     fun names(names: Collection<String>) = names.joinToString(",", """{"enum":[""", "]}") { "\"$it\"" }
     fun numbers(numbers: Iterable<Int>) = numbers.joinToString(",", """{"enum":[""", "]}")

@@ -113,7 +113,7 @@ Shape: {"id": <the number of the function that fits, or 0>}""",
 - `ids`: the numbers of the lines that the answer comes from. Empty when the data is about something else.
 - `answer`: one or two sentences with the values from those lines. Name days and times the way the data does.
 Shape: {"ids": [<numbers>], "answer": <text>}""", "It is now ${Plan.now()}.\nRequest: ${Plan.dated(goal)}\n\nData:\n${lines.mapIndexed { i, l -> "L${i + 1}: $l" }.joinToString("\n")}",
-            Shape.first("ids" to Shape.list(lines.indices.map { it + 1 }), "answer" to Shape.TEXT))) ?: return null
+            Shape.needs(listOf("ids"), "ids" to Shape.list(lines.indices.map { it + 1 }), "answer" to Shape.TEXT))) ?: return null
         val proof = NUMBER.findAll(reply.optString("ids")).mapNotNull { it.value.toIntOrNull()?.let { n -> lines.getOrNull(n - 1) } }.distinct().toList()
         if (proof.isEmpty()) return null
         val text = reply.optString("answer").trim()

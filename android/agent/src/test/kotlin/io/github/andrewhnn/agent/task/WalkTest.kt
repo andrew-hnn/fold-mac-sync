@@ -216,6 +216,17 @@ class WalkTest {
         assertEquals(Walk.Move.End("Answer: Free: 93 GB"), walk.choose(screen("Free 93 GB", "Apps", "Photos", "Music", "Other")))
     }
 
+    @Test fun theNewerInstructionsCanSayNone() {
+        val page = screen("Clock", "Timer is running", "Alarm")
+        fun walk(leads: String, match: String) = Walk(lookup(), { rules, _, _ -> when {
+            "line to open next" in rules -> """{"page":"x","offers":"y","leads":"$leads","id":3}"""
+            "state what is wanted" in rules -> """{"page":"x","about":"y","match":"$match","ids":[2],"answer":"it runs"}"""
+            else -> """{"subject":"a","value":"b"}"""
+        } }, {}, newer = true)
+        assertEquals(listOf("it runs", null), listOf("same", "different").map { walk("no", it).answerOn(page) })
+        assertEquals(listOf("Alarm", null), listOf("yes", "no").map { walk(it, "same").wayOn(page) })
+    }
+
     @Test fun givesUpAfterAFewPages() {
         val walk = Walk(lookup(), model({ "" }, "opens the page" to "Link"), {})
         val moves = (1..30).map { walk.choose(screen("Link $it", "Other")) }
@@ -286,7 +297,7 @@ class WalkTest {
 
     @Test fun closesAnAdvertThatBooks() {
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x"}"""), model({ "popup" }, "closes this" to "Dismiss"), {})
-        assertEquals(Walk.Move.Wait, walk.choose(screen("Saver Bike, 52.000₫", "Standard Bike, 58.000₫")))
+        assertEquals(Walk.Move.Back, walk.choose(screen("Saver Bike, 52.000₫", "Standard Bike, 58.000₫")))
         assertEquals("tap \"Dismiss\"", walk.name(walk.choose(screen("Ride for less", "Dismiss", bottom = "Đặt ngay!"))))
         assertEquals(Walk.Move.Back, walk.choose(screen("Ride for less", bottom = "Đặt ngay!")))
     }
@@ -345,6 +356,26 @@ class WalkTest {
         assertEquals(listOf(false, true), listOf("- home:", "- places:").map { it in names.last() })
         // Without a place that was chosen as the destination there is nothing to book.
         assertEquals(true, (walk.choose(list) as Walk.Move.End).message.startsWith("I need you: I can't tell where"))
+    }
+
+    @Test fun takesOnlyAPlaceWithItsName() {
+        val names = listOf("Vinhomes Landmark 81, 20 km" to "Landmark 81", "Noi Bai International Airport" to "sân bay Nội Bài", "Landmark 72" to "Landmark 81", "Tower A, 0.04 km" to "Landmark 81")
+        assertEquals(listOf(true, true, false, false), names.map { (label, name) -> Walk.named(label, name) })
+        fun walk() = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"Landmark 81","vehicle":"bike"}"""), { rules, _, _ -> if ("kind of page" in rules) "{\"page\":\"places\"}" else "{\"id\":1}" }, {}).also { it.choose(screen("Where to?")) }
+        // Before the search only the app's own suggestions are there.
+        assertEquals(Walk.Move.Wait, walk().choose(screen("Tower A, 0.04 km", "Tower B")))
+        val walk = walk()
+        assertEquals("type \"Landmark 81\"", walk.name(walk.choose(screen("field:Where to?", "Tower A"))))
+        assertEquals("tap \"Vinhomes Landmark 81\"", walk.name(walk.choose(screen("field:Where to?", "Tower A", "Vinhomes Landmark 81"))))
+        val other = walk().also { it.choose(screen("field:Where to?", "Tower A")) }
+        repeat(3) { assertEquals(Walk.Move.Wait, other.choose(screen("field:Where to?", "Tower A"))) }
+        assertEquals(true, (other.choose(screen("field:Where to?", "Tower A")) as Walk.Move.End).message.startsWith("I need you: I can't find"))
+    }
+
+    @Test fun leavesARideThatIsAlreadyOpen() {
+        val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","vehicle":"bike"}"""), model({ "home" }), {})
+        assertEquals(listOf<Walk.Move>(Walk.Move.Back, Walk.Move.Back), listOf(walk.choose(list), walk.choose(screen("Gate 1", "Choose This Pickup"))))
+        assertEquals("tap \"Bike\"", walk.name(walk.choose(screen("Food", "Bike"))))
     }
 
     @Test fun waitsForTheRidesAfterThePickup() {

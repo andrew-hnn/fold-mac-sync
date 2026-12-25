@@ -216,7 +216,7 @@ private fun walk(ctx: Context, open: () -> Gemma.Loaded, goal: String, say: (Str
  * What Gemma E2B answers from one page, by what it gets to see. In test/pages, each case has a <name>.json from the screen probe, a <name>.png
  * of the same screen and a <name>.txt with the question, or "tap: " and a question for a line to tap. See "without" for its further lines. "real" asks as a look-up does, and "free" does so without a schema. [vision] is where pictures are read, [width] makes them smaller.
  */
-private fun pages(ctx: Context, vision: String, width: Int, only: String, say: (String) -> Unit) {
+internal fun pages(ctx: Context, vision: String, width: Int, only: String, say: (String) -> Unit) {
     val folder = ctx.getExternalFilesDir("test/pages")!!
     val cases = folder.listFiles { f -> f.name.endsWith(".txt") }.orEmpty().sortedBy { it.name }.map { it.nameWithoutExtension }
     // 140 tokens for a picture is the most this file offers, about 570 x 570 pixels. So "pieces" cuts the page into four.
@@ -229,7 +229,7 @@ private fun pages(ctx: Context, vision: String, width: Int, only: String, say: (
             val question = asked[0].trim()
             val node = Node.parse(JSONObject(File(folder, "$case.json").readText()))
             val screen = Screen.of(node)
-            fun walk(ask: Ask) = Walk(Plan(Plan.Kind.LOOKUP, question).also { it.filled = JSONObject().put("question", question) }, ask, say)
+            fun walk(ask: Ask, newer: Boolean = false) = Walk(Plan(Plan.Kind.LOOKUP, question).also { it.filled = JSONObject().put("question", question) }, ask, say, newer)
             val think = Ask { rules, situation, shape -> Gemma.decide(loaded.engine, rules, situation, shape) }
             val free = Ask { rules, situation, _ -> Gemma.decide(loaded.engine, rules, situation) }
             // Further lines, such as "without: 31%", take the answer off the page. Then the only right answer is none.
@@ -245,6 +245,12 @@ private fun pages(ctx: Context, vision: String, width: Int, only: String, say: (
             }
             if (only.isEmpty() || "real" in only.split(',')) time("real") { walk(think).answerOn(screen) }
             if (bare != null && (only.isEmpty() || "real" in only.split(','))) time("real, not there") { walk(think).answerOn(bare) }
+            // The newer instructions on the same page, and what each set opens when the answer isn't there.
+            if ("newer" in only.split(',')) {
+                time("newer") { walk(think, true).answerOn(screen) }
+                if (bare != null) time("newer, not there") { walk(think, true).answerOn(bare) }
+            }
+            if ("way" in only.split(',')) for (newer in listOf(false, true)) time("way, " + if (newer) "newer" else "today's") { walk(think, newer).wayOn(bare ?: screen) }
             if (only.isEmpty() || "free" in only.split(',')) time("real, free shape") { walk(free).answerOn(screen) }
             val picture = File(folder, "$case.png").takeIf { it.exists() }?.let { listOf(picture(it, width)) }.orEmpty()
             val pieces = File(folder, "$case.png").takeIf { it.exists() }?.let(::pieces).orEmpty()
