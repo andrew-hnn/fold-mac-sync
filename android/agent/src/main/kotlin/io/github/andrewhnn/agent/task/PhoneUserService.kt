@@ -232,7 +232,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         if (display == HiddenScreen.REAL) {
             // Opening it here would take it off a hidden display, where a watch may need it.
             if (tasks().any { it.app == component.substringBefore('/') && it.display in hidden.keys }) IPhoneService.TAKEN
-            else if (start(display, component)) IPhoneService.OPENED else IPhoneService.REFUSED
+            else if (start(display, component).also { closeShade() }) IPhoneService.OPENED else IPhoneService.REFUSED
         } else open(display, component)
     } catch (e: Exception) {
         Log.w("AgentProbe", "Opening $component failed", e)
@@ -289,7 +289,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         when {
             h == null || before == null -> IPhoneService.NOT_MOVED
             locked() -> IPhoneService.LOCKED
-            else -> move(display, h, before)
+            else -> { closeShade(); move(display, h, before) }
         }
     } catch (e: Exception) {
         Log.w("AgentProbe", "Moving to the real screen failed", e)
@@ -371,6 +371,9 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             "-c", "android.intent.category.LAUNCHER", "-f", if (another) "0x18000000" else "0x10200000", "-n", component))
         return !FAILED.containsMatchIn(out)
     }
+
+    /** A tap on a notification leaves the shade open, on top of what the tap brought. */
+    private fun closeShade() { runCatching { run(listOf("cmd", "statusbar", "collapse")) }.onFailure { Log.w("AgentProbe", "The shade couldn't be closed", it) } }
 
     private fun within(ms: Long, done: () -> Boolean): Boolean {
         val end = SystemClock.uptimeMillis() + ms

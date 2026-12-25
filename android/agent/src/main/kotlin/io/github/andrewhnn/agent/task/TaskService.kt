@@ -323,9 +323,14 @@ class TaskService : Service() {
     /** After the move the page can still load again, when the phone was folded meanwhile for example. */
     private suspend fun intact(hands: Hands, app: String, done: Done): Boolean {
         val button = (Outcome.of(done.text) as? Outcome.HandOff)?.button.orEmpty().replace(DIGITS, "#")
-        repeat(4) {
+        var tries = 0
+        // The notification shade or the lock screen can still be in front. That says nothing about the page, so it only counts after a while.
+        val end = System.currentTimeMillis() + 30_000
+        while (tries < 4) {
             delay(1_000)
-            val screen = runCatching { hands.read() }.getOrNull()?.takeIf { it.app == app } ?: return@repeat
+            val front = runCatching { hands.read() }.getOrNull()
+            if (front?.app != SYSTEM_UI || System.currentTimeMillis() > end) tries++
+            val screen = front?.takeIf { it.app == app } ?: continue
             if (button.isEmpty() || screen.items.any { it.label.replace(DIGITS, "#") == button }) return true
         }
         return false
@@ -479,6 +484,7 @@ class TaskService : Service() {
         private const val KEEP_MS = 30 * 60_000L
         /** How long Open works after that. */
         private const val LATER_MS = 2 * 60 * 60_000L
+        private const val SYSTEM_UI = "com.android.systemui"
         private const val GOAL = "goal"
         private const val SMALL = "small"
         private const val NPU = "npu"
