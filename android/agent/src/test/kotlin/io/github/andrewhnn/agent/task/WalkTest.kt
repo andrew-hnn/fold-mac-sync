@@ -24,12 +24,13 @@ class WalkTest {
     private val list = screen("Saver Bike, 3 mins, 52.000₫, 60.000₫", "Standard Bike, 3 mins, 58.000₫", "Saver Car, 104.000₫", bottom = "Book")
 
     @Test fun offersOnlyTheLinesOnTheScreen() {
+        val style = """"x-guidance":{"whitespace_flexible":false,"key_separator":": ","item_separator":", "}"""
         val shapes = mutableListOf<String>()
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","vehicle":"bike"}"""), { rules, _, shape -> shapes += shape; if ("kind of page" in rules) "{\"page\":\"home\"}" else "{\"id\":0}" }, {})
         walk.lineOn(screen("Food", "Rides", bottom = "Help"), "Which line opens rides?")
         walk.choose(screen("Food", "Rides", bottom = "Help"))
-        assertEquals("""{"type":"object","properties":{"id":{"enum":[0,1,2,3]}},"required":["id"],"additionalProperties":false}""", shapes[0])
-        assertEquals("""{"type":"object","properties":{"page":{"enum":["popup","home","start","places","pickup","other"]}},"required":["page"],"additionalProperties":false}""", shapes[1])
+        assertEquals("""{$style,"type":"object","properties":{"id":{"enum":[0,1,2,3]}},"required":["id"],"additionalProperties":false}""", shapes[0])
+        assertEquals("""{$style,"type":"object","properties":{"page":{"enum":["popup","home","start","places","pickup","other"]}},"required":["page"],"additionalProperties":false}""", shapes[1])
         for (kind in Plan.Kind.entries) JSONObject(Plan(kind, "x").shape)
     }
 

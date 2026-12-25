@@ -8,7 +8,9 @@ import org.json.JSONObject
  * The phone as tools for a model that works on a whole task by itself. Every action answers with the new screen.
  * It stays inside [app], and the same [Guard] applies as for Gemma. Called from one thread at a time.
  */
-class PhoneTools(private val app: String, private val phone: Hands, private val goal: String, private val onStep: (Plan) -> Unit = {}, private val say: (String) -> Unit) {
+class PhoneTools(private val app: String, private val phone: Hands, private val goal: String, private val onStep: (Plan) -> Unit = {},
+    /** The lines of "About you" that fit a kind of task. The model only gets those. */
+    private val about: (Plan.Kind) -> List<String> = { emptyList() }, private val say: (String) -> Unit) {
     /** Set once the user takes over. No tool works after that. */
     @Volatile var ended: String? = null
         private set
@@ -25,7 +27,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
     private var last = System.currentTimeMillis()
 
     fun list(): JSONArray = JSONArray()
-        .put(tool("classify", "Always first. Says what the goal is about, and answers with the rules and the forms for that kind of task. ${Plan.KINDS}", "kind" to "string"))
+        .put(tool("classify", "Always first. Says what the goal is about, and answers with the rules and the forms for that kind of task. ${Plan.KINDS}", "kind" to Shape.names(Plan.Kind.entries.map { it.name.lowercase() })))
         .put(tool("fill_in", "Always second. Takes the filled goal form from classify, as JSON text, and answers with the first screen.", "form" to "string"))
         .put(tool("finish", "Always last. Takes the filled result form from classify, as JSON text.", "result" to "string"))
         .put(tool("read_screen", "Reads the screen as a numbered list."))
@@ -54,10 +56,11 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
 
     private fun act(name: String, args: JSONObject): String {
         if (name == "classify") {
-            val kind = Plan.kind(args.optString("kind")) ?: return "The kind must be ride, order or other."
+            val kind = Plan.kind(args.optString("kind")) ?: return "The kind must be ride, order, lookup or other."
             if (started) return "The task has started already."
             val p = Plan(kind, goal).also { plan = it; it.onStep = onStep }
-            return "Rules:\n${p.rules}\n\nGoal form, for fill_in. ${Plan.HOW_TO_FILL}\n${p.form}\n\nResult form, for finish. Leave out what the screen doesn't show:\n${p.result}"
+            val told = about(kind).let { if (it.isEmpty()) "" else "\n\nWhat the user told you about themselves. Use it where the goal leaves something open:\n${it.joinToString("\n")}" }
+            return "Rules:\n${p.rules}\n\nGoal form, for fill_in. ${Plan.HOW_TO_FILL}\n${p.form}\n\nResult form, for finish. Leave out what the screen doesn't show:\n${p.result}$told"
         }
         val plan = plan ?: return "Call classify first."
         if (name == "fill_in") {
@@ -164,7 +167,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
     private fun tool(name: String, description: String, vararg fields: Pair<String, String>) = JSONObject()
         .put("name", name).put("description", description)
         .put("inputSchema", JSONObject().put("type", "object")
-            .put("properties", JSONObject().also { p -> fields.forEach { (k, t) -> p.put(k, JSONObject().put("type", t)) } })
+            .put("properties", JSONObject().also { p -> fields.forEach { (k, t) -> p.put(k, if (t.startsWith("{")) JSONObject(t) else JSONObject().put("type", t)) } })
             .put("required", JSONArray().also { r -> fields.forEach { r.put(it.first) } }))
 
     companion object {
@@ -172,7 +175,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         private const val KEY_BACK = 4
 
         const val RULES = """You operate an app on the user's phone to reach their goal. Work only with the "phone" tools, one call at a time, in this order:
-1. classify: say what the goal is about. You get the rules and two forms for that kind of task.
+1. classify: say what the goal is about. You get the rules, two forms for that kind of task, and what the user told you about themselves.
 2. fill_in: the goal form. You get the first screen.
 3. read_screen, tap, type, scroll_down, scroll_up and back: work through the app by those rules. Say with each tap and typing which step you are at. Each answers with the new screen.
 4. finish: the result form. Agent checks it against the goal and the screen, and says what is wrong with it. The user reads it, so write its texts in the language of the goal.

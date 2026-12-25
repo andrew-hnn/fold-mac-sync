@@ -307,12 +307,12 @@ class TaskService : Service() {
         Phone.problem()?.let { return it }
         if (!Agy.signedIn(this)) return "Sign in to Gemini in Agent first."
         return inApp(label, packageName) { hands ->
-            val tools = PhoneTools(packageName, hands, goal, ::progress, ::say)
+            val tools = PhoneTools(packageName, hands, goal, ::progress, { Profile.fitting(this, it) }, ::say)
             tools.look("")
             tools.ended?.let { return@inApp Done(it) }
             step("Gemini is working in $label")
             this.tools = tools
-            val prompt = "${PhoneTools.RULES}\n\nGoal: ${Profile.with(this, goal)}\n\nThe app is open."
+            val prompt = "${PhoneTools.RULES}\n\nGoal: $goal\n\nThe app is open."
             val args = arrayOf("-p", prompt, "--output-format", "json", "--mode", "default") +
                 if (model.isEmpty()) emptyArray() else arrayOf("--model", model)
             val r = McpServer(tools).use { server ->

@@ -1,7 +1,8 @@
 # Agent: working out of sight
 
 Agent does a task where the user doesn't have to watch it, and gives back only the result.
-Built, but not yet run on the phone. The hidden screen is the least certain part, so everything must still work on the real one.
+Built, and run on the Fold6: the hidden screen, the handoff and the live notification work there. Everything must still work on the real
+screen, because another phone or a system update can refuse a hidden one.
 
 ## Features
 1. **Routes.** For each task: an app function when an allowed one fits, else the app on a hidden screen, else the real screen.
@@ -30,8 +31,14 @@ Built, but not yet run on the phone. The hidden screen is the least certain part
 ## How it fits together
 - `TaskService` runs a task: `byFunction`, else `inApp` on a hidden display, else `inApp` on the real one. `Work` holds what
   the notification (`LiveNotice`) and Agent's own screen show.
-- `Functions` is the only way to another app's function, and holds the levels. `FunctionRoute` lets Gemma on the NPU choose one and fill
-  it in. Gemini never sees the results. A function that needs a yes shows its exact arguments in Agent.
+- `Functions` is the only way to another app's function, and holds the levels. `FunctionMatch` scores each one (fit with the request times
+  how reliable it has been on this phone). A clear winner runs at once. When the score is unsure, `FunctionRoute` lets Gemma on the NPU
+  choose between the functions and the screen. An empty answer means "unknown", so the screen is tried. Gemini never sees the results.
+  A function that needs a yes shows its exact arguments in Agent.
+- `Walk` asks Gemma one small question at a time (`Ask`), each with a JSON schema for its answer (`Shape`), so that it can only name a line
+  that is on the screen. Code keeps the state, and a tap that missed is decided again.
+- `About` sorts each line of "About you" once into place, ride, food or other. Code fills in a ride from it, and a model only gets the
+  lines that fit the kind of task.
 - `PhoneUserService` makes the hidden display and works on it. `Hands` hides from the models which display they work on.
 - `giveBack` waits for Open, moves the app, and repeats the steps with `Replay` when the app started again.
 - A goal like "tell me when ..." first runs as a task, which opens the right page. `WatchService` then keeps that display.

@@ -3,6 +3,7 @@ package io.github.andrewhnn.agent
 import android.content.Context
 import io.github.andrewhnn.agent.task.About
 import io.github.andrewhnn.agent.task.Ask
+import io.github.andrewhnn.agent.task.Plan
 
 /**
  * What the user wants every model to know about them, in their own words: "Trường là ...", "GrabBike thường, không lấy Plus".
@@ -28,6 +29,13 @@ object Profile {
         val all = lines.map { line -> known.getString(line, null)?.let { About.parse(line, it) } ?: About.sort(line, ask) }
         known.edit().clear().apply { all.forEach { putString(it.line, it.json()) } }.apply()
         return all
+    }
+
+    /** The lines that fit a kind of task, for Gemini. A line that Gemma hasn't sorted yet fits every kind. */
+    fun fitting(ctx: Context, kind: Plan.Kind): List<String> {
+        val known = ctx.getSharedPreferences("about", Context.MODE_PRIVATE)
+        return get(ctx).lines().map { it.trim() }.filter { it.isNotEmpty() }
+            .filter { line -> known.getString(line, null)?.let { About.parse(line, it) }?.let { kind in it.type.kinds } != false }
     }
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("profile", Context.MODE_PRIVATE)

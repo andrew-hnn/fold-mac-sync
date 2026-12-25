@@ -11,11 +11,15 @@ fun interface Ask {
  * plain text, because the fields are written in the order they stand in and org.json doesn't promise to keep it.
  */
 object Shape {
-    const val TEXT = """{"type":"string"}"""
+    /** Written the way models write JSON, and without room for endless spaces and line breaks. */
+    private const val STYLE = """"x-guidance":{"whitespace_flexible":false,"key_separator":": ","item_separator":", "}"""
+
+    /** The limit makes sure that an answer ends before the tokens do. */
+    const val TEXT = """{"type":"string","maxLength":300}"""
     const val NUMBER = """{"type":"integer"}"""
-    const val TEXTS = """{"type":"array","items":$TEXT,"maxItems":6}"""
+    const val TEXTS = """{"type":"array","items":{"type":"string","maxLength":100},"maxItems":6}"""
     /** Any object, for a form that only another app knows. */
-    const val ANY = """{"type":"object"}"""
+    const val ANY = """{$STYLE,"type":"object"}"""
     val YES = all("yes" to """{"type":"boolean"}""")
 
     /** An object that has every one of [fields]. */
@@ -32,6 +36,6 @@ object Shape {
     const val MOST = 12
 
     private fun fields(fields: List<Pair<String, String>>, required: List<String>) =
-        fields.joinToString(",", """{"type":"object","properties":{""", "}") { (name, shape) -> "\"$name\":$shape" } +
+        fields.joinToString(",", """{$STYLE,"type":"object","properties":{""", "}") { (name, shape) -> "\"$name\":$shape" } +
             required.joinToString(",", ""","required":[""", """],"additionalProperties":false}""") { "\"$it\"" }
 }
