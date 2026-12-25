@@ -128,6 +128,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             switch = n.isCheckable && n.className?.let { "Switch" in it || "CheckBox" in it || "Toggle" in it } == true,
             spoken = n.text.isNullOrBlank(), heading = n.isHeading, entry = n.collectionItemInfo != null, spins = seen && (spins(n) || n.viewIdResourceName?.let(PENDING::containsMatchIn) == true),
             filled = n.isEditable && !n.isShowingHintText && !n.text.isNullOrBlank(),
+            does = if (seen) n.actionList.firstOrNull { it.id == AccessibilityNodeInfo.ACTION_CLICK }?.label?.toString().orEmpty() else "", guarded = n.isAccessibilityDataSensitive,
             // In the order they are drawn, so the last one is on top.
             children = children(n).sortedBy { it.drawingOrder }.map(::read),
         )

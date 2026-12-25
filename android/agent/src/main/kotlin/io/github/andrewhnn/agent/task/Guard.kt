@@ -59,6 +59,8 @@ object Guard {
 
     // The whole line counts: a label is cut, and what it does can stand at its end.
     fun never(item: Screen.Item, screen: Screen): Boolean {
+        // Android marks no button as one that destroys something. What the app says about a tap, or that it is sensitive, only adds reasons.
+        if (item.guarded || listOf(NEVER, ACTS, SAVE).any { it.containsMatchIn(item.does) }) return true
         val said = words(item)
         if (listOf(NEVER, ACTS, RIDE, SAVE, NOTE).any { it.containsMatchIn(said) } || unnamed(item) && (ICON.containsMatchIn(said) || RUN.containsMatchIn(said))) return true
         return START.containsMatchIn(said) && !(PLACE.matches(said) && screen.items.none { PRICE.containsMatchIn(it.text) })
@@ -73,11 +75,12 @@ object Guard {
     private val COMPOSE = Regex("(?<![\\p{L}])(?:write|say|send|reply|type (?:a|your)|on your mind|(?:nhập|viết|soạn|gửi) (?:tin|bình|một|gì)|trả lời|nhắn)(?![\\p{L}])|^aa$", RegexOption.IGNORE_CASE)
     private val WRITES = Regex("message|chat|comment|reply|e-?mail|subject|nhắn|bình luận|trả lời|thư", RegexOption.IGNORE_CASE)
     /** What could change something while the user only wants to know something. Typing presses Enter, which sends a message. */
-    fun changes(item: Screen.Item) = item.switch || DOES.containsMatchIn(item.label) || (if (item.field) !searches(item) else COMMITS.containsMatchIn(item.label))
+    fun changes(item: Screen.Item) = item.switch || says(DOES, item) || (if (item.field) !searches(item) else says(COMMITS, item))
 
+    private fun says(what: Regex, item: Screen.Item) = what.containsMatchIn(item.label) || what.containsMatchIn(item.does)
     private val SETS = Regex("^(?:turn|enable|disable|restart|start|stop|connect|disconnect|download|update|optimi[sz]e|clean|clear|bật|tắt|khởi động|kết nối|ngắt|tải|cập nhật|tối ưu|dọn)(?![\\p{L}])", RegexOption.IGNORE_CASE)
     /** The last tap of [kind]. In an app that Agent knows no rules for, a switch and a button that sets something off are the user's too. */
-    fun last(item: Screen.Item, screen: Screen, kind: Plan.Kind) = last(item, screen) || kind == Plan.Kind.OTHER && !item.field && !closes(item.label) && (item.switch || SETS.containsMatchIn(item.label) || COMMITS.containsMatchIn(item.label))
+    fun last(item: Screen.Item, screen: Screen, kind: Plan.Kind) = last(item, screen) || kind == Plan.Kind.OTHER && !item.field && !closes(item.label) && (item.switch || says(SETS, item) || says(COMMITS, item))
 
     /** Text fields that stay the user's own: Enter would send what is in them. */
     fun usersOwn(field: Screen.Item) = COMPOSE.containsMatchIn(field.text) || NOTE.containsMatchIn(field.text) || WRITES.containsMatchIn(field.text) && !SEARCHES.containsMatchIn(field.text)

@@ -467,6 +467,15 @@ class WalkTest {
         assertEquals(listOf("Display"), allowed(s, Plan.Kind.OTHER))
     }
 
+    @Test fun heedsWhatTheAppSaysAboutATap() {
+        fun button(does: String = "", guarded: Boolean = false) = Node.parse(Node(app = "a", right = 1000, bottom = 2000, children = listOf(
+            Node(app = "a", text = "Holiday", right = 1000, top = 100, bottom = 200, tappable = true, does = does, guarded = guarded))).json()).let(Screen::of)
+        for (kind in listOf(Plan.Kind.LOOKUP, Plan.Kind.OTHER)) {
+            assertEquals(listOf("Holiday"), allowed(button("open"), kind))
+            for (s in listOf(button("Delete message"), button("Leave"), button(guarded = true))) assertEquals(emptyList<String>(), allowed(s, kind))
+        }
+    }
+
     @Test fun aNewNumberIsAnotherLine() {
         val s = page("20:30", "Bike, 53.000₫")
         fun like(text: String) = page(text).items.single()

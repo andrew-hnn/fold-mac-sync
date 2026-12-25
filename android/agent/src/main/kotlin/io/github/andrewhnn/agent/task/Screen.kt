@@ -18,13 +18,17 @@ data class Node(
     val spins: Boolean = false,
     /** A text field that has text in it already, not only a hint. */
     val filled: Boolean = false,
+    /** What a tap does, in the words that the app gives a screen reader, such as "delete". Many apps give none. */
+    val does: String = "",
+    /** The app says that only accessibility tools may see it. */
+    val guarded: Boolean = false,
 ) {
     /** The same page without what says [words], for tests: the answer to a question about it is then that it isn't there. */
     fun without(words: String): Node = copy(children = children.filter { !it.text.contains(words, ignoreCase = true) }.map { it.without(words) })
 
-    fun json(): JSONObject = JSONObject().put("a", app).put("t", if (secret) "" else text).put("n", name)
+    fun json(): JSONObject = JSONObject().put("a", app).put("t", if (secret) "" else text).put("n", name).apply { if (does.isNotEmpty()) put("d", does) }
         .put("b", "$left $top $right $bottom")
-        .put("f", (if (tappable) "t" else "") + (if (field) "f" else "") + (if (on) "o" else "") + (if (secret) "s" else "") + (if (switch) "w" else "") + (if (spoken) "d" else "") + (if (heading) "h" else "") + (if (entry) "r" else "") + (if (spins) "l" else "") + (if (filled) "u" else ""))
+        .put("f", (if (tappable) "t" else "") + (if (field) "f" else "") + (if (on) "o" else "") + (if (secret) "s" else "") + (if (switch) "w" else "") + (if (spoken) "d" else "") + (if (heading) "h" else "") + (if (entry) "r" else "") + (if (spins) "l" else "") + (if (filled) "u" else "") + (if (guarded) "g" else ""))
         .put("c", JSONArray().also { a -> children.forEach { a.put(it.json()) } })
 
     companion object {
@@ -33,7 +37,7 @@ data class Node(
             val f = o.getString("f")
             val c = o.getJSONArray("c")
             return Node(o.getString("a"), o.getString("t"), o.getString("n"), l, t, r, b, 't' in f, 'f' in f, 'o' in f, 's' in f, 'w' in f,
-                (0 until c.length()).map { parse(c.getJSONObject(it)) }, 'd' in f, 'h' in f, 'r' in f, 'l' in f, 'u' in f)
+                (0 until c.length()).map { parse(c.getJSONObject(it)) }, 'd' in f, 'h' in f, 'r' in f, 'l' in f, 'u' in f, o.optString("d"), 'g' in f)
         }
     }
 }
@@ -50,7 +54,9 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         /** The list entry that it belongs to, or 0. */
         val entry: Int = 0, val heading: Boolean = false,
         /** A text field with the user's own text in it, not a search. */
-        val draft: Boolean = false) {
+        val draft: Boolean = false,
+        /** See [Node.does] and [Node.guarded]. */
+        val does: String = "", val guarded: Boolean = false) {
         val target get() = tappable || field
         private val type get() = if (field) "field" else if (switch) "switch" else if (icon) "icon" else if (tappable) "button" else if (heading) "heading" else "text"
 
@@ -176,7 +182,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         val at = if (inside.none { x in it.left..it.right && y in it.top..it.bottom }) x
             else listOf(1, 7, 2, 6, 3, 5).map { n.left + (n.right - n.left) * it / 8 }.firstOrNull { p -> p in 0 until width && inside.none { p in it.left..it.right && y in it.top..it.bottom } }
         if (at != null && label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), at ?: x, y, n.field, if (row) on(n) else n.on, icon, switch(n), label.take(TEXT) + if (row) state(n) else "", row,
-            shown = if (quiet) "" else (if (icon) label else if (row) once(seen(n)).joinToString(", ") else said(n, said)).take(TEXT) + if (row) state(n) else "", entry = entry, heading = n.heading, draft = n.field && n.filled && !n.name.contains("search", ignoreCase = true))
+            shown = if (quiet) "" else (if (icon) label else if (row) once(seen(n)).joinToString(", ") else said(n, said)).take(TEXT) + if (row) state(n) else "", entry = entry, heading = n.heading, draft = n.field && n.filled && !n.name.contains("search", ignoreCase = true), does = n.does, guarded = n.guarded)
         // The switch of a row that says its state already has nothing to add.
         if (row) inside.forEach { walk(it, inEntry = entry, quiet = it.switch && state(n).isNotEmpty() && seen(it.copy(spoken = false, text = if (it.spoken) "" else it.text)).isEmpty()) } else shown(n).forEach { walk(it, said.ifEmpty { above }, entry) }
     }

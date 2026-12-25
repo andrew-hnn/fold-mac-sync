@@ -49,7 +49,8 @@ class HiddenScreenTest {
             window(HiddenScreen.SYSTEM, 8, "com.android.systemui"),
             window(HiddenScreen.APPLICATION, 1, "test.food"),
         ), 100, 200)!!
-        assertEquals(listOf("test.food", "test.popup"), root.children.map { it.app })
+        // Another app's page stays out.
+        assertEquals(listOf("test.popup"), root.children.map { it.app })
         assertEquals("test.popup", root.app)
         assertEquals(100 to 200, root.right to root.bottom)
         // A sheet as large as the page hides it.
