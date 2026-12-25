@@ -40,7 +40,7 @@ screen, because another phone or a system update can refuse a hidden one.
 - `Walk` asks Gemma one small question at a time (`Ask`). Code checks each answer against a JSON schema (`Shape`), and only an
   answer that doesn't fit is asked for again with the schema forced, because forcing takes over a second longer on the NPU. Code keeps the state, and a tap that missed is decided again.
 - Every tap and every typing reads the page again first (`Hands.find`) and asks `Guard` about the page as it is then.
-- A look-up has no plan made in advance. On each page, Gemma says which lines answer the question. When none do, it says which line leads
+- A look-up, and any goal but a ride or an order, has no fixed path. On each page, Gemma says which lines answer it or show that it is reached. When none do, it says which line leads
   there, or none. After five opened pages the user is asked.
 - Code does what a small model can't: it writes the date behind a weekday, turns milliseconds into times, and quotes the app's own lines
   when Gemma's answer has a number that they lack. Gemma doesn't check its own answers: that turned down right ones and passed wrong ones.

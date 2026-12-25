@@ -147,7 +147,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         val (guesses, opened) = guessed to opening
         val before = closed
         val goal = placed
-        val (step, tap) = at to lastTap
+        val path = done.toList()
         val (links, deep) = tried.toSet() to depth
         val (offers, all) = list.toMap() to listed
         val (offer, shown) = chosen to options
@@ -164,7 +164,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             wanted.clear(); wanted += left
             inside = ride[0]; saved = ride[1]; recent = ride[2]; typed = ride[3]; switched = ride[4]; started = ride[5]; entering = ride[6]; placed = goal
             guessed = guesses; opening = opened; closed = before
-            at = step; lastTap = tap
+            done.clear(); done += path
             tried.clear(); tried += links; depth = deep
         }
     }
@@ -426,38 +426,32 @@ Shape: {"id": <the number of the ride, or 0>}""",
     // Anything else
 
     private val steps = list("steps")
-    private var at = 0
-    private var lastTap = ""
+    /** What was tapped on the way here, by name. */
+    private val done = mutableListOf<String>()
     private val looking = plan.kind == Plan.Kind.LOOKUP
     private val outcome = want("outcome")
 
+    /**
+     * Any other goal, one page at a time like a look-up: what shows that it is reached, or else the next tap towards it. The last tap
+     * stays the user's.
+     */
     private fun other(s: Screen): Move {
-        if (steps.isEmpty()) return Move.End(stuck("I couldn't work out the steps"))
-        // Steps that are done aren't offered again, so it can only stay or go on.
-        val left = steps.drop(at).mapIndexed { i, step -> "${'A' + at + i}: $step" }.joinToString("\n")
-        val answer = Plan.json(ask("""Say which step comes next in a phone app. You see the lines on its screen. ${Screen.LEGEND}
-- A letter: the first step that is still to do on this screen.
-- popup: an advert, an offer or a notice on top has to be closed first.
-- done: the screen already shows this: $outcome
-Shape: {"next": <the letter of the step, "popup" or "done">}""",
-            "Steps:\n$left\n\nLast tap: ${lastTap.ifEmpty { "none yet" }}\n\nLines:\n${s.text(dead, 2_500)}\n\nWhat comes next?",
-            Shape.all("next" to Shape.names((at..steps.lastIndex).map { "${'A' + it}" } + "popup" + "done"))))?.optString("next").orEmpty().trim().lowercase()
-        // Letters, because a small model mixes up the numbers of steps and lines.
-        say("Next: $answer")
-        if (answer == "popup") return tap(s, CLOSE) ?: Move.Back
-        if (answer == "done") return Move.End("Done: ${want("outcome")}")
-        // One step further at most: a small model likes to skip ahead.
-        answer.singleOrNull()?.takeIf { it in 'a'..'z' }?.let { at = (it - 'a').coerceIn(at, minOf(at + 1, steps.lastIndex)) }
-        val step = steps[at]
-        plan.at = at + 1
-        if (FIRST.containsMatchIn(step) && !A_LIST.containsMatchIn(step)) s.items.firstOrNull { it.label.startsWith("1, ") && fresh(it) }?.let { lastTap = it.label; return Move.Tap(it) }
-        if (s.app == "com.android.vending" && s.items.none { Guard.last(it, s) } && s.items.any { Regex("(?i)uninstall|gỡ cài đặt").matches(it.label) })
-            return Move.End("Done: ${lastTap.split(", ").firstOrNull { p -> p.any { it.isLetter() } }.orEmpty()} is installed already.")
-        val line = pick(s.items.filter { Guard.taps(it, s, plan.kind) || Guard.last(it, s, plan.kind) }, "Which line is the one for this step: $step?")
-            ?: return if (scrolls++ < 3 && !atEnd) Move.Scroll else lost(s)
+        plan.at = minOf(done.size + 1, plan.steps.size)
+        // Only what was opened or typed can have changed something, so the first page isn't the outcome yet.
+        if (done.isNotEmpty() && outcome.isNotEmpty()) choose(s.items.filter { !it.field }, "The goal is reached when this is true: $outcome. Which line shows that it is true now?") { true }?.let { return Move.End("Done: ${first(it)}") }
+        val hint = (if (steps.isEmpty()) "" else " The way may be: ${steps.joinToString(", then ")}.") + if (done.isEmpty()) "" else " Done so far: ${done.joinToString(", then ")}."
+        val line = pick(s.items.filter { it.label !in tried && (Guard.taps(it, s, plan.kind) || Guard.last(it, s, plan.kind)) }, "The goal: ${plan.goal}.$hint Which line is the next one to tap for the goal?")
+        if (line == null) return when {
+            scrolls++ < 3 && !atEnd -> Move.Scroll
+            depth > 0 -> { depth--; scrolls = 0; done.removeLastOrNull(); Move.Back }
+            else -> Move.End(stuck("I can't find the way to that in this app"))
+        }
         if (Guard.last(line, s, plan.kind)) return Move.End("Ready: ${s.items.firstOrNull { !it.field && it != line }?.let(::first).orEmpty()}. Tap \"${line.label}\" yourself.")
-        lastTap = line.label
-        return use(line, "Goal: $outcome\nStep: $step")
+        tried += line.label
+        depth++
+        scrolls = 0
+        done += first(line)
+        return use(line, "Goal: ${plan.goal}")
     }
 
     /** Taps [line], or types the few words that [purpose] needs into it. */
@@ -722,8 +716,6 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
         }
         private val AGAIN = Regex("order again|reorder|đặt lại|mua lại", RegexOption.IGNORE_CASE)
         private val SEARCH = Regex("^(?:search|tìm|what shall we|what would you like|bạn muốn|what are you craving)", RegexOption.IGNORE_CASE)
-        private val FIRST = Regex("(?<![\\p{L}])(?:first|most|best|newest|trending|đầu tiên|nhất)(?![\\p{L}])", RegexOption.IGNORE_CASE)
-        private val A_LIST = Regex("chart|list|categor|bảng|danh sách", RegexOption.IGNORE_CASE)
         private val WHERE = Regex("^(?:where to|where are you going|đi đâu|bạn muốn đi đâu|bạn đi đâu)", RegexOption.IGNORE_CASE)
         private val TO = Regex("where to|destination|drop-?off|going|điểm đến|đi đâu|đến đâu", RegexOption.IGNORE_CASE)
         private val SERVICES = mapOf("motorbike" to setOf("bike", "xe máy", "motorbike"), "car" to setOf("car", "ô tô", "xe hơi"))

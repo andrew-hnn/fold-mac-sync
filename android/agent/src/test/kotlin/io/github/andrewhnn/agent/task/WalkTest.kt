@@ -302,17 +302,22 @@ class WalkTest {
             walk.choose(screen("Standard Bike, 3 mins, 69.000₫", "Plus", bottom = "Book")))
     }
 
-    @Test fun followsItsOwnSteps() {
-        var next = "1"
-        val form = """{"outcome":"the app can be installed","steps":["Open the charts","Open the first app","Install it"]}"""
-        val answer = model({ "" }, "Open the charts" to "Top charts", "Open the first app" to "1, Some App", "Install it" to "Install")
-        val walk = Walk(plan(Plan.Kind.OTHER, "", form), { r, s, shape -> if ("comes next" in r) "{\"next\":\"$next\"}" else answer(r, s, shape) }, {})
+    @Test fun worksTowardsAnyGoalPageByPage() {
+        val form = """{"outcome":"the app can be installed","steps":[]}"""
+        val asked = mutableListOf<String>()
+        val answer = model({ "" }, "that it is true now" to "nothing", "next one to tap" to "Top charts|1, Some App|Install")
         fun store(vararg lines: String) = Screen.of(Node("com.android.vending", right = 1000, bottom = 2000, children =
             lines.mapIndexed { i, t -> Node("com.android.vending", t, "", 0, i * 100, 1000, i * 100 + 100, tappable = true) }))
+        val walk = Walk(plan(Plan.Kind.OTHER, "get the most popular app", form), { r, s, shape -> asked += s; answer(r, s, shape) }, {})
         assertEquals("tap \"Top charts\"", walk.name(walk.choose(store("For you", "Top charts"))))
-        next = "C" // skips ahead, but the second step is still to do
         assertEquals("tap \"1, Some App\"", walk.name(walk.choose(store("1, Some App", "2, Other App"))))
+        assertEquals(true, "Done so far: Top charts." in asked.last())
         assertEquals(Walk.Move.End("Ready: Some App. Tap \"Install\" yourself."), walk.choose(store("Some App", "Install", "About this app")))
+        // A goal is reached when a line shows it, and a page that leads nowhere is left again.
+        fun other(shows: String) = Walk(plan(Plan.Kind.OTHER, "x", """{"outcome":"dark mode","steps":[]}"""), model({ "" }, "that it is true now" to shows, "next one to tap" to "Display"), {})
+        val walks = listOf("Dark mode is on", "nothing").map { other(it).also { w -> w.choose(screen("Display", "Sound")) } }
+        assertEquals(Walk.Move.End("Done: Dark mode is on"), walks[0].choose(Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(Node("app", "Dark mode is on", "", 0, 0, 1000, 100), Node("app", "Font", "", 0, 100, 1000, 200, tappable = true))))))
+        assertEquals(listOf("Scroll", "Scroll", "Scroll", "Back"), (1..4).map { walks[1].name(walks[1].choose(screen("Font", "Size"))) })
     }
 
     @Test fun leavesInstallingAndBuyingToTheUser() {
