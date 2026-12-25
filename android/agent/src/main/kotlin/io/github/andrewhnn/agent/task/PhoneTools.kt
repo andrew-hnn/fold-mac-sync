@@ -20,6 +20,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
     var options: List<Option> = emptyList()
         private set
     private var plan: Plan? = null
+    val kind get() = plan?.kind ?: Plan.Kind.OTHER
     private var started = false
     private var screen: Screen? = null
     private var calls = 0

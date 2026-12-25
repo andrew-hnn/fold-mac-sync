@@ -85,8 +85,11 @@ object Guard {
     private fun rides(item: Screen.Item, s: Screen) = (!unnamed(item) || AWAY.containsMatchIn(split(item.label))) && !ASKS.containsMatchIn(item.text) &&
         !(GOES.containsMatchIn(item.text) && s.items.any { PRICE.containsMatchIn(it.text) })
 
-    /** Whether a task of [kind] may tap [item], or type into it, on this page. In a ride, a button without words can be the one that books. */
-    fun taps(item: Screen.Item, screen: Screen, kind: Plan.Kind) = (kind != Plan.Kind.RIDE || rides(item, screen)) && !(kind == Plan.Kind.LOOKUP && changes(item)) && !last(item, screen, kind) && !never(item, screen)
+    /**
+     * Whether a task of [kind] may tap [item] on this page. In a ride, a button without words can be the one that books. The model
+     * chose the kind and can be wrong, so any page with a price is as strict. An order has rules of its own for what stands beside prices.
+     */
+    fun taps(item: Screen.Item, screen: Screen, kind: Plan.Kind) = (kind == Plan.Kind.ORDER || kind != Plan.Kind.RIDE && screen.items.none { PRICE.containsMatchIn(it.text) } || rides(item, screen)) && !(kind == Plan.Kind.LOOKUP && changes(item)) && !last(item, screen, kind) && !never(item, screen)
     fun types(item: Screen.Item, kind: Plan.Kind) = !usersOwn(item) && !(kind == Plan.Kind.LOOKUP && changes(item))
 
     /** A login or a security check, or null. */

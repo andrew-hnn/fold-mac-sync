@@ -13,8 +13,11 @@ data class Fn(val app: String, val id: String) {
     val name get() = id.substringAfterLast('#').substringAfter('_')
 }
 
-/** A function a model may pick. [parameters] is empty when the phone lists none, as it does for schema functions. */
-data class Offer(val function: Fn, val level: Level, val parameters: String, val private: Boolean) {
+/**
+ * A function a model may pick. [parameters] is empty when the phone lists none, as it does for schema functions. [about] is what its
+ * app says about it, or empty. It may help to choose, and never decides what is allowed.
+ */
+data class Offer(val function: Fn, val level: Level, val parameters: String, val private: Boolean, val about: String = "") {
     val line get() = "${function.name}($parameters)" + if (level == Level.CONFIRM) " [the user confirms]" else ""
 }
 
@@ -73,12 +76,12 @@ class Functions(private val listed: String, private val call: (app: String, id: 
             if (level == Level.BLOCKED || !o.optBoolean("enabled", true)) null
             else {
                 val known = parameters(o.optJSONArray("parameters"))
-                Offer(f, level, known.ifEmpty { ASSUMED[o.optString("schema")].orEmpty() }, private(f))
+                Offer(f, level, known.ifEmpty { ASSUMED[o.optString("schema")].orEmpty() }, private(f), o.optString("about"))
             }
         }.distinctBy { it.function }
     }
 
-    /** Names and types only, never the app's descriptions, which could carry instructions to the model. */
+    /** Names and types only. */
     private fun parameters(list: JSONArray?) = (0 until (list?.length() ?: 0)).mapNotNull { i ->
         val p = list?.optJSONObject(i) ?: return@mapNotNull null
         val name = p.optString("name").takeIf(PLAIN::matches) ?: return@mapNotNull null
@@ -213,12 +216,11 @@ class Functions(private val listed: String, private val call: (app: String, id: 
             val alarm = "com.sec.android.app.clockpackage.crossappactions#AlarmCrossAppActions_"
             val timer = "com.sec.android.app.clockpackage.crossappactions#TimerCrossAppFunctions_"
             val watch = "com.sec.android.app.clockpackage.crossappactions#StopwatchCrossAppFunctions_"
-            allow(CLOCK, alarm, Level.READ, "findAlarms", "showAlarm")
+            allow(CLOCK, alarm, Level.READ, "findAlarms", "getAlarms", "showAlarm")
             allow(CLOCK, alarm, Level.UNDOABLE, "createAlarm")
             allow(CLOCK, alarm, Level.CONFIRM, "createAlarms", "updateAlarm")
             allow(CLOCK, alarm, Level.BLOCKED, "deleteAlarms")
-            // getAlarms and getTimers want ids, which a request never has.
-            allow(CLOCK, timer, Level.READ, "findTimers", "showTimer")
+            allow(CLOCK, timer, Level.READ, "findTimers", "getTimers", "showTimer")
             allow(CLOCK, timer, Level.UNDOABLE, "createTimer")
             allow(CLOCK, timer, Level.CONFIRM, "createTimers", "updateTimer")
             allow(CLOCK, timer, Level.BLOCKED, "deleteTimers")

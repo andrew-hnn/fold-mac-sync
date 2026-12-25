@@ -33,12 +33,18 @@ screen, because another phone or a system update can refuse a hidden one.
   the notification (`LiveNotice`) and Agent's own screen show.
 - `Functions` is the only way to another app's function, and holds the levels. `FunctionMatch` scores each one (fit with the request times
   how reliable it has been on this phone). A clear winner runs at once. When the score is unsure, `FunctionRoute` lets Gemma on the NPU
-  choose between the functions and the screen. An empty answer means "unknown", so the screen is tried. Gemini never sees the results.
+  choose between the functions and the screen. Gemini never sees the results.
+  Samsung's functions don't list what they take, so Agent learns that from the error of a call and remembers it. A look-up that
+  fails, needs an id or brings nothing is followed by the next function that fits, three at most, and then by the screen.
   A function that needs a yes shows its exact arguments in Agent.
 - `Walk` asks Gemma one small question at a time (`Ask`). Code checks each answer against a JSON schema (`Shape`), and only an
   answer that doesn't fit is asked for again with the schema forced, because forcing takes over a second longer on the NPU. Code keeps the state, and a tap that missed is decided again.
 - Every tap and every typing reads the page again first (`Hands.find`) and asks `Guard` about the page as it is then.
-- In a ride, `Guard` never taps a button that shows no words, only a name from the app's code. After the pickup point, `Walk` waits for the list of rides.
+- A look-up has no plan made in advance. On each page, Gemma says which lines answer the question. When none do, it says which line leads
+  there, or none. After five opened pages the user is asked.
+- Code does what a small model can't: it writes the date behind a weekday, turns milliseconds into times, and quotes the app's own lines
+  when Gemma's answer has a number that they lack. Gemma doesn't check its own answers: that turned down right ones and passed wrong ones.
+- In a ride, and on any page with a price, `Guard` never taps a button that shows no words, only a name from the app's code. After the pickup point, `Walk` waits for the list of rides.
 - What a task does is only logged after `adb shell setprop log.tag.AgentProbe DEBUG`, because the lines can hold an address.
 - `TaskService.begin` chooses the model before anything is loaded, so that the card can say who does the task. Gemma does rides, and
   everything in calendar, mail, message and contact apps and installed web apps, whose screens never go to Gemini. Gemini does the rest.
@@ -67,3 +73,8 @@ Expected, to be tested:
 - Reading: `getWindowsOnAllDisplays` with FLAG_RETRIEVE_INTERACTIVE_WINDOWS, every window in order, because popups are windows too.
 - `input -d <display>`, and the keyboard policy HIDE, so that no keyboard appears on the real screen.
 - An app the user has in front is never taken away. When the user opens the app during a task, that is a takeover, not a failure.
+
+## Testing that a change is general
+- A rule for one app, one function or one wrong answer isn't a fix. Say what was missing for the model, and give it that.
+- The `pages` test takes `without: <words>` lines, which remove the answer from the page. The right answer is then none.
+- Some apps and requests are never used while changing anything, and only show whether a change holds elsewhere.

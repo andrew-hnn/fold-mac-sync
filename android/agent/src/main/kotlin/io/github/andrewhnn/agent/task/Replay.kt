@@ -14,6 +14,8 @@ class Replay(
     private val app: String,
     private val hands: Hands,
     private val say: (String) -> Unit,
+    /** The kind of task that did it, which has the same limits here. */
+    private val kind: Plan.Kind = Plan.Kind.OTHER,
     private val settleMs: Long = SETTLE_MS,
 ) {
     private class Stop(message: String) : Exception(message)
@@ -35,7 +37,7 @@ class Replay(
                 // An advert that was closed the first time may not come back.
                 if (Guard.closes(act.label) && lines(look()).isEmpty()) return
                 val (screen, item) = find("\"${act.label}\"", lines)
-                if (Guard.last(item, screen) || Guard.never(item, screen)) throw Stop("I stopped at \"${item.label}\". That tap is yours.")
+                if (!Guard.taps(item, screen, kind)) throw Stop("I stopped at \"${item.label}\". That tap is yours.")
                 say("Tapping \"${item.label}\" again")
                 hands.tap(item.x, item.y)
             }

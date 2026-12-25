@@ -149,8 +149,7 @@ class WalkTest {
             "comes next" in rules -> "{\"next\":\"A\"}"
             "that answer a question" in rules -> situation.substringAfter("Lines:\n").let { text -> sees(text)
                 "{\"ids\":${text.lines().filter { Regex(proof).containsMatchIn(it.substringAfter(": ")) }.map { it.substringAfter("L").substringBefore(":") }},\"answer\":\"$answer\"}" }
-            "Compare an answer" in rules -> "{\"yes\":true}"
-            else -> model({ "" }, "for this step" to "Schedule")(rules, situation, shape)
+            else -> model({ "" }, "opens the page" to "Schedule")(rules, situation, shape)
         }
     }
     private fun lookup(steps: String = "\"Open the schedule\"") = plan(Plan.Kind.LOOKUP, "lịch hôm nay", """{"question":"today's classes","steps":[$steps]}""")
@@ -199,6 +198,43 @@ class WalkTest {
         assertEquals(listOf("06:00", "08:35"), clock.items.map { it.label })
         // Such a row opens the alarm. Only its switch turns it on or off.
         assertEquals(listOf("[1]{button} 06:00 (on)", "[2]{button} 08:35 (off)"), clock.items.map { it.line() })
+    }
+
+    @Test fun findsItsWayPageByPage() {
+        // The wrong page first, back again, and then the right one. A page without the way isn't a reason to tap anything.
+        val steps = mutableListOf<String>()
+        val walk = Walk(lookup("\"\""), looker("Free", "Free: 93 GB").let { l -> Ask { r, s, shape -> if ("opens the page" in s) model({ "" }, "opens the page" to "Battery|Storage")(r, s, shape) else l(r, s, shape) } }, {})
+        fun turn(vararg lines: String) { steps += walk.name(walk.choose(screen(*lines))) }
+        turn("Display", "Battery", "Storage")
+        repeat(5) { turn("Usage", "Charging") }
+        turn("Display", "Battery", "Storage")
+        assertEquals(listOf("tap \"Battery\"", "Scroll", "Scroll", "Scroll", "Scroll", "Back", "tap \"Storage\""), steps)
+        assertEquals(Walk.Move.End("Answer: Free: 93 GB"), walk.choose(screen("Free 93 GB", "Apps", "Photos", "Music", "Other")))
+    }
+
+    @Test fun givesUpAfterAFewPages() {
+        val walk = Walk(lookup(), model({ "" }, "opens the page" to "Link"), {})
+        val moves = (1..30).map { walk.choose(screen("Link $it", "Other")) }
+        assertEquals(5, moves.count { it is Walk.Move.Tap })
+        assertEquals(true, (moves.first { it is Walk.Move.End } as Walk.Move.End).message.startsWith("I need you"))
+    }
+
+    @Test fun takesNoneForAnAnswer() {
+        fun page(vararg tappable: Boolean) = Screen.of(Node("app", right = 1000, bottom = 2000, children = tappable.mapIndexed { i, t -> Node("app", "Line $i", "", 0, i * 100, 1000, i * 100 + 100, tappable = t) }))
+        var questions = 0
+        fun walk(id: Int) = Walk(lookup(), { _, _, _ -> questions++; "{\"id\":$id}" }, {})
+        assertEquals(null, walk(0).lineOn(page(true, false), "Which line?"))
+        assertEquals(1, questions)
+        // Where nothing says that it can be tapped, all of it is offered.
+        assertEquals("Line 1", walk(2).lineOn(page(false, false), "Which line?"))
+    }
+
+    @Test fun isAsStrictAsARideWhereMoneyIsShown() {
+        fun page(vararg lines: String) = Screen.of(Node("app", right = 1000, bottom = 2000, children = lines.mapIndexed { i, t -> Node("app", if (t.endsWith("Tile")) "" else t, t, 0, i * 100, 1000, i * 100 + 100, tappable = true) }))
+        fun allowed(s: Screen, kind: Plan.Kind) = s.items.filter { Guard.taps(it, s, kind) }.map { it.label }
+        val priced = page("Continue", "goTile", "Bike, 52.000₫")
+        for (kind in listOf(Plan.Kind.RIDE, Plan.Kind.LOOKUP, Plan.Kind.OTHER)) assertEquals("$kind", listOf("Bike, 52.000₫"), allowed(priced, kind))
+        assertEquals(listOf("Continue", "go Tile"), allowed(page("Continue", "goTile"), Plan.Kind.LOOKUP))
     }
 
     @Test fun waitsForThePage() {

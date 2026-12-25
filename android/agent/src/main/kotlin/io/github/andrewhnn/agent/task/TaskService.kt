@@ -162,23 +162,28 @@ class TaskService : Service() {
         val app = Actions.appIn(this, goal)?.second
         return Phone.use(this) { phone ->
             val functions = try { Functions(phone.functions(), phone::call) } catch (e: Exception) { say("${e.message}"); return@use null }
-            val offers = functions.offer().filter { app == null || it.function.app == app }
-            if (FunctionMatch.choose(goal, offers, app != null, ::trust) == FunctionMatch.Choice.Screen) return@use null
+            if (FunctionMatch.choose(goal, FunctionRoute.offers(functions, app, learned), app != null, learned::trust) == FunctionMatch.Choice.Screen) return@use null
             Work.update { it.copy(route = Route.FUNCTION) }
             step("Looking for a way without the screen")
             // Only loaded for a question.
             val loaded = lazy { Gemma.openNpu(this, small = true) }
             try {
-                FunctionRoute(functions, { rules, situation, shape -> Gemma.decide(loaded.value.engine, rules, situation, shape) }, ::confirm, ::say, ::trust, ::learn).run(goal, app, ::label)
+                FunctionRoute(functions, { rules, situation, shape -> Gemma.decide(loaded.value.engine, rules, situation, shape) }, ::confirm, ::say, learned).run(goal, app, ::label)
             } finally { if (loaded.isInitialized()) loaded.value.engine.close() }
         }
     }
 
-    // How often each function worked and failed on this phone.
+    // How often each function worked and failed on this phone, and what it turned out to need.
     private val counts by lazy { getSharedPreferences("functions", MODE_PRIVATE) }
     private fun key(function: Fn, worked: Boolean) = "${function.app}/${function.id}/${if (worked) "worked" else "failed"}"
-    private fun trust(function: Fn) = FunctionMatch.trust(function, counts.getInt(key(function, true), 0), counts.getInt(key(function, false), 0))
-    private fun learn(function: Fn, worked: Boolean) = key(function, worked).let { counts.edit().putInt(it, counts.getInt(it, 0) + 1).apply() }
+    private val learned = object : Learned {
+        override fun trust(function: Fn) = FunctionMatch.trust(counts.getInt(key(function, true), 0), counts.getInt(key(function, false), 0))
+        override fun ran(function: Fn, worked: Boolean) = key(function, worked).let { counts.edit().putInt(it, counts.getInt(it, 0) + 1).apply() }
+        // An update of the app can change what its functions take.
+        private fun argument(function: Fn) = "${function.app}/${function.id}/needs/${runCatching { packageManager.getPackageInfo(function.app, 0).longVersionCode }.getOrDefault(0)}"
+        override fun needs(function: Fn) = counts.getString(argument(function), "").orEmpty()
+        override fun needs(function: Fn, argument: String) = counts.edit().putString(argument(function), argument).apply()
+    }
 
     private fun label(app: String) = runCatching { packageManager.getApplicationInfo(app, 0).loadLabel(packageManager).toString() }.getOrDefault(app)
 
@@ -195,7 +200,7 @@ class TaskService : Service() {
     }
 
     /** What a model did in the app, and what there was to choose from. */
-    private class Done(val text: String, val acts: List<Act> = emptyList(), val options: List<Option> = emptyList())
+    private class Done(val text: String, val acts: List<Act> = emptyList(), val options: List<Option> = emptyList(), val kind: Plan.Kind = Plan.Kind.OTHER)
 
     /** Runs [block] in the app, on a hidden display when the phone allows one and else on the real one, and gives back the app. */
     private suspend fun inApp(label: String, app: String, known: (Screen) -> Boolean = { false }, block: suspend (Hands) -> Done): String = Phone.use(this) { phone ->
@@ -268,7 +273,7 @@ class TaskService : Service() {
         step("Doing the same steps again on your screen")
         val hands = DisplayHands(phone, web = Actions.web(this, app))
         waitFor(hands, app)
-        Replay(done.acts, app, hands, ::say).run()?.let { return "I need you: $it" }
+        Replay(done.acts, app, hands, ::say, done.kind).run()?.let { return "I need you: $it" }
         return done.text + priceNow(phone, app, done)
     }
 
@@ -316,7 +321,7 @@ class TaskService : Service() {
                         val (plan, walk) = planned.await()
                         plan.onStep = ::progress
                         step("Working in $label")
-                        if (walk != null) walk.run(packageName, hands).let { Done(it, walk.acts, walk.options) }
+                        if (walk != null) walk.run(packageName, hands).let { Done(it, walk.acts, walk.options, plan.kind) }
                         else Done(Task(about, packageName, hands, plan, { rules, situation -> Gemma.decide(engine(), rules, situation, thinking = thinking) }, ::say).run())
                         // Before the app waits for the user, which can take minutes. Never while the model still works.
                     } finally { if (planned.isCompleted) close() }
@@ -354,7 +359,7 @@ class TaskService : Service() {
             }
             val reply = runCatching { JSONObject(r.out) }.getOrNull()
             say("Gemini took ${r.ms} ms in all, exit ${r.code}. ${r.err.take(300)}")
-            Done(tools.ended ?: reply?.optString("response")?.ifBlank { null } ?: "Gemini gave no answer. ${reply?.optString("error").orEmpty()}", tools.acts, tools.options)
+            Done(tools.ended ?: reply?.optString("response")?.ifBlank { null } ?: "Gemini gave no answer. ${reply?.optString("error").orEmpty()}", tools.acts, tools.options, tools.kind)
         }
     }
 

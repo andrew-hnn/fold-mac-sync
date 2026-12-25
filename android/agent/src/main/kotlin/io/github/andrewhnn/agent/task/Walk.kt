@@ -58,7 +58,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
                 val link = (last as? Move.Tap)?.item?.label
                 if (!looking || !phone.hidden || link == null || away++ == 2) return "Stopped, because another app came to the front."
                 taps[link] = 2
-                tappedAt = -1
+                if (depth > 0) depth--
                 last = Move.Back
                 phone.key(KEY_BACK)
                 delay(SETTLE_MS)
@@ -146,7 +146,8 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         val ride = listOf(inside, saved, recent, typed, switched, started, placed)
         val (guesses, opened) = guessed to opening
         val before = closed
-        val (step, tap, tapStep) = Triple(at, lastTap, tappedAt)
+        val (step, tap) = at to lastTap
+        val (links, deep) = tried.toSet() to depth
         val (offers, all) = list.toMap() to listed
         val (offer, shown) = chosen to options
         val (item, tries) = found to reads
@@ -162,7 +163,8 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             wanted.clear(); wanted += left
             inside = ride[0]; saved = ride[1]; recent = ride[2]; typed = ride[3]; switched = ride[4]; started = ride[5]; placed = ride[6]
             guessed = guesses; opening = opened; closed = before
-            at = step; lastTap = tap; tappedAt = tapStep
+            at = step; lastTap = tap
+            tried.clear(); tried += links; depth = deep
         }
     }
 
@@ -419,13 +421,11 @@ Shape: {"id": <the number of the ride, or 0>}""",
     private val steps = list("steps")
     private var at = 0
     private var lastTap = ""
-    /** The step that [lastTap] was for. */
-    private var tappedAt = -1
     private val looking = plan.kind == Plan.Kind.LOOKUP
-    private val outcome = if (looking) "the answer to: ${want("question").ifEmpty { plan.goal }}" else want("outcome")
+    private val outcome = want("outcome")
 
     private fun other(s: Screen): Move {
-        if (steps.isEmpty()) return if (looking) read(s) else Move.End(stuck("I couldn't work out the steps"))
+        if (steps.isEmpty()) return Move.End(stuck("I couldn't work out the steps"))
         // Steps that are done aren't offered again, so it can only stay or go on.
         val left = steps.drop(at).mapIndexed { i, step -> "${'A' + at + i}: $step" }.joinToString("\n")
         val answer = Plan.json(ask("""Say which step comes next in a phone app. You see the lines on its screen. ${Screen.LEGEND}
@@ -438,25 +438,26 @@ Shape: {"next": <the letter of the step, "popup" or "done">}""",
         // Letters, because a small model mixes up the numbers of steps and lines.
         say("Next: $answer")
         if (answer == "popup") return tap(s, CLOSE) ?: Move.Back
-        if (looking && (answer == "done" || tappedAt == steps.lastIndex)) return read(s)
         if (answer == "done") return Move.End("Done: ${want("outcome")}")
         // One step further at most: a small model likes to skip ahead.
         answer.singleOrNull()?.takeIf { it in 'a'..'z' }?.let { at = (it - 'a').coerceIn(at, minOf(at + 1, steps.lastIndex)) }
         val step = steps[at]
         plan.at = at + 1
-        if (FIRST.containsMatchIn(step) && !A_LIST.containsMatchIn(step)) s.items.firstOrNull { it.label.startsWith("1, ") && fresh(it) }?.let { lastTap = it.label; tappedAt = at; return Move.Tap(it) }
-        if (!looking && s.app == "com.android.vending" && s.items.none { Guard.last(it, s) } && s.items.any { Regex("(?i)uninstall|gỡ cài đặt").matches(it.label) })
+        if (FIRST.containsMatchIn(step) && !A_LIST.containsMatchIn(step)) s.items.firstOrNull { it.label.startsWith("1, ") && fresh(it) }?.let { lastTap = it.label; return Move.Tap(it) }
+        if (s.app == "com.android.vending" && s.items.none { Guard.last(it, s) } && s.items.any { Regex("(?i)uninstall|gỡ cài đặt").matches(it.label) })
             return Move.End("Done: ${lastTap.split(", ").firstOrNull { p -> p.any { it.isLetter() } }.orEmpty()} is installed already.")
-        val lines = s.items.filter { (!Guard.never(it, s) || Guard.last(it, s)) && !(looking && (Guard.changes(it) || Guard.last(it, s))) }
-        val line = pick(if (looking) lines.filter { it.tappable }.ifEmpty { lines } else lines, "Which line is the one for this step: $step?")
-            // The page can show the answer already, whatever the steps say.
-            ?: return if (scrolls++ < 3 && !atEnd) Move.Scroll else if (looking) read(s) else lost(s)
+        val line = pick(s.items.filter { Guard.taps(it, s, plan.kind) || Guard.last(it, s, plan.kind) }, "Which line is the one for this step: $step?")
+            ?: return if (scrolls++ < 3 && !atEnd) Move.Scroll else lost(s)
         if (Guard.last(line, s, plan.kind)) return Move.End("Ready: ${s.items.firstOrNull { !it.field && it != line }?.let(::first).orEmpty()}. Tap \"${line.label}\" yourself.")
         lastTap = line.label
-        tappedAt = at
+        return use(line, "Goal: $outcome\nStep: $step")
+    }
+
+    /** Taps [line], or types the few words that [purpose] needs into it. */
+    private fun use(line: Screen.Item, purpose: String): Move {
         if (!line.field) return Move.Tap(line)
         val text = Plan.json(ask("Fill in a text field in a phone app with the few words that the step needs.\nShape: {\"text\": <what to type>}",
-            "Goal: $outcome\nStep: $step\nField: ${line.label}", Shape.all("text" to Shape.TEXT)))?.optString("text").orEmpty().trim()
+            "$purpose\nField: ${line.label}", Shape.all("text" to Shape.TEXT)))?.optString("text").orEmpty().trim()
         return if (text.isEmpty()) Move.Tap(line) else Move.Type(line, text)
     }
 
@@ -465,21 +466,50 @@ Shape: {"next": <the letter of the step, "popup" or "done">}""",
     private val pages = mutableListOf<List<String>>()
     /** Screens that were asked for the answer already. */
     private val asked = mutableSetOf<List<String>>()
-    /** How often to scroll back up after a page without the answer. */
-    private var rewind = 0
     private var missed = 0
     private var away = 0
     private val question = "The user asked: ${Plan.dated(plan.goal)}\nThat means: ${Plan.dated(want("question"))}"
 
-    /** Looks for the answer on every new screen, because the steps are only a guess at where it is. */
+    /** What was opened on the way to the answer, right or wrong, and how many pages deep this is. */
+    private val tried = linkedSetOf<String>()
+    private var depth = 0
+
+    /**
+     * Opens what leads to the answer. Only what is really on the page can be chosen, one page at a time, because a plan made before
+     * seeing the app is a guess. A page that leads nowhere is left again, and after a few of them the user is asked.
+     */
+    private fun way(s: Screen): Move {
+        plan.at = minOf(tried.size + 1, plan.steps.size)
+        val lines = s.items.filter { it.label !in tried && Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) }
+        val hint = if (steps.isEmpty()) "" else " It may be under: ${steps.joinToString(", then ")}."
+        val line = if (tried.size == FAR) null else pick(lines, "The user wants to know: ${want("question").ifEmpty { plan.goal }}.$hint Which line opens the page with the answer?")
+        if (line != null) {
+            tried += line.label
+            depth++
+            scrolls = 0
+            return use(line, "The user wants to know: ${want("question").ifEmpty { plan.goal }}")
+        }
+        // Nothing leads further from here, so the answer can only be further down.
+        if (atEnd || tried.size == FAR && scrolls >= 3) return leave()
+        return if (scrolls++ < 3 && !WHOLE.containsMatchIn(plan.goal)) Move.Scroll else read(s)
+    }
+
+    /** This page and what is below it don't have the answer. */
+    private fun leave(): Move {
+        if (depth == 0 || tried.size == FAR || missed++ == 2) return Move.End(NOWHERE)
+        depth--
+        scrolls = 0
+        return Move.Back
+    }
+
+    /** Looks for the answer on every new screen. */
     private fun lookup(s: Screen): Move {
-        if (rewind > 0) { rewind--; return Move.Up }
         if (pages.isNotEmpty()) return read(s)
         val rows = s.rows()
         val lines = rows.map { it.markdown }
-        if (!asked.add(lines)) return other(s)
+        if (!asked.add(lines)) return way(s)
         // The name of a page that could have the answer isn't the answer.
-        val (answer, last) = find(lines, rows.filter { it.menu }.map { it.markdown }.toSet()) ?: return other(s)
+        val (answer, last) = find(lines, rows.filter { it.menu }.map { it.markdown }.toSet()) ?: return way(s)
         // A list can go on below the screen.
         if ((last >= lines.size - 3 || WHOLE.containsMatchIn(plan.goal)) && !atEnd) return read(s)
         return finish(answer)
@@ -508,20 +538,17 @@ Shape: {"next": <the letter of the step, "popup" or "done">}""",
         searched = (all.size - 3).coerceAtLeast(searched)
         if (!over) return Move.Scroll
         if (collected.isNotEmpty()) find(collected.toList())?.let { return finish(it.first + note) }
-        // Not on this page, so the next step is tried from where it began.
-        if (steps.isEmpty() || tappedAt == steps.lastIndex || missed++ == 2) return Move.End("I need you: I didn't find that on the pages I opened${if (end) "" else ", and the last one goes on for longer than I read"}. Where in the app is it?")
-        rewind = pages.size - 1
         pages.clear()
         searched = 0
         collected.clear()
-        return Move.Wait
+        return leave()
     }
 
     private fun finish(answer: String): Move { plan.at = plan.steps.size; return Move.End("Answer: $answer") }
 
     /**
      * The answer and the last line that proves it, or null. A small model calls anything an answer, so it has to name the lines that
-     * say it, code checks those, and a second question asks whether that answers the first. [menu] are lines that prove nothing.
+     * say it, and code checks those. [menu] are lines that prove nothing.
      */
     private fun find(lines: List<String>, menu: Set<String> = emptySet()): Pair<String, Int>? {
         val (said, ids) = evidence(lines, menu) ?: return null
@@ -530,13 +557,7 @@ Shape: {"next": <the letter of the step, "popup" or "done">}""",
         val around = NUMBER.findAll(ids.flatMap { (it - 2..it + 2) }.mapNotNull(lines::getOrNull).joinToString("\n") + "\n$question\n" + Plan.now().replace(CLOCK, "")).map { it.value }.toSet()
         // The app's own words are better than words that they don't prove.
         val answer = if (said.isEmpty() || said == "null" || NOTHING.containsMatchIn(said) || NUMBER.findAll(said).any { it.value !in around }) proof.take(400) else said
-        val sure = Plan.json(ask("""Compare an answer with the question that it is for.
-- `yes` is true when the answer gives the user what they asked for. That can be a no, a zero or 0%, such as for "Will it rain?".
-- `yes` is false when it is about another day or thing, or tells the user where to look.
-Shape: {"yes": true or false}""",
-            "It is now ${Plan.now()}.\n$question\n\nAnswer: $answer\nFrom the app: ${proof.take(800)}", Shape.YES))?.optString("yes")
-        say("The answer fits: $sure")
-        return if (sure.equals("true", ignoreCase = true)) answer to ids.last() else null
+        return answer to ids.last()
     }
 
     /** What the model says, and the lines that it names for it. */
@@ -582,8 +603,9 @@ Shape: {"page": <one of these names>}""", "Lines:\n${s.text(dead, 2_500)}\n\nWhi
 
     private fun pick(items: List<Screen.Item>, question: String, s: Screen? = null): Screen.Item? {
         val lines = items.filter { fresh(it) && (s == null || !Guard.never(it, s) && !Guard.last(it, s) && (plan.kind != Plan.Kind.RIDE || Guard.taps(it, s, plan.kind))) }
-        // Some apps don't say what can be tapped, so plain text gets its numbers when nothing else fits.
-        return choose(lines, question) { it.target } ?: choose(lines.filter { !it.target }, question) { true }
+        // Some apps don't say what can be tapped at all. Where one does, "none of these" is an answer, not a reason to offer the rest.
+        val marked = lines.any { it.target }
+        return choose(lines, question) { it.target || !marked }
     }
 
     private fun choose(lines: List<Screen.Item>, question: String, numbered: (Screen.Item) -> Boolean): Screen.Item? {
@@ -661,6 +683,9 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
         private const val SETTLE_MS = 1_500L
         private const val KEY_BACK = 4
         private const val FAR_KM = 30
+        /** Pages that a look-up opens at most. */
+        private const val FAR = 5
+        private const val NOWHERE = "I need you: I didn't find that on the pages I opened. Where in the app is it?"
         /** One digit alone can be a count. */
         private val NUMBER = Regex("\\d{2,}")
         /** The time now proves nothing: "41 sessions" at 4:41. */

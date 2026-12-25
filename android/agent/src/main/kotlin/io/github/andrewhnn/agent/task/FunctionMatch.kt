@@ -50,19 +50,18 @@ object FunctionMatch {
     }
 
     /**
-     * How far a function is trusted: what is known from tests, moved by how it [worked] and [failed] since. A failure weighs
-     * twice, because a wrong function costs more than a look at the screen.
+     * How far a function is trusted, by how often it [worked] and [failed] on this phone. All start alike, too low to run without a
+     * question to the model. A failure weighs twice, because a wrong function costs more than a look at the screen.
      */
-    fun trust(function: Fn, worked: Int, failed: Int): Double {
-        val start = if (function.name in PROVEN) 0.95 else 0.6
-        return (start * 4 + worked) / (4 + worked + 2 * failed)
+    fun trust(worked: Int, failed: Int): Double {
+        return (NEW * 4 + worked) / (4 + worked + 2 * failed)
     }
 
     private const val SURE = 0.75
     private const val AHEAD = 0.2
     private const val MOST = 12
-    /** Checked by hand on the phone. */
-    private val PROVEN = setOf("findAlarms", "findTimers", "findFiles")
+    /** The trust in a function that never ran. */
+    private const val NEW = 0.6
 
     private fun any(words: String) = Regex("(?<![\\p{L}])(?:$words)(?![\\p{L}])")
     private val MORE = any("and then|then|rồi|sau đó")

@@ -17,6 +17,9 @@ data class Node(
     /** It says that something is loading. */
     val spins: Boolean = false,
 ) {
+    /** The same page without what says [words], for tests: the answer to a question about it is then that it isn't there. */
+    fun without(words: String): Node = copy(children = children.filter { !it.text.contains(words, ignoreCase = true) }.map { it.without(words) })
+
     fun json(): JSONObject = JSONObject().put("a", app).put("t", if (secret) "" else text).put("n", name)
         .put("b", "$left $top $right $bottom")
         .put("f", (if (tappable) "t" else "") + (if (field) "f" else "") + (if (on) "o" else "") + (if (secret) "s" else "") + (if (switch) "w" else "") + (if (spoken) "d" else "") + (if (heading) "h" else "") + (if (entry) "r" else "") + (if (spins) "l" else ""))

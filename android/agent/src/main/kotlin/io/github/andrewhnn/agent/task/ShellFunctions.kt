@@ -13,8 +13,8 @@ import kotlin.concurrent.thread
  */
 class ShellFunctions(private val run: (List<String>) -> String = ::exec) {
     /**
-     * A JSON list of `{app, id, enabled, parameters: [{name, type, required}]}`. Descriptions are dropped:
-     * nothing needs them, and all of them may be too much for one call between processes.
+     * A JSON list of `{app, id, enabled, about, parameters: [{name, type, required}]}`. Descriptions are cut short, because all of
+     * them may be too much for one call between processes.
      */
     fun list(): String {
         // IllegalStateException is one of the few exceptions that cross to Agent's process.
@@ -60,6 +60,7 @@ class ShellFunctions(private val run: (List<String>) -> String = ::exec) {
             if (single(v.opt("enabledByDefault")) == false) f.put("off", true)
             parameters(v).takeIf { it.length() > 0 }?.let { f.put("parameters", it) }
             text(v, "schemaName")?.let { f.put("schema", it) }
+            text(v, "description")?.let { f.put("about", it.replace(Regex("\\s+"), " ").trim().take(ABOUT)) }
             return
         }
         v.keys().forEach { k -> collect(v.opt(k), if ('.' in k && PACKAGE.matches(k)) k else here, into) }
@@ -89,6 +90,7 @@ class ShellFunctions(private val run: (List<String>) -> String = ::exec) {
         /** The main user. The phone has another profile that Agent must never use. */
         const val USER = "0"
         const val MAX_RESULT = 100_000
+        const val ABOUT = 160
         /** The type numbers seen on the phone. */
         val TYPES = mapOf(1 to "boolean", 7 to "int", 8 to "string", 10 to "list", 11 to "object")
         val PACKAGE = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
