@@ -390,6 +390,16 @@ class WalkTest {
         assertEquals(Walk.Move.End("Ready: Cà phê sữa đá, 35,000₫, 25 min. Tap \"Add to Basket - 35.000\" yourself."), walk.choose(screen("Cà phê sữa đá", "Ít đá", bottom = "Add to Basket - 35.000")))
     }
 
+    @Test fun aLongListDoesntHideTheSearchAboveIt() {
+        fun rows(top: Int) = (0..7).map { Node("app", "Row $top $it", "", 0, top + it * 100, 1000, top + it * 100 + 100, tappable = true) }
+        val bar = Node("app", right = 1000, bottom = 130, children = listOf(Node("app", "", "", 100, 10, 900, 120, tappable = true, field = true, children = listOf(Node("app", "Search Apps", "", 100, 10, 900, 120)))))
+        fun page(under: Node, top: Int) = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(under, Node("app", "", "", 0, top, 1000, 2000, children = rows(top)))))
+        assertEquals("Search Apps", page(bar, 130).items.single { it.field }.label)
+        // A page that really lies on top still hides what is below it.
+        val below = Node("app", right = 1000, bottom = 2000, children = rows(0))
+        assertEquals(false, page(below, 200).items.any { it.label.startsWith("Row 0 ") })
+    }
+
     @Test fun leavesTheTitleOfTheResultsAlone() {
         fun results(vararg lines: Pair<String, Boolean>) = Screen.of(Node("app", right = 1000, bottom = 2000, children = lines.mapIndexed { i, (t, tappable) -> Node("app", t, "", 0, i * 100, 1000, i * 100 + 100, tappable = tappable) }))
         val walk = Walk(plan(Plan.Kind.ORDER, "order mì xào", """{"item":"mì xào"}"""), model({ "food" }), {})

@@ -85,7 +85,7 @@ class TaskService : Service() {
                 tools?.stop()
                 // Stopping while the finished app waits doesn't undo its result.
                 Work.update { it.copy(outcome = it.outcome?.takeIf { _ -> it.parked } ?: Outcome.STOPPED, ask = null, parked = false) }
-                History.add(this, Work.now.value)
+                if (!quiet) History.add(this, Work.now.value)
             }
             stopSelf()
             return START_NOT_STICKY
@@ -109,7 +109,7 @@ class TaskService : Service() {
         // A finished app that waits on the hidden display makes room: the new task can be the answer to its question.
         val old = job?.takeIf { waiting || ended }
         val fresh = job == null || old != null
-        if (old != null && Work.now.value.parked) History.add(this, Work.now.value.copy(parked = false))
+        if (old != null && Work.now.value.parked && !quiet) History.add(this, Work.now.value.copy(parked = false))
         if (fresh) { waiting = false; ended = false; dismissed = false; Work.update { Work(goal) } }
         startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         if (!fresh) return START_NOT_STICKY
@@ -130,7 +130,7 @@ class TaskService : Service() {
             if (stopped) return@launch // Another task can be running by now.
             say(result)
             Work.update { it.copy(outcome = Outcome.of(result), ask = null) }
-            History.add(this@TaskService, Work.now.value)
+            if (!quiet) History.add(this@TaskService, Work.now.value)
             ended = true
             dismissed = false // The result is news, even after the steps were swiped away.
             // The result stays in the notification after the service has ended.

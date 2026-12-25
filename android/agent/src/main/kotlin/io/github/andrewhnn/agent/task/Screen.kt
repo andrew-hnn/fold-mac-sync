@@ -208,7 +208,16 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         val top = n.children.indexOfLast {
             (it.right - it.left) >= maxOf(wide * 0.9, width * 0.5) && (it.bottom - it.top) >= height * 0.8 && labels(it) >= 5
         }
-        return if (top > 0) n.children.drop(top) else n.children
+        if (top <= 0) return n.children
+        // A bar above a long list isn't hidden by it.
+        return n.children.filterIndexed { i, it -> i >= top || !covers(n.children[top], it) }
+    }
+
+    /** Whether more than half of [under] lies below [page]. */
+    private fun covers(page: Node, under: Node): Boolean {
+        fun area(left: Int, top: Int, right: Int, bottom: Int) = (right - left).coerceAtLeast(0).toLong() * (bottom - top).coerceAtLeast(0)
+        val all = area(under.left, under.top, under.right, under.bottom)
+        return all == 0L || area(maxOf(page.left, under.left), maxOf(page.top, under.top), minOf(page.right, under.right), minOf(page.bottom, under.bottom)) * 2 > all
     }
 
     private fun labels(n: Node): Int = (if (n.text.isBlank()) 0 else 1) + n.children.sumOf(::labels)
