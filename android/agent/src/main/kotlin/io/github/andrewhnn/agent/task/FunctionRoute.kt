@@ -111,6 +111,7 @@ Shape: {"id": <the number of the function that fits, or 0>}""",
         if (lines.isEmpty()) return null
         val reply = Plan.json(ask("""Answer a request from the data of a phone app. Each line starts with its number, such as L3.
 - `ids`: the numbers of the lines that the answer comes from. Empty when the data is about something else.
+- Entries can have a status. What comes next is among those that are on or scheduled. One that is off, dismissed or cancelled only counts when the request asks for such entries.
 - `answer`: one or two sentences with the values from those lines. Name days and times the way the data does.
 Shape: {"ids": [<numbers>], "answer": <text>}""", "It is now ${Plan.now()}.\nRequest: ${Plan.dated(goal)}\n\nData:\n${lines.mapIndexed { i, l -> "L${i + 1}: $l" }.joinToString("\n")}",
             Shape.needs(listOf("ids"), "ids" to Shape.list(lines.indices.map { it + 1 }), "answer" to Shape.TEXT))) ?: return null

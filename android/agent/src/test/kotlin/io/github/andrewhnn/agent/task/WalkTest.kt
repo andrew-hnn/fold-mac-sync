@@ -542,6 +542,9 @@ class WalkTest {
         // The field comes before what the search suggests, and the line with the name before the model.
         assertEquals("type \"dark mode\"", walk.name(walk.choose(screen("Recent: battery", "field:Search settings"))))
         assertEquals("tap \"Dark mode, Display\"", walk.name(walk.choose(screen("field:Search settings", "Dark mode, Display", "Battery"))))
+        // The app's own name for its field says what the hint doesn't.
+        val field = { name: String -> Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(Node("app", "What are you looking for?", name, 0, 0, 1000, 100, tappable = true, field = true)))).items.single() }
+        assertEquals(listOf(true, false), listOf("search_src_text", "edit_text").map { Guard.types(field(it), Plan.Kind.LOOKUP) })
         assertEquals("tap \"Battery\"", Walk(plan(Plan.Kind.LOOKUP, "battery level", """{"thing":"battery level"}"""), none, {}).let { it.name(it.choose(screen("Display", "Battery"))) })
     }
 

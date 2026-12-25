@@ -56,6 +56,10 @@ class HiddenScreenTest {
         // A sheet as large as the page hides it.
         val sheet = HiddenScreen.compose(listOf(window(HiddenScreen.APPLICATION, 1, "test.food"), window(HiddenScreen.APPLICATION, 2, "test.sheet")), 100, 200)!!
         assertEquals(listOf("test.sheet"), sheet.children.map { it.app })
+        // A list and its page next to each other both show, whichever is on top.
+        fun part(layer: Int, left: Int, right: Int) = Window(HiddenScreen.APPLICATION, layer, Node(app = "test.food", left = left, right = right, bottom = 200))
+        for (list in listOf(1, 3)) assertEquals(setOf(0, 41), HiddenScreen.compose(listOf(part(list, 0, 40), part(2, 41, 100)), 100, 200)!!.children.map { it.left }.toSet())
+        assertEquals(listOf(0 to 100), HiddenScreen.compose(listOf(part(1, 0, 40), part(2, 41, 100), part(3, 0, 100)), 100, 200)!!.children.map { it.left to it.right })
         assertNull(HiddenScreen.compose(listOf(window(2, 1, "test.keyboard")), 100, 200))
     }
 

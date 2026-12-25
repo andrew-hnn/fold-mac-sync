@@ -59,9 +59,13 @@ object HiddenScreen {
         val kept = windows.filter { it.type !in NOT_THE_APP && !(it.type == SYSTEM && it.root.app == "com.android.systemui") }
             .sortedBy { it.layer }
         val top = kept.lastOrNull { it.type == APPLICATION } ?: kept.lastOrNull() ?: return null
-        val page = kept.indexOfLast { it.type == APPLICATION && it.root.let { r -> (r.right - r.left).toLong() * (r.bottom - r.top) >= width.toLong() * height / 3 } }
-        return Node(app = top.root.app, right = width, bottom = height, children = kept.drop(page.coerceAtLeast(0)).filter { it.root.app == top.root.app }.map { it.root })
+        // A large window hides what it lies on. On an unfolded phone, a list and its page can be two windows next to each other.
+        fun hidden(n: Int) = kept.drop(n + 1).any { it.type == APPLICATION && area(it.root) >= width.toLong() * height / 3 && over(kept[n].root, it.root) > area(kept[n].root) / 2 }
+        return Node(app = top.root.app, right = width, bottom = height, children = kept.filterIndexed { n, it -> it.root.app == top.root.app && !hidden(n) }.map { it.root })
     }
+
+    private fun area(n: Node) = (n.right - n.left).toLong() * (n.bottom - n.top)
+    private fun over(a: Node, b: Node) = (minOf(a.right, b.right) - maxOf(a.left, b.left)).coerceAtLeast(0).toLong() * (minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)).coerceAtLeast(0)
 }
 
 /**
