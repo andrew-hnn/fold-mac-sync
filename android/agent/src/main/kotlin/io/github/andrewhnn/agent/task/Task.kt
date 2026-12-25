@@ -86,7 +86,7 @@ class Task(
                 "type" -> done += when {
                     target?.field != true -> "tried to type, but [${choice.id}] isn't a text field"
                     Guard.usersOwn(target) || plan.kind == Plan.Kind.LOOKUP && Guard.changes(target) -> "tried to type into \"${target.label}\", which isn't allowed"
-                    phone.find(target, app) { i, _ -> Guard.types(i, plan.kind) }?.let { phone.type(it.x, it.y, choice.text) } == true -> "typed \"${choice.text}\" and pressed Enter"
+                    phone.find(target, app) { i, _ -> Guard.types(i, plan.kind) }?.let { phone.type(it.x, it.y, choice.text, Guard.enters(it, plan.kind)) } == true -> "typed \"${choice.text}\" and pressed Enter"
                     else -> "tried to type \"${choice.text}\", but the app didn't take it. Tap the field first"
                 }
                 "scroll_down" -> { phone.scroll(screen, 0.7, 0.3); done += "scrolled down" }

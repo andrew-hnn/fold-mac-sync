@@ -53,14 +53,14 @@ object HiddenScreen {
 
     /**
      * The window in use as a tree, with small ones above it, lowest first. A page under a sheet can't be touched, so it is left
-     * out. Null when no window is worth reading.
+     * out, and so is every window of another app. Null when no window is worth reading.
      */
     fun compose(windows: List<Window>, width: Int, height: Int): Node? {
         val kept = windows.filter { it.type !in NOT_THE_APP && !(it.type == SYSTEM && it.root.app == "com.android.systemui") }
             .sortedBy { it.layer }
         val top = kept.lastOrNull { it.type == APPLICATION } ?: kept.lastOrNull() ?: return null
         val page = kept.indexOfLast { it.type == APPLICATION && it.root.let { r -> (r.right - r.left).toLong() * (r.bottom - r.top) >= width.toLong() * height / 3 } }
-        return Node(app = top.root.app, right = width, bottom = height, children = kept.drop(page.coerceAtLeast(0)).map { it.root })
+        return Node(app = top.root.app, right = width, bottom = height, children = kept.drop(page.coerceAtLeast(0)).filter { it.root.app == top.root.app }.map { it.root })
     }
 }
 

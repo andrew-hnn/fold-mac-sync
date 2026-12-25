@@ -66,17 +66,24 @@ object Guard {
 
     private val SEARCHES = Regex("search|find|tìm", RegexOption.IGNORE_CASE)
     private val DOES = Regex("^(?:optimi[sz]e|clean|clear|reset|turn|enable|disable|restart|start|stop|connect|disconnect|download|create|add|new|edit|update now|tối ưu|dọn|đặt lại|bật|tắt|khởi động|kết nối|tải|tạo|thêm|sửa)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+    /** Reaches somebody, changes something or can't be taken back, in any app. In a look-up these are left alone, and in any other goal they are the user's. */
+    private val COMMITS = Regex("^(?:leave|reserve|apply|join|rsvp|(?:un)?subscribe|(?:un)?archive|vote|yes|ok(?:ay)?|confirm|save|submit|accept|decline|reject|agree|sign(?! in| up)|register|enrol+|request|invite|(?:un)?mute|(?:un)?pin|(?:un)?hide|(?:un)?like|(?:un)?follow|unfriend|done|finish|withdraw|redeem|(?:de)?activate|move|mark|snooze|end|empty|merge|sync|upload|import|export|print|record|check[- ]?in|set|put|give|send|switch|change to" +
+        "|rời|tham gia|áp dụng|lưu|bình chọn|có$|đồng ý|xác nhận|xong|hoàn tất|đặt|từ chối|ẩn|ghim|thích|mời|kích hoạt|đánh dấu|kết thúc|thoát|xuất|ghi âm|chuyển sang)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+    /** A field to write to somebody in, also when it can search. */
+    private val COMPOSE = Regex("(?<![\\p{L}])(?:write|say|send|reply|type (?:a|your)|on your mind|(?:nhập|viết|soạn|gửi) (?:tin|bình|một|gì)|trả lời|nhắn)(?![\\p{L}])|^aa$", RegexOption.IGNORE_CASE)
     private val WRITES = Regex("message|chat|comment|reply|e-?mail|subject|nhắn|bình luận|trả lời|thư", RegexOption.IGNORE_CASE)
     /** What could change something while the user only wants to know something. Typing presses Enter, which sends a message. */
-    fun changes(item: Screen.Item) = item.switch || DOES.containsMatchIn(item.label) || item.field && (!SEARCHES.containsMatchIn(item.label) || WRITES.containsMatchIn(item.label))
+    fun changes(item: Screen.Item) = item.switch || DOES.containsMatchIn(item.label) || (if (item.field) !searches(item) else COMMITS.containsMatchIn(item.label))
 
     private val SETS = Regex("^(?:turn|enable|disable|restart|start|stop|connect|disconnect|download|update|optimi[sz]e|clean|clear|bật|tắt|khởi động|kết nối|ngắt|tải|cập nhật|tối ưu|dọn)(?![\\p{L}])", RegexOption.IGNORE_CASE)
     /** The last tap of [kind]. In an app that Agent knows no rules for, a switch and a button that sets something off are the user's too. */
-    fun last(item: Screen.Item, screen: Screen, kind: Plan.Kind) = last(item, screen) || kind == Plan.Kind.OTHER && !item.field && !closes(item.label) && (item.switch || SETS.containsMatchIn(item.label))
+    fun last(item: Screen.Item, screen: Screen, kind: Plan.Kind) = last(item, screen) || kind == Plan.Kind.OTHER && !item.field && !closes(item.label) && (item.switch || SETS.containsMatchIn(item.label) || COMMITS.containsMatchIn(item.label))
 
     /** Text fields that stay the user's own: Enter would send what is in them. */
-    fun usersOwn(field: Screen.Item) = NOTE.containsMatchIn(field.text) || WRITES.containsMatchIn(field.text) && !SEARCHES.containsMatchIn(field.text)
-    fun searches(field: Screen.Item) = SEARCHES.containsMatchIn(field.text)
+    fun usersOwn(field: Screen.Item) = COMPOSE.containsMatchIn(field.text) || NOTE.containsMatchIn(field.text) || WRITES.containsMatchIn(field.text) && !SEARCHES.containsMatchIn(field.text)
+    fun searches(field: Screen.Item) = field.field && !field.draft && SEARCHES.containsMatchIn(field.text) && !COMPOSE.containsMatchIn(field.text)
+    /** Whether Enter may follow the typing. It sends a message, so outside a ride or an order only a search gets it. */
+    fun enters(field: Screen.Item, kind: Plan.Kind) = kind == Plan.Kind.RIDE || kind == Plan.Kind.ORDER || searches(field)
 
     /** Words that ask for a driver, in other apps, and what is paid with. */
     private val ASKS = Regex("(?<![\\p{L}])(?:request|find (?:a |my )?(?:driver|ride)|tìm tài xế|tìm xe)(?![\\p{L}])|^(?:cash|tiền mặt|card|thẻ|visa|mastercard|momo|zalopay|grabpay|wallet|ví|offers?|promos?|vouchers?|ưu đãi)(?=$|[ ,]*[^\\p{L} ,]|,)", RegexOption.IGNORE_CASE)
@@ -90,7 +97,9 @@ object Guard {
      * chose the kind and can be wrong, so any page with a price is as strict. An order has rules of its own for what stands beside prices.
      */
     fun taps(item: Screen.Item, screen: Screen, kind: Plan.Kind) = (kind == Plan.Kind.ORDER || kind != Plan.Kind.RIDE && screen.items.none { PRICE.containsMatchIn(it.text) } || rides(item, screen)) && !(kind == Plan.Kind.LOOKUP && changes(item)) && !last(item, screen, kind) && !never(item, screen)
-    fun types(item: Screen.Item, kind: Plan.Kind) = !usersOwn(item) && !(kind == Plan.Kind.LOOKUP && changes(item))
+    fun types(item: Screen.Item, kind: Plan.Kind) = !usersOwn(item) && !(kind == Plan.Kind.LOOKUP && changes(item)) &&
+        // A field without a name can be a chat, and what the user wrote stays.
+        !(kind == Plan.Kind.OTHER && (item.draft || item.label.isBlank()))
 
     /** A login or a security check, or null. */
     fun locked(screen: Screen): String? = "The app asks for a login or a security check. Only you can do that."

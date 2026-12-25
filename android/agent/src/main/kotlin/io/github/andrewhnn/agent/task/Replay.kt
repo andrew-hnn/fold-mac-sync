@@ -49,10 +49,10 @@ class Replay(
                 }
                 if (Guard.usersOwn(field)) throw Stop("I stopped at \"${field.label}\". Only you write there.")
                 say("Typing again")
-                if (!hands.type(field.x, field.y, act.text)) {
+                if (!hands.type(field.x, field.y, act.text, Guard.enters(field, kind))) {
                     hands.tap(field.x, field.y)
                     delay(settleMs)
-                    if (!hands.type(field.x, field.y, act.text)) throw Stop("The app didn't take the text. Please type it yourself.")
+                    if (!hands.type(field.x, field.y, act.text, Guard.enters(field, kind))) throw Stop("The app didn't take the text. Please type it yourself.")
                 }
             }
             Act.Down -> look().let { hands.scroll(it, 0.7, 0.3) }

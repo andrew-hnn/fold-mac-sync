@@ -127,6 +127,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             tappable = seen && n.isClickable, field = seen && n.isEditable, on = n.isChecked || n.isSelected || n.stateDescription?.let(ON::matches) == true, secret = seen && n.isPassword,
             switch = n.isCheckable && n.className?.let { "Switch" in it || "CheckBox" in it || "Toggle" in it } == true,
             spoken = n.text.isNullOrBlank(), heading = n.isHeading, entry = n.collectionItemInfo != null, spins = seen && (spins(n) || n.viewIdResourceName?.let(PENDING::containsMatchIn) == true),
+            filled = n.isEditable && !n.isShowingHintText && !n.text.isNullOrBlank(),
             // In the order they are drawn, so the last one is on top.
             children = children(n).sortedBy { it.drawingOrder }.map(::read),
         )
@@ -141,7 +142,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
 
     private fun children(n: AccessibilityNodeInfo) = (0 until n.childCount).mapNotNull { n.getChild(it) }
 
-    override fun type(display: Int, x: Int, y: Int, text: String): Boolean = try {
+    override fun type(display: Int, x: Int, y: Int, text: String, enter: Boolean): Boolean = try {
         fun find(n: AccessibilityNodeInfo): AccessibilityNodeInfo? =
             children(n).firstNotNullOfOrNull(::find) ?: n.takeIf { it.isEditable && !it.isPassword && bounds(it).contains(x, y) }
         val roots = if (display == HiddenScreen.REAL) listOf(root()) else {
@@ -152,7 +153,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         field != null && field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
             Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }).also {
             // Enter would send what stood there before.
-            if (it) field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            if (it && enter) field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
         }
     } catch (e: Exception) { error("Typing failed: $e") }
 

@@ -6,8 +6,8 @@ interface IPhoneService {
     String screen(int display) = 1;
     void tap(int display, int x, int y) = 2;
     void swipe(int display, int x1, int y1, int x2, int y2, int ms) = 3;
-    /** Replaces the text of the field at this point and presses its Enter. False when there is no field. */
-    boolean type(int display, int x, int y, String text) = 4;
+    /** Replaces the text of the field at this point and presses its Enter when asked to, which can send it. False when there is no field. */
+    boolean type(int display, int x, int y, String text, boolean enter) = 4;
     void key(int display, int code) = 5;
 
     /** Starts a hidden display, a copy of the real one in size and density. Returns its number, or -1 when the phone refuses or is locked. */

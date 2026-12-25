@@ -19,7 +19,7 @@ class ReplayTest {
         private fun next(what: String) { done += what; if (at < screens.lastIndex) at++ }
         override fun tap(x: Int, y: Int) = next("tap $y")
         override fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Int) = next("swipe")
-        override fun type(x: Int, y: Int, text: String): Boolean { next("type $text"); return true }
+        override fun type(x: Int, y: Int, text: String, enter: Boolean): Boolean { next("type $text"); return true }
         override fun key(code: Int) = next("key $code")
         override fun alive() = true
     }

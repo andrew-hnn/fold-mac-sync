@@ -108,7 +108,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             }
             when (move) {
                 is Move.Tap -> {}
-                is Move.Type -> field?.let { if (!phone.type(it.x, it.y, move.text)) phone.tap(it.x, it.y) }
+                is Move.Type -> field?.let { if (!phone.type(it.x, it.y, move.text, Guard.enters(it, plan.kind))) phone.tap(it.x, it.y) }
                 Move.Scroll -> phone.scroll(screen, 0.7, 0.3)
                 Move.Up -> phone.scroll(screen, 0.3, 0.7)
                 Move.Back -> phone.key(KEY_BACK)
@@ -152,6 +152,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         val before = closed
         val goal = placed
         val path = given.toList()
+        val (seen, misses) = asked.toSet() to missed
         val (links, deep) = tried.toSet() to depth
         val (offers, all) = list.toMap() to listed
         val (offer, shown) = chosen to options
@@ -169,6 +170,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             inside = ride[0]; saved = ride[1]; recent = ride[2]; typed = ride[3]; switched = ride[4]; started = ride[5]; entering = ride[6]; placed = goal
             guessed = guesses; opening = opened; closed = before
             given.clear(); given += path
+            asked.clear(); asked += seen; missed = misses
             tried.clear(); tried += links; depth = deep
         }
     }
@@ -441,12 +443,13 @@ Shape: {"id": <the number of the ride, or 0>}""",
      * last tap stays the user's, once the page shows the details or has nothing to set them with.
      */
     private fun other(s: Screen): Move {
-        // A switch says itself how it is, so that needs no model.
-        s.items.filter { it.switch && named(it.label, wish.thing) }.singleOrNull()?.takeIf { wish.on != null }?.let { return end(it, s) }
-        if (wish.on == null && asked.add(s.items.map { it.label })) reached(s)?.let { plan.at = plan.steps.size; return Move.End("Done: ${it.label}") }
+        // Only the page itself proves that nothing is left to do. A model calls too much done.
+        if (wish.on != null) wish.switch(s)?.let { return end(it, s) }
+        wish.shown(s)?.let { plan.at = plan.steps.size; return Move.End("Done: ${it.label}") }
+        if (tried.isNotEmpty() && wish.on == null && (wish.wanted.isEmpty() || OPENS.matches(wish.wanted)) && s.items.any { !it.target && Wish.same(it.label, wish.thing) }) return Move.End("Done: ${wish.thing} is open.")
         val line = if (tried.size == FAR) null else leads(s.items.filter { it.label !in tried && (Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) || Guard.last(it, s, plan.kind)) }, wish.what) ?: searchable(s)
         if (line == null) return if (atEnd || tried.size == FAR || scrolls++ == 3) leave() else Move.Scroll
-        if (!Guard.last(line, s, plan.kind)) return onward(line, s)
+        if (!Guard.last(line, s, plan.kind) && !wish.chooses(line, s)) return onward(line, s)
         plan.at = plan.steps.size - 1
         for (detail in wish.missing(s).filter { it !in given }) {
             given += detail
@@ -455,31 +458,20 @@ Shape: {"id": <the number of the ride, or 0>}""",
         return end(line, s)
     }
 
-    /** [line] is the last tap, or it shows that nothing is left to do. */
+    /** [line] is the last tap, or a switch that is as it should be already. */
     private fun end(line: Screen.Item, s: Screen): Move {
         plan.at = plan.steps.size
-        if (line.switch && wish.on == line.on) return Move.End("Done: ${line.label.removeSuffix(" (on)").removeSuffix(" (off)")} is ${if (line.on) "on" else "off"}.")
-        val check = wish.missing(s)
-        return Move.End("Ready: ${wish.what}${if (check.isEmpty()) "" else " (check: ${check.joinToString(", ")})"}. Tap \"${line.label}\" yourself.")
-    }
-
-    /** The line that shows that the goal is reached, or null. */
-    private fun reached(s: Screen): Screen.Item? {
-        val (text, seen) = fitting(s.items.filter { !it.field }) { true }
-        if (seen.isEmpty()) return null
-        val answer = ask("""Task: find the line showing that something is true now. Each line has a number in brackets. (...) is its state, such as (on) or (selected).
-- wants (text): what should be true, and about which thing.
-- id (number): the line that comes closest to showing it.
-- states (text): what that line shows about which thing. A value, a status or a state says how it is. The name of a button says what a tap would do.
-- match (same or different): same when the line shows that thing as it is wanted. different for another thing, another state, or something that a tap would still have to do.
-Form: {"wants": <text>, "id": <number>, "states": <text>, "match": "same" or "different"}""", "${about()}\n\nLines:\n$text\n\nQuestion: is this true now: ${wish.what}?",
-            Shape.needs(listOf("id", "match"), "wants" to Shape.TEXT, "id" to Shape.numbers(listOf(0) + seen.map { it.id }), "states" to Shape.TEXT, "match" to Shape.names(listOf("same", "different"))))
-        val id = NUMBER_ANY.find(stated(answer)?.optString("id").orEmpty())?.value?.toIntOrNull()
-        return seen.firstOrNull { it.id == id }
+        val check = wish.missing(s).let { if (it.isEmpty()) "" else " (check: ${it.joinToString(", ")})" }
+        if (line.switch && wish.on == line.on) {
+            val now = "${Wish.name(line)} is ${if (line.on) "on" else "off"}"
+            // In another language the model can have found the right one, and only the user can tell.
+            return Move.End(if (check.isEmpty() && Wish.same(Wish.name(line), wish.thing)) "Done: $now." else "I need you: $now already$check. Is that what you want?")
+        }
+        return Move.End("Ready: ${wish.what}$check. Tap \"${line.label}\" yourself.")
     }
 
     /** The search field of an app is a way to anything in it, when no line leads there. */
-    private fun searchable(s: Screen) = s.items.firstOrNull { it.field && Guard.searches(it) && it.label !in tried && Guard.types(it, plan.kind) && fresh(it) }
+    private fun searchable(s: Screen) = s.items.firstOrNull { Guard.searches(it) && it.label !in tried && Guard.types(it, plan.kind) && fresh(it) }
 
     /** Opens [line], which leads to what is wanted. */
     private fun onward(line: Screen.Item, s: Screen): Move {
@@ -487,7 +479,7 @@ Form: {"wants": <text>, "id": <number>, "states": <text>, "match": "same" or "di
         tried += line.label
         depth++
         scrolls = 0
-        return if (line.field && Guard.searches(line)) Move.Type(line, wish.thing) else use(line, wish.what)
+        return if (Guard.searches(line)) Move.Type(line, wish.thing) else use(line, wish.what)
     }
 
     /** Taps [line], or types the few words that [purpose] needs into it. */
@@ -781,14 +773,13 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
          * order don't matter. A model says yes to anything when nothing fits, so what a task is about isn't left to it.
          */
         fun named(label: String, name: String): Boolean {
-            fun words(s: String) = WORDS.findAll(Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(MARKS, "").replace('đ', 'd')).map { it.value }.toList()
-            val there = words(label).toSet()
-            val asked = words(name)
+            val there = Wish.words(label).toSet()
+            val asked = Wish.words(name)
             val found = asked.count { it in there }
             return found > 0 && found * 2 >= asked.size && asked.filter { it[0].isDigit() }.all { it in there }
         }
-        private val WORDS = Regex("[\\p{L}\\p{N}]+")
-        private val MARKS = Regex("\\p{Mn}+")
+        /** The page itself is what the user wants. */
+        private val OPENS = Regex("(?:open|show|see|view|go to|mở|xem|vào)(?: .*)?", RegexOption.IGNORE_CASE)
 
         private const val MAX_STEPS = 18
         private const val MAX_TURNS = 150

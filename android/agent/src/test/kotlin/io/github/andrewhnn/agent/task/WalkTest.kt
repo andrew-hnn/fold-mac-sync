@@ -358,15 +358,15 @@ class WalkTest {
         // What only the page can show is set once, and the rest is for the user to check.
         assertEquals("tap \"19:00\"", walk.name(walk.choose(screen("Quán Ngon", "19:00", "2 people", bottom = "Checkout"))))
         assertEquals("tap \"2 people\"", walk.name(walk.choose(screen("Quán Ngon", "19:30", "2 people", bottom = "Checkout"))))
-        assertEquals(Walk.Move.End("Ready: Quán Ngon, a table (check: for 4). Tap \"Checkout\" yourself."), walk.choose(screen("Quán Ngon", "19:30", "2 people", bottom = "Checkout")))
+        assertEquals(Walk.Move.End("Ready: Quán Ngon, a table (check: 19:30, for 4). Tap \"Checkout\" yourself."), walk.choose(screen("Quán Ngon", "19:30", "2 people", bottom = "Checkout")))
     }
 
     @Test fun checksTheListAgainstTheRequest() {
         val goal = "Đặt bàn cho 4 người ở Quán Ngon lúc 19:30, dưới 500k"
         val wish = Wish.of(JSONObject("""{"thing":"Quán Ngon","wanted":"đặt bàn","day":"next Monday","details":["4 người","window seat"]}"""), goal, looks = false)
         // The model made two of these up and left two out.
-        assertEquals(listOf("4 người", "lúc 19:30", "dưới 500k"), wish.details)
-        assertEquals(listOf("Find Quán Ngon", "Đặt bàn", "4 người", "lúc 19:30", "dưới 500k", "Leave the last tap to you"), wish.steps)
+        assertEquals(listOf("4 người", "19:30", "dưới 500k"), wish.details)
+        assertEquals(listOf("Find Quán Ngon", "Đặt bàn", "4 người", "19:30", "dưới 500k", "Leave the last tap to you"), wish.steps)
         assertEquals("what is up", Wish.of(JSONObject(), "what is up", looks = true).thing)
         assertEquals(listOf("Find battery", "Read the answer"), Wish.of(JSONObject("""{"thing":"battery","wanted":"level"}"""), "battery level", looks = true).steps)
     }
@@ -425,5 +425,62 @@ class WalkTest {
         // Half loaded, this can look like the start page of the app.
         repeat(3) { assertEquals(Walk.Move.Wait, walk.choose(screen("Offers", "Cash"))) }
         assertEquals("tap \"${list.items[1].label}\"", walk.name(walk.choose(list)))
+    }
+
+    private fun page(vararg lines: String) = Screen.of(Node("app", right = 1000, bottom = 2000, children = lines.mapIndexed { i, t -> Node("app", t, "", 0, i * 100, 1000, i * 100 + 100, tappable = true) }))
+    private fun allowed(s: Screen, kind: Plan.Kind) = s.items.filter { Guard.taps(it, s, kind) }.map { it.label }
+
+    private fun wish(goal: String, form: String = "{}") = Wish.of(JSONObject(form), goal, looks = false)
+
+    @Test fun keepsWhatTheRequestSays() {
+        // "Not" isn't "do", and a hyphen doesn't hide a switch.
+        assertEquals(true, wish("Turn Wi-Fi on").on)
+        assertEquals(false, wish("tắt Bluetooth").on)
+        for (goal in listOf("don't turn off Wi-Fi", "đừng tắt wifi")) { assertEquals(goal, null, wish(goal).on); assertEquals(goal, true, wish(goal).details.isNotEmpty()) }
+        // Half of the words isn't the user's.
+        assertEquals("", wish("open dark mode", """{"thing":"dark mode","wanted":"dark schedule"}""").wanted)
+        // Limits, times and days that the model left out.
+        assertEquals(listOf("không quá 90.000", "ngày mai"), wish("đặt cơm không quá 90.000 ngày mai", """{"thing":"cơm"}""").details)
+        assertEquals(listOf("under 50k"), wish("find a cable under 50k", """{"thing":"cable","details":["50k"]}""").details)
+        assertEquals(listOf("for 4", "4 pm"), wish("book Ngon for 4 at 4 pm", """{"thing":"Ngon","details":["for 4"]}""").details)
+        assertEquals(emptyList<String>(), wish("directions to Landmark 81", """{"thing":"Landmark 81"}""").details)
+    }
+
+    @Test fun checksOneLineAndOnlyWhatIsChosen() {
+        val w = wish("tea, large, under 50k", """{"thing":"tea","details":["large","under 50k"]}""")
+        assertEquals(listOf("large", "under 50k"), w.missing(page("Large", "under 50k")))
+        assertEquals(listOf("under 50k"), w.missing(Screen.of(Node(app = "a", right = 1000, bottom = 2000, children = listOf(Node(app = "a", text = "Large", right = 1000, top = 100, bottom = 200, tappable = true, on = true))))))
+    }
+
+    @Test fun writesOnlyInRealSearchFields() {
+        fun field(text: String, name: String = "", filled: Boolean = false) = Screen.of(Node(app = "a", right = 1000, bottom = 2000, children = listOf(
+            Node(app = "a", text = text, name = name, right = 1000, top = 100, bottom = 200, tappable = true, field = true, filled = filled)))).items.single()
+        assertEquals(true, Guard.enters(field("Search settings"), Plan.Kind.OTHER))
+        for (f in listOf(field("Search or type a message"), field("find my keys", filled = true), field("Say something"), field("Nhập tin nhắn"), field("Address"))) assertEquals(f.text, false, Guard.enters(f, Plan.Kind.OTHER))
+        for (f in listOf(field("Search or type a message"), field("find my keys", filled = true), field("Say something"), field("Aa"))) assertEquals(f.text, false, Guard.types(f, Plan.Kind.OTHER))
+        assertEquals(true, Guard.enters(field("Where to?"), Plan.Kind.RIDE))
+    }
+
+    @Test fun lastingTapsAreTheUsers() {
+        val s = page("Leave group", "Rời nhóm", "Reserve", "Apply", "Join", "RSVP", "Unsubscribe", "Archive", "Vote", "Yes", "OK", "Display")
+        assertEquals(listOf("Display"), allowed(s, Plan.Kind.LOOKUP))
+        assertEquals(listOf("Display"), allowed(s, Plan.Kind.OTHER))
+    }
+
+    @Test fun aNewNumberIsAnotherLine() {
+        val s = page("20:30", "Bike, 53.000₫")
+        fun like(text: String) = page(text).items.single()
+        assertEquals(true, s.items.none { sameLine(it, like("19:30")) })
+        assertEquals(true, s.items.any { sameLine(it, like("Bike, 52.000₫")) })
+    }
+
+    @Test fun doneNeedsProof() {
+        val w = wish("install Signal", """{"thing":"Signal","wanted":"install"}""")
+        assertEquals(null, w.shown(page("Signal", "Install")))
+        val dark = wish("turn on dark mode", """{"thing":"dark mode"}""")
+        fun switches(vararg names: String) = Screen.of(Node(app = "a", right = 1000, bottom = 2000, children = names.mapIndexed { i, n ->
+            Node(app = "a", text = n, right = 1000, top = i * 100, bottom = i * 100 + 90, tappable = true, switch = true, on = true) }))
+        assertEquals(null, dark.switch(switches("Airplane mode", "Dark mode schedule")))
+        assertEquals("Dark mode", dark.switch(switches("Airplane mode", "Dark mode"))?.let(Wish::name))
     }
 }

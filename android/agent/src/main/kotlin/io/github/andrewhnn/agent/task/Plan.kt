@@ -136,6 +136,10 @@ class Plan(val kind: Kind, val goal: String) {
             "done" -> "Give the answer.".takeIf { text(r, "answer").isEmpty() }
             else -> null
         }
+        if (r.optString("status") == "done" && kind == Kind.OTHER) {
+            wish.switch(screen)?.takeIf { wish.on != null && it.on != wish.on }?.let { return "\"${it.label}\" isn't as wanted yet. That switch is the user's tap, so finish as ready with it." }
+            return if (screen.items.any { text(r, "choice").let { c -> c.isNotEmpty() && Wish.has(it.text, c) } }) null else "Give as choice the words on the screen that show that the goal is reached."
+        }
         if (r.optString("status") != "ready") return null
         val button = number(r, "button")?.let(screen::item) ?: return "Give the id of the button for the last tap, from the newest screen."
         if (!Guard.last(button, screen, kind)) return "\"${button.label}\" isn't the last tap. Go on until that button is on the screen."
@@ -193,6 +197,9 @@ class Plan(val kind: Kind, val goal: String) {
             val date = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)
             return DAYS.entries.fold(text) { said, (days, words) -> words.replace(said) { "${it.value} (${at.plusDays(days).format(date)})" } }
         }
+        /** The words for a day in [goal]. */
+        fun days(goal: String) = (DAYS.values + WEEKDAYS).asSequence().flatMap { it.findAll(goal) }
+        private val WEEKDAYS = day("(?:(?:next|this) )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:thứ (?:hai|ba|tư|năm|sáu|bảy)|chủ nhật)(?: tuần sau| này)?|next week|tuần sau|cuối tuần")
         private fun day(words: String) = Regex("(?<![\\p{L}])(?:$words)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private val DAYS = mapOf(-1L to day("yesterday|hôm qua"), 0L to day("today|tonight|hôm nay|tối nay"), 1L to day("(?<!day after )tomorrow|ngày mai|sáng mai|chiều mai|tối mai"), 2L to day("day after tomorrow|ngày kia"))
 
