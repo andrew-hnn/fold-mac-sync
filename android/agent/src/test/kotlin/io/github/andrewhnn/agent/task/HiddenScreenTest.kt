@@ -66,6 +66,12 @@ class HiddenScreenTest {
         assertNull(HiddenScreen.compose(listOf(window(2, 1, "test.keyboard")), 100, 200))
     }
 
+    @Test fun linesOutsideTheirWindowAreShifted() {
+        fun window(vararg left: Int) = Node(left = 283, right = 1878, bottom = 1800, children = left.map { Node(left = it, right = it + 360, bottom = 90) })
+        assertEquals(listOf(false, true), listOf(window(319, 1000), window(319, 27)).map { HiddenScreen.shifted(it, 283, 0) })
+        assertEquals(false, HiddenScreen.shifted(window(-20), 0, 0))
+    }
+
     private var now = 0L
     private var events = emptyList<Long>()
     private val changes: Changes = Changes({ now }) { ms ->

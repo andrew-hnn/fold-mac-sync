@@ -543,9 +543,10 @@ class WalkTest {
         assertEquals("type \"dark mode\"", walk.name(walk.choose(screen("Recent: battery", "field:Search settings"))))
         assertEquals("tap \"Dark mode, Display\"", walk.name(walk.choose(screen("field:Search settings", "Dark mode, Display", "Battery"))))
         // The results of a search stay beside the page that one of them opened.
-        val beside = Walk(plan(Plan.Kind.OTHER, "turn on dark mode", """{"thing":"dark mode"}"""), Ask { _, _, _ -> """{"leads":"yes","id":3}""" }, {})
-        assertEquals("tap \"Dark mode, Display\"", beside.name(beside.choose(screen("Turn on Dark mode, Battery", "Sound", "Dark mode, Display"))))
-        assertEquals(false, "Battery" in beside.name(beside.choose(screen("Turn on Dark mode, Battery", "Sound", "Dark mode, Display", "Light", "Dark"))))
+        val beside = Walk(plan(Plan.Kind.OTHER, "turn on dark mode", """{"thing":"dark mode"}"""), Ask { _, _, _ -> """{"leads":"yes","id":2}""" }, {})
+        val found = arrayOf("field:Search: dark mode", "Turn on Dark mode, Battery", "Sound", "Dark mode, Display")
+        assertEquals(listOf("tap \"Search\"", "type \"dark mode\"", "tap \"Dark mode, Display\"", false), listOf(beside.name(beside.choose(screen("Display", "Search"))), beside.name(beside.choose(screen("field:Search settings"))),
+            beside.name(beside.choose(screen(*found))), "Battery" in beside.name(beside.choose(screen(*found, "Light", "Dark")))))
         // The field can come late, and a search that finds nothing is tried with one word.
         val late = Walk(plan(Plan.Kind.LOOKUP, "how much storage is used", """{"thing":"storage used"}"""), none, {}, Walk.Wording.LINE)
         assertEquals(listOf("tap \"Search\"", "Wait", "type \"storage used\"", "type \"storage\""), listOf(screen("Display", "Search"), screen("Connections"), screen("field:Search settings"), screen("field:Search: storage used", "No results"))

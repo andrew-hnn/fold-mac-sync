@@ -154,8 +154,8 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         val path = given.toList()
         val (seen, misses) = asked.toSet() to missed
         val open = searching
-        val searches = queries.toList()
-        val page = passed
+        val asks = queries.toList()
+        val beside = results
         val (links, deep) = tried.toSet() to depth
         val (offers, all) = list.toMap() to listed
         val (offer, shown) = chosen to options
@@ -173,7 +173,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             inside = ride[0]; saved = ride[1]; recent = ride[2]; typed = ride[3]; switched = ride[4]; started = ride[5]; entering = ride[6]; placed = goal
             guessed = guesses; opening = opened; closed = before
             given.clear(); given += path
-            asked.clear(); asked += seen; missed = misses; searching = open; queries.clear(); queries += searches; passed = page
+            asked.clear(); asked += seen; missed = misses; searching = open; queries.clear(); queries += asks; results = beside
             tried.clear(); tried += links; depth = deep
         }
     }
@@ -455,7 +455,8 @@ Shape: {"id": <the number of the ride, or 0>}""",
         if (wish.on != null) wish.switch(s)?.let { return end(it, s) }
         wish.shown(s)?.let { plan.at = plan.steps.size; return Move.End("Done: ${it.label}") }
         if (tried.isNotEmpty() && wish.on == null && opens(plan.goal) && (wish.wanted.isEmpty() || OPENS.matches(wish.wanted)) && s.items.any { !it.target && Wish.same(it.label, wish.thing) }) return Move.End("Done: ${wish.thing} is open.")
-        val lines = s.items.filter { it.label !in tried && (Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) || Guard.last(it, s, plan.kind)) }
+        val gone = left(s)
+        val lines = s.items.filter { it.label !in gone && (Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) || Guard.last(it, s, plan.kind)) }
         val line = if (tried.size == FAR) null else direct(lines, s) ?: leads(lines, wish.what) ?: searchable(s)
         if (line == null) return if (atEnd || tried.size == FAR || scrolls++ == 3) leave() else Move.Scroll
         if (!Guard.last(line, s, plan.kind) && !wish.another(line)) return onward(line, s)
@@ -489,14 +490,16 @@ Shape: {"id": <the number of the ride, or 0>}""",
     /** The search of the app was opened, so its field comes next, before anything that it suggests. */
     private var searching = false
     private var awaited = false
-    /** The page that the last line was opened from. It can stay on the screen beside the new one, and its lines weren't the last tap. */
-    private var passed = emptySet<String>()
     /** What to search for: the name, and then its longest word, because many searches want every word to match. */
     private val queries = listOf(wish.thing, wish.thing.split(' ').maxByOrNull { it.length }.orEmpty()).filter { it.length > 3 || it == wish.thing }.distinct().toMutableList()
+    private val searches = queries.size
+    /** What a search found, once one of them was opened. A wide screen still shows the others beside the page, and they lead somewhere else. */
+    private var results = emptySet<String>()
+    private fun left(s: Screen) = if (results.isNotEmpty() && s.items.any(Guard::searches)) tried + results else tried
 
     /** The one line with the name of what is wanted needs no model. The first line can be the title of the page itself. */
     private fun direct(lines: List<Screen.Item>, s: Screen): Screen.Item? {
-        val open = lines.filter { !it.field && fresh(it) && it != s.items.first() && !(it.label in passed && Guard.last(it, s, plan.kind)) }
+        val open = lines.filter { !it.field && fresh(it) && it != s.items.first() }
         return open.filter { Wish.same(Wish.name(it), wish.thing) }.ifEmpty { open.filter { Wish.has(Wish.name(it), wish.thing) && Wish.words(Wish.name(it)).size <= Wish.words(wish.thing).size + 2 } }
             // "Battery" leads to the battery level, while "Size" can be the size of anything.
             .ifEmpty { open.filter { val name = Wish.name(it); name.length > 2 && Wish.words(name).let { w -> w.isNotEmpty() && Wish.words(wish.thing).take(w.size) == w } } }.singleOrNull()
@@ -515,7 +518,7 @@ Shape: {"id": <the number of the ride, or 0>}""",
     private fun onward(line: Screen.Item, s: Screen): Move {
         plan.at = if (s.items.any { named(it.label, wish.thing) }) 2.coerceAtMost(plan.steps.size - 1) else 1
         tried += line.label
-        passed = s.items.map { it.label }.toSet()
+        if (results.isEmpty() && !Guard.searches(line) && queries.size < searches && s.items.any(Guard::searches)) results = s.items.map { it.label }.toSet()
         depth++
         scrolls = 0
         awaited = false
@@ -549,7 +552,8 @@ Shape: {"id": <the number of the ride, or 0>}""",
      * seeing the app is a guess. A page that leads nowhere is left again, and after a few of them the user is asked.
      */
     private fun way(s: Screen): Move {
-        val lines = s.items.filter { it.label !in tried && Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) }
+        val gone = left(s)
+        val lines = s.items.filter { it.label !in gone && Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) }
         val line = if (tried.size == FAR) null else (if (wording != Wording.TODAY) direct(lines, s) ?: leads(lines, wish.what) else pick(lines, "The user wants to know: ${plan.goal}. Which line opens the page with the answer?")) ?: searchable(s)
         if (line != null) return onward(line, s)
         // Nothing leads further from here, so the answer can only be further down.
@@ -632,7 +636,7 @@ Form: {"page": <text>, "about": <text>, "match": "same" or "different", "ids": [
         if (depth == 0 || tried.size == FAR || missed++ == 1) return Move.End(NOWHERE).also { lost = true }
         depth--
         scrolls = 0
-        passed = emptySet()
+        results = emptySet()
         return Move.Back
     }
 

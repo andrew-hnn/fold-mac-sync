@@ -66,6 +66,14 @@ object HiddenScreen {
         return Node(app = top.root.app, right = width, bottom = height, children = open.filter { it.root.app == top.root.app || it.type == APPLICATION && over(it.root, top.root) == 0L }.map { it.root })
     }
 
+    /**
+     * Whether lines of a window say where they are inside it, instead of on the screen. That happens when an app fills only the middle of a
+     * wide screen, and then a tap would hit something else. [left] and [top] are where the window begins.
+     */
+    fun shifted(n: Node, left: Int, top: Int): Boolean =
+        n.right > n.left && n.bottom > n.top && (left > EDGE && n.left < left - EDGE || top > EDGE && n.top < top - EDGE) || n.children.any { shifted(it, left, top) }
+    private const val EDGE = 8
+
     private fun area(n: Node) = (n.right - n.left).toLong() * (n.bottom - n.top)
     private fun over(a: Node, b: Node) = (minOf(a.right, b.right) - maxOf(a.left, b.left)).coerceAtLeast(0).toLong() * (minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)).coerceAtLeast(0)
 }
