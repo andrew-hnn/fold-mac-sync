@@ -161,12 +161,16 @@ Write texts in the language of the request."""
     fun decide(engine: Engine, rules: String, situation: String, shape: String? = null, thinking: Int = 0, pictures: List<ByteArray> = emptyList()): String {
         if (shape != null && shapes) runCatching { return turn(engine, rules, situation, shape, thinking, pictures) }
             // Without it the answer is only asked for in words, which mostly works too.
-            .onFailure { shapes = false; Log.w("AgentProbe", "No schemas on this model: ${it.message}") }
-        return turn(engine, rules, situation, null, thinking, pictures)
+            .onFailure { Log.w("AgentProbe", "Failed with a schema: ${it.message}") }
+        return turn(engine, rules, situation, null, thinking, pictures).also {
+            // It works without, so the schema was the reason.
+            if (shape != null && shapes && ++refused == 3) { shapes = false; Log.w("AgentProbe", "No more schemas on this model") }
+        }
     }
 
-    /** False once the library refused a schema, so that the next questions don't try again. */
+    /** False once the library refused three schemas, so that the next questions don't try again. */
     @Volatile private var shapes = true
+    @Volatile private var refused = 0
 
     private fun turn(engine: Engine, rules: String, situation: String, shape: String?, thinking: Int, pictures: List<ByteArray>): String {
         val config = ConversationConfig(

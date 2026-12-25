@@ -25,6 +25,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import dalvik.system.PathClassLoader
 import io.github.andrewhnn.agent.IPhoneService
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
@@ -50,6 +51,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     private var listening = false
     private var suppressesServices = false
     private var disconnect: () -> Unit = {}
+    /** What apps call the grey shapes that stand in for content, in place of a progress bar. */
+    private val PENDING = Regex("shimmer|skeleton", RegexOption.IGNORE_CASE)
     private val ON = Regex("(?:selected|checked|on|đã chọn|đã bật)", RegexOption.IGNORE_CASE)
 
     private val automation: UiAutomation by lazy {
@@ -123,7 +126,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             left = b.left, top = b.top, right = b.right, bottom = b.bottom,
             tappable = seen && n.isClickable, field = seen && n.isEditable, on = n.isChecked || n.isSelected || n.stateDescription?.let(ON::matches) == true, secret = seen && n.isPassword,
             switch = n.isCheckable && n.className?.let { "Switch" in it || "CheckBox" in it || "Toggle" in it } == true,
-            spoken = n.text.isNullOrBlank(), heading = n.isHeading, entry = n.collectionItemInfo != null, spins = seen && spins(n),
+            spoken = n.text.isNullOrBlank(), heading = n.isHeading, entry = n.collectionItemInfo != null, spins = seen && (spins(n) || n.viewIdResourceName?.let(PENDING::containsMatchIn) == true),
             // In the order they are drawn, so the last one is on top.
             children = children(n).sortedBy { it.drawingOrder }.map(::read),
         )
@@ -347,9 +350,10 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
 
     private fun run(command: List<String>): String {
         val process = ProcessBuilder(command).redirectErrorStream(true).start()
-        val out = process.inputStream.bufferedReader().readText()
+        // Reading ends only with the process, so the limit has to run beside it.
+        val out = CompletableFuture.supplyAsync { process.inputStream.bufferedReader().readText() }
         if (!process.waitFor(10, TimeUnit.SECONDS)) process.destroyForcibly()
-        return out
+        return out.get(2, TimeUnit.SECONDS)
     }
 
     /** Starts an app the way its icon does, which brings an existing task forward. False when the system says no. */

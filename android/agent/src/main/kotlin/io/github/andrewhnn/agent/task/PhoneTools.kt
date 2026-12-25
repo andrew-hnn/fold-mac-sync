@@ -186,37 +186,41 @@ const val LOST = "Shizuku was stopped, so I can't see or tap anything. Some apps
 
 fun Hands.read(): Screen = Screen.of(Node.parse(JSONObject(screen())))
 
-/** The screen, or another app's when that stays in front. Between two screens there can be nothing to read, so it tries a few times, and longer while the app says that it is loading. */
+/** The screen, or another app's when that stays in front. Between two screens there can be nothing to read, so it tries for 6 s, and longer while the app says that it is loading. */
 suspend fun Hands.look(app: String, say: (String) -> Unit): Screen? {
     var other: Screen? = null
-    repeat(10) { i ->
+    var failed = ""
+    val start = System.currentTimeMillis()
+    while (true) {
         if (!alive()) return null
-        if (i >= 3 && other?.loading != true) return other
+        val time = System.currentTimeMillis() - start
+        if (time >= 20_000 || time >= 6_000 && other?.loading != true) return other
         runCatching { read() }
             // Some apps close and open again by themselves, so another app in front may only be passing.
             .onSuccess { if (it.app != app || it.loading) other = it else if (it.items.isNotEmpty()) return it }
-            .onFailure { e -> say("Reading the screen failed: ${e.message}") }
-        delay(2_000)
+            .onFailure { e -> if (e.message != failed) say("Reading the screen failed: ${e.message}"); failed = e.message.orEmpty() }
+        delay(LOOK_MS)
     }
-    return other
 }
+private const val LOOK_MS = 300L
 
 /**
  * Waits after an action until the screen isn't [before] any more and stands still, at most [ms]. A new screen that is [known] needn't
- * stand still. With [same] the action may change nothing that can be read, so after a moment the old screen will do too.
+ * stand still. With [same] the action may change nothing that can be read, so after a moment the old screen will do too. Returns the screen it ended on, or null when the time ran out.
  */
-suspend fun Hands.settle(before: String, ms: Long, same: Boolean = false, known: (Screen) -> Boolean = { false }) {
+suspend fun Hands.settle(before: String, ms: Long, same: Boolean = false, known: (Screen) -> Boolean = { false }): Screen? {
     val start = System.currentTimeMillis()
     var last = ""
     delay(CHECK_MS)
     while (System.currentTimeMillis() - start < ms) {
         val screen = runCatching { read() }.getOrNull()?.takeIf { it.items.isNotEmpty() && !it.loading }
         val now = screen?.outline().orEmpty()
-        if (screen != null && now != before && known(screen)) return
-        if (now.isNotEmpty() && now == last && screen?.spins != true && (now != before || same && System.currentTimeMillis() - start >= SAME_MS)) return
+        if (screen != null && now != before && known(screen)) return screen
+        if (now.isNotEmpty() && now == last && screen?.spins != true && (now != before || same && System.currentTimeMillis() - start >= SAME_MS)) return screen
         last = now
         delay(CHECK_MS)
     }
+    return null
 }
 private const val SAME_MS = 500L
 

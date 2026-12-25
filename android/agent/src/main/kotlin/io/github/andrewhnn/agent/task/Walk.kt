@@ -45,10 +45,13 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         var same = 0
         var step = 0
         var turns = 0
+        var misses = 0
+        var next: Screen? = null
         // Scrolling through a long page is one step.
         while (step < (if (looking) 30 else MAX_STEPS) && turns++ < MAX_TURNS) {
             if (!looking || last != Move.Scroll && last != Move.Up) step++
-            val screen = phone.look(app, say) ?: return if (phone.alive()) "I couldn't read the screen." else LOST
+            // The screen that the last wait ended on needn't be read again.
+            val screen = next?.takeIf { it.app == app } ?: phone.look(app, say) ?: return if (phone.alive()) "I couldn't read the screen." else LOST
             if (screen.app != app) {
                 // A link can lead out of the app. On the hidden display nobody else can have opened something.
                 val link = (last as? Move.Tap)?.item?.label
@@ -70,10 +73,22 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             } else { same = 0; atEnd = false; dead.clear() }
             before = now
             val t0 = System.currentTimeMillis()
+            val undo = memory()
             val move = choose(screen)
             // Stop can have been tapped while the model was thinking.
             currentCoroutineContext().ensureActive()
             say("Step $step: ${name(move)}, chosen in ${System.currentTimeMillis() - t0} ms")
+            // The line has moved or gone since, so nothing was tapped, and the next look decides again.
+            if (move is Move.Tap && !phone.touch(move.item, app)) {
+                say("That line isn't there any more")
+                undo()
+                if (++misses == 3) return stuck("the page keeps changing")
+                last = null
+                next = null
+                delay(CHECK_MS)
+                continue
+            }
+            misses = 0
             when (move) {
                 is Move.Tap -> acts += Act.Tap(move.item.label)
                 is Move.Type -> acts += Act.Type(move.item.label, move.text)
@@ -83,7 +98,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
                 Move.Wait, is Move.End -> {}
             }
             when (move) {
-                is Move.Tap -> phone.touch(move.item, app)
+                is Move.Tap -> {}
                 is Move.Type -> if (!phone.type(move.item.x, move.item.y, move.text)) phone.tap(move.item.x, move.item.y)
                 Move.Scroll -> phone.scroll(screen, 0.7, 0.3)
                 Move.Up -> phone.scroll(screen, 0.3, 0.7)
@@ -93,7 +108,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             }
             last = move
             // Selecting a ride often shows nothing that can be read.
-            phone.settle(now, SETTLE_MS, same = switched, known = ::knows)
+            next = phone.settle(now, SETTLE_MS, same = switched, known = ::knows)
         }
         return stuck("this takes too many steps")
     }
@@ -117,6 +132,23 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         tapped = (move as? Move.Tap)?.item?.label.orEmpty()
         if (move is Move.Tap) taps.merge(move.item.label, 1, Int::plus)
         return move
+    }
+
+    /** Puts back what [choose] remembers as done, for when its tap didn't happen. */
+    private fun memory(): () -> Unit {
+        val counts = taps.toMap()
+        val left = wanted.toList()
+        val ride = listOf(inside, saved, recent, typed, switched)
+        val (guesses, opened) = guessed to opening
+        val before = closed
+        val (step, tap, tapStep) = Triple(at, lastTap, tappedAt)
+        return {
+            taps.clear(); taps += counts
+            wanted.clear(); wanted += left
+            inside = ride[0]; saved = ride[1]; recent = ride[2]; typed = ride[3]; switched = ride[4]
+            guessed = guesses; opening = opened; closed = before
+            at = step; lastTap = tap; tappedAt = tapStep
+        }
     }
 
     private var tapped = ""
@@ -533,7 +565,8 @@ Shape: {"page": <one of these names>}""", "Lines:\n${s.text(dead, 2_500)}\n\nWhi
 Shape: {"id": <the number of the line, or 0>}""", "Lines:\n${lines.joinToString("\n") { it.line(numbered(it)) }.take(4_000)}\n\n$question",
             Shape.all("id" to Shape.numbers(listOf(0) + lines.filter(numbered).map { it.id })))
         say("Asked: ${question.take(80)} Answer: ${answer.take(120)}")
-        val id = Regex("\\d+").find(Plan.json(answer)?.optString("id") ?: answer)?.value?.toIntOrNull()
+        // Half a JSON object can end in half a number.
+        val id = Regex("\\d+").find(Plan.json(answer)?.optString("id") ?: answer.takeIf { '{' !in it }.orEmpty())?.value?.toIntOrNull()
         return lines.firstOrNull { it.id == id && numbered(it) }
     }
 
@@ -543,7 +576,7 @@ Shape: {"id": <the number of the line, or 0>}""", "Lines:\n${lines.joinToString(
 Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n${items.joinToString("\n") { it.line(true) }.take(4_000)}\n\n$question",
             Shape.all("ids" to Shape.list(items.map { it.id })))
         say("Asked: ${question.take(80)} Answer: ${answer.take(120)}")
-        val ids = Regex("\\d+").findAll(answer).mapNotNull { it.value.toIntOrNull() }.toSet()
+        val ids = Regex("\\d+").findAll(Plan.json(answer)?.optString("ids").orEmpty()).mapNotNull { it.value.toIntOrNull() }.toSet()
         return items.filter { it.id in ids }
     }
 
