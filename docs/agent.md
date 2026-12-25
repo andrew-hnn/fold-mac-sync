@@ -113,6 +113,12 @@ more than a day. Code writes the answer from the list. Agent never opens a mail,
 
 Not tried on the phone yet: how Gmail's lists read, which account it opens with, and how far back it gets.
 
+## Choosing the app
+A request that names an app goes there: "book a Grab bike". One that only says what it is for, "book a bike", shows the installed apps that
+can do it, the one chosen last first (`Purpose`). With only one, Agent takes it and writes its name into the request. The kinds are rides,
+food and mail. Photos always go to Google Photos, as the user wants, and the calendar is read without an app. Xanh SM is in the list, but
+Agent only opens it, because a tool on the user's phone stops Shizuku for it.
+
 ## Running agy
 Agent downloads agy from Google when it is first needed, checks the sha512 from Google's manifest, and never ships it in the
 APK. It is a native Android binary (about 221 MB) and needs no Node. Node would only serve MCP plugins that use `npx`; if we

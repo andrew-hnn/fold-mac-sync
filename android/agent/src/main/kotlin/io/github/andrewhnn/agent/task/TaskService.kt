@@ -538,7 +538,13 @@ class TaskService : Service() {
 
         /** Whether Agent looks through Gmail for [goal]: it asks for mails that the user has, and names no other app. */
         fun mails(ctx: Context, goal: String) = Mails.asks(goal) && !photos(ctx, goal) && !Watch.asked(goal) && ctx.packageManager.getLaunchIntentForPackage(Mails.APP) != null &&
-            Actions.appsIn(ctx, goal).all { it.second == Mails.APP }
+            Actions.appsIn(ctx, goal).none { (label, app) -> app != Mails.APP && Purpose.named(label, goal) }
+
+        /** The apps that can do [goal] alike when it names none, the one chosen last first. Null when there is nothing to choose from. */
+        fun choices(ctx: Context, goal: String): Pair<Purpose, List<String>>? = if (photos(ctx, goal) || Watch.asked(goal)) null else
+            Purpose.of(goal, Actions.apps(ctx))?.let { (purpose, apps) -> purpose to apps.sorted().sortedByDescending { it == choice(ctx).getString(purpose.name, null) } }
+        fun chose(ctx: Context, purpose: Purpose, app: String) = choice(ctx).edit().putString(purpose.name, app).apply()
+        private fun choice(ctx: Context) = ctx.getSharedPreferences("choices", MODE_PRIVATE)
 
         /** Whether Agent answers [goal] in a way of its own, without a model working in an app. None of it goes to Gemini. */
         fun own(ctx: Context, goal: String) = photos(ctx, goal) || mails(ctx, goal) || calendar(ctx, goal)
