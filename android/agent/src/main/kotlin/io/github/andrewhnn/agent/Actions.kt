@@ -13,6 +13,7 @@ import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import io.github.andrewhnn.agent.task.HiddenScreen
+import io.github.andrewhnn.agent.task.Pick
 import java.time.LocalTime
 
 /** Carries out a [Command]. Calls stop at the dialer, so the user makes the call. */
