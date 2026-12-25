@@ -11,7 +11,7 @@ import org.json.JSONObject
 data class Entry(val time: Long, val work: Work) {
     fun json(): JSONObject = JSONObject().put("time", time).put("goal", work.goal).put("app", work.app).put("route", work.route.name)
         .put("steps", JSONArray(work.steps)).put("plan", JSONArray(work.plan)).put("at", work.at)
-        .put("options", JSONArray(work.options.map { JSONObject().put("name", it.name).put("detail", it.detail).put("chosen", it.chosen) }))
+        .put("options", JSONArray(work.options.map { JSONObject().put("name", it.name).put("detail", it.detail).put("chosen", it.chosen).put("pick", it.pick) }))
         .put("text", work.outcome?.text.orEmpty())
         .put("button", (work.outcome as? Outcome.HandOff)?.button.orEmpty())
         .put("end", when (work.outcome) {
@@ -29,7 +29,7 @@ data class Entry(val time: Long, val work: Work) {
             return Entry(o.getLong("time"), Work(
                 goal = o.getString("goal"), app = o.getString("app"), route = Route.valueOf(o.getString("route")),
                 steps = words("steps"), plan = words("plan"), at = o.getInt("at"),
-                options = List(options.length()) { i -> options.getJSONObject(i).run { Option(getString("name"), getString("detail"), getBoolean("chosen")) } },
+                options = List(options.length()) { i -> options.getJSONObject(i).run { Option(getString("name"), getString("detail"), getBoolean("chosen"), optString("pick")) } },
                 outcome = when (o.getString("end")) {
                     "answer" -> Outcome.Answer(text)
                     "handoff" -> Outcome.HandOff(text, o.getString("button"))

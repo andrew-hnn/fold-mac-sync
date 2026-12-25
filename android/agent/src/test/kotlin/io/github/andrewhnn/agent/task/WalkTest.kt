@@ -400,6 +400,26 @@ class WalkTest {
         assertEquals(false, page(below, 200).items.any { it.label.startsWith("Row 0 ") })
     }
 
+    @Test fun letsTheUserPickOneOfTheBestDishes() {
+        fun walk(goal: String) = Walk(plan(Plan.Kind.ORDER, goal, """{"item":"mì xào"}"""), model({ "home" }, "a kind of" to "noodles", "same thing" to "Mỳ xào hải sản"), {}).also { it.choose(screen("field:Search", "Food")) }
+        val results = screen("field:mì xào", "All", "Ad Quán Một, Ad, i 4.6 (92) · Porridge, i 30.000₫ 42.000₫ · From 36 mins", "12.000₫ off Delivery, Min. spend 70.000₫",
+            "75.000, Seafood stir-fried noodles", "55.000, Stir-fried noodles with beef", "49.000", "Quán Hai, i 4.8 (427) · Soup · From 20 mins", "60.000, Seafood stir-fried noodles", "20.000, Noodles")
+        val asks = walk("đặt mì xào trên grab")
+        assertEquals(Walk.Move.End("I need you: Which \"mì xào\" would you like?"), asks.choose(results))
+        assertEquals(listOf("Seafood stir-fried noodles, 75,000₫, Quán Một", "Stir-fried noodles with beef, 55,000₫, Quán Một", "Seafood stir-fried noodles, 60,000₫, Quán Hai"), asks.options.map { "${it.name}, ${it.detail}" })
+        // The pick stands in the next request, and finds the same dish.
+        val goal = "đặt mì xào trên grab. " + asks.options[0].pick
+        assertEquals("đặt mì xào trên grab. Take \"Seafood stir-fried noodles\" from \"Quán Một\" at 75000", goal)
+        assertEquals("đặt mì xào trên grab", Pick.without(goal))
+        val takes = walk(goal)
+        assertEquals("tap \"75.000, Seafood stir-fried noodles\"", takes.name(takes.choose(results)))
+        // The shop's page has its own names.
+        assertEquals("tap \"Mỳ xào hải sản, 75.000\"", takes.name(takes.choose(screen("Quán Một", "Cháo, 30.000", "Mỳ xào hải sản, 75.000"))))
+        val asked = mutableListOf<String>()
+        Plan.make(goal, "Grab", emptyList()) { rules, situation, _ -> asked += situation; if ("what a request is about" in rules) """{"kind":"order"}""" else """{"item":"mì xào"}""" }
+        assertEquals(false, asked.any { "Take" in it })
+    }
+
     @Test fun neverHandsOverTheButtonOfSomethingElse() {
         fun store(vararg lines: String) = Screen.of(Node("com.android.vending", right = 1000, bottom = 2000, children =
             lines.mapIndexed { i, t -> Node("com.android.vending", t, "", 0, i * 100, 1000, i * 100 + 100, tappable = true, button = true) }))
@@ -423,7 +443,7 @@ class WalkTest {
 
     @Test fun tapsAFieldThatOnlyOpensTheSearch() {
         val home = arrayOf("Food", "Mart", "Rides", "Noodles advert, 45.000₫", "Offers")
-        fun walk() = Walk(plan(Plan.Kind.ORDER, "đặt mì xào trên grab", """{"item":"mì xào"}"""), model({ "home" }, "same thing" to "Fried noodles"), {})
+        fun walk() = Walk(plan(Plan.Kind.ORDER, "đặt mì xào trên grab", """{"item":"mì xào"}"""), model({ "home" }, "a kind of" to "Fried noodles"), {})
         val walk = walk()
         assertEquals("type \"mì xào\"", walk.name(walk.choose(screen("field:", *home))))
         assertEquals("tap \"mì xào\"", walk.name(walk.choose(screen("field:mì xào", *home))))

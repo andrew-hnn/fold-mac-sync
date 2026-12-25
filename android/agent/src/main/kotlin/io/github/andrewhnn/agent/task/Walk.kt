@@ -431,13 +431,17 @@ Shape: {"id": <the number of the ride, or 0>}""",
         if (s.items.any { Guard.last(it, s) }) return ordering(s)
         if (typed) {
             val most = plan.maxPrice()
-            val rows = s.items.filter { i -> !i.field && Plan.price(i.label).let { it != null && (most == null || it <= most) } }
-            named(rows, item)?.let { found = it; return Move.Tap(it) }
+            val rows = s.items.filter { i -> !i.field && !shop(i) && !OFFER.containsMatchIn(i.text) && Plan.price(i.label).let { it != null && (most == null || it <= most) } }
+            // The first dish with the name isn't always the one the user has in mind, so the best few are theirs to pick from.
+            if (picked == null && found == null) best(s, rows, item)?.let { return it }
+            // The same search finds the picked dish again. The shop's own page can have it in another language, but at the same price.
+            val fit = rows.filter { picked?.price == null || Plan.price(it.label) == picked.price }.ifEmpty { rows }
+            (picked?.let { p -> fit.filter { shopOf(it, s) == p.shop }.ifEmpty { fit }.let { named(it, p.name) } } ?: named(fit, item))?.let { found = it; return Move.Tap(it) }
             // A suggestion or a shop with the item's name leads to the results. The title above them has the name too, but opens nothing.
             val marked = s.items.any { it.target && !it.field }
-            s.items.firstOrNull { !it.field && (it.target || !marked) && Plan.price(it.label) == null && plain(it.label).contains(plain(item)) && fresh(it) && !Guard.never(it, s) }?.let { return Move.Tap(it) }
+            s.items.firstOrNull { !it.field && (it.target || !marked) && (Plan.price(it.label) == null || shop(it)) && plain(it.label).contains(plain(item)) && fresh(it) && !Guard.never(it, s) }?.let { return Move.Tap(it) }
             // The app may call it something else, in another language for example. The best results come first, so each part is asked about before going on.
-            val other = pick(rows.filter { compared.add(it.label) }, "Which line is the same thing as \"$item\", perhaps in another language?", s) ?: return if (scrolls++ < 3) Move.Scroll else Move.End("I need you: I can't find \"$item\"${most?.let { " for at most $it" }.orEmpty()}. What else would you like?")
+            val other = pick(fit.filter { compared.add(it.label) }, "Which line is the same thing as \"$item\", perhaps in another language?", s) ?: return if (scrolls++ < 3) Move.Scroll else Move.End("I need you: I can't find \"$item\"${most?.let { " for at most $it" }.orEmpty()}. What else would you like?")
             found = other
             note = "check that this is \"$item\""
             return Move.Tap(other)
@@ -450,6 +454,32 @@ Shape: {"id": <the number of the ride, or 0>}""",
             else -> null
         } ?: lost(s)
     }
+
+    /** What the user picked from the list of an earlier run. */
+    private val picked = Pick.of(plan.goal)
+
+    /** Asks the user which of the results it is, or null when there is only one. What has the name comes before what is only called alike. */
+    private fun best(s: Screen, rows: List<Screen.Item>, item: String): Move? {
+        val all = rows.filter { !AGAIN.containsMatchIn(it.label) && fresh(it) && first(it).any(Char::isLetter) }
+        // Called exactly that, and only once.
+        if (all.count { head(it) == plain(item) } == 1) return null
+        val (same, others) = all.partition { Wish.has(it.label, item) }
+        val alike = if (same.size >= CHOICES) emptyList() else pickAll(others.filter { compared.add(it.label) }, "Which lines are a kind of \"$item\", perhaps in another language?")
+        val few = (same + alike).distinctBy { head(it) to shopOf(it, s) }.take(CHOICES)
+        // Asked already, so the search below doesn't have to ask again.
+        if (few.size == 1 && alike.isNotEmpty()) { found = few[0]; note = "check that this is \"$item\""; return Move.Tap(few[0]) }
+        if (few.size < 2) return null
+        options = few.map { i ->
+            val price = Plan.price(i.label)
+            Option(first(i), listOfNotNull(price?.let { "%,d₫".format(java.util.Locale.ROOT, it) }, shopOf(i, s).takeIf { it.isNotEmpty() }).joinToString(", "), pick = Pick(first(i), shopOf(i, s), price).toString())
+        }
+        return Move.End("I need you: Which \"$item\" would you like?")
+    }
+
+    /** Whether [i] is a shop in a list of results: it says how far or how long, and has a rating or no price of its own. What it says of delivery isn't the price of a dish. */
+    private fun shop(i: Screen.Item) = !i.field && (km(i.text) != null || minutes(i.text) != null) && (Plan.price(i.label) == null || RATING.containsMatchIn(i.text))
+    /** The name of the shop that [dish] stands under, or empty. */
+    private fun shopOf(dish: Screen.Item, s: Screen) = s.items.takeWhile { it != dish }.lastOrNull(::shop)?.let { first(it).removePrefix("Ad ") }.orEmpty()
 
     /** The row with the item's own name, or else the shortest name that holds it: "đặc biệt" and sets make names longer. */
     private fun named(rows: List<Screen.Item>, item: String) = rows.filter { plain(it.label).contains(plain(item)) && !AGAIN.containsMatchIn(it.label) && Plan.price(it.label) != null && fresh(it) }
@@ -872,6 +902,12 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
         private const val TOO_FAR_KM = 100
         /** Pages that a look-up opens at most. */
         private const val FAR = 5
+        /** "4.6 (92)". */
+        private val RATING = Regex("\\d[.,]\\d ?\\(\\d")
+        /** What is taken off, or has to be spent for it. */
+        private val OFFER = Regex("(?<![\\p{L}])(?:off|min\\.? spend|giảm|đơn tối thiểu|voucher)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+        /** How many results the user picks from. */
+        private const val CHOICES = 3
         private const val NOWHERE = "I need you: I didn't find that on the pages I opened. Where in the app is it?"
         /** One digit alone can be a count. */
         private val NUMBER = Regex("\\d{2,}")

@@ -133,10 +133,10 @@ private fun Tick(on: Boolean) {
     Checkbox(on, null, colors = CheckboxDefaults.colors(checkedColor = look.onTurn, uncheckedColor = look.turnSoft, checkmarkColor = look.turn))
 }
 
-/** What there was to choose from, the chosen one first. */
+/** What there was to choose from, the chosen one first. With [onPick] a tap on one that can be picked chooses it. */
 @Composable
-fun Options(options: List<Option>) = Group("What I found") {
-    for (o in options.sortedByDescending { it.chosen }) Line(o.name, o.detail, back = if (o.chosen) LocalLook.current.mint else LocalLook.current.card) {
+fun Options(options: List<Option>, onPick: ((Option) -> Unit)? = null) = Group(if (onPick != null && options.any { it.pick.isNotEmpty() }) "Tap the one you want" else "What I found") {
+    for (o in options.sortedByDescending { it.chosen }) Line(o.name, o.detail, back = if (o.chosen) LocalLook.current.mint else LocalLook.current.card, onClick = onPick?.takeIf { o.pick.isNotEmpty() }?.let { { it(o) } }) {
         if (o.chosen) Icon(Icons.Check, "Chosen", tint = LocalLook.current.onMint)
     }
 }

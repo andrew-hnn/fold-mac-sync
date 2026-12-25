@@ -7,8 +7,21 @@ import kotlinx.coroutines.flow.asStateFlow
 /** Where a task runs. [FUNCTION] needs no screen, [HIDDEN] is a second screen the user doesn't see, [REAL] is the one in front of them. */
 enum class Route { FUNCTION, HIDDEN, REAL }
 
-/** One thing Agent found that the user could choose, such as a ride. [detail] is its price and time. */
-data class Option(val name: String, val detail: String = "", val chosen: Boolean = false)
+/** One thing Agent found that the user could choose, such as a ride. [detail] is its price and time. [pick] is the answer that choosing it gives, or empty. */
+data class Option(val name: String, val detail: String = "", val chosen: Boolean = false, val pick: String = "")
+
+/** What the user chose from a list that Agent showed. It stands at the end of the request, so that asking again finds the same thing. */
+data class Pick(val name: String, val shop: String, val price: Int?) {
+    override fun toString() = "Take \"${plain(name)}\"" + (if (shop.isEmpty()) "" else " from \"${plain(shop)}\"") + price?.let { " at $it" }.orEmpty()
+
+    companion object {
+        private val WAY = Regex("\\.? ?Take \"([^\"]+)\"(?: from \"([^\"]+)\")?(?: at (\\d+))?$")
+        private fun plain(s: String) = s.replace('"', '\'')
+        fun of(goal: String): Pick? = WAY.find(goal)?.groupValues?.let { (_, name, shop, price) -> Pick(name, shop, price.toIntOrNull()) }
+        /** The [goal] as it was before the choice. */
+        fun without(goal: String) = goal.replace(WAY, "")
+    }
+}
 
 /** How a task ended, and what the user gets back. */
 sealed interface Outcome {
