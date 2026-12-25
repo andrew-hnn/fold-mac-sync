@@ -238,7 +238,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             // The word for a school is in its name, so no model is needed when there is only one.
             plain(to) in SCHOOL -> near.filter { A_SCHOOL.containsMatchIn(it.label) }.let { it.singleOrNull() ?: if (it.isEmpty()) null else guess(it, to, s) }
             else -> guess(near, to, s)
-        } ?: return Move.End("I need you: Which place is \"$to\"? ${if (farAway.isEmpty()) "Save it in the app under that name, or write" else "Write"} it in About you${if (farAway.isEmpty()) "" else ", because $farAway"}.")
+        } ?: return Move.End("I need you: Which place is \"$to\"? Write its name or address.${if (farAway.isEmpty()) "" else " I ask because $farAway."}")
         guessed = 1
         from = "recent"
         note = "took a recent place for \"$to\"" + if (farAway.isEmpty()) "" else ", because $farAway"

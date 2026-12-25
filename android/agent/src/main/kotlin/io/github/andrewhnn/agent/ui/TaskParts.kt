@@ -109,7 +109,7 @@ fun WorkCard(work: Work, on: TaskActions, modifier: Modifier = Modifier, live: B
                 Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
             ) {
                 Tick(remember)
-                Words("Remember this in About you", modifier = Modifier.weight(1f))
+                Words(outcome.place?.let { "Remember “$it” in About you" } ?: "Remember this in About you", modifier = Modifier.weight(1f))
             }
             Buttons {
                 if (work.app.isNotEmpty()) Pill("Open $app", { on.open(work) }, Modifier.weight(1f), Kind.GHOST)

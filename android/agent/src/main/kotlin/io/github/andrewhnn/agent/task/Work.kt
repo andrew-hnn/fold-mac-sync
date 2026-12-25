@@ -18,19 +18,33 @@ sealed interface Outcome {
     data class Answer(override val text: String) : Outcome
     /** The app itself is the result, or the last tap in it is the user's: [button] is that tap, empty when there is none. */
     data class HandOff(override val text: String, val button: String = "") : Outcome
-    data class Question(override val text: String) : Outcome
+    data class Question(override val text: String) : Outcome {
+        /** The user's own word for a place that Agent doesn't know, such as "school". The answer to it is worth remembering. */
+        val place: String? get() = PLACE.find(text)?.groupValues?.get(1)
+
+        /** The [goal] with the [answer] in it. */
+        fun answered(goal: String, answer: String): String {
+            val word = place?.let { Regex("(?<![\\p{L}\\p{N}])${Regex.escape(it)}(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE).findAll(goal).lastOrNull() }
+            return if (word == null) "$goal. $answer" else goal.replaceRange(word.range, answer)
+        }
+
+        /** What "About you" gets when the user wants it remembered. */
+        fun remembered(answer: String) = place?.let { "$it: $answer" } ?: "${text.removePrefix(NEEDS)} → $answer"
+    }
     data class Failed(override val text: String) : Outcome
 
     companion object {
         /** The user stopped it, so nothing went wrong. */
         val STOPPED = Failed("Stopped.")
+        private const val NEEDS = "I need you: "
+        private val PLACE = Regex("^${NEEDS}Which place is \"(.+?)\"\\?")
         private val BUTTON = Regex("Tap \"(.+)\" yourself\\.$", RegexOption.MULTILINE)
 
         /** From the sentence that a task ends with, see [Plan.summary]. */
         fun of(text: String): Outcome = when {
             text.startsWith("Ready: ") -> HandOff(text, BUTTON.find(text)?.groupValues?.get(1).orEmpty())
             text.startsWith("Done") -> HandOff(text)
-            text.startsWith("I need you: ") -> Question(text)
+            text.startsWith(NEEDS) -> Question(text)
             text.startsWith("Answer: ") -> Answer(text.removePrefix("Answer: "))
             text.startsWith("Watching ") -> Answer(text)
             else -> Failed(text)

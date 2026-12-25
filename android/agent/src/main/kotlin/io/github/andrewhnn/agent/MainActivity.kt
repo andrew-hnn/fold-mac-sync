@@ -137,8 +137,9 @@ private fun Pages(intent: Intent) {
         override fun allow(yes: Boolean) = TaskService.answer(ctx, yes)
         override fun open(work: Work) { if (work.parked) TaskService.open(ctx) else Actions.run(ctx, Command.OpenApp(work.app)) }
         override fun answer(work: Work, answer: String, remember: Boolean) {
-            if (remember) Profile.set(ctx, (Profile.get(ctx) + "\n${work.outcome?.said()} → $answer").trim())
-            TaskService.begin(ctx, "${work.goal}. $answer")
+            val question = work.outcome as? Outcome.Question ?: return
+            if (remember) Profile.set(ctx, (Profile.get(ctx) + "\n" + question.remembered(answer)).trim())
+            TaskService.begin(ctx, question.answered(work.goal, answer))
             shown = null
         }
         override fun showWork() { shown = null; page = MainActivity.TASK }

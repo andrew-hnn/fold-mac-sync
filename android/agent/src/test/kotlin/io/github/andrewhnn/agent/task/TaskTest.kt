@@ -192,4 +192,14 @@ class TaskTest {
         for (goal in listOf("Đặt xe máy tới trường trên Grab", "Book a normal bike to school in Grab", "Grab car to the airport", "gọi xe về nhà")) assertEquals(goal, true, Plan.saysRide(goal))
         for (goal in listOf("Order a phở on Grab", "Báo cho tôi khi xe máy trên Grab dưới 45k", "What's my schedule for today?", "Find a video on how to ride a bike", "send my card to Lan")) assertEquals(goal, false, Plan.saysRide(goal))
     }
+
+    @Test fun putsAPlaceIntoTheGoal() {
+        val question = Outcome.of("I need you: Which place is \"trường\"? Write its name or address.") as Outcome.Question
+        assertEquals("Đặt xe tới Main Campus trên Grab", question.answered("Đặt xe tới trường trên Grab", "Main Campus"))
+        assertEquals("Đặt xe. Main Campus", question.answered("Đặt xe", "Main Campus"))
+        assertEquals("trường: Main Campus", question.remembered("Main Campus"))
+        val other = Outcome.Question("I need you: What do you want to order?")
+        assertEquals("Order. Tea", other.answered("Order", "Tea"))
+        assertEquals("What do you want to order? → Tea", other.remembered("Tea"))
+    }
 }
