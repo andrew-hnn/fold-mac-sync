@@ -542,6 +542,10 @@ class WalkTest {
         // The field comes before what the search suggests, and the line with the name before the model.
         assertEquals("type \"dark mode\"", walk.name(walk.choose(screen("Recent: battery", "field:Search settings"))))
         assertEquals("tap \"Dark mode, Display\"", walk.name(walk.choose(screen("field:Search settings", "Dark mode, Display", "Battery"))))
+        // The results of a search stay beside the page that one of them opened.
+        val beside = Walk(plan(Plan.Kind.OTHER, "turn on dark mode", """{"thing":"dark mode"}"""), Ask { _, _, _ -> """{"leads":"yes","id":3}""" }, {})
+        assertEquals("tap \"Dark mode, Display\"", beside.name(beside.choose(screen("Turn on Dark mode, Battery", "Sound", "Dark mode, Display"))))
+        assertEquals(false, "Battery" in beside.name(beside.choose(screen("Turn on Dark mode, Battery", "Sound", "Dark mode, Display", "Light", "Dark"))))
         // The field can come late, and a search that finds nothing is tried with one word.
         val late = Walk(plan(Plan.Kind.LOOKUP, "how much storage is used", """{"thing":"storage used"}"""), none, {}, Walk.Wording.LINE)
         assertEquals(listOf("tap \"Search\"", "Wait", "type \"storage used\"", "type \"storage\""), listOf(screen("Display", "Search"), screen("Connections"), screen("field:Search settings"), screen("field:Search: storage used", "No results"))
@@ -574,5 +578,11 @@ class WalkTest {
             Node(app = "a", text = n, right = 1000, top = i * 100, bottom = i * 100 + 90, tappable = true, switch = true, on = true) }))
         assertEquals(null, dark.switch(switches("Airplane mode", "Dark mode schedule")))
         assertEquals("Dark mode", dark.switch(switches("Airplane mode", "Dark mode"))?.let(Wish::name))
+    }
+
+    @Test fun aPageHidesTheOneBelowWhenTheAppUsesPartOfTheScreen() {
+        fun page(name: String) = Node("app", right = 1500, bottom = 1800, children = (1..5).map { Node("app", "$name $it", "", 0, it * 100, 1500, it * 100 + 90, tappable = true) })
+        val s = Screen.of(Node("app", right = 2100, bottom = 1800, children = listOf(Node("app", right = 1500, bottom = 1800, children = listOf(page("Old"), page("New"))))))
+        assertEquals((1..5).map { "New $it" }, s.items.map { it.label })
     }
 }

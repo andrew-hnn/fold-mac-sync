@@ -203,8 +203,10 @@ class Screen private constructor(val app: String, val width: Int, val height: In
 
     /** What is inside [n], without what a page drawn on top of it hides. */
     private fun shown(n: Node): List<Node> {
+        // An app can use only a part of a wide screen, so a page is measured against what holds it.
+        val wide = minOf(n.right - n.left, width)
         val top = n.children.indexOfLast {
-            (it.right - it.left) >= width * 0.9 && (it.bottom - it.top) >= height * 0.8 && labels(it) >= 5
+            (it.right - it.left) >= maxOf(wide * 0.9, width * 0.5) && (it.bottom - it.top) >= height * 0.8 && labels(it) >= 5
         }
         return if (top > 0) n.children.drop(top) else n.children
     }

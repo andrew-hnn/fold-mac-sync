@@ -155,6 +155,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         val (seen, misses) = asked.toSet() to missed
         val open = searching
         val searches = queries.toList()
+        val page = passed
         val (links, deep) = tried.toSet() to depth
         val (offers, all) = list.toMap() to listed
         val (offer, shown) = chosen to options
@@ -172,7 +173,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             inside = ride[0]; saved = ride[1]; recent = ride[2]; typed = ride[3]; switched = ride[4]; started = ride[5]; entering = ride[6]; placed = goal
             guessed = guesses; opening = opened; closed = before
             given.clear(); given += path
-            asked.clear(); asked += seen; missed = misses; searching = open; queries.clear(); queries += searches
+            asked.clear(); asked += seen; missed = misses; searching = open; queries.clear(); queries += searches; passed = page
             tried.clear(); tried += links; depth = deep
         }
     }
@@ -285,7 +286,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         if (guessed > 0 && guessed++ == 1) return Move.Wait
         val near = s.items.filter { !it.field && !HERE.containsMatchIn(it.label) && fresh(it) && (km(it.label) ?: 1.0) in NEAR_KM..FAR_KM.toDouble() }
         // The word for a school is in its name. Any other place, or one of two schools, only the user knows.
-        val guess = (if (guessed == 0 && plain(to) in SCHOOL) near.singleOrNull { A_SCHOOL.containsMatchIn(it.label) } else null) ?: return Move.End("I need you: Which place is \"$to\"? Write its name or address.${if (farAway.isEmpty()) "" else " I ask because $farAway."}")
+        val guess = (if (guessed == 0 && plain(to) in SCHOOL) near.filter { A_SCHOOL.containsMatchIn(it.label) }.distinctBy { it.label }.singleOrNull() else null) ?: return Move.End("I need you: Which place is \"$to\"? Write its name or address.${if (farAway.isEmpty()) "" else " I ask because $farAway."}")
         guessed = 1
         from = "recent"
         note = "took a recent place for \"$to\"" + if (farAway.isEmpty()) "" else ", because $farAway"
@@ -488,12 +489,14 @@ Shape: {"id": <the number of the ride, or 0>}""",
     /** The search of the app was opened, so its field comes next, before anything that it suggests. */
     private var searching = false
     private var awaited = false
+    /** The page that the last line was opened from. It can stay on the screen beside the new one, and its lines weren't the last tap. */
+    private var passed = emptySet<String>()
     /** What to search for: the name, and then its longest word, because many searches want every word to match. */
     private val queries = listOf(wish.thing, wish.thing.split(' ').maxByOrNull { it.length }.orEmpty()).filter { it.length > 3 || it == wish.thing }.distinct().toMutableList()
 
     /** The one line with the name of what is wanted needs no model. The first line can be the title of the page itself. */
     private fun direct(lines: List<Screen.Item>, s: Screen): Screen.Item? {
-        val open = lines.filter { !it.field && fresh(it) && it != s.items.first() }
+        val open = lines.filter { !it.field && fresh(it) && it != s.items.first() && !(it.label in passed && Guard.last(it, s, plan.kind)) }
         return open.filter { Wish.same(Wish.name(it), wish.thing) }.ifEmpty { open.filter { Wish.has(Wish.name(it), wish.thing) && Wish.words(Wish.name(it)).size <= Wish.words(wish.thing).size + 2 } }
             // "Battery" leads to the battery level, while "Size" can be the size of anything.
             .ifEmpty { open.filter { val name = Wish.name(it); name.length > 2 && Wish.words(name).let { w -> w.isNotEmpty() && Wish.words(wish.thing).take(w.size) == w } } }.singleOrNull()
@@ -512,6 +515,7 @@ Shape: {"id": <the number of the ride, or 0>}""",
     private fun onward(line: Screen.Item, s: Screen): Move {
         plan.at = if (s.items.any { named(it.label, wish.thing) }) 2.coerceAtMost(plan.steps.size - 1) else 1
         tried += line.label
+        passed = s.items.map { it.label }.toSet()
         depth++
         scrolls = 0
         awaited = false
@@ -628,6 +632,7 @@ Form: {"page": <text>, "about": <text>, "match": "same" or "different", "ids": [
         if (depth == 0 || tried.size == FAR || missed++ == 1) return Move.End(NOWHERE).also { lost = true }
         depth--
         scrolls = 0
+        passed = emptySet()
         return Move.Back
     }
 
