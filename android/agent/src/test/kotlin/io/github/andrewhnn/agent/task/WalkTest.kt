@@ -266,8 +266,8 @@ class WalkTest {
         val page = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(text(whole, text("A1"), text("English")), text("B2 Maths", text("B2"), text("Maths"), tap = true), text("A1"))))
         assertEquals(listOf(whole, "B2 Maths", "A1"), page.items.map { it.text })
         assertEquals(90, page.items[0].label.length)
-        assertEquals("""{"a":"web"}""", named("""{"a":"browser"}""", "web", "browser"))
-        assertEquals("""{"a":"other"}""", named("""{"a":"other"}""", "web", "browser"))
+        assertEquals("""{"a":"web"}""", named("""{"a":"browser"}""", "web", setOf("browser")))
+        assertEquals("""{"a":"other"}""", named("""{"a":"other"}""", "web", setOf("browser")))
     }
 
     @Test fun joinsPages() = assertEquals(listOf("Head", "1", "a", "2", "a", "Menu", "3", "a"),
