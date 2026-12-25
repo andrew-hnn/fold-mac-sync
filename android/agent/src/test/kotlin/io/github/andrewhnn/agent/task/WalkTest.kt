@@ -455,6 +455,8 @@ class WalkTest {
     @Test fun writesOnlyInRealSearchFields() {
         fun field(text: String, name: String = "", filled: Boolean = false) = Screen.of(Node(app = "a", right = 1000, bottom = 2000, children = listOf(
             Node(app = "a", text = text, name = name, right = 1000, top = 100, bottom = 200, tappable = true, field = true, filled = filled)))).items.single()
+        listOf("Search", "Search, Button", "menu_search", "action_search", "search_action_bar", "homepage_search", "Tìm kiếm", "Search settings").forEach { assertEquals(it, true, Walk.OPENS_SEARCH.matches(Guard.split(it))) }
+        listOf("Search history", "Clear search", "Delete recent search", "Research", "Search for a driver").forEach { assertEquals(it, false, Walk.OPENS_SEARCH.matches(Guard.split(it))) }
         assertEquals(true, Guard.enters(field("Search settings"), Plan.Kind.OTHER))
         for (f in listOf(field("Search or type a message"), field("find my keys", filled = true), field("Say something"), field("Nhập tin nhắn"), field("Tìm hoặc nhập nội dung"), field("Search or message"), field("Address"))) assertEquals(f.text, false, Guard.enters(f, Plan.Kind.OTHER))
         for (f in listOf(field("Search or type a message"), field("find my keys", filled = true), field("Say something"), field("Aa"), field("Display name"), field("Bio"))) assertEquals(f.text, false, Guard.types(f, Plan.Kind.OTHER))

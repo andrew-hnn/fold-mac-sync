@@ -803,7 +803,12 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
             val found = asked.count { it in there }
             return found > 0 && found * 2 >= asked.size && asked.filter { it[0].isDigit() }.all { it in there }
         }
-        private val OPENS_SEARCH = Regex("(?:search|find|tìm|tìm kiếm)(?: (?:settings|button|icon|btn|cài đặt|trong cài đặt|in settings))?", RegexOption.IGNORE_CASE)
+        /** The whole label of a button that opens the search, also as a resource name such as "action_search_layout". */
+        internal val OPENS_SEARCH = Regex(
+            "(?:(?:menu|action|home|homepage|toolbar|settings|btn|button|icon|open) ){0,2}(?:search|find|tìm kiếm|tìm)" +
+                "(?:,? (?:settings|in settings|button|btn|icon|menu|action|bar|layout|view|cài đặt|trong cài đặt|nút)){0,3}",
+            RegexOption.IGNORE_CASE,
+        )
         fun opens(goal: String) = OPENS.matches(goal.trim())
         /** The page itself is what the user wants. */
         private val OPENS = Regex("(?:open|show|see|view|go to|mở|xem|vào)(?: .*)?", RegexOption.IGNORE_CASE)
