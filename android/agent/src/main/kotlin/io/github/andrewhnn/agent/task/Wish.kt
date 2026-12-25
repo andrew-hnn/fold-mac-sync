@@ -25,6 +25,14 @@ class Wish(val thing: String, val wanted: String, val details: List<String>, pri
     /** The switch of [thing] on [s], by exactly its name. */
     fun switch(s: Screen) = s.items.filter { it.switch && same(name(it), thing) }.singleOrNull()
 
+    /** The one of two choices, such as "Light" and "Dark", that switches [thing] to what is wanted. */
+    fun choice(s: Screen): Screen.Item? {
+        if (on == null) return null
+        val choices = s.items.filter { it.choice }
+        val named = choices.filter { val w = words(name(it)); w.isNotEmpty() && words(thing).take(w.size) == w }.singleOrNull() ?: return null
+        return if (on) named else (choices - named).singleOrNull()
+    }
+
     /** [line] is another value than the one asked for, such as "5 minutes" for "2 minutes". It counts as soon as it is tapped. */
     fun another(line: Screen.Item) = wanted.isNotEmpty() && !has(line.label, wanted) && (line.choice || listOf(wanted, name(line)).all { VALUE.matches(it.trim()) })
 

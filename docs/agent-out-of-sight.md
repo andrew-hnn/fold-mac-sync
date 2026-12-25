@@ -46,7 +46,8 @@ screen, because another phone or a system update can refuse a hidden one.
   with the right name is read by code. When nothing shows it, Gemma says which line leads there, or none, and then the app's search is tried.
   Before the last tap, details that the page doesn't show are set, or named as something to check. After two pages without a way, or five opened
   pages, Gemma has lost its way.
-- `Walk.Wording` holds three sets of instructions until the saved pages have shown which is best. FORM is the default.
+- Gemma first names the line that comes closest and what that line is about, and then says whether that is what was asked. This found the answer on more saved pages than the two other wordings, and faster. Lines that name another day than the request are no answer (`Plan.otherDay`).
+- The hidden screen is always upright. An app that fills only the middle of a wide screen says wrongly where some of its lines are, so `tap` refuses when lines lie outside their window (`HiddenScreen.shifted`).
 - A destination counts only when half the words of its name, and all its numbers, are in the line.
 - Code does what a small model can't: it writes the date behind a weekday, turns milliseconds into times, and quotes the app's own lines
   when Gemma's answer has a number that they lack. Gemma doesn't check its own answers: that turned down right ones and passed wrong ones.

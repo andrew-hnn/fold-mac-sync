@@ -12,7 +12,7 @@ import java.text.Normalizer
  * and which line fits one question, each time without memory of earlier screens. An order and a ride have the steps that any
  * app for them has. Every other goal goes one page at a time, towards what has to be true at the end, see [Wish]. Nothing here names an app. [ask] is the model: rules, situation and the shape of the answer in, JSON out.
  */
-class Walk(private val plan: Plan, private val ask: Ask, private val say: (String) -> Unit, private val wording: Wording = Wording.FORM) {
+class Walk(private val plan: Plan, private val ask: Ask, private val say: (String) -> Unit) {
     sealed interface Move {
         data class Tap(val item: Screen.Item) : Move
         data class Type(val item: Screen.Item, val text: String) : Move
@@ -286,7 +286,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         if (guessed > 0 && guessed++ == 1) return Move.Wait
         val near = s.items.filter { !it.field && !HERE.containsMatchIn(it.label) && fresh(it) && (km(it.label) ?: 1.0) in NEAR_KM..FAR_KM.toDouble() }
         // The word for a school is in its name. Any other place, or one of two schools, only the user knows.
-        val guess = (if (guessed == 0 && plain(to) in SCHOOL) near.filter { A_SCHOOL.containsMatchIn(it.label) }.distinctBy { it.label }.singleOrNull() else null) ?: return Move.End("I need you: Which place is \"$to\"? Write its name or address.${if (farAway.isEmpty()) "" else " I ask because $farAway."}")
+        val guess = (if (guessed == 0 && plain(to) in SCHOOL) near.filter { A_SCHOOL.containsMatchIn(it.label) }.distinctBy { it.label }.singleOrNull() else null) ?: return Move.End("I need you: Which place is \"$to\"? ${near.filter { A_SCHOOL.containsMatchIn(it.label) }.map { it.label.substringBefore(',').take(40) }.distinct().take(3).let { if (it.size < 2) "" else "I see ${it.joinToString(" and ") { n -> "\"$n\"" }}. " }}Write its name or address.${if (farAway.isEmpty()) "" else " I ask because $farAway."}")
         guessed = 1
         from = "recent"
         note = "took a recent place for \"$to\"" + if (farAway.isEmpty()) "" else ", because $farAway"
@@ -453,6 +453,7 @@ Shape: {"id": <the number of the ride, or 0>}""",
     private fun other(s: Screen): Move {
         // Only the page itself proves that nothing is left to do. A model calls too much done.
         if (wish.on != null) wish.switch(s)?.let { return end(it, s) }
+        wish.choice(s)?.let { return end(it, s) }
         wish.shown(s)?.let { plan.at = plan.steps.size; return Move.End("Done: ${it.label}") }
         if (tried.isNotEmpty() && wish.on == null && opens(plan.goal) && (wish.wanted.isEmpty() || OPENS.matches(wish.wanted)) && s.items.any { !it.target && Wish.same(it.label, wish.thing) }) return Move.End("Done: ${wish.thing} is open.")
         val gone = left(s)
@@ -478,13 +479,14 @@ Shape: {"id": <the number of the ride, or 0>}""",
             // Whose switch it is, only a heading or plain text says.
             return Move.End(if (check.isEmpty() && Wish.same(Wish.name(line), wish.thing)) "Done: $now." else "I need you: $now already$check. Is that what you want?")
         }
+        if (line.choice && line.on && wish.on != null) return Move.End("I need you: ${Wish.name(line)} is selected already$check. Is that what you want?")
         // A choice that says something else than what was asked for.
         if (wish.another(line)) return Move.End("I need you: I don't see \"${wish.wanted}\" here. Is \"${line.label}\" what you want?")
         return Move.End("Ready: ${wish.what}$check. Tap \"${line.label}\" yourself.")
     }
 
     /** The search field of an app is a way to anything in it, when no line leads there. */
-    private fun searchable(s: Screen) = if (queries.isEmpty()) null else s.items.firstOrNull { Guard.searches(it) && it.label !in tried && Guard.types(it, plan.kind) && fresh(it) }
+    private fun searchable(s: Screen) = if (queries.isEmpty() || results.isNotEmpty()) null else s.items.firstOrNull { Guard.searches(it) && it.label !in tried && Guard.types(it, plan.kind) && fresh(it) }
         ?: s.items.firstOrNull { !it.field && OPENS_SEARCH.matches(Guard.split(it.label)) && it.label !in tried && Guard.taps(it, s, plan.kind) && fresh(it) }
 
     /** The search of the app was opened, so its field comes next, before anything that it suggests. */
@@ -554,20 +556,14 @@ Shape: {"id": <the number of the ride, or 0>}""",
     private fun way(s: Screen): Move {
         val gone = left(s)
         val lines = s.items.filter { it.label !in gone && Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) }
-        val line = if (tried.size == FAR) null else (if (wording != Wording.TODAY) direct(lines, s) ?: leads(lines, wish.what) else pick(lines, "The user wants to know: ${plan.goal}. Which line opens the page with the answer?")) ?: searchable(s)
+        val line = if (tried.size == FAR) null else direct(lines, s) ?: leads(lines, wish.what) ?: searchable(s)
         if (line != null) return onward(line, s)
         // Nothing leads further from here, so the answer can only be further down.
         if (atEnd || tried.size == FAR && scrolls >= 3) return leave()
         return if (scrolls++ < 3 && !WHOLE.containsMatchIn(plan.goal)) Move.Scroll else read(s)
     }
 
-    // Two newer sets of instructions, on trial against the ones above on the same pages. The best set stays and the others go.
-
-    /** [FORM] lets the model say what a page is before it chooses. [LINE] lets it name the closest line first, then say what that line is about. */
-    enum class Wording { TODAY, FORM, LINE }
-
     private val request get() = "Request: ${Plan.dated(plan.goal)}\nNow: ${Plan.now()}" + if (tried.isEmpty()) "" else "\nOpened so far: ${tried.joinToString(", then ")}"
-    private fun about() = "$request\nWanted: ${wish.what}" + if (wish.details.isEmpty()) "" else "\nDetails: ${wish.details.joinToString(", ")}"
 
     /** The line that leads to [what], or null when these are about other things. */
     private fun leads(items: List<Screen.Item>, what: String): Screen.Item? {
@@ -576,23 +572,13 @@ Shape: {"id": <the number of the ride, or 0>}""",
         val (text, seen) = fitting(lines) { it.target || !marked }
         val offered = seen.filter { it.target || !marked }
         if (offered.isEmpty()) return null
-        if (wording == Wording.LINE) {
-            val answer = ask("""Task: choose the line to open next. ${Screen.LEGEND}
+        val answer = ask("""Task: choose the line to open next. ${Screen.LEGEND}
 - wants (text): what the request asks for, as an app would call the page that shows it.
 - id (number): the line that most likely opens that page, or a page on the way there. A menu, a list or a search field that can hold it counts.
 - opens (text): what is behind that line, judged by its name.
 - leads (yes or no): yes when what is wanted belongs there. no when that is about another thing.
 Form: {"wants": <text>, "id": <number>, "opens": <text>, "leads": "yes" or "no"}""", "$request\n\nLines:\n$text\n\nQuestion: which line leads to $what?",
-                Shape.needs(listOf("id", "leads"), "wants" to Shape.TEXT, "id" to Shape.numbers(listOf(0) + offered.map { it.id }), "opens" to Shape.TEXT, "leads" to Shape.names(listOf("yes", "no"))))
-            return led(answer, offered)
-        }
-        val answer = ask("""Task: choose the line to open next. ${Screen.LEGEND}
-- page (text): what this page is, in at most 8 words.
-- offers (text): the kind of thing its lines are, such as services, places, settings or results.
-- leads (yes or no): yes when the name of a line says that it opens or searches for what is wanted. no when the lines are about other things.
-- id (number): for yes, the number of that line. For no, 0.
-Form: {"page": <text>, "offers": <text>, "leads": "yes" or "no", "id": <number>}""", "${about()}\n\nLines:\n$text\n\nQuestion: does a line lead to $what, and which one?",
-            Shape.all("page" to Shape.TEXT, "offers" to Shape.TEXT, "leads" to Shape.names(listOf("yes", "no")), "id" to Shape.numbers(listOf(0) + offered.map { it.id })))
+            Shape.needs(listOf("id", "leads"), "wants" to Shape.TEXT, "id" to Shape.numbers(listOf(0) + offered.map { it.id }), "opens" to Shape.TEXT, "leads" to Shape.names(listOf("yes", "no"))))
         return led(answer, offered)
     }
 
@@ -605,24 +591,13 @@ Form: {"page": <text>, "offers": <text>, "leads": "yes" or "no", "id": <number>}
 
     /** What the lines say, and which ones, or null when the page is about something else. */
     private fun states(text: String, proofs: List<Int>): JSONObject? {
-        if (wording == Wording.LINE) {
-            val answer = ask("""Task: find the lines of a page that answer a request. Each line starts with its number, such as L3, and "##" marks the heading of the lines below it.
+        val answer = ask("""Task: find the lines of a page that answer a request. Each line starts with its number, such as L3, and "##" marks the heading of the lines below it.
 - wants (text): the fact that the request asks for, with its thing and its day.
 - ids (numbers): the lines that come closest to that fact. The page can use other words or another language for it. A line that says there is nothing is a fact too.
 - states (text): the fact that those lines give, with its thing and its day, as the lines and their heading name them.
 - match (same or different): same when both are one fact about one thing on one day. different when the lines give another fact, or the fact of another thing or day.
 Form: {"wants": <text>, "ids": [<numbers>], "states": <text>, "match": "same" or "different"}""", "$request\n\nLines:\n$text\n\nQuestion: which lines answer the request?",
-                Shape.needs(listOf("ids", "match"), "wants" to Shape.TEXT, "ids" to Shape.list(proofs.map { it + 1 }), "states" to Shape.TEXT, "match" to Shape.names(listOf("same", "different"))))
-            return stated(answer)
-        }
-        val answer = ask("""Task: find the lines of a page that state what is wanted. Each line starts with its number, such as L3, and "##" marks the heading of the lines below it.
-- page (text): what this page is, in at most 8 words.
-- about (text): the thing and the day that its values belong to, as the page names them.
-- match (same or different): same when that is the thing and the day that is wanted.
-- ids (numbers): for same, the lines that state the value itself. Empty for different, and while the value is still behind a tab, a heading or a button.
-- answer (text): what those lines say.
-Form: {"page": <text>, "about": <text>, "match": "same" or "different", "ids": [<numbers>], "answer": <text>}""", "${about()}\n\nLines:\n$text\n\nQuestion: which lines state ${wish.what}?",
-            Shape.needs(listOf("match"), "page" to Shape.TEXT, "about" to Shape.TEXT, "match" to Shape.names(listOf("same", "different")), "ids" to Shape.list(proofs.map { it + 1 }), "answer" to Shape.TEXT))
+            Shape.needs(listOf("ids", "match"), "wants" to Shape.TEXT, "ids" to Shape.list(proofs.map { it + 1 }), "states" to Shape.TEXT, "match" to Shape.names(listOf("same", "different"))))
         return stated(answer)
     }
 
@@ -709,18 +684,13 @@ Form: {"page": <text>, "about": <text>, "match": "same" or "different", "ids": [
             .ifEmpty { shown.indices.filter { it !in off && shown[it] !in menu && !shown[it].startsWith("## ") } }
         if (proofs.isEmpty()) return null
         val text = shown.indices.filter { it !in off }.joinToString("\n") { (if (shown[it].startsWith("## ")) "\n" else "") + "L${it + 1}: ${shown[it]}" }
-        val reply = (if (wording != Wording.TODAY) states(text, proofs) else Plan.json(ask("""Find the lines on a page of a phone app that answer a question. Each line starts with its number, such as L3, and "##" marks the heading of the lines below it.
-- An answer line says what the user wants to know: a time, an amount, a name, or that there is nothing, such as "No events today".
-- It is about the day and the thing in the question. In a list with (on) and (off), (on) is what is active.
-- The name of a page, a tab or a button belongs to the way there.
-- `ids`: the numbers of the answer lines. Empty when the page is about something else.
-- `answer`: what those lines say, in a few words.
-Shape: {"ids": [<numbers>], "answer": <text>}""",
-            "It is now ${Plan.now()}.\n$question\n\nLines:\n$text",
-            Shape.needs(listOf("ids"), "ids" to Shape.list(proofs.map { it + 1 }), "answer" to Shape.TEXT)))) ?: return null
+        val reply = states(text, proofs) ?: return null
         val ids = NUMBER_ANY.findAll(reply.optString("ids")).mapNotNull { it.value.toIntOrNull()?.minus(1) }.filter { it in proofs }.distinct().sorted().take(Shape.MOST).toList()
         say("Lines with the answer: ${ids.map { it + 1 }}")
         if (ids.isEmpty()) return null
+        // A small model takes the day beside the right one. The lines and their heading say which day they are about.
+        val about = ids.map { shown[it] } + listOfNotNull(shown.take(ids.first()).lastOrNull { it.startsWith("## ") })
+        if (Plan.otherDay(plan.goal, about.joinToString("\n"))) { say("Those lines are about another day"); return null }
         return reply.optString("answer").replace(LINE_NUMBER, "").trim() to ids
     }
 

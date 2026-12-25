@@ -68,8 +68,6 @@ class TaskService : Service() {
     @Volatile private var app: String? = null
     /** Nothing may come to the user's screen, because they are using it. */
     @Volatile private var quiet = false
-    /** Which set of instructions to try, see [Walk.Wording]. */
-    @Volatile private var wording = Walk.Wording.FORM
     /** Gemini goes on where Gemma finds nothing. Google then gets the text of the app's screens, so it is never set for [Actions.personal] apps. */
     @Volatile private var fallback = false
     /** Gemma didn't find the way, and Gemini goes on. */
@@ -121,7 +119,6 @@ class TaskService : Service() {
         val npu = intent?.getBooleanExtra(NPU, false) ?: false
         val gemini = intent?.getStringExtra(GEMINI)
         quiet = intent?.getBooleanExtra(QUIET, false) ?: false
-        wording = Walk.Wording.entries.firstOrNull { it.name.equals(intent?.getStringExtra(WORDING), ignoreCase = true) } ?: Walk.Wording.FORM
         fallback = intent?.getBooleanExtra(FALLBACK, false) ?: false
         handing = false
         val saved = intent?.getStringExtra(PAGES)
@@ -355,7 +352,7 @@ class TaskService : Service() {
                 toEvent(plan, ask)
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
                 // Without thinking, a small model loses its way when it has to plan and act at once.
-                plan to if (thinking == 0) Walk(plan, ask, ::say, wording) else null
+                plan to if (thinking == 0) Walk(plan, ask, ::say) else null
             }
             fun known(s: Screen) = planned.isCompleted && runCatching { planned.getCompleted().second?.knows(s) }.getOrNull() == true
             try {
@@ -492,7 +489,6 @@ class TaskService : Service() {
         /** For phone tests: `am start-foreground-service -n <package>/.task.TaskService --es goal "..." --ez small true --ez npu true --ez quiet true`. */
         private const val QUIET = "quiet"
         private const val FALLBACK = "fallback"
-        private const val WORDING = "wording"
         /** Asks about the saved pages instead, as the `pages` probe does: `--es pages real,form,line,way`. */
         private const val PAGES = "pages"
         private const val THINKING = "thinking"
