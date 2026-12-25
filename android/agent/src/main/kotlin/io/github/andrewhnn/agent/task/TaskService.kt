@@ -290,7 +290,14 @@ class TaskService : Service() {
 
     private suspend fun handOver(phone: IPhoneService, display: Int, component: String, app: String, done: Done): String {
         while (true) {
-            withTimeoutOrNull(KEEP_MS) { opened.receive() } ?: return "${done.text}\nIt waited ${KEEP_MS / 60_000} minutes, so I closed the app again."
+            if (withTimeoutOrNull(KEEP_MS) { opened.receive() } == null) {
+                // The user asked early and comes back later. The app doesn't have to run for that, because the steps can be done again.
+                phone.leave(display)
+                say("The app is closed again until the user comes back")
+                withTimeoutOrNull(LATER_MS) { opened.receive() } ?: return "${done.text}\nThat was a while ago, so ask again for how it is now."
+                phone.launch(0, component)
+                break
+            }
             // Nothing may be tapped in an app that the user is using.
             if (phone.changed(display, 0) == IPhoneService.GONE) return "Stopped, because you opened the app yourself. ${done.text}"
             when (phone.show(display)) {
@@ -469,7 +476,9 @@ class TaskService : Service() {
         private const val AWAKE_MS = 6 * 60_000L
         private val DIGITS = Regex("\\d+")
         /** How long a finished app waits on the hidden display. */
-        private const val KEEP_MS = 10 * 60_000L
+        private const val KEEP_MS = 30 * 60_000L
+        /** How long Open works after that. */
+        private const val LATER_MS = 2 * 60 * 60_000L
         private const val GOAL = "goal"
         private const val SMALL = "small"
         private const val NPU = "npu"
