@@ -68,6 +68,7 @@ screen, because another phone or a system update can refuse a hidden one.
   reads the others. Its words come from the request, and code adds the numbers, limits, days and "don't" parts that the
   model left out. "Done" needs a line or a switch with the thing's own name in the wanted state. Otherwise the user gets the last tap, with what
   to check.
+- A button that doesn't say what it is for, such as "Install" or "Follow", only counts when the wanted name stands on it, in its list entry or above it (`Walk.whose`). An advert has the same button.
 - Typing presses Enter only in a search field (`Guard.enters`), and in the fields of a ride or an order. Enter anywhere else can send a message.
   Other goals only type into a search, because many fields save at once. What the user wrote stays.
 - `About` sorts each line of "About you" once into place, ride, food or other. Code fills in a ride from it, and a model only gets the

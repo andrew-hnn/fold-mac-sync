@@ -336,7 +336,7 @@ class WalkTest {
         assertEquals("tap \"Top charts\"", walk.name(walk.choose(store("For you", "Top charts"))))
         assertEquals("tap \"1, Some App\"", walk.name(walk.choose(store("1, Some App", "2, Other App"))))
         assertEquals(true, "Opened so far: Top charts" in asked.last())
-        assertEquals(Walk.Move.End("Ready: most popular app, get. Tap \"Install\" yourself."), walk.choose(store("Some App", "Install", "About this app")))
+        assertEquals(Walk.Move.End("Ready: most popular app, get, which is \"Some App\". Tap \"Install\" yourself."), walk.choose(store("Some App", "Install", "About this app")))
         // A goal can be reached on the first page, and a page that leads nowhere is left again.
         fun other(shows: String) = Walk(plan(Plan.Kind.OTHER, "make the font size large", """{"thing":"font size","wanted":"large"}"""), chooser("Display", shows), {})
         assertEquals(Walk.Move.End("Done: Font size: large"), other("large").choose(screen("Font size: large", "Display")))
@@ -398,6 +398,27 @@ class WalkTest {
         // A page that really lies on top still hides what is below it.
         val below = Node("app", right = 1000, bottom = 2000, children = rows(0))
         assertEquals(false, page(below, 200).items.any { it.label.startsWith("Row 0 ") })
+    }
+
+    @Test fun neverHandsOverTheButtonOfSomethingElse() {
+        fun store(vararg lines: String) = Screen.of(Node("com.android.vending", right = 1000, bottom = 2000, children =
+            lines.mapIndexed { i, t -> Node("com.android.vending", t, "", 0, i * 100, 1000, i * 100 + 100, tappable = true, button = true) }))
+        fun walk() = Walk(plan(Plan.Kind.OTHER, "install rednote on the play store", """{"thing":"rednote","wanted":"install"}"""), chooser("Install"), {})
+        // The button of an advert.
+        val home = walk()
+        assertEquals("tap \"Search\"", home.name(home.choose(store("Some Game", "Install", "Install on more devices", "Search"))))
+        assertEquals(Walk.Move.End("Ready: rednote, install. Tap \"Install\" yourself."), walk().choose(store("rednote", "Install", "About this app")))
+        // A row with facts about an app opens its page, also when it counts as a button.
+        val row = store("Top free", "1, Some Game, Action, Star rating: 4.6")
+        assertEquals(listOf("1, Some Game, Action, Star rating: 4.6"), row.items.filter { Guard.taps(it, row, Plan.Kind.OTHER) }.map { it.label })
+    }
+
+    @Test fun aBigPictureWithItsNameIsOneChoice() {
+        fun tile(name: String, left: Int, on: Boolean) = Node("app", "", "", left, 200, left + 480, 1000, tappable = true, children = listOf(Node("app", name, "", left, 850, left + 480, 900), Node("app", "", "", left, 920, left + 480, 980, choice = true, on = on)))
+        val s = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(tile("Light", 0, false), tile("Dark", 500, true), Node("app", "Dark mode schedule", "", 0, 1200, 1000, 1300, tappable = true))))
+        assertEquals(listOf("Light", "Dark"), s.items.filter { it.choice }.map { it.label })
+        val walk = Walk(plan(Plan.Kind.OTHER, "turn off dark mode", """{"thing":"dark mode"}"""), chooser("nothing"), {})
+        assertEquals(Walk.Move.End("Ready: dark mode. Tap \"Light\" yourself."), walk.choose(s))
     }
 
     @Test fun tapsAFieldThatOnlyOpensTheSearch() {

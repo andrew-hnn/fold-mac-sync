@@ -322,7 +322,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         if (guessed > 0 && guessed++ == 1) return Move.Wait
         val near = s.items.filter { !it.field && !HERE.containsMatchIn(it.label) && fresh(it) && (km(it.label) ?: 1.0) in NEAR_KM..FAR_KM.toDouble() }
         // The word for a school is in its name. Any other place, or one of two schools, only the user knows.
-        val guess = (if (guessed == 0 && plain(to) in SCHOOL) near.filter { A_SCHOOL.containsMatchIn(it.label) }.distinctBy { it.label }.singleOrNull() else null) ?: return Move.End("I need you: Which place is \"$to\"? ${near.filter { A_SCHOOL.containsMatchIn(it.label) }.map { it.label.substringBefore(',').take(40) }.distinct().take(3).let { if (it.size < 2) "" else "I see ${it.joinToString(" and ") { n -> "\"$n\"" }}. " }}Write its name or address.${if (farAway.isEmpty()) "" else " I ask because $farAway."}")
+        val guess = (if (guessed == 0 && plain(to) in SCHOOL) near.filter { A_SCHOOL.containsMatchIn(it.label) }.distinctBy { it.label }.singleOrNull() else null) ?: return Move.End("I need you: Which place is \"$to\"? ${near.filter { A_SCHOOL.containsMatchIn(it.label) }.map { it.label.substringBefore(',').substringBefore(" - ").trim() }.distinct().take(3).let { if (it.size < 2) "" else "I see ${it.joinToString(" and ") { n -> "\"$n\"" }}. " }}Write its name or address.${if (farAway.isEmpty()) "" else " I ask because $farAway."}")
         guessed = 1
         from = "recent"
         note = "took a recent place for \"$to\"" + if (farAway.isEmpty()) "" else ", because $farAway"
@@ -497,7 +497,7 @@ Shape: {"id": <the number of the ride, or 0>}""",
         wish.shown(s)?.let { plan.at = plan.steps.size; return Move.End("Done: ${it.label}") }
         if (tried.isNotEmpty() && wish.on == null && opens(plan.goal) && (wish.wanted.isEmpty() || OPENS.matches(wish.wanted)) && s.items.any { !it.target && Wish.same(it.label, wish.thing) }) return Move.End("Done: ${wish.thing} is open.")
         val gone = left(s)
-        val lines = s.items.filter { it.label !in gone && (Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) || Guard.last(it, s, plan.kind)) }
+        val lines = s.items.filter { it.label !in gone && (Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) || Guard.last(it, s, plan.kind) && (!Guard.bare(it, s) || whose(it, s) != null)) }
         val line = if (tried.size == FAR) null else direct(lines, s) ?: leads(lines, wish.what) ?: searchable(s)
         if (line == null) return if (atEnd || tried.size == FAR || scrolls++ == 3) leave() else Move.Scroll
         if (!Guard.last(line, s, plan.kind) && !wish.another(line)) return onward(line, s)
@@ -522,7 +522,20 @@ Shape: {"id": <the number of the ride, or 0>}""",
         if (line.choice && line.on && wish.on != null) return Move.End("I need you: ${Wish.name(line)} is selected already$check. Is that what you want?")
         // A choice that says something else than what was asked for.
         if (wish.another(line)) return Move.End("I need you: I don't see \"${wish.wanted}\" here. Is \"${line.label}\" what you want?")
-        return Move.End("Ready: ${wish.what}$check. Tap \"${line.label}\" yourself.")
+        // The user reads this without the page, so it says what the button belongs to.
+        val name = if (Guard.bare(line, s)) whose(line, s)?.takeIf { !Wish.same(it, wish.thing) && !Wish.has(line.label, it) } else null
+        return Move.End("Ready: ${wish.what}${name?.let { ", which is \"$it\"" }.orEmpty()}$check. Tap \"${line.label}\" yourself.")
+    }
+
+    /**
+     * The name of what a button such as "Install" belongs to, or null when that isn't what is wanted: the name stands on the button, in
+     * the same entry of a list, or above it. The page of a row that was opened has the name from that row.
+     */
+    private fun whose(line: Screen.Item, s: Screen): String? {
+        if (Wish.has(line.label, wish.thing)) return wish.thing
+        val near = s.items.filter { it != line && !it.field && if (line.entry != 0) it.entry == line.entry else it.y <= line.y }
+        val opened = tried.lastOrNull()?.split(", ").orEmpty().takeIf { it.size > 1 }.orEmpty().filter { p -> p.any(Char::isLetter) }
+        return near.firstOrNull { i -> Wish.has(i.label, wish.thing) || opened.any { Wish.same(it, Wish.name(i)) } }?.let(Wish::name)
     }
 
     /** The search field of an app is a way to anything in it, when no line leads there. */

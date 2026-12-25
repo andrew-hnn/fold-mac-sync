@@ -176,8 +176,8 @@ class Screen private constructor(val app: String, val width: Int, val height: In
             shown(n).forEach { walk(it, above, entry) }
             return
         }
-        // A tappable row is one item with all its words. A tappable page isn't.
-        val row = n.field || n.tappable && n.bottom - n.top < height / 3
+        // A tappable row is one item with all its words, and so is a big picture with its name. A tappable page isn't.
+        val row = n.field || n.tappable && (n.bottom - n.top < height / 3 || n.bottom - n.top < height / 2 && labels(n) in 1..3)
         // What stands inside a row isn't walked through.
         if (n.spins || row && spinning(n)) spins = true
         val said = if (row) once(words(n)).joinToString(", ") else clean(n.text).takeIf { it !in above }.orEmpty()
