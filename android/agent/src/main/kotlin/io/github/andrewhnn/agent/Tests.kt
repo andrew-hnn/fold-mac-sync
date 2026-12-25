@@ -229,8 +229,9 @@ internal fun pages(ctx: Context, vision: String, width: Int, only: String, say: 
             val question = asked[0].trim()
             val node = Node.parse(JSONObject(File(folder, "$case.json").readText()))
             val screen = Screen.of(node)
-            fun walk(ask: Ask, wording: Walk.Wording = Walk.Wording.TODAY) = Walk(Plan(Plan.Kind.LOOKUP, question).also { it.filled = JSONObject().put("question", question) }, ask, say, wording)
             val think = Ask { rules, situation, shape -> Gemma.decide(loaded.engine, rules, situation, shape) }
+            val wish by lazy { Plan(Plan.Kind.LOOKUP, question).also { it.fill(think) }.filled }
+            fun walk(ask: Ask, wording: Walk.Wording = Walk.Wording.TODAY) = Walk(Plan(Plan.Kind.LOOKUP, question).also { it.filled = wish }, ask, say, wording)
             val free = Ask { rules, situation, _ -> Gemma.decide(loaded.engine, rules, situation) }
             // Further lines, such as "without: 31%", take the answer off the page. Then the only right answer is none.
             val bare = asked.drop(1).filter { it.startsWith("without:") }.takeIf { it.isNotEmpty() }?.fold(node) { n, l -> n.without(l.removePrefix("without:").trim()) }?.let(Screen::of)

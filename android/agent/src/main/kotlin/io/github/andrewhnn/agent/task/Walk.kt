@@ -10,9 +10,9 @@ import java.text.Normalizer
 /**
  * Walks a small model through a task. Code knows what comes next and what is still missing. The model only says where it is
  * and which line fits one question, each time without memory of earlier screens. An order and a ride have the steps that any
- * app for them has. For every other goal the model wrote the steps itself, into the plan's form. Nothing here names an app. [ask] is the model: rules, situation and the shape of the answer in, JSON out.
+ * app for them has. Every other goal goes one page at a time, towards what has to be true at the end, see [Wish]. Nothing here names an app. [ask] is the model: rules, situation and the shape of the answer in, JSON out.
  */
-class Walk(private val plan: Plan, private val ask: Ask, private val say: (String) -> Unit, private val wording: Wording = Wording.TODAY) {
+class Walk(private val plan: Plan, private val ask: Ask, private val say: (String) -> Unit, private val wording: Wording = Wording.FORM) {
     sealed interface Move {
         data class Tap(val item: Screen.Item) : Move
         data class Type(val item: Screen.Item, val text: String) : Move
@@ -32,6 +32,10 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
     /** The last scroll moved nothing, so another one won't either. */
     private var atEnd = false
     private var note = ""
+
+    /** The way to the goal wasn't found, so someone else could still find it. */
+    var lost = false
+        private set
 
     /** What was done, to repeat it on another screen. */
     val acts = mutableListOf<Act>()
@@ -147,7 +151,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         val (guesses, opened) = guessed to opening
         val before = closed
         val goal = placed
-        val path = done.toList()
+        val path = given.toList()
         val (links, deep) = tried.toSet() to depth
         val (offers, all) = list.toMap() to listed
         val (offer, shown) = chosen to options
@@ -164,7 +168,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             wanted.clear(); wanted += left
             inside = ride[0]; saved = ride[1]; recent = ride[2]; typed = ride[3]; switched = ride[4]; started = ride[5]; entering = ride[6]; placed = goal
             guessed = guesses; opening = opened; closed = before
-            done.clear(); done += path
+            given.clear(); given += path
             tried.clear(); tried += links; depth = deep
         }
     }
@@ -427,40 +431,70 @@ Shape: {"id": <the number of the ride, or 0>}""",
 
     // Anything else
 
-    private val steps = list("steps")
-    /** What was tapped on the way here, by name. */
-    private val done = mutableListOf<String>()
     private val looking = plan.kind == Plan.Kind.LOOKUP
-    private val outcome = want("outcome")
+    private val wish = plan.wish
+    /** Details that were tried once. What the page still doesn't show at the end is for the user to check. */
+    private val given = mutableListOf<String>()
 
     /**
-     * Any other goal, one page at a time like a look-up: what shows that it is reached, or else the next tap towards it. The last tap
-     * stays the user's.
+     * Any other goal, one page at a time: whether it is reached already, from the first page on, or else the next tap towards it. The
+     * last tap stays the user's, once the page shows the details or has nothing to set them with.
      */
     private fun other(s: Screen): Move {
-        plan.at = minOf(done.size + 1, plan.steps.size)
-        // Only what was opened or typed can have changed something, so the first page isn't the outcome yet.
-        if (done.isNotEmpty() && outcome.isNotEmpty()) choose(s.items.filter { !it.field }, "The goal is reached when this is true: $outcome. Which line shows that it is true now?") { true }?.let { return Move.End("Done: ${first(it)}") }
-        val hint = (if (steps.isEmpty()) "" else " The way may be: ${steps.joinToString(", then ")}.") + if (done.isEmpty()) "" else " Done so far: ${done.joinToString(", then ")}."
-        val line = pick(s.items.filter { it.label !in tried && (Guard.taps(it, s, plan.kind) || Guard.last(it, s, plan.kind)) }, "The goal: ${plan.goal}.$hint Which line is the next one to tap for the goal?")
-        if (line == null) return when {
-            scrolls++ < 3 && !atEnd -> Move.Scroll
-            depth > 0 -> { depth--; scrolls = 0; done.removeLastOrNull(); Move.Back }
-            else -> Move.End(stuck("I can't find the way to that in this app"))
+        // A switch says itself how it is, so that needs no model.
+        s.items.filter { it.switch && named(it.label, wish.thing) }.singleOrNull()?.takeIf { wish.on != null }?.let { return end(it, s) }
+        if (wish.on == null && asked.add(s.items.map { it.label })) reached(s)?.let { plan.at = plan.steps.size; return Move.End("Done: ${it.label}") }
+        val line = if (tried.size == FAR) null else leads(s.items.filter { it.label !in tried && (Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) || Guard.last(it, s, plan.kind)) }, wish.what) ?: searchable(s)
+        if (line == null) return if (atEnd || tried.size == FAR || scrolls++ == 3) leave() else Move.Scroll
+        if (!Guard.last(line, s, plan.kind)) return onward(line, s)
+        plan.at = plan.steps.size - 1
+        for (detail in wish.missing(s).filter { it !in given }) {
+            given += detail
+            leads(s.items.filter { it.label !in tried && it.label != line.label && Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) }, detail)?.let { return use(it, detail) }
         }
-        if (Guard.last(line, s, plan.kind)) return Move.End("Ready: ${s.items.firstOrNull { !it.field && it != line }?.let(::first).orEmpty()}. Tap \"${line.label}\" yourself.")
+        return end(line, s)
+    }
+
+    /** [line] is the last tap, or it shows that nothing is left to do. */
+    private fun end(line: Screen.Item, s: Screen): Move {
+        plan.at = plan.steps.size
+        if (line.switch && wish.on == line.on) return Move.End("Done: ${line.label.removeSuffix(" (on)").removeSuffix(" (off)")} is ${if (line.on) "on" else "off"}.")
+        val check = wish.missing(s)
+        return Move.End("Ready: ${wish.what}${if (check.isEmpty()) "" else " (check: ${check.joinToString(", ")})"}. Tap \"${line.label}\" yourself.")
+    }
+
+    /** The line that shows that the goal is reached, or null. */
+    private fun reached(s: Screen): Screen.Item? {
+        val (text, seen) = fitting(s.items.filter { !it.field }) { true }
+        if (seen.isEmpty()) return null
+        val answer = ask("""Task: find the line showing that something is true now. Each line has a number in brackets. (...) is its state, such as (on) or (selected).
+- wants (text): what should be true, and about which thing.
+- id (number): the line that comes closest to showing it.
+- states (text): what that line shows about which thing. A value, a status or a state says how it is. The name of a button says what a tap would do.
+- match (same or different): same when the line shows that thing as it is wanted. different for another thing, another state, or something that a tap would still have to do.
+Form: {"wants": <text>, "id": <number>, "states": <text>, "match": "same" or "different"}""", "${about()}\n\nLines:\n$text\n\nQuestion: is this true now: ${wish.what}?",
+            Shape.needs(listOf("id", "match"), "wants" to Shape.TEXT, "id" to Shape.numbers(listOf(0) + seen.map { it.id }), "states" to Shape.TEXT, "match" to Shape.names(listOf("same", "different"))))
+        val id = NUMBER_ANY.find(stated(answer)?.optString("id").orEmpty())?.value?.toIntOrNull()
+        return seen.firstOrNull { it.id == id }
+    }
+
+    /** The search field of an app is a way to anything in it, when no line leads there. */
+    private fun searchable(s: Screen) = s.items.firstOrNull { it.field && Guard.searches(it) && it.label !in tried && Guard.types(it, plan.kind) && fresh(it) }
+
+    /** Opens [line], which leads to what is wanted. */
+    private fun onward(line: Screen.Item, s: Screen): Move {
+        plan.at = if (s.items.any { named(it.label, wish.thing) }) 2.coerceAtMost(plan.steps.size - 1) else 1
         tried += line.label
         depth++
         scrolls = 0
-        done += first(line)
-        return use(line, "Goal: ${plan.goal}")
+        return if (line.field && Guard.searches(line)) Move.Type(line, wish.thing) else use(line, wish.what)
     }
 
     /** Taps [line], or types the few words that [purpose] needs into it. */
     private fun use(line: Screen.Item, purpose: String): Move {
         if (!line.field) return Move.Tap(line)
         val text = Plan.json(ask("Fill in a text field in a phone app with the few words that the step needs.\nShape: {\"text\": <what to type>}",
-            "$purpose\nField: ${line.label}", Shape.all("text" to Shape.TEXT)))?.optString("text").orEmpty().trim()
+            "Request: ${plan.goal}\nStep: $purpose\nField: ${line.label}", Shape.all("text" to Shape.TEXT)))?.optString("text").orEmpty().trim()
         return if (text.isEmpty()) Move.Tap(line) else Move.Type(line, text)
     }
 
@@ -471,7 +505,7 @@ Shape: {"id": <the number of the ride, or 0>}""",
     private val asked = mutableSetOf<List<String>>()
     private var missed = 0
     private var away = 0
-    private val question = "The user asked: ${Plan.dated(plan.goal)}\nThat means: ${Plan.dated(want("question"))}"
+    private val question = "The user asked: ${Plan.dated(plan.goal)}"
 
     /** What was opened on the way to the answer, right or wrong, and how many pages deep this is. */
     private val tried = linkedSetOf<String>()
@@ -482,16 +516,9 @@ Shape: {"id": <the number of the ride, or 0>}""",
      * seeing the app is a guess. A page that leads nowhere is left again, and after a few of them the user is asked.
      */
     private fun way(s: Screen): Move {
-        plan.at = minOf(tried.size + 1, plan.steps.size)
         val lines = s.items.filter { it.label !in tried && Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) }
-        val hint = if (steps.isEmpty()) "" else " It may be under: ${steps.joinToString(", then ")}."
-        val line = if (tried.size == FAR) null else if (wording != Wording.TODAY) leads(lines) else pick(lines, "The user wants to know: ${want("question").ifEmpty { plan.goal }}.$hint Which line opens the page with the answer?")
-        if (line != null) {
-            tried += line.label
-            depth++
-            scrolls = 0
-            return use(line, "The user wants to know: ${want("question").ifEmpty { plan.goal }}")
-        }
+        val line = if (tried.size == FAR) null else (if (wording != Wording.TODAY) leads(lines, wish.what) else pick(lines, "The user wants to know: ${plan.goal}. Which line opens the page with the answer?")) ?: searchable(s)
+        if (line != null) return onward(line, s)
         // Nothing leads further from here, so the answer can only be further down.
         if (atEnd || tried.size == FAR && scrolls >= 3) return leave()
         return if (scrolls++ < 3 && !WHOLE.containsMatchIn(plan.goal)) Move.Scroll else read(s)
@@ -502,19 +529,11 @@ Shape: {"id": <the number of the ride, or 0>}""",
     /** [FORM] lets the model say what a page is before it chooses. [LINE] lets it name the closest line first, then say what that line is about. */
     enum class Wording { TODAY, FORM, LINE }
 
-    /** What the request is about and what to know about it, so that each question can name it. */
-    private val aim: Pair<String, String> by lazy {
-        val form = Plan.json(ask("""Task: say what a request is about.
-- subject (text): the person, place, app or thing that the request asks about.
-- value (text): what the user wants to know about the subject.
-Every word is taken from the request.
-Form: {"subject": <text>, "value": <text>}""", "Request: ${Plan.dated(plan.goal)}", Shape.all("subject" to Shape.TEXT, "value" to Shape.TEXT)))
-        ((form?.optString("subject").orEmpty().ifEmpty { plan.goal }) to form?.optString("value").orEmpty().ifEmpty { "the answer" }).also { say("Wanted: ${it.second} of ${it.first}") }
-    }
     private val request get() = "Request: ${Plan.dated(plan.goal)}\nNow: ${Plan.now()}" + if (tried.isEmpty()) "" else "\nOpened so far: ${tried.joinToString(", then ")}"
-    private fun about() = "$request\nWanted: ${aim.second} of ${aim.first}"
+    private fun about() = "$request\nWanted: ${wish.what}" + if (wish.details.isEmpty()) "" else "\nDetails: ${wish.details.joinToString(", ")}"
 
-    private fun leads(items: List<Screen.Item>): Screen.Item? {
+    /** The line that leads to [what], or null when these are about other things. */
+    private fun leads(items: List<Screen.Item>, what: String): Screen.Item? {
         val lines = items.filter(::fresh)
         val marked = lines.any { it.target }
         val (text, seen) = fitting(lines) { it.target || !marked }
@@ -526,7 +545,7 @@ Form: {"subject": <text>, "value": <text>}""", "Request: ${Plan.dated(plan.goal)
 - id (number): the line that most likely opens that page, or a page on the way there. A menu, a list or a search field that can hold it counts.
 - opens (text): what is behind that line, judged by its name.
 - leads (yes or no): yes when what is wanted belongs there. no when that is about another thing.
-Form: {"wants": <text>, "id": <number>, "opens": <text>, "leads": "yes" or "no"}""", "$request\n\nLines:\n$text\n\nQuestion: which line leads to what the request asks for?",
+Form: {"wants": <text>, "id": <number>, "opens": <text>, "leads": "yes" or "no"}""", "$request\n\nLines:\n$text\n\nQuestion: which line leads to $what?",
                 Shape.needs(listOf("id", "leads"), "wants" to Shape.TEXT, "id" to Shape.numbers(listOf(0) + offered.map { it.id }), "opens" to Shape.TEXT, "leads" to Shape.names(listOf("yes", "no"))))
             return led(answer, offered)
         }
@@ -535,7 +554,7 @@ Form: {"wants": <text>, "id": <number>, "opens": <text>, "leads": "yes" or "no"}
 - offers (text): the kind of thing its lines are, such as services, places, settings or results.
 - leads (yes or no): yes when the name of a line says that it opens or searches for what is wanted. no when the lines are about other things.
 - id (number): for yes, the number of that line. For no, 0.
-Form: {"page": <text>, "offers": <text>, "leads": "yes" or "no", "id": <number>}""", "${about()}\n\nLines:\n$text\n\nQuestion: does a line lead to ${aim.second} of ${aim.first}, and which one?",
+Form: {"page": <text>, "offers": <text>, "leads": "yes" or "no", "id": <number>}""", "${about()}\n\nLines:\n$text\n\nQuestion: does a line lead to $what, and which one?",
             Shape.all("page" to Shape.TEXT, "offers" to Shape.TEXT, "leads" to Shape.names(listOf("yes", "no")), "id" to Shape.numbers(listOf(0) + offered.map { it.id })))
         return led(answer, offered)
     }
@@ -565,7 +584,7 @@ Form: {"wants": <text>, "ids": [<numbers>], "states": <text>, "match": "same" or
 - match (same or different): same when that is the thing and the day that is wanted.
 - ids (numbers): for same, the lines that state the value itself. Empty for different, and while the value is still behind a tab, a heading or a button.
 - answer (text): what those lines say.
-Form: {"page": <text>, "about": <text>, "match": "same" or "different", "ids": [<numbers>], "answer": <text>}""", "${about()}\n\nLines:\n$text\n\nQuestion: which lines state ${aim.second} of ${aim.first}?",
+Form: {"page": <text>, "about": <text>, "match": "same" or "different", "ids": [<numbers>], "answer": <text>}""", "${about()}\n\nLines:\n$text\n\nQuestion: which lines state ${wish.what}?",
             Shape.needs(listOf("match"), "page" to Shape.TEXT, "about" to Shape.TEXT, "match" to Shape.names(listOf("same", "different")), "ids" to Shape.list(proofs.map { it + 1 }), "answer" to Shape.TEXT))
         return stated(answer)
     }
@@ -577,7 +596,7 @@ Form: {"page": <text>, "about": <text>, "match": "same" or "different", "ids": [
 
     /** This page and what is below it don't have the answer. */
     private fun leave(): Move {
-        if (depth == 0 || tried.size == FAR || missed++ == 2) return Move.End(NOWHERE)
+        if (depth == 0 || tried.size == FAR || missed++ == 1) return Move.End(NOWHERE).also { lost = true }
         depth--
         scrolls = 0
         return Move.Back
@@ -745,7 +764,7 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
     }
 
     private fun stuckAt(where: String) = Move.End(stuck("I don't know how to go on from $where"))
-    private fun stuck(why: String) = "I got stuck: $why. Gemini may manage it."
+    private fun stuck(why: String) = "I got stuck: $why.".also { lost = true }
 
     private fun list(name: String): List<String> = plan.filled.optJSONArray(name)?.let { a -> (0 until a.length()).map { a.optString(it).trim() } }.orEmpty().filter { it.isNotEmpty() }
     private fun want(name: String) = plan.filled.optString(name).trim().let { if (it == "null") "" else it }

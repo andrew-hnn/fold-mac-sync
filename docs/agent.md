@@ -16,7 +16,7 @@ the whole task to Google's `agy` CLI on the user's personal plan. It also hosts 
 3. **Hands.** In order of preference: our own apps' bound services, AppFunctions, app links and intents, then reading and
    tapping the screen. The last one runs through Shizuku and reads a screen in about 0.1 s.
 4. **Everyday tasks.** Opening apps and single-step commands first. Then goals inside other apps, such as
-   ordering food, with no script per app: Gemma works out the steps itself, and this is being tested. Payment always stops for the user.
+   ordering food, with no script per app: Gemma finds the way page by page, and this is being tested. Payment always stops for the user.
 5. **agy fallback.** Agent gives agy a whole task and offers it phone tools over MCP. Google's terms allow the unmodified CLI
    headless or as a subagent, and forbid using it as a raw model behind another agent's loop, so Agent must not call it once
    per step. Sign-in uses `agy login --no-browser`. Agent never reads or reuses its tokens.
@@ -83,12 +83,12 @@ last one, the price must be on the screen, and price and time must fit the goal.
 
 Gemma without thinking doesn't plan at all. `Walk` knows the steps of a ride and of an order, for any app, and asks Gemma one small question
 at a time: which kind of page is this, and which line is the one for the next step. Code compares prices, checks limits and stops loops.
-For any other
-goal Gemma first writes 2 to 6 steps itself, and is then walked through them the same way, so it isn't limited to known kinds of tasks.
+Any other
+goal goes page by page towards one list of what has to be true at the end, so it isn't limited to known kinds of tasks.
 Installing an app is a last tap for the user, like booking.
 
 A lookup asks something an app can show, such as today's schedule. On each screen Gemma is first asked whether the answer is there
-already, because its own steps are only a guess at the way. Then code reads the page down to its end
+already, Then code reads the page down to its end
 and joins the parts, and Gemma answers from all of it at once. A lookup only looks: rows with a switch, buttons that end a task and text fields
 that aren't a search are blocked for both models. An installed web app (WebAPK) shows its pages in a browser's window, so that browser's window counts as the app's.
 

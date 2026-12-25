@@ -42,12 +42,14 @@ object Actions {
     /**
      * Whether an app shows what should stay on the phone, so that Gemini never works in it: calendar, mail, messages, contacts, calls,
      * pictures, files and social apps, and installed web apps, because those are usually a school's or a company's own. Android knows
-     * no kind for notes, health or banks.
+     * no kind for notes, health, money or passwords, so those go by their names.
      */
     fun personal(ctx: Context, app: String) = HiddenScreen.web(app) || PERSONAL.any { isA(ctx, app, it) } ||
         // Samsung's file app doesn't say that it is one, but it shows the downloads.
         listOf(Intent.ACTION_DIAL, DownloadManager.ACTION_VIEW_DOWNLOADS).any { action -> ctx.packageManager.queryIntentActivities(Intent(action), 0).any { it.activityInfo.packageName == app } } ||
-        runCatching { ctx.packageManager.getApplicationInfo(app, 0).category }.getOrNull() == ApplicationInfo.CATEGORY_SOCIAL
+        runCatching { ctx.packageManager.getApplicationInfo(app, 0).category }.getOrNull() == ApplicationInfo.CATEGORY_SOCIAL ||
+        PRIVATE.containsMatchIn("$app ${runCatching { ctx.packageManager.getApplicationInfo(app, 0).loadLabel(ctx.packageManager) }.getOrDefault("")}")
+    private val PRIVATE = Regex("(?i)bank|health|sức kh[oỏ]|fitness|medic|wallet|momo|zalopay|paypal|password|mật khẩu|authenticator|(?<![\\p{L}])(?:notes?|notion|obsidian|onenote|evernote|keep|ghi chú|ví)(?![\\p{L}])")
     fun calendar(ctx: Context, app: String) = isA(ctx, app, Intent.CATEGORY_APP_CALENDAR)
     private fun isA(ctx: Context, app: String, category: String) =
         ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(category), 0).any { it.activityInfo.packageName == app }

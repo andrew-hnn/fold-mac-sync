@@ -20,7 +20,7 @@ screen, because another phone or a system update can refuse a hidden one.
    On screens, `Guard` stays the limit, on the hidden screen too.
 3. **All options.** Agent reads the whole list, opens what hides more choices, and gives the model one clean list.
 4. **Live notification.** The steps the model works by, one segment of the progress bar each, then the options, with Stop.
-   For a ride or an order they are the numbered rules in `Plan`. For other goals they are the steps the model wrote. When the task ends: the result, and Open when the app is part of it.
+   For a ride or an order they are the numbered rules in `Plan`. For other goals it is the list of what has to be true at the end (`Wish`). When the task ends: the result, and Open when the app is part of it.
 5. **Handoff.** Giving the result back. The app moves from the hidden screen to the real one. When it loses its place, Agent repeats
    the saved steps there. It checks the price again and says so when it changed. The last tap stays the user's.
 6. **Watching.** The user says what matters ("tell me when a Saver bike drops under 45k"). Agent looks every 5 seconds, or as soon as the
@@ -40,16 +40,23 @@ screen, because another phone or a system update can refuse a hidden one.
 - `Walk` asks Gemma one small question at a time (`Ask`). Code checks each answer against a JSON schema (`Shape`), and only an
   answer that doesn't fit is asked for again with the schema forced, because forcing takes over a second longer on the NPU. Code keeps the state, and a tap that missed is decided again.
 - Every tap and every typing reads the page again first (`Hands.find`) and asks `Guard` about the page as it is then.
-- A look-up, and any goal but a ride or an order, has no fixed path. On each page, Gemma says which lines answer it or show that it is reached. When none do, it says which line leads
-  there, or none. After five opened pages the user is asked.
+- `Wish` is one list for every request but a ride or an order: the right thing by its name, how it is wanted, every detail, and the last tap
+  left to the user. Gemma takes the words from the request. Code drops words that aren't in the request, and adds a number that was left out.
+- Such a goal has no fixed path. On each page, from the first one on, Gemma says which lines answer it or show that it is reached. A switch
+  with the right name is read by code. When nothing shows it, Gemma says which line leads there, or none, and then the app's search is tried.
+  Before the last tap, details that the page doesn't show are set, or named as something to check. After two pages without a way, or five opened
+  pages, Gemma has lost its way.
+- `Walk.Wording` holds three sets of instructions until the saved pages have shown which is best. FORM is the default.
+- A destination counts only when half the words of its name, and all its numbers, are in the line.
 - Code does what a small model can't: it writes the date behind a weekday, turns milliseconds into times, and quotes the app's own lines
   when Gemma's answer has a number that they lack. Gemma doesn't check its own answers: that turned down right ones and passed wrong ones.
 - In a ride, and on any page with a price, `Guard` never taps a button that shows no words, only a name from the app's code. A ride only goes forward: once the destination is asked for,
   only places can be chosen, and after the pickup point `Walk` waits for the list of rides. The result names the place that was tapped, and
   without one it is a question.
 - What a task does is only logged after `adb shell setprop log.tag.AgentProbe DEBUG`, because the lines can hold an address.
-- `TaskService.begin` chooses the model before anything is loaded, so that the card can say who does the task. Gemma does rides, and
-  everything in calendar, mail, message and contact apps and installed web apps, whose screens never go to Gemini. Gemini does the rest.
+- `TaskService.begin` gives every task to Gemma first, which needs no internet. When it loses its way, the app closes and Gemini starts over
+  (`onward`), if the user is signed in. Never in `Actions.personal` apps: calendar, mail, messages, contacts, pictures, files, social apps and
+  installed web apps by their kind, and notes, health, money and password apps by their names. The card says so before the start.
 - `About` sorts each line of "About you" once into place, ride, food or other. Code fills in a ride from it, and a model only gets the
   lines that fit the kind of task.
 - `Agenda` answers questions about the user's calendar, read by `Calendar`, before anything else is tried. Code finds the days and writes the

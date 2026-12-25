@@ -32,8 +32,8 @@ sealed interface Asking {
     /** [level] is how loud it is now, from 0 to 1. */
     data class Listening(val level: Float = 0f) : Asking
     data object Thinking : Asking
-    /** More than a simple command. [app] is the app it names, or null. [first] is true until a first task was given to Gemini. [here] is true when Gemma does it on the phone, and [calendar] when the answer is in the calendar. */
-    data class Task(val text: String, val app: String?, val watch: Boolean = false, val first: Boolean = false, val here: Boolean = false, val calendar: Boolean = false, val checking: Boolean = false) : Asking
+    /** More than a simple command. [app] is the app it names, or null. [first] is true until a first task was given to Gemini. [here] is true when it stays on the phone, [local] when Gemma tries it there first, and [calendar] when the answer is in the calendar. */
+    data class Task(val text: String, val app: String?, val watch: Boolean = false, val first: Boolean = false, val here: Boolean = false, val local: Boolean = false, val calendar: Boolean = false, val checking: Boolean = false) : Asking
     data class Done(val text: String, val did: String) : Asking
     /** Something is missing. [fix] is the button that helps, and [text] can be corrected. */
     data class Trouble(val text: String, val title: String, val why: String, val fix: String, val kind: Missing) : Asking
@@ -84,14 +84,14 @@ fun AskCard(asking: Asking, on: AskActions, modifier: Modifier = Modifier) {
                     asking.here -> Words("Gemma does this one. What ${asking.app} shows stays on this phone." +
                         if (asking.watch) " Agent then watches ${asking.app} while the screen is on." else "", color = look.soft)
                     asking.first -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Words("Gemini does this one in ${asking.app}. It taps and types for you, and you still place every order. Google gets:", color = look.soft)
+                        Words((if (asking.local) "I work in ${asking.app} on this phone first. If I can’t find the way, Gemini takes over" else "Gemini does this one in ${asking.app}. It taps and types for you") + ", and you still place every order. ${if (asking.local) "Google then gets" else "Google gets"}:", color = look.soft)
                         Group {
                             Line("What you asked", back = look.pane)
                             Line("The text on ${asking.app}’s screens", "This can include your address", back = look.pane)
                             Line("Your About you", back = look.pane)
                         }
                     }
-                    else -> Words("Gemini does this one. Google gets the text on ${asking.app}’s screens, which can include your address, and your About you." +
+                    else -> Words((if (asking.local) "I try this on the phone first. Only if Gemini has to take over, Google gets the text" else "Gemini does this one. Google gets the text") + " on ${asking.app}’s screens, which can include your address, and your About you." +
                         if (asking.watch) " Agent then watches ${asking.app} while the screen is on." else "", color = look.soft)
                 }
                 Buttons {
