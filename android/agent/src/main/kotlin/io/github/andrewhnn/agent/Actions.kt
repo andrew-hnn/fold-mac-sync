@@ -41,10 +41,11 @@ object Actions {
      * pictures, files and social apps, and installed web apps, because those are usually a school's or a company's own. Android knows
      * no kind for notes, health or banks.
      */
-    fun personal(ctx: Context, app: String) = HiddenScreen.web(app) || PERSONAL.any { category ->
-        ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(category), 0).any { it.activityInfo.packageName == app }
-    } || ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_DIAL), 0).any { it.activityInfo.packageName == app } ||
+    fun personal(ctx: Context, app: String) = HiddenScreen.web(app) || PERSONAL.any { isA(ctx, app, it) } || ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_DIAL), 0).any { it.activityInfo.packageName == app } ||
         runCatching { ctx.packageManager.getApplicationInfo(app, 0).category }.getOrNull() == ApplicationInfo.CATEGORY_SOCIAL
+    fun calendar(ctx: Context, app: String) = isA(ctx, app, Intent.CATEGORY_APP_CALENDAR)
+    private fun isA(ctx: Context, app: String, category: String) =
+        ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(category), 0).any { it.activityInfo.packageName == app }
     private val PERSONAL = listOf(Intent.CATEGORY_APP_CALENDAR, Intent.CATEGORY_APP_EMAIL, Intent.CATEGORY_APP_MESSAGING, Intent.CATEGORY_APP_CONTACTS, Intent.CATEGORY_APP_GALLERY, Intent.CATEGORY_APP_FILES)
 
     /** What was done, or null when this needs Gemma or Gemini after all. */

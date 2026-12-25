@@ -43,6 +43,9 @@ screen, because another phone or a system update can refuse a hidden one.
   everything in calendar, mail, message and contact apps and installed web apps, whose screens never go to Gemini. Gemini does the rest.
 - `About` sorts each line of "About you" once into place, ride, food or other. Code fills in a ride from it, and a model only gets the
   lines that fit the kind of task.
+- `Agenda` answers questions about the user's calendar, read by `Calendar`, before anything else is tried. Code finds the days and writes the
+  answer from the events. Gemma only chooses when a request names one event. A ride to "my next meeting" gets that event's place. Only
+  Gemma sees events, never Gemini.
 - `PhoneUserService` makes the hidden display and works on it. `Hands` hides from the models which display they work on.
 - `giveBack` waits for Open, moves the app, and repeats the steps with `Replay` when the app started again.
 - A goal like "tell me when ..." first runs as a task, which opens the right page. `WatchService` then keeps that display.
