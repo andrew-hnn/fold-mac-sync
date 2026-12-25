@@ -77,7 +77,7 @@ final class WatchUnlocker: ObservableObject {
 
     init() {
         let defaults = UserDefaults.standard
-        defaults.register(defaults: [Keys.minRSSI: -70.0])
+        defaults.register(defaults: [Keys.minRSSI: -80.0])
         enabled = defaults.bool(forKey: Keys.enabled)
         minRSSI = defaults.double(forKey: Keys.minRSSI)
         lockOnLeave = defaults.bool(forKey: Keys.lockOnLeave)
