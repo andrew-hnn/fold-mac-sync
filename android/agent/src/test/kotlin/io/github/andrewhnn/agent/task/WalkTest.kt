@@ -540,7 +540,7 @@ class WalkTest {
         // The field comes before what the search suggests, and the line with the name before the model.
         assertEquals("type \"dark mode\"", walk.name(walk.choose(screen("Recent: battery", "field:Search settings"))))
         assertEquals("tap \"Dark mode, Display\"", walk.name(walk.choose(screen("field:Search settings", "Dark mode, Display", "Battery"))))
-        assertEquals("tap \"Battery\"", Walk(plan(Plan.Kind.LOOKUP, "battery", """{"thing":"battery"}"""), none, {}).let { it.name(it.choose(screen("Display", "Battery"))) })
+        assertEquals("tap \"Battery\"", Walk(plan(Plan.Kind.LOOKUP, "battery level", """{"thing":"battery level"}"""), none, {}).let { it.name(it.choose(screen("Display", "Battery"))) })
     }
 
     @Test fun asksBeforeARideAcrossTheCountry() {

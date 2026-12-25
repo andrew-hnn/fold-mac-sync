@@ -490,7 +490,9 @@ Shape: {"id": <the number of the ride, or 0>}""",
     /** The one line with the name of what is wanted needs no model. The first line can be the title of the page itself. */
     private fun direct(lines: List<Screen.Item>, s: Screen): Screen.Item? {
         val open = lines.filter { !it.field && fresh(it) && it != s.items.first() }
-        return open.filter { Wish.same(Wish.name(it), wish.thing) }.ifEmpty { open.filter { Wish.has(Wish.name(it), wish.thing) && Wish.words(Wish.name(it)).size <= Wish.words(wish.thing).size + 2 } }.singleOrNull()
+        return open.filter { Wish.same(Wish.name(it), wish.thing) }.ifEmpty { open.filter { Wish.has(Wish.name(it), wish.thing) && Wish.words(Wish.name(it)).size <= Wish.words(wish.thing).size + 2 } }
+            // "Battery" leads to the battery level, while "Size" can be the size of anything.
+            .ifEmpty { open.filter { val name = Wish.name(it); name.length > 2 && Wish.words(name).let { w -> w.isNotEmpty() && Wish.words(wish.thing).take(w.size) == w } } }.singleOrNull()
     }
 
     private fun search(s: Screen): Move? = if (!searching) null else { searching = false; s.items.firstOrNull { Guard.searches(it) && Guard.types(it, plan.kind) }?.let { onward(it, s) } }
