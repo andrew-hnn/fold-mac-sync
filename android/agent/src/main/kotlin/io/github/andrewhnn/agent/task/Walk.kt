@@ -127,8 +127,8 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         val move = close(screen) ?: when (plan.kind) {
             Plan.Kind.RIDE -> ride(screen)
             Plan.Kind.ORDER -> order(screen)
-            Plan.Kind.LOOKUP -> lookup(screen)
-            Plan.Kind.OTHER -> other(screen)
+            Plan.Kind.LOOKUP -> search(screen) ?: lookup(screen)
+            Plan.Kind.OTHER -> search(screen) ?: other(screen)
         }
         if (move == Move.Scroll && atEnd && !(plan.kind == Plan.Kind.RIDE && list.isNotEmpty())) return lost(screen)
         // Each question leaves these out already. This is the one place that every tap goes through.
@@ -153,6 +153,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         val goal = placed
         val path = given.toList()
         val (seen, misses) = asked.toSet() to missed
+        val open = searching
         val (links, deep) = tried.toSet() to depth
         val (offers, all) = list.toMap() to listed
         val (offer, shown) = chosen to options
@@ -170,7 +171,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             inside = ride[0]; saved = ride[1]; recent = ride[2]; typed = ride[3]; switched = ride[4]; started = ride[5]; entering = ride[6]; placed = goal
             guessed = guesses; opening = opened; closed = before
             given.clear(); given += path
-            asked.clear(); asked += seen; missed = misses
+            asked.clear(); asked += seen; missed = misses; searching = open
             tried.clear(); tried += links; depth = deep
         }
     }
@@ -256,6 +257,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
     private fun place(s: Screen): Move? {
         val to = want("destination").ifEmpty { return Move.End("I need you: Where do you want to go?") }
         named(s)?.let {
+            if (plain(to) !in PERSONAL) far(listOf(it))?.let { ask -> return ask }
             // A saved place in another city is probably an old one. Then a recent place can still fit.
             val far = Regex("(\\d+)(?:[.,]\\d+)? ?km").find(it.label)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { km -> km > FAR_KM && plain(to) in PERSONAL }
             if (far == null) { from = if (saved) "saved" else "request"; return go(it) }
@@ -271,6 +273,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             if (!typed) return if (waits++ < 3) Move.Wait else null
             val fits = s.items.filter { !it.field && fresh(it) && named(it.label, to) }
             if (fits.isEmpty()) return if (waits++ < 3) Move.Wait else Move.End("I need you: I can't find \"$to\" in this app. What is the place called there, or what is its address?")
+            far(fits)?.let { return it }
             fits.singleOrNull()?.let { return go(it) }
             return pick(fits, "Which line is the place \"$to\"? Take the one whose name matches best.", s)?.let(::go) ?: Move.End("I need you: Which one is \"$to\"? There is ${fits.take(4).joinToString("; ") { first(it) }}.")
         }
@@ -287,6 +290,9 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         note = "took a recent place for \"$to\"" + if (farAway.isEmpty()) "" else ", because $farAway"
         return go(guess)
     }
+
+    /** A place with the right name can be in another part of the country. */
+    private fun far(places: List<Screen.Item>) = places.minOfOrNull { km(it.label) ?: 0.0 }?.takeIf { it > TOO_FAR_KM }?.let { Move.End("I need you: The nearest \"${want("destination")}\" is ${it.toInt()} km away. Is that where you want to go?") }
 
     private fun km(label: String) = Regex("(\\d+(?:[.,]\\d+)?) ?(k?m)(?![\\p{L}])", RegexOption.IGNORE_CASE).find(label)?.let { m ->
         m.groupValues[1].replace(',', '.').toDoubleOrNull()?.let { if (m.groupValues[2].equals("m", ignoreCase = true)) it / 1_000 else it }
@@ -447,7 +453,8 @@ Shape: {"id": <the number of the ride, or 0>}""",
         if (wish.on != null) wish.switch(s)?.let { return end(it, s) }
         wish.shown(s)?.let { plan.at = plan.steps.size; return Move.End("Done: ${it.label}") }
         if (tried.isNotEmpty() && wish.on == null && opens(plan.goal) && (wish.wanted.isEmpty() || OPENS.matches(wish.wanted)) && s.items.any { !it.target && Wish.same(it.label, wish.thing) }) return Move.End("Done: ${wish.thing} is open.")
-        val line = if (tried.size == FAR) null else leads(s.items.filter { it.label !in tried && (Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) || Guard.last(it, s, plan.kind)) }, wish.what) ?: searchable(s)
+        val lines = s.items.filter { it.label !in tried && (Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) || Guard.last(it, s, plan.kind)) }
+        val line = if (tried.size == FAR) null else direct(lines, s) ?: leads(lines, wish.what) ?: searchable(s)
         if (line == null) return if (atEnd || tried.size == FAR || scrolls++ == 3) leave() else Move.Scroll
         if (!Guard.last(line, s, plan.kind) && !wish.another(line)) return onward(line, s)
         plan.at = plan.steps.size - 1
@@ -475,6 +482,18 @@ Shape: {"id": <the number of the ride, or 0>}""",
 
     /** The search field of an app is a way to anything in it, when no line leads there. */
     private fun searchable(s: Screen) = s.items.firstOrNull { Guard.searches(it) && it.label !in tried && Guard.types(it, plan.kind) && fresh(it) }
+        ?: s.items.firstOrNull { !it.field && OPENS_SEARCH.matches(Guard.split(it.label)) && it.label !in tried && Guard.taps(it, s, plan.kind) && fresh(it) }
+
+    /** The search of the app was opened, so its field comes next, before anything that it suggests. */
+    private var searching = false
+
+    /** The one line with the name of what is wanted needs no model. The first line can be the title of the page itself. */
+    private fun direct(lines: List<Screen.Item>, s: Screen): Screen.Item? {
+        val open = lines.filter { !it.field && fresh(it) && it != s.items.first() }
+        return open.filter { Wish.same(Wish.name(it), wish.thing) }.ifEmpty { open.filter { Wish.has(Wish.name(it), wish.thing) && Wish.words(Wish.name(it)).size <= Wish.words(wish.thing).size + 2 } }.singleOrNull()
+    }
+
+    private fun search(s: Screen): Move? = if (!searching) null else { searching = false; s.items.firstOrNull { Guard.searches(it) && Guard.types(it, plan.kind) }?.let { onward(it, s) } }
 
     /** Opens [line], which leads to what is wanted. */
     private fun onward(line: Screen.Item, s: Screen): Move {
@@ -482,6 +501,7 @@ Shape: {"id": <the number of the ride, or 0>}""",
         tried += line.label
         depth++
         scrolls = 0
+        searching = !line.field && OPENS_SEARCH.matches(Guard.split(line.label))
         return if (Guard.searches(line)) Move.Type(line, wish.thing) else use(line, wish.what)
     }
 
@@ -512,7 +532,7 @@ Shape: {"id": <the number of the ride, or 0>}""",
      */
     private fun way(s: Screen): Move {
         val lines = s.items.filter { it.label !in tried && Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) }
-        val line = if (tried.size == FAR) null else (if (wording != Wording.TODAY) leads(lines, wish.what) else pick(lines, "The user wants to know: ${plan.goal}. Which line opens the page with the answer?")) ?: searchable(s)
+        val line = if (tried.size == FAR) null else (if (wording != Wording.TODAY) direct(lines, s) ?: leads(lines, wish.what) else pick(lines, "The user wants to know: ${plan.goal}. Which line opens the page with the answer?")) ?: searchable(s)
         if (line != null) return onward(line, s)
         // Nothing leads further from here, so the answer can only be further down.
         if (atEnd || tried.size == FAR && scrolls >= 3) return leave()
@@ -781,6 +801,7 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
             val found = asked.count { it in there }
             return found > 0 && found * 2 >= asked.size && asked.filter { it[0].isDigit() }.all { it in there }
         }
+        private val OPENS_SEARCH = Regex("(?:search|find|tìm|tìm kiếm)(?: (?:settings|button|icon|btn|cài đặt|trong cài đặt|in settings))?", RegexOption.IGNORE_CASE)
         fun opens(goal: String) = OPENS.matches(goal.trim())
         /** The page itself is what the user wants. */
         private val OPENS = Regex("(?:open|show|see|view|go to|mở|xem|vào)(?: .*)?", RegexOption.IGNORE_CASE)
@@ -796,6 +817,8 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
         private const val SETTLE_MS = 1_500L
         private const val KEY_BACK = 4
         private const val FAR_KM = 30
+        /** Nobody takes a ride this far without saying so. */
+        private const val TOO_FAR_KM = 100
         /** Pages that a look-up opens at most. */
         private const val FAR = 5
         private const val NOWHERE = "I need you: I didn't find that on the pages I opened. Where in the app is it?"
