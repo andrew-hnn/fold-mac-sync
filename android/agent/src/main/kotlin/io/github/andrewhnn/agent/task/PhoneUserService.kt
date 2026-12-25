@@ -251,7 +251,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             HiddenScreen.Start.OPEN -> {}
         }
         val before = tasks.filter { it.app == app && it.display == HiddenScreen.REAL }
-        h.borrowed += before.map { it.id }
+        // Any card of the user's, because a link can bring over another app's too.
+        h.borrowed += tasks.filter { it.display == HiddenScreen.REAL }.map { it.id }
         fun there() = tasks().any { HiddenScreen.shows(it, app) && it.display == display }
         val page = before.firstOrNull { HiddenScreen.web(app) && HiddenScreen.shows(it, app) }
         var arrived = false
