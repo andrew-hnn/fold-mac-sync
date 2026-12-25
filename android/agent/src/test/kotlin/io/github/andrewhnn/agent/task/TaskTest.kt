@@ -192,8 +192,10 @@ class TaskTest {
     }
 
     @Test fun knowsARideBeforeAnyModelIsLoaded() {
-        for (goal in listOf("Đặt xe máy tới trường trên Grab", "Book a normal bike to school in Grab", "Grab car to the airport", "gọi xe về nhà")) assertEquals(goal, true, Plan.saysRide(goal))
-        for (goal in listOf("Order a phở on Grab", "Báo cho tôi khi xe máy trên Grab dưới 45k", "What's my schedule for today?", "Find a video on how to ride a bike", "send my card to Lan")) assertEquals(goal, false, Plan.saysRide(goal))
+        for (goal in listOf("Đặt xe máy tới trường trên Grab", "Book a normal bike to school in Grab", "Grab car to the airport", "gọi xe về nhà",
+            "Đưa tôi đến trường bằng xe máy", "Take me to school by bike", "Đặt Grab đến trường", "Get me a ride home", "Đặt xe máy trên Grab", "GrabBike tới trường")) assertEquals(goal, true, Plan.saysRide(goal))
+        for (goal in listOf("Order a phở on Grab", "Báo cho tôi khi xe máy trên Grab dưới 45k", "What's my schedule for today?", "Find a video on how to ride a bike", "send my card to Lan",
+            "Đặt vé xe về quê trên Vexere", "Find a car charger to buy on Shopee", "Tìm xe đẩy em bé rồi thêm đến giỏ", "How long is the bike route to Fansipan in Google Maps", "Tìm video sửa xe đi đường dài trên YouTube", "Đặt phở cho tôi, để trước xe rồi đi")) assertEquals(goal, false, Plan.saysRide(goal))
     }
 
     @Test fun putsAPlaceIntoTheGoal() {
