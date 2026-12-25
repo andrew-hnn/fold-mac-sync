@@ -90,7 +90,7 @@ Expected, to be tested:
   TOUCH_FEEDBACK_DISABLED, DESTROY_CONTENT_ON_REMOVAL. Not ALWAYS_UNLOCKED: with the phone locked or the screen off,
   watching pauses. Not OWN_DISPLAY_GROUP: such a display gets its own sleep timeout and may lock the phone when it ends.
 - An `ImageReader` that throws its pictures away keeps the app drawing.
-- The same size and density as the real screen, so that the app doesn't restart when it moves. Folding the phone still restarts it.
+- The hidden screen has a size of its own, so an app can start its page again when it moves to the real screen. Folding the phone restarts it too.
 - Moving: `startActivityFromRecents` with display 0, then `am display move-stack`, then a new launch.
 - Reading: `getWindowsOnAllDisplays` with FLAG_RETRIEVE_INTERACTIVE_WINDOWS, every window in order, because popups are windows too.
 - `input -d <display>`, and the keyboard policy HIDE, so that no keyboard appears on the real screen.
