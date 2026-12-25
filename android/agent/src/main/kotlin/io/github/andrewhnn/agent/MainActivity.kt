@@ -218,7 +218,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
             fun has(name: String) = ctx.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
             val news = withContext(Dispatchers.IO) { Gemma.finishDownload(ctx); Gemma.available(ctx) to Gemma.downloaded(ctx) }
             setup = setup.copy(
-                mic = has(Manifest.permission.RECORD_AUDIO), contacts = has(Manifest.permission.READ_CONTACTS), notifications = has(Manifest.permission.POST_NOTIFICATIONS),
+                mic = has(Manifest.permission.RECORD_AUDIO), contacts = has(Manifest.permission.READ_CONTACTS), calendar = has(Manifest.permission.READ_CALENDAR), notifications = has(Manifest.permission.POST_NOTIFICATIONS),
                 shizukuRuns = Phone.running(), screenControl = Phone.problem() == null,
                 model = news.first, modelNews = news.second?.let { "Downloading, %.1f of 3.5 GB".format(it / 1e9) }.orEmpty(),
                 wake = WakeService.wanted(ctx) && has(Manifest.permission.RECORD_AUDIO),
@@ -235,6 +235,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
     val on = object : SetupActions {
         override fun mic() = permission.launch(Manifest.permission.RECORD_AUDIO)
         override fun contacts() = permission.launch(Manifest.permission.READ_CONTACTS)
+        override fun calendar() = permission.launch(Manifest.permission.READ_CALENDAR)
         override fun notifications() = permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         override fun vietnamese() = Speech.download(ctx, Speech.VIETNAMESE) { speechNews = it }
         override fun screenControl() { if (Phone.running()) Phone.askPermission() else ctx.packageManager.getLaunchIntentForPackage(Phone.SHIZUKU)?.let(ctx::go) }

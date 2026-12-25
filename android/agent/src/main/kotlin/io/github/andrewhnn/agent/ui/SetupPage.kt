@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 data class Setup(
     val mic: Boolean = false,
     val contacts: Boolean = false,
+    val calendar: Boolean = false,
     val notifications: Boolean = false,
     val vietnamese: Boolean? = null,
     val english: Boolean? = null,
@@ -44,6 +45,7 @@ data class Setup(
 interface SetupActions {
     fun mic()
     fun contacts()
+    fun calendar()
     fun notifications()
     fun vietnamese()
     fun screenControl()
@@ -66,6 +68,7 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
                 Line("Vietnamese", setup.speechNews.ifEmpty { "Speech to text on this phone" }) { State(setup.vietnamese, "Ready", "Download", on::vietnamese) }
                 Line("English", if (setup.english == false) "Download it in Android’s speech settings" else "Speech to text on this phone") { if (setup.english == true) Ready("Ready") }
                 Line("Contacts", "So it knows who you mean. Names stay on this phone.") { State(setup.contacts, "On", "Allow", on::contacts) }
+                Line("Calendar", "Answers questions about your day, and finds the place of an event. It’s only read, on this phone.") { State(setup.calendar, "On", "Allow", on::calendar) }
             }
             Group("Working inside other apps") {
                 Line("Screen control", if (setup.shizukuRuns) "Uses Shizuku" else "Start Shizuku first. A restart of the phone turns it off.") {

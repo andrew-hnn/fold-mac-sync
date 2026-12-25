@@ -86,6 +86,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         val target = args.optString("id").toIntOrNull()?.let(now::item)
         tapped = target?.label.orEmpty()
         val looking = plan.kind == Plan.Kind.LOOKUP
+        if (name in listOf("scroll_down", "scroll_up", "back") && !phone.still(app)) return look("Nothing was done.")
         return when (name) {
             "read_screen" -> look("")
             "tap" -> when {
@@ -245,8 +246,11 @@ fun Hands.find(item: Screen.Item, app: String, allowed: (Screen.Item, Screen) ->
     val same = now.items.filter { words(it) == words(item) && it.field == item.field }
         // Of several with one name, only the one in the same place.
         .let { all -> if (all.size > 1) all.filter { kotlin.math.abs(it.y - item.y) < now.height / 20 && kotlin.math.abs(it.x - item.x) < now.width / 10 } else all }
-    return same.singleOrNull()?.takeIf { allowed(it, now) }
+    return (same.singleOrNull() ?: same.firstOrNull { it.x == item.x && it.y == item.y })?.takeIf { allowed(it, now) }
 }
+
+/** Whether [app] is still in front, before something that isn't aimed at a line. The user can only change that on the real screen. */
+fun Hands.still(app: String) = hidden || runCatching { read().app == app }.getOrDefault(false)
 
 /** Taps [item] if [find] still finds it. */
 fun Hands.touch(item: Screen.Item, app: String, allowed: (Screen.Item, Screen) -> Boolean): Boolean = find(item, app, allowed)?.also { tap(it.x, it.y) } != null

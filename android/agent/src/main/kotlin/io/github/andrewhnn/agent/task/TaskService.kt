@@ -11,6 +11,7 @@ import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.andrewhnn.agent.Actions
+import io.github.andrewhnn.agent.Calendar
 import io.github.andrewhnn.agent.Agy
 import io.github.andrewhnn.agent.GEMINI as AGY_MODEL
 import io.github.andrewhnn.agent.Gemma
@@ -42,6 +43,7 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.time.LocalDateTime
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -113,7 +115,7 @@ class TaskService : Service() {
         job = scope.launch {
             // It closes its app first.
             old?.join()
-            val result = try { byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu) } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
+            val result = try { byCalendar(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu) } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
             if (stopped) return@launch // Another task can be running by now.
             say(result)
             Work.update { it.copy(outcome = Outcome.of(result), ask = null) }
@@ -128,6 +130,30 @@ class TaskService : Service() {
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    /** Answers a question about the user's calendar, which stays on the phone. Null for any other goal. Gemma only loads when it has to choose. */
+    private fun byCalendar(goal: String): String? {
+        if (!calendar(this, goal)) return null
+        if (!Calendar.allowed(this)) return "Allow the calendar for Agent in Setup first."
+        Work.update { it.copy(route = Route.FUNCTION) }
+        step("Reading your calendar")
+        val now = LocalDateTime.now()
+        val days = Agenda.days(goal, now.toLocalDate())
+        val loaded = lazy { check(Gemma.npuReady(this)) { "Finding one event needs Gemma, which isn't on this phone." }; Gemma.openNpu(this, small = true) }
+        try {
+            return Agenda.answer(goal, Calendar.events(this, days), days, now) { rules, situation, shape -> Gemma.decide(loaded.value.engine, rules, situation, shape) }
+        } finally { if (loaded.isInitialized()) loaded.value.engine.close() }
+    }
+
+    /** A ride to "my next meeting" goes to the place in the calendar. Without one, the user is asked where to. */
+    private fun toEvent(plan: Plan, ask: Ask) {
+        val said = plan.filled.optString("destination")
+        if (plan.kind != Plan.Kind.RIDE || !Agenda.event(said)) return
+        val now = LocalDateTime.now()
+        val place = if (!Calendar.allowed(this)) null else Agenda.place(said, Calendar.events(this, Agenda.Days(now.toLocalDate(), now.toLocalDate().plusDays(1), true)), now, ask)
+        say(if (place == null) "No event with a place fits." else "The place of the event is used.")
+        plan.filled.put("destination", place.orEmpty())
     }
 
     /** Tries the functions other apps offer. Null when none fits. Only Gemma on the NPU chooses, because the GPU makes Android close other apps. */
@@ -278,6 +304,7 @@ class TaskService : Service() {
                 model.set(loaded)
                 say("Loaded on ${loaded.backend} in ${loaded.loadMs} ms")
                 val plan = Plan.make(goal, label, Profile.sorted(this@TaskService, ask), ask)
+                toEvent(plan, ask)
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
                 // Without thinking, a small model loses its way when it has to plan and act at once.
                 plan to if (thinking == 0) Walk(plan, ask, ::say) else null
@@ -306,6 +333,8 @@ class TaskService : Service() {
     private suspend fun askGemini(goal: String, model: String): String {
         val (label, packageName) = Actions.appIn(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
         Phone.problem()?.let { return it }
+        // Whoever started it.
+        if (Actions.personal(this, packageName)) return "What $label shows stays on this phone, so Gemini doesn't work in it."
         if (!Agy.signedIn(this)) return "Sign in to Gemini in Agent first."
         // So that Gemini only gets the lines that fit. The model is gone again before agy starts.
         if (Profile.unsorted(this) && Gemma.npuReady(this)) runCatching {
@@ -432,7 +461,10 @@ class TaskService : Service() {
          * Whether Gemma does [goal] on the phone. It knows the way through a ride and is faster there, and what [Actions.personal]
          * apps show stays on the phone. Everything else has to be found in the app, which only Gemini does well.
          */
-        fun here(ctx: Context, goal: String): Boolean = Plan.saysRide(goal) && Gemma.npuReady(ctx) || Actions.appIn(ctx, goal)?.let { Actions.personal(ctx, it.second) } == true
+        fun here(ctx: Context, goal: String): Boolean = calendar(ctx, goal) || Plan.saysRide(goal) && Gemma.npuReady(ctx) || Actions.appIn(ctx, goal)?.let { Actions.personal(ctx, it.second) } == true
+
+        /** Whether Agent answers [goal] from the calendar itself: no app is named, or only the calendar app. */
+        fun calendar(ctx: Context, goal: String) = Agenda.asks(goal) && !Watch.asked(goal) && Actions.appIn(ctx, goal)?.let { Actions.calendar(ctx, it.second) } != false
 
         /** Starts the task with the model that fits it. */
         fun begin(ctx: Context, goal: String) { if (here(ctx, goal)) start(ctx, goal, small = true, npu = true) else startGemini(ctx, goal, AGY_MODEL) }

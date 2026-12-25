@@ -83,7 +83,8 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             say("Step $step: ${name(move)}, chosen in ${System.currentTimeMillis() - t0} ms")
             // The line has moved or gone since, so nothing was tapped, and the next look decides again.
             val field = (move as? Move.Type)?.let { phone.find(it.item, app) { i, _ -> Guard.types(i, plan.kind) } }
-            if (move is Move.Tap && !phone.touch(move.item, app) { i, s -> Guard.taps(i, s, plan.kind) } || move is Move.Type && field == null) {
+            if (move is Move.Tap && !phone.touch(move.item, app) { i, s -> Guard.taps(i, s, plan.kind) } || move is Move.Type && field == null ||
+                (move == Move.Scroll || move == Move.Up || move == Move.Back) && !phone.still(app)) {
                 say("That line isn't there any more")
                 undo()
                 if (++misses == 3) return stuck("the page keeps changing")

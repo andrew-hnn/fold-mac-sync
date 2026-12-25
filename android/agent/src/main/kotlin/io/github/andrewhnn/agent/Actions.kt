@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -36,13 +37,16 @@ object Actions {
     }
 
     /**
-     * Whether an app shows what should stay on the phone, so that Gemini never works in it: calendar, mail, messages and contacts,
-     * and installed web apps, because those are usually a school's or a company's own.
+     * Whether an app shows what should stay on the phone, so that Gemini never works in it: calendar, mail, messages, contacts, calls,
+     * pictures, files and social apps, and installed web apps, because those are usually a school's or a company's own. Android knows
+     * no kind for notes, health or banks.
      */
-    fun personal(ctx: Context, app: String) = HiddenScreen.web(app) || PERSONAL.any { category ->
+    fun personal(ctx: Context, app: String) = HiddenScreen.web(app) || PERSONAL.any { isA(ctx, app, it) } || ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_DIAL), 0).any { it.activityInfo.packageName == app } ||
+        runCatching { ctx.packageManager.getApplicationInfo(app, 0).category }.getOrNull() == ApplicationInfo.CATEGORY_SOCIAL
+    fun calendar(ctx: Context, app: String) = isA(ctx, app, Intent.CATEGORY_APP_CALENDAR)
+    private fun isA(ctx: Context, app: String, category: String) =
         ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(category), 0).any { it.activityInfo.packageName == app }
-    }
-    private val PERSONAL = listOf(Intent.CATEGORY_APP_CALENDAR, Intent.CATEGORY_APP_EMAIL, Intent.CATEGORY_APP_MESSAGING, Intent.CATEGORY_APP_CONTACTS)
+    private val PERSONAL = listOf(Intent.CATEGORY_APP_CALENDAR, Intent.CATEGORY_APP_EMAIL, Intent.CATEGORY_APP_MESSAGING, Intent.CATEGORY_APP_CONTACTS, Intent.CATEGORY_APP_GALLERY, Intent.CATEGORY_APP_FILES)
 
     /** What was done, or null when this needs Gemma or Gemini after all. */
     fun run(ctx: Context, command: Command): String? = try {

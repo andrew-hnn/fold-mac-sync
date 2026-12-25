@@ -31,8 +31,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import io.github.andrewhnn.agent.task.Agenda
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Phone
+import io.github.andrewhnn.agent.task.Plan
 import io.github.andrewhnn.agent.task.TaskService
 import io.github.andrewhnn.agent.task.Work
 import io.github.andrewhnn.agent.task.watch.Watch
@@ -113,12 +115,12 @@ private class Asker(
     }
 
     private fun task(text: String) {
-        asking = Asking.Task(text, Actions.appIn(ctx, text)?.first, Watch.asked(text), first = !prefs.getBoolean("explained", false), here = TaskService.here(ctx, text))
+        asking = Asking.Task(text, Actions.appIn(ctx, text)?.first, Watch.asked(text), first = !prefs.getBoolean("explained", false), here = TaskService.here(ctx, text), calendar = TaskService.calendar(ctx, text))
     }
 
     override fun edit(text: String) {
         asking = when (val now = asking) {
-            is Asking.Task -> now.copy(text = text, app = Actions.appIn(ctx, text)?.first, watch = Watch.asked(text), here = TaskService.here(ctx, text))
+            is Asking.Task -> now.copy(text = text, app = Actions.appIn(ctx, text)?.first, watch = Watch.asked(text), here = TaskService.here(ctx, text), calendar = TaskService.calendar(ctx, text))
             is Asking.Trouble -> now.copy(text = text)
             else -> return
         }
@@ -131,16 +133,36 @@ private class Asker(
             val text = now.text.trim()
             // A correction can have made it a simple command.
             withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }?.let { return@run act(text, it) }
+            if (now.calendar || Plan.saysRide(text) && Agenda.event(text)) {
+                val go = { if (now.calendar) begin(text) else start(text, now) }
+                return@run when {
+                    Calendar.allowed(ctx) -> go()
+                    // The overlay can't ask, so Agent's own page goes on with it.
+                    askPermission == null -> open(MainActivity.HOME, text)
+                    else -> askPermission.invoke(Manifest.permission.READ_CALENDAR) {
+                        // A ride goes on without it, and asks where to.
+                        if (Calendar.allowed(ctx) || !now.calendar) go()
+                        else trouble(text, Missing.PERSON, "I can’t see your calendar", "Allow the calendar for Agent in Setup. What it says stays on this phone.", "Try again")
+                    }
+                }
+            }
+            start(text, now)
+        }
+    }
+
+    private fun begin(text: String) = withNotifications { TaskService.begin(ctx, text); onStarted() }
+
+    private fun start(text: String, now: Asking.Task) {
+        run {
             when {
                 Phone.problem() != null && !Phone.running() ->
                     trouble(text, Missing.SHIZUKU, "Start Shizuku first", "It lets me work inside other apps, and it stops when the phone restarts. Apps, timers and calls still work.", "Open Shizuku")
                 Phone.problem() != null -> trouble(text, Missing.PERMISSION, "Allow screen control", "I need it to work in ${now.app}.", "Allow")
                 now.here && !Gemma.npuReady(ctx) -> trouble(text, Missing.PERSON, "I can’t do this one yet", "What ${now.app} shows stays on this phone, so Gemini doesn’t get it, and Gemma isn’t installed for this phone’s chip.", "Try again")
                 !now.here && !signedIn() -> trouble(text, Missing.SIGN_IN, "Sign in to Gemini first", "It does the tapping inside ${now.app}. Apps, timers and calls work without it.", "Sign in")
-                else -> withNotifications {
+                else -> {
                     if (!now.here) prefs.edit().putBoolean("explained", true).apply()
-                    TaskService.begin(ctx, text)
-                    onStarted()
+                    begin(text)
                 }
             }
         }

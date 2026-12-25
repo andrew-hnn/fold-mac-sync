@@ -223,8 +223,15 @@ class Plan(val kind: Kind, val goal: String) {
         }
 
         /** "đặt xe tới ...", "a bike to ...". Read by code, because the user sees which model does a task before any model is loaded. */
-        fun saysRide(goal: String) = RIDE.containsMatchIn(Normalizer.normalize(goal, Normalizer.Form.NFC))
-        private val RIDE = Regex("(?:bike|(?<![\\p{L}])(?:car|ride|taxi|xe|moto))(?![\\p{L}]).*(?<![\\p{L}])(?:to|tới|đến|đi|về|ra)(?![\\p{L}])", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        fun saysRide(goal: String) = Normalizer.normalize(goal, Normalizer.Form.NFC).let { said -> !NO_RIDE.containsMatchIn(said) && RIDES.any { it.containsMatchIn(said) } }
+        private const val VEHICLE = "(?:bike|(?<![\\p{L}])(?:car|ride|taxi|xe máy|xe ôm|ô tô|xe hơi|moto))(?![\\p{L}])"
+        private const val TO = "(?<![\\p{L}])(?:to|tới|đến|đi|về|ra)(?![\\p{L}])"
+        private const val GET = "(?<![\\p{L}])(?:đặt|gọi|bắt|đưa|chở|book|call|get|take|order|need|grab\\p{L}*)(?![\\p{L}])"
+        private val RIDES = listOf("$GET.*$VEHICLE.*$TO", "$GET.*$TO.*$VEHICLE", "$GET.*(?<![\\p{L}])ride home(?![\\p{L}])", "(?<![\\p{L}])grab(?:bike|car) $TO",
+            "(?<![\\p{L}])(?:đặt|gọi|bắt) (?:(?:một |1 )?(?:chiếc |con )?xe|taxi|grab(?:bike|car))(?![\\p{L}])", "(?<![\\p{L}])(?:đặt|gọi|bắt|book|call|take|get)(?: a)? grab $TO")
+            .map { Regex(it, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)) }
+        /** Things for a vehicle, tickets, and searches. */
+        private val NO_RIDE = Regex("(?<![\\p{L}])(?:vé|tickets?|xe (?:đẩy|đạp|khách|tải)|sửa xe|chargers?|sạc|videos?|buy|mua|giỏ|cart|basket|route|how long|bao lâu|find|tìm)(?![\\p{L}])", RegexOption.IGNORE_CASE)
 
         fun saysTier(goal: String) = Normalizer.normalize(goal, Normalizer.Form.NFC).let { said -> TIERS.values.any { it.containsMatchIn(said) } }
         private val TIERS = mapOf(
