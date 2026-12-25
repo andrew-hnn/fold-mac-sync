@@ -94,6 +94,17 @@ that aren't a search are blocked for both models. An installed web app (WebAPK) 
 
 Every question is a fresh conversation. The probes `screen` and `walk` save screens and try the questions on them without touching an app.
 
+## Photos
+"Photos of me on December 10" goes to the search inside Google Photos, which knows the user's faces and places. Google removed
+whole-library search from its API for other apps, and Photos' only app function opens a page. So Agent opens Photos on the hidden
+screen, taps Search, types the question and leaves the results open for the user (`Photos`). Code does all of it. No model sees the page.
+
+Only requests with a sign that the photos are the user's own count: a day, "of me", "my", or the app's name. Sending, deleting, editing
+or taking a photo is another task. `Past` works out the days: "Tuesday" is the last one, and a date without a year the latest that has been.
+
+Not tried on the phone yet: the names of the search entry and field, whether "me" works there, whether a range of days does, and how long an
+answer takes. The backup is to ask the Gemini app, which has its own connection to Google Photos.
+
 ## Running agy
 Agent downloads agy from Google when it is first needed, checks the sha512 from Google's manifest, and never ships it in the
 APK. It is a native Android binary (about 221 MB) and needs no Node. Node would only serve MCP plugins that use `npx`; if we

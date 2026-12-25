@@ -32,8 +32,8 @@ sealed interface Asking {
     /** [level] is how loud it is now, from 0 to 1. */
     data class Listening(val level: Float = 0f) : Asking
     data object Thinking : Asking
-    /** More than a simple command. [app] is the app it names, or null. [first] is true until a first task was given to Gemini. [here] is true when it stays on the phone, [local] when Gemma tries it there first, and [calendar] when the answer is in the calendar. */
-    data class Task(val text: String, val app: String?, val watch: Boolean = false, val first: Boolean = false, val here: Boolean = false, val local: Boolean = false, val calendar: Boolean = false, val checking: Boolean = false) : Asking
+    /** More than a simple command. [app] is the app it names, or null. [first] is true until a first task was given to Gemini. [here] is true when it stays on the phone, [local] when Gemma tries it there first, [calendar] when the answer is in the calendar, and [photos] when it is in Google Photos. */
+    data class Task(val text: String, val app: String?, val watch: Boolean = false, val first: Boolean = false, val here: Boolean = false, val local: Boolean = false, val calendar: Boolean = false, val photos: Boolean = false, val checking: Boolean = false) : Asking
     data class Done(val text: String, val did: String) : Asking
     /** Something is missing. [fix] is the button that helps, and [text] can be corrected. */
     data class Trouble(val text: String, val title: String, val why: String, val fix: String, val kind: Missing) : Asking
@@ -80,6 +80,7 @@ fun AskCard(asking: Asking, on: AskActions, modifier: Modifier = Modifier) {
                 Said(asking.text, on::edit)
                 when {
                     asking.calendar -> Words("I look in your calendar. What it says stays on this phone.", color = look.soft)
+                    asking.photos -> Words("I search in Google Photos and leave the results open for you. Google Photos gets the search, and nothing else goes to Google.", color = look.soft)
                     asking.app == null -> Words("I don’t see an app in this. Add its name to work in it, or ask Gemini. Google then gets this question.", color = look.soft)
                     asking.here -> Words("Gemma does this one. What ${asking.app} shows stays on this phone." +
                         if (asking.watch) " Agent then watches ${asking.app} while the screen is on." else "", color = look.soft)

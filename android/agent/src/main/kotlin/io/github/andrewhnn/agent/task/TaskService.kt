@@ -129,7 +129,7 @@ class TaskService : Service() {
         job = scope.launch {
             // It closes its app first.
             old?.join()
-            val result = try { if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else byCalendar(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
+            val result = try { if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else byCalendar(goal) ?: byPhotos(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
             if (stopped) return@launch // Another task can be running by now.
             say(result)
             Work.update { it.copy(outcome = Outcome.of(result), ask = null) }
@@ -183,6 +183,17 @@ class TaskService : Service() {
         plan.filled.put("destination", place.orEmpty())
     }
 
+    /** Searches the user's photos in Google Photos and gives them the page with the results. Null for any other goal. Code does it all, so nothing of it goes to a model. */
+    private suspend fun byPhotos(goal: String): String? {
+        if (!photos(this, goal)) return null
+        Phone.problem()?.let { return it }
+        val search = Photos(goal)
+        return inApp(label(Photos.APP), Photos.APP) { hands ->
+            step("Searching your photos")
+            Done(search.search(hands, Photos.APP, ::say).text, again = { real -> search.search(real, Photos.APP, ::say).let { end -> end.text.takeIf { !end.found && !it.startsWith("Answer: ") } } })
+        }
+    }
+
     /** Tries the functions other apps offer. Null when none fits. Only Gemma on the NPU chooses, because the GPU makes Android close other apps. */
     private suspend fun byFunction(goal: String): String? {
         if (Watch.asked(goal) || !Gemma.npuReady(this) || Phone.problem() != null) return null
@@ -227,7 +238,8 @@ class TaskService : Service() {
     }
 
     /** What a model did in the app, and what there was to choose from. */
-    private class Done(val text: String, val acts: List<Act> = emptyList(), val options: List<Option> = emptyList(), val kind: Plan.Kind = Plan.Kind.OTHER, /** Nothing was found, so there is nothing to give back. */ val lost: Boolean = false)
+    private class Done(val text: String, val acts: List<Act> = emptyList(), val options: List<Option> = emptyList(), val kind: Plan.Kind = Plan.Kind.OTHER, /** Nothing was found, so there is nothing to give back. */ val lost: Boolean = false,
+        /** Does it once more on the real screen, for what isn't repeated by [acts]. Null when it worked, else what to tell the user. */ val again: (suspend (Hands) -> String?)? = null)
 
     /** Runs [block] in the app, on a hidden display when the phone allows one and else on the real one, and gives back the app. */
     private suspend fun inApp(label: String, app: String, known: (Screen) -> Boolean = { false }, block: suspend (Hands) -> Done): String = Phone.use(this) { phone ->
@@ -304,7 +316,8 @@ class TaskService : Service() {
         step("Doing the same steps again on your screen")
         val hands = DisplayHands(phone, web = Actions.web(this, app))
         waitFor(hands, app)
-        Replay(done.acts, app, hands, ::say, done.kind).run()?.let { return "I need you: $it" }
+        if (done.again != null) done.again.invoke(hands)?.let { return it }
+        else Replay(done.acts, app, hands, ::say, done.kind).run()?.let { return "I need you: $it" }
         return done.text + priceNow(phone, app, done)
     }
 
@@ -499,11 +512,18 @@ class TaskService : Service() {
         fun hidden(ctx: Context) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).getBoolean("hidden", true)
         fun setHidden(ctx: Context, on: Boolean) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).edit().putBoolean("hidden", on).apply()
 
-        /** Whether [goal] stays on the phone, whatever happens: it is about the calendar, or names an app of [Actions.personal]. */
-        fun here(ctx: Context, goal: String): Boolean = calendar(ctx, goal) || Actions.appsIn(ctx, goal).any { Actions.personal(ctx, it.second) }
+        /** Whether [goal] stays on the phone, whatever happens: it is about the calendar or the user's photos, or names an app of [Actions.personal]. */
+        fun here(ctx: Context, goal: String): Boolean = own(ctx, goal) || Actions.appsIn(ctx, goal).any { Actions.personal(ctx, it.second) }
 
         /** Whether Agent answers [goal] from the calendar itself: no app is named, or only the calendar app. */
-        fun calendar(ctx: Context, goal: String) = Agenda.asks(goal) && !Watch.asked(goal) && Actions.appIn(ctx, goal)?.let { Actions.calendar(ctx, it.second) } != false
+        fun calendar(ctx: Context, goal: String) = !photos(ctx, goal) && Agenda.asks(goal) && !Watch.asked(goal) && Actions.appIn(ctx, goal)?.let { Actions.calendar(ctx, it.second) } != false
+
+        /** Whether Agent searches Google Photos for [goal]: it asks for the user's own photos, and names no other app. */
+        fun photos(ctx: Context, goal: String) = Photos.asks(goal) && !Watch.asked(goal) && ctx.packageManager.getLaunchIntentForPackage(Photos.APP) != null &&
+            Actions.appsIn(ctx, goal).none { (label, app) -> app != Photos.APP && !label.equals("Camera", ignoreCase = true) }
+
+        /** Whether Agent answers [goal] in a way of its own, without a model working in an app. None of it goes to Gemini. */
+        fun own(ctx: Context, goal: String) = photos(ctx, goal) || calendar(ctx, goal)
 
         /** Starts the task with Gemma on the phone. Gemini only gets it when Gemma finds nothing, or isn't on this phone. */
         fun begin(ctx: Context, goal: String) {
