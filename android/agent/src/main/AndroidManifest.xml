@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Listening for "Okay Agent", when the user turns it on. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Searching the user's own screenshots, when they allow it. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <!-- Our own apps (same signing key) may use the model service. -->
     <permission android:name="io.github.andrewhnn.agent.permission.USE_MODELS" android:protectionLevel="signature" />
     <queries>
@@ -54,6 +56,9 @@
         </service>
         <service android:name=".task.watch.WatchService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Watches an app for a change the user asked about, with a Stop button" />
+        </service>
+        <service android:name=".recall.RecallService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Remembers the text on the screen on the phone, when the user has turned it on, with a Stop button" />
         </service>
         <!-- Shizuku hands its binder to Agent through this provider. -->
         <provider

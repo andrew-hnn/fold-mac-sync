@@ -1,0 +1,230 @@
+package io.github.andrewhnn.agent.recall
+
+import android.app.ForegroundServiceStartNotAllowedException
+import android.app.KeyguardManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.database.ContentObserver
+import android.graphics.drawable.Icon
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.MediaStore
+import android.util.Log
+import androidx.core.content.ContextCompat
+import io.github.andrewhnn.agent.IPhoneService
+import io.github.andrewhnn.agent.MainActivity
+import io.github.andrewhnn.agent.R
+import io.github.andrewhnn.agent.task.Node
+import io.github.andrewhnn.agent.task.Phone
+import io.github.andrewhnn.agent.task.Screen
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+/**
+ * Reads the text of the page in front when it has changed and settled, keeps it in [Memory], and shows what fits it from before.
+ * It only reads, only while the phone is unlocked, and nothing it reads leaves the phone or is logged.
+ */
+class RecallService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Job? = null
+    /** What was suggested, by its words, and when. */
+    private val told = HashMap<String, Long>()
+    private var lastCue = 0L
+    private val pictures = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(self: Boolean) { scope.launch { scan() } }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, pictures)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        try { startForeground(NOTIFICATION, ongoing(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) } catch (e: ForegroundServiceStartNotAllowedException) {
+            // Android restarted it while Agent was in the background. It starts again when the user opens Agent.
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        when (intent?.action) {
+            STOP -> Memory.want(this, false)
+            COPY -> copy(intent.getStringExtra(TEXT).orEmpty())
+        }
+        if (!Memory.wanted(this)) { stopSelf(); return START_NOT_STICKY }
+        if (job?.isActive != true) job = scope.launch { run() }
+        return START_STICKY
+    }
+
+    private suspend fun run() {
+        scope.launch { runCatching { Memory.of(this@RecallService).tidy() }; scan() }
+        while (true) {
+            // Shizuku stops when the phone restarts, and the user can start it at any time.
+            val problem = Phone.problem()
+            if (problem != null) { mutable.value = State(problem); delay(10_000); continue }
+            try {
+                Phone.use(this) { follow(it) }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                // The kind of error only: its message could hold text from the screen.
+                Log.w(TAG, "Reading stopped: ${e.javaClass.simpleName}")
+                mutable.value = State("Reading the screen stopped. I’ll try again.")
+                delay(10_000)
+            }
+        }
+    }
+
+    private suspend fun follow(phone: IPhoneService) {
+        if (!phone.follow()) {
+            mutable.value = State("This phone can’t be read without pausing your accessibility services, so nothing is kept.")
+            delay(600_000)
+            return
+        }
+        var misses = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val why = pause()
+            mutable.value = State(why.orEmpty(), running = true)
+            if (why != null) { delay(5_000); continue }
+            if (phone.changed(0, WAIT_MS) != IPhoneService.CHANGED) continue
+            try { look(phone); misses = 0 } catch (e: IllegalStateException) {
+                // Between two pages there can be nothing to read.
+                if (e is CancellationException || ++misses >= 10) throw e
+            }
+            delay(GAP_MS)
+        }
+    }
+
+    private fun look(phone: IPhoneService) {
+        val read = phone.unprotected()
+        if (read.isEmpty() || pause() != null) return
+        val screen = Screen.of(Node.parse(JSONObject(read)))
+        if (screen.app.isEmpty() || screen.loading) return
+        val label = label(screen.app)
+        if (Private.app(screen.app, label) || screen.app in Memory.leftOut(this) || Private.page(screen)) return
+        val memory = Memory.of(this)
+        val page = Moment.of(screen, label, System.currentTimeMillis()) ?: return
+        val kept = memory.keep(page) ?: return
+        // Only what is on the screen now counts, not all that was on the page before.
+        suggest(page.copy(id = kept.id), memory)
+    }
+
+    private fun suggest(now: Moment, memory: Memory) {
+        if (now.time - lastCue < BETWEEN_MS) return
+        told.values.removeIf { now.time - it > AGAIN_MS }
+        val out = Memory.leftOut(this)
+        val cue = Cues.find(now, memory) { page, clue -> page.app !in out && plain(clue.text) !in told } ?: return
+        told[plain(cue.clue.text)] = now.time
+        lastCue = now.time
+        show(cue)
+    }
+
+    /** Android's own suggestion bar is closed to apps, so this is a quiet notification that asks for a chip in the status bar. */
+    private fun show(cue: Cue) {
+        val notices = getSystemService(NotificationManager::class.java)
+        notices.createNotificationChannel(NotificationChannel(CUES, "Suggestions from memory", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).putExtra(MainActivity.PAGE, MainActivity.RECALL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val copy = PendingIntent.getForegroundService(this, 1, Intent(this, RecallService::class.java).setAction(COPY).putExtra(TEXT, cue.clue.text), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val from = if (cue.from.picture != null) "your screenshot" else cue.from.label
+        val builder = Notification.Builder(this, CUES).setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(cue.line.take(120)).setContentText("From $from, about ${cue.key}")
+            .setStyle(Notification.BigTextStyle().bigText("From $from, about ${cue.key}"))
+            // Nothing of it on a locked phone.
+            .setVisibility(Notification.VISIBILITY_SECRET)
+            .setOngoing(true).setTimeoutAfter(SHOWN_MS).setContentIntent(open)
+            .addAction(Notification.Action.Builder(null as Icon?, "Copy ${cue.clue.text.take(24)}", copy).build())
+            .addExtras(Bundle().apply { putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true); putBoolean("android.ongoingActivityNoti.automation", true) })
+        if (Build.VERSION.SDK_INT >= 36) builder.setShortCriticalText(cue.clue.text.take(12))
+        notices.notify(CUE, builder.build())
+    }
+
+    private fun copy(text: String) {
+        getSystemService(NotificationManager::class.java).cancel(CUE)
+        if (text.isNotEmpty()) getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("From Agent", text))
+    }
+
+    private suspend fun scan() = try { Screenshots.scan(this) } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "Screenshots: ${e.javaClass.simpleName}"); Unit }
+
+    /** Why nothing is read now, or null. */
+    private fun pause(): String? = when {
+        !getSystemService(PowerManager::class.java).isInteractive || getSystemService(KeyguardManager::class.java).isKeyguardLocked -> "Paused while the phone is locked"
+        getSystemService(PowerManager::class.java).currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE -> "Paused while the phone is warm"
+        getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) < LOW_BATTERY -> "Paused under $LOW_BATTERY % battery"
+        else -> null
+    }
+
+    private fun label(app: String) = try { packageManager.getApplicationInfo(app, 0).loadLabel(packageManager).toString() } catch (_: PackageManager.NameNotFoundException) { app }
+
+    private fun ongoing(): Notification {
+        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, "Memory", NotificationManager.IMPORTANCE_MIN))
+        val stop = PendingIntent.getForegroundService(this, 2, Intent(this, RecallService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("Agent remembers what you see").setContentText("Only on this phone. Private apps are left out.")
+            .setOngoing(true).addAction(Notification.Action.Builder(null as Icon?, "Stop", stop).build()).build()
+    }
+
+    override fun onDestroy() {
+        contentResolver.unregisterContentObserver(pictures)
+        scope.cancel()
+        mutable.value = State()
+        getSystemService(NotificationManager::class.java).cancel(CUE)
+        super.onDestroy()
+    }
+
+    /** [news] is why nothing is kept at the moment, or empty. */
+    data class State(val news: String = "", val running: Boolean = false)
+
+    companion object {
+        private const val TAG = "AgentRecall"
+        private const val STOP = "stop"
+        private const val COPY = "copy"
+        private const val TEXT = "text"
+        private const val CHANNEL = "memory"
+        private const val CUES = "memory_cues"
+        private const val NOTIFICATION = 50
+        private const val CUE = 51
+        private const val WAIT_MS = 5_000
+        /** At most one reading in this time, on a page that never stands still. */
+        private const val GAP_MS = 4_000L
+        private const val BETWEEN_MS = 60_000L
+        private const val AGAIN_MS = 24 * 3_600_000L
+        private const val SHOWN_MS = 90_000L
+        private const val LOW_BATTERY = 20
+
+        private val mutable = MutableStateFlow(State())
+        val state: StateFlow<State> = mutable.asStateFlow()
+
+        /** Starts when the user wants it. Called when Agent opens too, because a restart of the phone ends it. */
+        fun start(ctx: Context) { if (Memory.wanted(ctx)) ContextCompat.startForegroundService(ctx, Intent(ctx, RecallService::class.java)) }
+        fun set(ctx: Context, on: Boolean) {
+            Memory.want(ctx, on)
+            if (on) start(ctx) else ctx.stopService(Intent(ctx, RecallService::class.java))
+        }
+    }
+}

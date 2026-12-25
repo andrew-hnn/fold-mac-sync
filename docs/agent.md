@@ -59,6 +59,24 @@ card means that the user has to act, and nothing else uses it.
   "Hello Agent" 37 of 40 with 1 false, "Hey Agent" 25 to 29 of 40 with 16 to 24 false, so that one is left out. With more noise, 45 of 80 for
   the first two. It heard none of the few clips from a Vietnamese voice. Real voices and battery use are untested.
 
+## Memory of the screen
+`recall/` remembers what was on the screen and shows what fits it later. It is off until the user turns it on. Android System Intelligence, which
+does this on Pixels, is closed to other apps, so suggestions come as a quiet notification that asks for a chip in the status bar.
+- `RecallService` waits for the real screen to change and settle, then reads its text through Shizuku, at most once in 4 seconds. It
+  stops while the phone is locked, warm or under 20 % battery. Text and no pictures: it is smaller, and Gemma can't read pictures on the NPU.
+- `Private` and `Protected` decide what is never kept: banks, wallets, password apps, private tabs, login pages, card numbers and codes.
+  The shell can read a window that blocks screenshots, so `unprotected()` looks for that mark in `dumpsys window` before and after each reading.
+  When it can't tell, nothing is kept.
+- `Memory` is a SQLite database with full-text search in Agent's own folder. Pages go after 30 days. Nothing of it is logged or given to
+  Gemini. The user can leave an app out, forget a page, or forget everything.
+- `Cues` picks a suggestion with plain code, so no model runs in the background. The page in front and an earlier one from another app must share
+  a code, a number, an address or a full name that few pages have, and the earlier page must have a detail near it that isn't on the
+  screen already. Each detail is suggested once a day, and at most one a minute.
+- `Screenshots` reads the user's own screenshots with ML Kit, whose model is in the app. The pictures stay on the phone; ML Kit may send
+  Google usage and performance figures. These are kept as they are, also those of private apps, because the user took them. Card numbers and codes are still left out.
+- Untested on the phone: battery use, whether One UI marks protected windows as expected in `dumpsys`, and how often suggestions are useful.
+  A `uiautomator` test over adb can't run at the same time.
+
 ## Working inside other apps
 `task/` gives Gemma a goal and no steps for the app. Each round it gets the goal, its last actions and the current screen as a
 numbered list, and chooses one action. It also says what it expects to see, so a wrong turn shows up in the next round.

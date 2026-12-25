@@ -1,0 +1,61 @@
+package io.github.andrewhnn.agent.recall
+
+import io.github.andrewhnn.agent.task.Guard
+import io.github.andrewhnn.agent.task.Screen
+
+/** What is never kept, whatever the user has switched on. An app can also protect its own windows, see [Protected]. */
+object Private {
+    /** Banks, wallets, password and code apps, by package or name. Short words are matched whole, so "pay" doesn't stop "Payday". */
+    private val APPS = Regex("(?<![a-z])(?:bank|banking|ebank|mobilebanking|ngan hang|wallet|vi dien tu|pay|payment|momo|zalopay|vnpay|viettelpay|paypal|wise|revolut|crypto|binance|coinbase|metamask" +
+        "|authenticator|2fa|otp|password|passwords|passkey|mat khau|bitwarden|1password|onepassword|lastpass|keepass\\w*|dashlane|enpass|protonpass|vault|secure folder|samsungpass|knox" +
+        "|vneid|vssid|vietcombank|vcb|techcombank|vietinbank|bidv|agribank|mbbank|mb bank|tpbank|vpbank|acb|sacombank|vib|hdbank|cake|timo)(?![a-z])")
+    /** Bank packages often write their name in one word. */
+    private val INSIDE = Regex("bank(?!rupt)|password|authenticator|wallet")
+
+    /** Where nothing is worth keeping: the home screen, the notification shade, keyboards and Agent itself. */
+    private val SYSTEM = Regex("^(?:android|com\\.android\\.settings|com\\.android\\.systemui|com\\.sec\\.android\\.app\\.launcher|io\\.github\\.andrewhnn\\.agent|moe\\.shizuku\\..*)$|launcher|inputmethod|honeyboard|permissioncontroller|packageinstaller|biometrics")
+    private val INCOGNITO = Regex("incognito|(?:tab|che do|cua so) an danh|secret mode|che do bi mat|inprivate|private (?:tab|browsing|window)")
+
+    fun app(app: String, label: String): Boolean {
+        val name = plain("$app $label")
+        return APPS.containsMatchIn(name) || INSIDE.containsMatchIn(name) || SYSTEM.containsMatchIn(app)
+    }
+
+    /** A page with a password, a login check or a private browser window. */
+    fun page(screen: Screen): Boolean = Guard.locked(screen) != null || screen.items.any { INCOGNITO.containsMatchIn(plain(it.text)) }
+
+    /** The [lines] without card numbers, one-time codes and passwords. */
+    fun clean(lines: List<String>): List<String> = lines.filter { line -> !secret(line) }
+
+    private fun secret(line: String) = SECRET.containsMatchIn(plain(line)) || CARD.findAll(line).any { m -> luhn(m.value.filter(Char::isDigit)) }
+    private val SECRET = Regex("(?<![a-z])(?:otp|cvv|cvc|one time (?:code|password|pin)|verification code|security code|login code|ma xac (?:minh|thuc|nhan)|mat khau|password|passcode|ma pin|pin code|recovery (?:code|phrase|key)|seed phrase)(?![a-z])" +
+        "|(?<![a-z])(?:is your|la ma) .{0,30}code|\\bg \\d{6}\\b")
+    private val CARD = Regex("(?<!\\d)\\d(?:[ -]?\\d){12,18}(?!\\d)")
+
+    /** The check digit that every card number has. */
+    private fun luhn(digits: String) = digits.toSet().size > 1 && digits.reversed().mapIndexed { i, c -> (c - '0').let { if (i % 2 == 0) it else if (it > 4) it * 2 - 9 else it * 2 } }.sum() % 10 == 0
+}
+
+/**
+ * Apps mark windows that must not be captured, such as a bank's or a private browser tab, and Android then leaves them out of screenshots.
+ * The text can still be read by the shell, so Agent looks for that mark itself.
+ */
+object Protected {
+    private val WINDOW = Regex("^ {2}Window #\\d+ ", RegexOption.MULTILINE)
+    private val FLAGS = Regex("\\bfl=([^\\n]*)")
+    private val TYPE = Regex("\\bty=(\\S+)")
+    private val DISPLAY = Regex("\\bmDisplayId=(\\d+)")
+    private const val SECURE = 0x2000L
+
+    /** [dump] is what `dumpsys window windows` says. True as well when it can't be told: then nothing is kept. */
+    fun on(dump: String): Boolean {
+        val apps = dump.split(WINDOW).drop(1).filter { w ->
+            "isVisible=true" in w && DISPLAY.find(w)?.groupValues?.get(1) == "0" && TYPE.find(w)?.groupValues?.get(1)?.let { "APPLICATION" in it || it.toIntOrNull() in 1..99 } == true
+        }
+        return apps.isEmpty() || apps.any { w ->
+            val flags = FLAGS.find(w)?.groupValues?.get(1)?.trim() ?: return@any true
+            if (flags.startsWith("#")) flags.drop(1).takeWhile { it.isLetterOrDigit() }.toLongOrNull(16)?.let { it and SECURE != 0L } ?: true
+            else "SECURE" in flags.split(' ', '|')
+        }
+    }
+}

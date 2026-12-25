@@ -72,6 +72,8 @@ dependencies {
     // Reads and touches other apps' screens as the shell user.
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
+    // Reads the text in the user's screenshots. The model is in the app, about 4 MB.
+    implementation(libs.mlkit.text)
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
 }

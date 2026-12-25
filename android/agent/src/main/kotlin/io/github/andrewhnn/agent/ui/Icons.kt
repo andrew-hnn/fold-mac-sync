@@ -20,6 +20,8 @@ object Icons {
     val Cloud = line("M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9.500 4.300 4.300 0 0 1 17.500 18z")
     val Eye = line("M2.500 12s3.500-6.500 9.500-6.500 9.500 6.500 9.500 6.500-3.500 6.500-9.500 6.500S2.500 12 2.500 12z", "M12 9.200a2.800 2.800 0 1 0 0 5.600a2.800 2.800 0 1 0 0-5.600z")
     val Stop = line("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z", "M9.500 9.500h5v5h-5z")
+    /** A clock with an arrow back. */
+    val Recall = line("M4 12a8 8 0 1 0 2.500-5.800L4 8.500M4 4v4.500h4.500", "M12 8v4.500l3 2")
     val Alert = line("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z", "M12 7.500v5M12 16.200v.1")
 
     val Pointer = ImageVector.Builder("pointer", 24.dp, 24.dp, 34f, 34f).addPath(

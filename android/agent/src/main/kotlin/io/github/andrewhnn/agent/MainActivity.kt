@@ -41,6 +41,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.andrewhnn.agent.assistant.WakeService
+import io.github.andrewhnn.agent.recall.RecallScreen
+import io.github.andrewhnn.agent.recall.RecallService
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.task.TaskService
@@ -89,6 +91,7 @@ class MainActivity : ComponentActivity() {
         const val HOME = "home"
         const val TASK = "task"
         const val ABOUT = "about"
+        const val RECALL = "recall"
         const val SETUP = "setup"
         const val SIGN_IN = "sign in"
         const val TESTS = "tests"
@@ -121,6 +124,7 @@ private fun Pages(intent: Intent) {
     }
     LaunchedEffect(Unit) {
         AgyService.refresh(ctx)
+        RecallService.start(ctx)
         withContext(Dispatchers.IO) { History.load(ctx) }
     }
 
@@ -147,6 +151,7 @@ private fun Pages(intent: Intent) {
         override fun openWatch(watch: Watching) { WatchService.open(ctx, watch.id) }
         override fun stopWatching() { WatchService.stop(ctx) }
         override fun stopAsking() = AgyService.stop(ctx)
+        override fun recall() { page = MainActivity.RECALL }
         override fun about() { page = MainActivity.ABOUT }
         override fun setup() { page = MainActivity.SETUP }
     }
@@ -176,6 +181,7 @@ private fun Pages(intent: Intent) {
                 var saved by remember { mutableStateOf(Profile.get(ctx)) }
                 AboutPage(saved, Profile.MAX, { Profile.set(ctx, it); saved = Profile.get(ctx) }, back, narrow)
             }
+            MainActivity.RECALL -> RecallScreen(back, narrow)
             MainActivity.SETUP -> SetUp({ page = it }, back, narrow)
             MainActivity.SIGN_IN -> GeminiSignIn(back, narrow)
             MainActivity.TESTS -> TestsPage(intent, full)
