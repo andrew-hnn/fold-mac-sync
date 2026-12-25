@@ -261,7 +261,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
                 if (!arrived) { runCatching(way).onFailure { Log.w("AgentProbe", "A way to move failed", it) }; arrived = within(2_000, ::there) }
             }
         } else {
-            if (!start(display, component)) return IPhoneService.REFUSED
+            // A card of its own, on the app's first page. The user's card stays where it is, unless the app only allows one.
+            if (!start(display, component, another = !HiddenScreen.web(app))) return IPhoneService.REFUSED
             // A web app starts its browser first.
             arrived = within(if (HiddenScreen.web(app)) 10_000 else 5_000, ::there)
         }
@@ -321,6 +322,9 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         // Releasing the display destroys what is on it. What was the user's goes to the back of the real screen first.
         runCatching { tasks().filter { it.display == display && it.id in h.borrowed }.forEach(::toBack) }
             .onFailure { Log.w("AgentProbe", "A task couldn't be put back", it) }
+        // Agent's own cards would stay in recents, empty.
+        runCatching { tasks().filter { it.display == display && it.id !in h.borrowed }.forEach { activityTasks("removeTask", it.id) } }
+            .onFailure { Log.w("AgentProbe", "A task couldn't be removed", it) }
         runCatching { h.display.release() }
         h.images.close()
         h.thread.quitSafely()
@@ -360,10 +364,10 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         return out.get(2, TimeUnit.SECONDS)
     }
 
-    /** Starts an app the way its icon does, which brings an existing task forward. False when the system says no. */
-    private fun start(display: Int, component: String): Boolean {
+    /** Starts an app the way its icon does, which brings an existing task forward, or as [another] task beside it. False when the system says no. */
+    private fun start(display: Int, component: String, another: Boolean = false): Boolean {
         val out = run(listOf("am", "start", "--display", "$display", "-a", "android.intent.action.MAIN",
-            "-c", "android.intent.category.LAUNCHER", "-f", "0x10200000", "-n", component))
+            "-c", "android.intent.category.LAUNCHER", "-f", if (another) "0x18000000" else "0x10200000", "-n", component))
         return !FAILED.containsMatchIn(out)
     }
 
