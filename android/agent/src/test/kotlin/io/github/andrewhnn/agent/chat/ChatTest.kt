@@ -19,7 +19,7 @@ class ChatTest {
     }
 
     @Test fun `the calendar stays on the phone`() {
-        for (s in listOf("what's on my calendar tomorrow", "ngày mai mình có lịch gì?")) assertEquals(s, Way.CALENDAR, way(s))
+        for (s in listOf("what's on my calendar tomorrow", "ngày mai mình có lịch gì?")) assertEquals(s, Way.OWN, way(s))
     }
 
     @Test fun `something in an app goes through its card`() {
@@ -31,7 +31,7 @@ class ChatTest {
         for ((s, app) in listOf("what is Spotify" to "Spotify", "Grab là gì" to "Grab", "why does Chrome use so much memory?" to "Chrome")) assertEquals(s, Way.GEMINI, way(s, app))
     }
 
-    @Test fun `a ride or a watch needs the card even without an app`() = assertEquals(Way.APP, Follow.way("xe máy tới trường", null, calendar = false, task = true))
+    @Test fun `a ride or a watch needs the card even without an app`() = assertEquals(Way.APP, Follow.way("xe máy tới trường", null, own = false, task = true))
 
     @Test fun `a day after a calendar question is one too`() {
         val today = LocalDate.of(2026, 12, 25) // A Friday.

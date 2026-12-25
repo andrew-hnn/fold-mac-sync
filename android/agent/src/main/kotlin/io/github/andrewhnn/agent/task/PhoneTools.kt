@@ -33,7 +33,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         .put(tool("finish", "Always last. Takes the filled result form from classify, as JSON text.", "result" to "string"))
         .put(tool("read_screen", "Reads the screen as a numbered list."))
         .put(tool("tap", "Taps a line of the newest screen. step is the number of the rule, or of your own step, that you are working on. The user sees it.", "id" to "integer", "step" to "integer"))
-        .put(tool("type", "Replaces the text of a text field and presses Enter. step as for tap.", "id" to "integer", "step" to "integer", "text" to "string"))
+        .put(tool("type", "Replaces the text of a text field. In a search field it also presses Enter. step as for tap.", "id" to "integer", "step" to "integer", "text" to "string"))
         .put(tool("read_all", "Reads a long page down to its end as one list, without ids, and goes back up. For comparing before you choose."))
         .put(tool("scroll_down", "Shows what is further down."))
         .put(tool("scroll_up", "Shows what is further up."))
@@ -62,7 +62,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
             val first = plan == null
             val p = Plan(kind, goal).also { plan = it; it.onStep = onStep }
             // Once only, or the model could collect the lines for every kind.
-            val told = (if (first) about(kind) else emptyList()).let { if (it.isEmpty()) "" else "\n\nWhat the user told you about themselves. Use it where the goal leaves something open:\n${it.joinToString("\n")}" }
+            val told = (if (first) about(kind) else emptyList()).filter { kind == Plan.Kind.RIDE || kind == Plan.Kind.ORDER || About.needed(it, goal) }.let { if (it.isEmpty()) "" else "\n\nWhat the user told you about themselves. Use it where the goal leaves something open:\n${it.joinToString("\n")}" }
             return "Rules:\n${p.rules}\n\nGoal form, for fill_in. ${Plan.HOW_TO_FILL}\n${p.form}\n\nResult form, for finish. Leave out what the screen doesn't show:\n${p.result}$told"
         }
         val plan = plan ?: return "Call classify first."
@@ -100,8 +100,8 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
             }
             "type" -> when {
                 target?.field != true -> "That line isn't a text field."
-                Guard.usersOwn(target) || looking && Guard.changes(target) -> "Typing into \"${target.label}\" isn't allowed."
-                phone.find(target, app) { i, _ -> Guard.types(i, plan.kind) }?.let { phone.type(it.x, it.y, args.optString("text")) } == true -> { acts += Act.Type(target.label, args.optString("text")); look("Typed.") }
+                !Guard.types(target, plan.kind) -> "Typing into \"${target.label}\" isn't allowed."
+                phone.find(target, app) { i, _ -> Guard.types(i, plan.kind) }?.let { phone.type(it.x, it.y, args.optString("text"), Guard.enters(it, plan.kind)) } == true -> { acts += Act.Type(target.label, args.optString("text")); look("Typed.") }
                 else -> "The app didn't take the text. Tap the field first."
             }
             "read_all" -> all(now)
@@ -149,10 +149,11 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
             if (still && !next.loading && !next.spins) break
         }
         val now = newest ?: return "$did The screen can't be read right now."
-        screen = now
         // A link can lead out of the app. On the hidden display nobody else can have opened something.
         if (now.app != app && plan?.kind == Plan.Kind.LOOKUP && phone.hidden && away++ < 2) { phone.key(KEY_BACK); return look("$did That led out of the app, so it went back.") }
         if (now.app != app) return end("Stopped, because another app came to the front.")
+        // Never another app's page.
+        screen = now
         Guard.stop(now)?.let { return end(it) }
         // The model often names the step only at the end. A list of rides with the button to book is the comparing.
         plan?.takeIf { it.kind == Plan.Kind.RIDE }?.let { p ->
@@ -237,14 +238,21 @@ private const val SPIN_MS = 4_000L
 /** Between two looks at a screen that is changing. */
 const val CHECK_MS = 150L
 
+private val CHANGING = Regex("\\d{1,3}(?:[.,]\\d{3})+|\\d+(?= ?(?:[₫đk%]|vnd|min(?:ute)?s?|phút|k?m)(?![\\p{L}]))", RegexOption.IGNORE_CASE)
+
+/** Prices and waits change while the line stays the same. In any other line a new number makes it another one, such as a later time. */
+fun sameLine(a: Screen.Item, b: Screen.Item): Boolean {
+    fun words(i: Screen.Item) = i.label.replace(CHANGING, "#")
+    return words(a) == words(b)
+}
+
 /**
  * Where [item] of [app] is now, because the page can have changed while the model was thinking. Null when it isn't there any more, or
  * when it isn't [allowed] on the page as it is now: a button that only confirmed a place can book once a price has loaded.
  */
 fun Hands.find(item: Screen.Item, app: String, allowed: (Screen.Item, Screen) -> Boolean): Screen.Item? {
     val now = runCatching { read() }.getOrNull()?.takeIf { it.app == app && Guard.stop(it) == null } ?: return null
-    fun words(i: Screen.Item) = i.label.replace(Regex("\\d+"), "#")
-    val same = now.items.filter { words(it) == words(item) && it.field == item.field }
+    val same = now.items.filter { sameLine(it, item) && it.field == item.field }
         // Of several with one name, only the one in the same place.
         .let { all -> if (all.size > 1) all.filter { kotlin.math.abs(it.y - item.y) < now.height / 20 && kotlin.math.abs(it.x - item.x) < now.width / 10 } else all }
     return (same.singleOrNull() ?: same.firstOrNull { it.x == item.x && it.y == item.y })?.takeIf { allowed(it, now) }

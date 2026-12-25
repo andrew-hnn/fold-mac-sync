@@ -111,6 +111,7 @@ Shape: {"id": <the number of the function that fits, or 0>}""",
         if (lines.isEmpty()) return null
         val reply = Plan.json(ask("""Answer a request from the data of a phone app. Each line starts with its number, such as L3.
 - `ids`: the numbers of the lines that the answer comes from. Empty when the data is about something else.
+- Entries can have a status. What comes next is among those that are on or scheduled. One that is off, dismissed or cancelled only counts when the request asks for such entries.
 - `answer`: one or two sentences with the values from those lines. Name days and times the way the data does.
 Shape: {"ids": [<numbers>], "answer": <text>}""", "It is now ${Plan.now()}.\nRequest: ${Plan.dated(goal)}\n\nData:\n${lines.mapIndexed { i, l -> "L${i + 1}: $l" }.joinToString("\n")}",
             Shape.needs(listOf("ids"), "ids" to Shape.list(lines.indices.map { it + 1 }), "answer" to Shape.TEXT))) ?: return null
@@ -157,10 +158,26 @@ Shape: {"ids": [<numbers>], "answer": <text>}""", "It is now ${Plan.now()}.\nReq
 
         private fun line(v: Any?, now: LocalDateTime, key: String = ""): String = when (val it = single(v)) {
             null, JSONObject.NULL -> ""
-            is JSONObject -> time(it) ?: it.keys().asSequence().mapNotNull { k -> line(it.opt(k), now, k).takeIf { t -> t.isNotEmpty() }?.let { t -> "${k.removeSuffix("Millis").removeSuffix("Epoch")}: $t" } }.joinToString(", ")
+            is JSONObject -> time(it) ?: (if (key.isEmpty()) null else only(it))?.let { v -> line(v, now, key) } ?: it.keys().asSequence().mapNotNull { k -> line(it.opt(k), now, k).takeIf { t -> t.isNotEmpty() }?.let { t -> "${k.removeSuffix("Millis").removeSuffix("Epoch")}: $t" } }.joinToString(", ")
             is JSONArray -> (0 until it.length()).map { i -> line(it.opt(i), now, key) }.filter { t -> t.isNotEmpty() }.joinToString(" / ")
             is Number -> if (key.endsWith("Millis")) millis(it.toLong(), key) else it.toString()
-            else -> days(it.toString().trim(), now)
+            else -> it.toString().trim().let { t -> repeats(t, now) ?: days(t, now) }
+        }
+
+        /** The value of an object with nothing else in it. Its name says no more than the name of the object. */
+        private fun only(o: JSONObject): Any? = o.keys().asSequence().toList().singleOrNull()?.let(o::opt)?.takeIf { it is String || it is JSONObject }
+
+        /** The calendar standard's rule for something that repeats, such as "RRULE:FREQ=WEEKLY;BYDAY=MO,TU", in words and with the next day. */
+        private fun repeats(text: String, now: LocalDateTime): String? {
+            if (!text.startsWith("RRULE:")) return null
+            val parts = text.removePrefix("RRULE:").split(';').associate { it.substringBefore('=') to it.substringAfter('=') }
+            val every = parts["INTERVAL"]?.toIntOrNull()?.takeIf { it > 1 }?.let { "every $it " }
+            val on = DayOfWeek.entries.filter { it.name.take(2) in parts["BYDAY"].orEmpty().split(',') }
+            if (on.isEmpty() || parts["FREQ"] != "WEEKLY") return when (parts["FREQ"]) { "DAILY" -> every?.plus("days") ?: "every day"; "WEEKLY" -> every?.plus("weeks") ?: "every week"; "MONTHLY" -> every?.plus("months") ?: "every month"; "YEARLY" -> every?.plus("years") ?: "every year"; else -> return null }
+            fun name(d: DayOfWeek) = d.name.lowercase().replaceFirstChar(Char::uppercase)
+            val today = now.toLocalDate()
+            val next = (1L..7L).map(today::plusDays).first { it.dayOfWeek in on }.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH))
+            return (if (on.size == 7) "every day" else "every " + on.joinToString(", ", transform = ::name)) + every?.let { ", " + it + "weeks" }.orEmpty() + if (today.dayOfWeek in on) " (today, and then $next)" else " (next $next)"
         }
 
         /** Names in Android say what a number of milliseconds is: a moment since 1970, or how long something takes. */

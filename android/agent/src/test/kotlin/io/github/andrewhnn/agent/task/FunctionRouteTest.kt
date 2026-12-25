@@ -108,4 +108,10 @@ class FunctionRouteTest {
     @Test fun leavesOtherAppsToTheirScreens() = runBlocking {
         assertEquals(null, FunctionRoute(functions, { _, _, _ -> error("no question needed") }, { true }, {}).run("my alarms", "com.grab") { it })
     }
+
+    @Test fun saysWhenSomethingRepeats() {
+        fun said(rule: String) = FunctionRoute.lines("""{"time":"06:00","dayPattern":{"recurrencePattern":"RRULE:$rule"}}""", java.time.LocalDateTime.of(2026, 12, 25, 22, 0))
+        assertEquals(true, "dayPattern: every Monday, Tuesday (next Monday 28 December)" in said("FREQ=WEEKLY;COUNT=-1;INTERVAL=1;BYDAY=MO,TU"))
+        assertEquals(true, "dayPattern: every day" in said("FREQ=DAILY"))
+    }
 }

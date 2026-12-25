@@ -4,15 +4,15 @@ import io.github.andrewhnn.agent.task.Agenda
 import java.text.Normalizer
 
 /** Who gets a message that isn't a simple command. */
-enum class Way { CALENDAR, APP, GEMINI }
+enum class Way { OWN, APP, GEMINI }
 
 object Follow {
     /**
-     * Gemini only gets what is left over: a message about the calendar stays on the phone, and one that names an [app] first shows the card
+     * Gemini only gets what is left over: a question that is Agent's [own], about the calendar, photos or mails, is none of its business, and one that names an [app] first shows the card
      * that says what Google gets. [task] is true for a ride or a watch, which need an app even when none is named.
      */
-    fun way(text: String, app: String?, calendar: Boolean, task: Boolean): Way = when {
-        calendar -> Way.CALENDAR
+    fun way(text: String, app: String?, own: Boolean, task: Boolean): Way = when {
+        own -> Way.OWN
         task -> Way.APP
         app != null && !about(text, app) -> Way.APP
         else -> Way.GEMINI

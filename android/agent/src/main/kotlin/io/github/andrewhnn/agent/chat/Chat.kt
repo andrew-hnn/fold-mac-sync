@@ -9,8 +9,10 @@ import io.github.andrewhnn.agent.AgyService
 import io.github.andrewhnn.agent.Calendar
 import io.github.andrewhnn.agent.Command
 import io.github.andrewhnn.agent.Commands
+import io.github.andrewhnn.agent.Gemma
 import io.github.andrewhnn.agent.History
 import io.github.andrewhnn.agent.task.Outcome
+import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.task.Plan
 import io.github.andrewhnn.agent.task.TaskService
 import io.github.andrewhnn.agent.task.Work
@@ -30,7 +32,7 @@ import java.io.File
 import java.time.LocalDateTime
 
 /**
- * The chat. Simple commands and calendar questions are done on the phone, tasks inside apps go through the same card as everywhere
+ * The chat. Simple commands and questions about the calendar, photos and mails are done by Agent itself, tasks inside apps go through the same card as everywhere
  * else, and any other message goes to Gemini. It is kept on the phone and never logged.
  */
 object Chat {
@@ -60,12 +62,14 @@ object Chat {
         // The card and the calendar need the whole question, and "and on Friday?" isn't one.
         val goal = (if (talk.turns.lastOrNull()?.calendar == true) Follow.up(text) else null) ?: text
         val way = withContext(Dispatchers.IO) {
-            Follow.way(goal, Actions.appIn(ctx, goal)?.first, TaskService.calendar(ctx, goal), Watch.asked(goal) || Plan.saysRide(goal))
+            // Several apps can do it, and the card asks which.
+            if (TaskService.choices(ctx, goal) != null) Way.APP
+            else Follow.way(goal, Actions.appIn(ctx, goal)?.first, TaskService.own(ctx, goal), Watch.asked(goal) || Plan.saysRide(goal))
         }
         when (way) {
             Way.APP -> return false
-            Way.CALENDAR -> {
-                if (!Calendar.allowed(ctx)) return false
+            Way.OWN -> {
+                if (!withContext(Dispatchers.IO) { ready(ctx, goal) }) return false
                 if (!busy()) TaskService.begin(ctx, goal)
                 follow(ctx, text, goal)
             }
@@ -73,6 +77,10 @@ object Chat {
         }
         return true
     }
+
+    /** Whether nothing is missing for a question of Agent's own. Photos and mails are looked for in their apps. */
+    private fun ready(ctx: Context, goal: String) = if (TaskService.calendar(ctx, goal)) Calendar.allowed(ctx)
+        else Phone.problem() == null && (TaskService.photos(ctx, goal) || Gemma.npuReady(ctx))
 
     /** Gives a question to Gemini, which knows its own earlier answers in this chat and nothing else of it. */
     fun ask(ctx: Context, text: String) {

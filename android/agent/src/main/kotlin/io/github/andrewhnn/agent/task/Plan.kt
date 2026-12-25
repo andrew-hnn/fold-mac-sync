@@ -106,7 +106,7 @@ class Plan(val kind: Kind, val goal: String) {
 
     /** The goal with the lines that fit this kind of task. What code fills in by itself isn't shown. */
     private fun with(about: List<About>): String {
-        told = about.filter { kind in it.type.kinds && kind != Kind.RIDE }.map { it.line }
+        told = about.filter { kind in it.type.kinds && kind != Kind.RIDE && (kind == Kind.ORDER || About.needed(it.line, goal)) }.map { it.line }
         return if (told.isEmpty()) goal else "$goal\n\nWhat the user told you about themselves, for what the goal leaves open:\n${told.joinToString("\n")}"
     }
 
@@ -135,6 +135,12 @@ class Plan(val kind: Kind, val goal: String) {
             "ready" -> "Nothing is tapped for this goal. Finish as done with the answer."
             "done" -> "Give the answer.".takeIf { text(r, "answer").isEmpty() }
             else -> null
+        }
+        if (r.optString("status") == "done" && (kind == Kind.RIDE || kind == Kind.ORDER)) return "The last tap is the user's, so finish as ready with that button."
+        if (r.optString("status") == "done" && kind == Kind.OTHER) {
+            wish.switch(screen)?.takeIf { wish.on != null && it.on != wish.on }?.let { return "\"${it.label}\" isn't as wanted yet. That switch is the user's tap, so finish as ready with it." }
+            if (wish.on != null && wish.switch(screen) != null || wish.shown(screen) != null || Walk.opens(goal) && screen.items.any { !it.target && Wish.same(it.label, wish.thing) }) return null
+            return "The screen doesn't show that the goal is reached. When one tap of the user is left, finish as ready with it. Otherwise finish as ask, and say what to check."
         }
         if (r.optString("status") != "ready") return null
         val button = number(r, "button")?.let(screen::item) ?: return "Give the id of the button for the last tap, from the newest screen."
@@ -170,17 +176,24 @@ class Plan(val kind: Kind, val goal: String) {
 
     companion object {
         const val KINDS = "- ride: a person is taken somewhere.\n- order: food, drinks or goods are bought.\n- lookup: the user wants to know something that an app shows, such as a schedule, a balance or the weather.\n- other: everything else, such as changing a setting, and unclear requests."
+        private val NOUN = Regex("^(?:my |the )?(?:latest|last|newest|most recent|recent|current|upcoming|today['’]s|tomorrow['’]s)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         const val HOW_TO_FILL = "Take every value from the goal, or from what the user told you about themselves. Include the fields that they mention."
 
         /** The two calls a small model gets before it sees the screen. A goal it can't classify is treated with the most care. */
         fun make(goal: String, app: String, about: List<About>, ask: Ask): Plan {
             val answer = json(ask("Decide what a request is about.\n$KINDS\nShape: {\"kind\": \"ride\", \"order\", \"lookup\" or \"other\"}", "Request: $goal",
                 Shape.all("kind" to Shape.names(Kind.entries.map { it.name.lowercase() }))))
-            val plan = Plan(kind(answer?.optString("kind").orEmpty()) ?: Kind.OTHER, goal)
-            plan.fill(ask, about)
+            // "Latest conversation in ..." asks for nothing to be done, so it is only looked at.
+            val plan = Plan((kind(answer?.optString("kind").orEmpty()) ?: Kind.OTHER).let { if (it == Kind.OTHER && NOUN.containsMatchIn(goal)) Kind.LOOKUP else it }, goal)
+            // A line about the user can explain a word in the request, which only the model can put together.
+            val simple = if (plan.kind != Kind.LOOKUP && plan.kind != Kind.OTHER || about.any { plan.kind in it.type.kinds && About.needed(it.line, goal) }) null else Wish.read(goal, app, plan.kind == Kind.LOOKUP)
+            if (simple != null) plan.filled = simple else plan.fill(ask, about)
             about.forEach { it.fill(plan) }
             // A small model takes the app for the shop.
             if (plan.filled.optString("shop").trim().equals(app, ignoreCase = true)) plan.filled.put("shop", "")
+            // Or for the thing: "storage used, in Settings".
+            val wanted = text(plan.filled, "wanted")
+            if (wanted.isNotEmpty() && Wish.same(text(plan.filled, "thing"), app)) plan.filled.put("thing", wanted).put("wanted", "")
             return plan
         }
 
@@ -193,6 +206,17 @@ class Plan(val kind: Kind, val goal: String) {
             val date = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)
             return DAYS.entries.fold(text) { said, (days, words) -> words.replace(said) { "${it.value} (${at.plusDays(days).format(date)})" } }
         }
+        /** The words for a day in [goal]. */
+        fun days(goal: String) = (DAYS.values + WEEKDAYS).asSequence().flatMap { it.findAll(goal) }
+        /** Whether [text] names days, and none of them is the one in [goal]. A text without a day can be about any. */
+        fun otherDay(goal: String, text: String, at: LocalDateTime = LocalDateTime.now()): Boolean {
+            fun dates(s: String) = DAYS.flatMap { (n, words) -> words.findAll(s).map { at.toLocalDate().plusDays(n).dayOfWeek } } +
+                NAMES.flatMapIndexed { i, names -> names.findAll(s).map { java.time.DayOfWeek.of(i + 1) } }
+            val (wanted, there) = dates(goal).toSet() to dates(text).toSet()
+            return wanted.isNotEmpty() && there.isNotEmpty() && wanted.none { it in there }
+        }
+        private val NAMES = listOf("mon(?:day)?|thứ hai", "tue(?:s(?:day)?)?|thứ ba", "wed(?:nesday)?|thứ tư", "thu(?=,| ?\\d)|thurs(?:day)?|thứ năm", "fri(?:day)?|thứ sáu", "sat(?:urday)?|thứ bảy", "sun(?:day)?|chủ nhật").map(::day)
+        private val WEEKDAYS = day("(?:(?:next|this) )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:thứ (?:hai|ba|tư|năm|sáu|bảy)|chủ nhật)(?: tuần sau| này)?|next week|tuần sau|cuối tuần")
         private fun day(words: String) = Regex("(?<![\\p{L}])(?:$words)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private val DAYS = mapOf(-1L to day("yesterday|hôm qua"), 0L to day("today|tonight|hôm nay|tối nay"), 1L to day("(?<!day after )tomorrow|ngày mai|sáng mai|chiều mai|tối mai"), 2L to day("day after tomorrow|ngày kia"))
 

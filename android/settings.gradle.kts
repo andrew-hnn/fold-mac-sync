@@ -29,3 +29,5 @@ include(":airplay", ":capture")
 include(":wear", ":recap")
 // On-device phone agent (docs/agent.md): standalone app.
 include(":agent", ":model-api")
+// FoldSync on the Galaxy Watch: unlocking the Mac (docs/watch-unlock.md). Recap's watch app is :wear.
+include(":watch")

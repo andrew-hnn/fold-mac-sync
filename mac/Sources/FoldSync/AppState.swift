@@ -187,6 +187,8 @@ final class AppState: ObservableObject {
     let screen = ScreenSharing()
     /// Universal Control (v8): this Mac's keyboard and mouse on the Fold, past the screen edge.
     let control = UniversalControl()
+    /// Unlocks this Mac with the paired watch.
+    let watchUnlock = WatchUnlocker()
     /// Keys counted today (in memory; a restart may count an update of an older key again).
     private var countedKeys = Set<String>()
     /// Automation hook (Shortcuts, scripts): see "Automation" in README.md.

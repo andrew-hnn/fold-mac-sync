@@ -46,7 +46,8 @@ screen, because another phone or a system update can refuse a hidden one.
   with the right name is read by code. When nothing shows it, Gemma says which line leads there, or none, and then the app's search is tried.
   Before the last tap, details that the page doesn't show are set, or named as something to check. After two pages without a way, or five opened
   pages, Gemma has lost its way.
-- `Walk.Wording` holds three sets of instructions until the saved pages have shown which is best. FORM is the default.
+- Gemma first names the line that comes closest and what that line is about, and then says whether that is what was asked. This found the answer on more saved pages than the two other wordings, and faster. Lines that name another day than the request are no answer (`Plan.otherDay`).
+- The hidden screen is an ordinary upright phone screen, 1080 x 1920 at 420 dpi, so apps show one page at a time. On the real screen an app can then start its page again. When that loses the place, `Replay` does the steps again. An app that fills only the middle of a wide screen says wrongly where some of its lines are, so `tap` refuses when lines lie outside their window (`HiddenScreen.shifted`).
 - A destination counts only when half the words of its name, and all its numbers, are in the line.
 - Code does what a small model can't: it writes the date behind a weekday, turns milliseconds into times, and quotes the app's own lines
   when Gemma's answer has a number that they lack. Gemma doesn't check its own answers: that turned down right ones and passed wrong ones.
@@ -55,8 +56,20 @@ screen, because another phone or a system update can refuse a hidden one.
   without one it is a question.
 - What a task does is only logged after `adb shell setprop log.tag.AgentProbe DEBUG`, because the lines can hold an address.
 - `TaskService.begin` gives every task to Gemma first, which needs no internet. When it loses its way, the app closes and Gemini starts over
-  (`onward`), if the user is signed in. Never in `Actions.personal` apps: calendar, mail, messages, contacts, pictures, files, social apps and
+  (`onward`), if the user is signed in and the app is one of `Actions.open`, known to show nothing private. Never in `Actions.personal` apps: calendar, mail, messages, contacts, pictures, files, social apps and
   installed web apps by their kind, and notes, health, money and password apps by their names. The card says so before the start.
+- In a look-up and any goal without rules of its own, `Guard.navigates` only lets Agent tap what opens a page: rows and tabs, and buttons that say
+  where they lead. Android tells a button from a row by its class, but marks nothing as destructive. Everything else is the user's last tap.
+- On the hidden display an app starts as a task of its own (NEW_TASK and MULTIPLE_TASK), on its first page. The
+  app's cards are cleared from recents before that, unless the user has the app in front. `leave`
+  removes the task again. An app that allows only one task still moves the user's card over and back.
+- A line with the name of what is wanted is opened without the model (`Walk.direct`). When no line leads there, the app's own search is used.
+- `Wish` is the list a task is checked against. `Wish.read` fills it in for simple requests in English and Vietnamese, without a model. Gemma
+  reads the others. Its words come from the request, and code adds the numbers, limits, days and "don't" parts that the
+  model left out. "Done" needs a line or a switch with the thing's own name in the wanted state. Otherwise the user gets the last tap, with what
+  to check.
+- Typing presses Enter only in a search field (`Guard.enters`), and in the fields of a ride or an order. Enter anywhere else can send a message.
+  Other goals only type into a search, because many fields save at once. What the user wrote stays.
 - `About` sorts each line of "About you" once into place, ride, food or other. Code fills in a ride from it, and a model only gets the
   lines that fit the kind of task.
 - `Agenda` answers questions about the user's calendar, read by `Calendar`, before anything else is tried. Code finds the days and writes the

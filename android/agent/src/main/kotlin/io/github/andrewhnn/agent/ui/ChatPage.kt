@@ -161,7 +161,7 @@ private fun Hello(use: (String) -> Unit) {
     Card {
         for ((icon, what) in listOf(
             Icons.Cloud to "Gemini answers general questions, so Google gets those messages.",
-            Icons.Phone to "Timers, calls and questions about your calendar stay on this phone. Each answer says where it came from.",
+            Icons.Phone to "Agent itself does timers and calls, and looks in your calendar, photos and mails. Gemini doesn’t get those.",
         )) Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(icon, null, Modifier.size(22.dp), tint = LocalLook.current.main)
             Words(what, modifier = Modifier.weight(1f))

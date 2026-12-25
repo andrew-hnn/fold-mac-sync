@@ -16,7 +16,7 @@ class MissedTapTest {
             override fun screen() = (if (++reads == 2) page("Loading more", "Help") else page("Some Mall", "Another place", "Help")).json().toString()
             override fun tap(x: Int, y: Int) { taps++ }
             override fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Int) {}
-            override fun type(x: Int, y: Int, text: String) = false
+            override fun type(x: Int, y: Int, text: String, enter: Boolean) = false
             override fun key(code: Int) {}
             override fun alive() = taps == 0
         }
@@ -33,7 +33,7 @@ class MissedTapTest {
             override fun screen() = page(*lines).json().toString()
             override fun tap(x: Int, y: Int) { taps++ }
             override fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Int) {}
-            override fun type(x: Int, y: Int, text: String) = false
+            override fun type(x: Int, y: Int, text: String, enter: Boolean) = false
             override fun key(code: Int) {}
             override fun alive() = true
         }

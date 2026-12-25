@@ -94,7 +94,7 @@ fun WorkCard(work: Work, on: TaskActions, modifier: Modifier = Modifier, live: B
         }
         live && outcome is Outcome.HandOff && outcome.button.isNotEmpty() -> TurnCard("Your turn", outcome.said(), spoken) {
             Words("Check it in $app. The last tap is yours: “${outcome.button}”.", Type.body, look.onTurn)
-            if (work.parked) Words("I keep it open for 10 minutes.", Type.small, look.onTurn)
+            if (work.parked) Words("I keep it ready until you come back, for up to 2 hours.", Type.small, look.onTurn)
             Buttons {
                 if (work.parked) Pill("Stop", on::stop, Modifier.weight(1f), Kind.GHOST)
                 Pill("Open $app", { on.open(work) }, Modifier.weight(1f), Kind.TURN)

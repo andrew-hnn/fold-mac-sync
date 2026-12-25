@@ -36,6 +36,7 @@ import io.github.andrewhnn.agent.task.Agenda
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.task.Plan
+import io.github.andrewhnn.agent.task.Purpose
 import io.github.andrewhnn.agent.task.TaskService
 import io.github.andrewhnn.agent.task.Work
 import io.github.andrewhnn.agent.task.watch.Watch
@@ -115,13 +116,33 @@ private class Asker(
         if (stay) asking = Asking.Done(text, did) else onClose()
     }
 
-    private fun task(text: String) {
-        asking = Asking.Task(text, Actions.appIn(ctx, text)?.first, Watch.asked(text), first = !prefs.getBoolean("explained", false), here = TaskService.here(ctx, text), local = Gemma.npuReady(ctx), calendar = TaskService.calendar(ctx, text))
+    private fun task(said: String) {
+        // With one app for it there is nothing to choose, and the user still sees which one it is.
+        val text = TaskService.choices(ctx, said)?.second?.singleOrNull()?.let { Purpose.on(said, it) } ?: said
+        asking = about(text, first = !prefs.getBoolean("explained", false))
     }
+
+    private fun about(text: String, first: Boolean) = Asking.Task(text, app(text), Watch.asked(text), first, here = TaskService.here(ctx, text), local = Gemma.npuReady(ctx),
+        calendar = TaskService.calendar(ctx, text), photos = TaskService.photos(ctx, text), choices = TaskService.choices(ctx, text))
+
+    /** The user chose [app] for a request that names none. */
+    override fun choose(app: String) {
+        val now = asking as? Asking.Task ?: return
+        val purpose = now.choices?.first ?: return
+        TaskService.chose(ctx, purpose, app)
+        // It stops Shizuku when it opens, so Agent can't work in it.
+        if (CLOSED.containsMatchIn(app)) { Actions.run(ctx, Command.OpenApp(app)); return onClose() }
+        asking = about(Purpose.on(now.text, app), now.first)
+        // The first time, the user still has to read what Google gets.
+        if (!now.first || (asking as Asking.Task).here) start()
+    }
+
+    /** Photos are looked for in Google Photos and mails in Gmail, also when the request doesn't say so. */
+    private fun app(text: String) = if (TaskService.photos(ctx, text)) "Google Photos" else if (TaskService.choices(ctx, text) != null) null else if (TaskService.mails(ctx, text)) "Gmail" else Actions.appIn(ctx, text)?.first
 
     override fun edit(text: String) {
         asking = when (val now = asking) {
-            is Asking.Task -> now.copy(text = text, app = Actions.appIn(ctx, text)?.first, watch = Watch.asked(text), here = TaskService.here(ctx, text), local = Gemma.npuReady(ctx), calendar = TaskService.calendar(ctx, text))
+            is Asking.Task -> about(text, now.first)
             is Asking.Trouble -> now.copy(text = text)
             else -> return
         }
@@ -159,7 +180,7 @@ private class Asker(
                 Phone.problem() != null && !Phone.running() ->
                     trouble(text, Missing.SHIZUKU, "Start Shizuku first", "It lets me work inside other apps, and it stops when the phone restarts. Apps, timers and calls still work.", "Open Shizuku")
                 Phone.problem() != null -> trouble(text, Missing.PERMISSION, "Allow screen control", "I need it to work in ${now.app}.", "Allow")
-                now.here && !Gemma.npuReady(ctx) -> trouble(text, Missing.PERSON, "I can’t do this one yet", "What ${now.app} shows stays on this phone, so Gemini doesn’t get it, and Gemma isn’t installed for this phone’s chip.", "Try again")
+                now.here && !now.photos && !Gemma.npuReady(ctx) -> trouble(text, Missing.PERSON, "I can’t do this one yet", "What ${now.app} shows stays on this phone, so Gemini doesn’t get it, and Gemma isn’t installed for this phone’s chip.", "Try again")
                 !now.here && !now.local && !signedIn() -> trouble(text, Missing.SIGN_IN, "Sign in to Gemini first", "It does the tapping inside ${now.app}. Apps, timers and calls work without it.", "Sign in")
                 else -> {
                     if (!now.here) prefs.edit().putBoolean("explained", true).apply()
@@ -230,6 +251,9 @@ private class Asker(
     }
 
 }
+
+/** Xanh SM. The user has a tool on the phone that hides Shizuku from it. */
+private val CLOSED = Regex("^(?:xanh|green) ?sm", RegexOption.IGNORE_CASE)
 
 /** The fastest and most accurate Gemini in the tests on the Fold, by agy's name for it. */
 const val GEMINI = "gemini-4-hydrogen-low"
