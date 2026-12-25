@@ -47,7 +47,7 @@ screen, because another phone or a system update can refuse a hidden one.
   Before the last tap, details that the page doesn't show are set, or named as something to check. After two pages without a way, or five opened
   pages, Gemma has lost its way.
 - Gemma first names the line that comes closest and what that line is about, and then says whether that is what was asked. This found the answer on more saved pages than the two other wordings, and faster. Lines that name another day than the request are no answer (`Plan.otherDay`).
-- The hidden screen is always upright. An app that fills only the middle of a wide screen says wrongly where some of its lines are, so `tap` refuses when lines lie outside their window (`HiddenScreen.shifted`).
+- The hidden screen is an ordinary upright phone screen, 1080 x 1920 at 420 dpi, so apps show one page at a time. On the real screen an app can then start its page again. When that loses the place, `Replay` does the steps again. An app that fills only the middle of a wide screen says wrongly where some of its lines are, so `tap` refuses when lines lie outside their window (`HiddenScreen.shifted`).
 - A destination counts only when half the words of its name, and all its numbers, are in the line.
 - Code does what a small model can't: it writes the date behind a weekday, turns milliseconds into times, and quotes the app's own lines
   when Gemma's answer has a number that they lack. Gemma doesn't check its own answers: that turned down right ones and passed wrong ones.
@@ -60,7 +60,8 @@ screen, because another phone or a system update can refuse a hidden one.
   installed web apps by their kind, and notes, health, money and password apps by their names. The card says so before the start.
 - In a look-up and any goal without rules of its own, `Guard.navigates` only lets Agent tap what opens a page: rows and tabs, and buttons that say
   where they lead. Android tells a button from a row by its class, but marks nothing as destructive. Everything else is the user's last tap.
-- On the hidden display an app starts as a task of its own (NEW_TASK and MULTIPLE_TASK), on its first page. The user's card stays where it is. `leave`
+- On the hidden display an app starts as a task of its own (NEW_TASK and MULTIPLE_TASK), on its first page. The
+  app's cards are cleared from recents before that, unless the user has the app in front. `leave`
   removes the task again. An app that allows only one task still moves the user's card over and back.
 - A line with the name of what is wanted is opened without the model (`Walk.direct`). When no line leads there, the app's own search is used.
 - `Wish` is the list a task is checked against. `Wish.read` fills it in for simple requests in English and Vietnamese, without a model. Gemma

@@ -176,13 +176,15 @@ class Plan(val kind: Kind, val goal: String) {
 
     companion object {
         const val KINDS = "- ride: a person is taken somewhere.\n- order: food, drinks or goods are bought.\n- lookup: the user wants to know something that an app shows, such as a schedule, a balance or the weather.\n- other: everything else, such as changing a setting, and unclear requests."
+        private val NOUN = Regex("^(?:my |the )?(?:latest|last|newest|most recent|recent|current|upcoming|today['’]s|tomorrow['’]s)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         const val HOW_TO_FILL = "Take every value from the goal, or from what the user told you about themselves. Include the fields that they mention."
 
         /** The two calls a small model gets before it sees the screen. A goal it can't classify is treated with the most care. */
         fun make(goal: String, app: String, about: List<About>, ask: Ask): Plan {
             val answer = json(ask("Decide what a request is about.\n$KINDS\nShape: {\"kind\": \"ride\", \"order\", \"lookup\" or \"other\"}", "Request: $goal",
                 Shape.all("kind" to Shape.names(Kind.entries.map { it.name.lowercase() }))))
-            val plan = Plan(kind(answer?.optString("kind").orEmpty()) ?: Kind.OTHER, goal)
+            // "Latest conversation in ..." asks for nothing to be done, so it is only looked at.
+            val plan = Plan((kind(answer?.optString("kind").orEmpty()) ?: Kind.OTHER).let { if (it == Kind.OTHER && NOUN.containsMatchIn(goal)) Kind.LOOKUP else it }, goal)
             // A line about the user can explain a word in the request, which only the model can put together.
             val simple = if (plan.kind != Kind.LOOKUP && plan.kind != Kind.OTHER || about.any { plan.kind in it.type.kinds && About.needed(it.line, goal) }) null else Wish.read(goal, app, plan.kind == Kind.LOOKUP)
             if (simple != null) plan.filled = simple else plan.fill(ask, about)
