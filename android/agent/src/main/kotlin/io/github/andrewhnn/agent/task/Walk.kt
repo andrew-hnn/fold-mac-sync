@@ -154,6 +154,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         val path = given.toList()
         val (seen, misses) = asked.toSet() to missed
         val open = searching
+        val searches = queries.toList()
         val (links, deep) = tried.toSet() to depth
         val (offers, all) = list.toMap() to listed
         val (offer, shown) = chosen to options
@@ -171,7 +172,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             inside = ride[0]; saved = ride[1]; recent = ride[2]; typed = ride[3]; switched = ride[4]; started = ride[5]; entering = ride[6]; placed = goal
             guessed = guesses; opening = opened; closed = before
             given.clear(); given += path
-            asked.clear(); asked += seen; missed = misses; searching = open
+            asked.clear(); asked += seen; missed = misses; searching = open; queries.clear(); queries += searches
             tried.clear(); tried += links; depth = deep
         }
     }
@@ -481,11 +482,14 @@ Shape: {"id": <the number of the ride, or 0>}""",
     }
 
     /** The search field of an app is a way to anything in it, when no line leads there. */
-    private fun searchable(s: Screen) = s.items.firstOrNull { Guard.searches(it) && it.label !in tried && Guard.types(it, plan.kind) && fresh(it) }
+    private fun searchable(s: Screen) = if (queries.isEmpty()) null else s.items.firstOrNull { Guard.searches(it) && it.label !in tried && Guard.types(it, plan.kind) && fresh(it) }
         ?: s.items.firstOrNull { !it.field && OPENS_SEARCH.matches(Guard.split(it.label)) && it.label !in tried && Guard.taps(it, s, plan.kind) && fresh(it) }
 
     /** The search of the app was opened, so its field comes next, before anything that it suggests. */
     private var searching = false
+    private var awaited = false
+    /** What to search for: the name, and then its longest word, because many searches want every word to match. */
+    private val queries = listOf(wish.thing, wish.thing.split(' ').maxByOrNull { it.length }.orEmpty()).filter { it.length > 3 || it == wish.thing }.distinct().toMutableList()
 
     /** The one line with the name of what is wanted needs no model. The first line can be the title of the page itself. */
     private fun direct(lines: List<Screen.Item>, s: Screen): Screen.Item? {
@@ -495,7 +499,14 @@ Shape: {"id": <the number of the ride, or 0>}""",
             .ifEmpty { open.filter { val name = Wish.name(it); name.length > 2 && Wish.words(name).let { w -> w.isNotEmpty() && Wish.words(wish.thing).take(w.size) == w } } }.singleOrNull()
     }
 
-    private fun search(s: Screen): Move? = if (!searching) null else { searching = false; s.items.firstOrNull { Guard.searches(it) && Guard.types(it, plan.kind) }?.let { onward(it, s) } }
+    private fun search(s: Screen): Move? {
+        if (!searching) return null
+        val field = s.items.firstOrNull { Guard.searches(it) && Guard.types(it, plan.kind) }
+        // The field can come a moment after the rest of the page.
+        if (field == null && !awaited) { awaited = true; return Move.Wait }
+        searching = false
+        return field?.let { onward(it, s) }
+    }
 
     /** Opens [line], which leads to what is wanted. */
     private fun onward(line: Screen.Item, s: Screen): Move {
@@ -503,8 +514,9 @@ Shape: {"id": <the number of the ride, or 0>}""",
         tried += line.label
         depth++
         scrolls = 0
+        awaited = false
         searching = !line.field && OPENS_SEARCH.matches(Guard.split(line.label))
-        return if (Guard.searches(line)) Move.Type(line, wish.thing) else use(line, wish.what)
+        return if (Guard.searches(line)) Move.Type(line, queries.removeFirstOrNull() ?: wish.thing) else use(line, wish.what)
     }
 
     /** Taps [line], or types the few words that [purpose] needs into it. */
@@ -700,7 +712,7 @@ Shape: {"ids": [<numbers>], "answer": <text>}""",
         val ids = NUMBER_ANY.findAll(reply.optString("ids")).mapNotNull { it.value.toIntOrNull()?.minus(1) }.filter { it in proofs }.distinct().sorted().take(Shape.MOST).toList()
         say("Lines with the answer: ${ids.map { it + 1 }}")
         if (ids.isEmpty()) return null
-        return reply.optString("answer").trim() to ids
+        return reply.optString("answer").replace(LINE_NUMBER, "").trim() to ids
     }
 
     // Questions
@@ -833,6 +845,7 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
         private val NUMBER = Regex("\\d{2,}")
         /** The time now proves nothing: "41 sessions" at 4:41. */
         private val CLOCK = Regex("\\d\\d:\\d\\d")
+        private val LINE_NUMBER = Regex("(?<![\\p{L}\\p{N}])L\\d+: ")
         private val NUMBER_ANY = Regex("\\d+")
         private val NOTHING = Regex("(?:do(?:es)?|did) not (?:say|specify|mention|show|provide|contain)|(?:doesn't|don't) (?:say|specify|mention|show|provide|contain)|not (?:mentioned|specified|provided)|không (?:có thông tin|đề cập|nêu|rõ)", RegexOption.IGNORE_CASE)
 

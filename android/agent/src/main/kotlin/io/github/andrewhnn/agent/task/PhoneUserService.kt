@@ -109,7 +109,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     private fun readHidden(display: Int): Node {
         val h = hidden[display] ?: error("the hidden screen has ended")
         changes.read(display)
-        val windows = windows(display).mapNotNull { w -> w.root?.let { Window(w.type, w.layer, read(it)) } }
+        val windows = windows(display).mapNotNull { w -> w.root?.let { Window(w.type, w.layer, read(it), w.isFocused) } }
         return HiddenScreen.compose(windows, h.width, h.height) ?: error("no window")
     }
 

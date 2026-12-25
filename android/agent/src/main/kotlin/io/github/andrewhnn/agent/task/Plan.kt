@@ -189,6 +189,9 @@ class Plan(val kind: Kind, val goal: String) {
             about.forEach { it.fill(plan) }
             // A small model takes the app for the shop.
             if (plan.filled.optString("shop").trim().equals(app, ignoreCase = true)) plan.filled.put("shop", "")
+            // Or for the thing: "storage used, in Settings".
+            val wanted = text(plan.filled, "wanted")
+            if (wanted.isNotEmpty() && Wish.same(text(plan.filled, "thing"), app)) plan.filled.put("thing", wanted).put("wanted", "")
             return plan
         }
 

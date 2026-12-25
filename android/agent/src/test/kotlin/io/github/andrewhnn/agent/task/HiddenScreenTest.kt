@@ -60,6 +60,9 @@ class HiddenScreenTest {
         fun part(layer: Int, left: Int, right: Int) = Window(HiddenScreen.APPLICATION, layer, Node(app = "test.food", left = left, right = right, bottom = 200))
         for (list in listOf(1, 3)) assertEquals(setOf(0, 41), HiddenScreen.compose(listOf(part(list, 0, 40), part(2, 41, 100)), 100, 200)!!.children.map { it.left }.toSet())
         assertEquals(listOf(0 to 100), HiddenScreen.compose(listOf(part(1, 0, 40), part(2, 41, 100), part(3, 0, 100)), 100, 200)!!.children.map { it.left to it.right })
+        // The search of an app can be a helper app next to the page that was open. Typing goes to it, so it is the app.
+        val both = HiddenScreen.compose(listOf(Window(HiddenScreen.APPLICATION, 0, Node(app = "test.search", right = 40, bottom = 200), true), part(1, 41, 100)), 100, 200)!!
+        assertEquals("test.search" to listOf("test.search", "test.food"), both.app to both.children.map { it.app })
         assertNull(HiddenScreen.compose(listOf(window(2, 1, "test.keyboard")), 100, 200))
     }
 
