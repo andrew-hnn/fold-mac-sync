@@ -132,10 +132,10 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             text = if (seen) (n.text?.takeIf { it.isNotBlank() } ?: n.contentDescription ?: "").toString() else "",
             name = n.viewIdResourceName?.substringAfter('/').orEmpty(),
             left = b.left, top = b.top, right = b.right, bottom = b.bottom,
-            tappable = seen && n.isClickable, field = seen && n.isEditable, on = n.isChecked || n.isSelected || n.stateDescription?.let(ON::matches) == true, secret = seen && n.isPassword,
+            tappable = seen && n.isClickable, field = seen && writes(n), on = n.isChecked || n.isSelected || n.stateDescription?.let(ON::matches) == true, secret = seen && n.isPassword,
             switch = n.isCheckable && n.className?.let { "Switch" in it || "CheckBox" in it || "Toggle" in it } == true,
             spoken = n.text.isNullOrBlank(), heading = n.isHeading, entry = n.collectionItemInfo != null, spins = seen && (spins(n) || n.viewIdResourceName?.let(PENDING::containsMatchIn) == true),
-            filled = n.isEditable && !n.isShowingHintText && !n.text.isNullOrBlank(),
+            filled = writes(n) && !n.isShowingHintText && !n.text.isNullOrBlank(),
             does = if (seen) n.actionList.firstOrNull { it.id == AccessibilityNodeInfo.ACTION_CLICK }?.label?.toString().orEmpty() else "", guarded = n.isAccessibilityDataSensitive,
             button = n.className?.let { it.endsWith("Button") && !it.endsWith("RadioButton") && !it.endsWith("ToggleButton") } == true,
             choice = n.className?.let { it.endsWith("RadioButton") || it.endsWith("CheckedTextView") } == true,
@@ -143,6 +143,9 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             children = children(n).sortedBy { it.drawingOrder }.map(::read),
         )
     }
+
+    /** A text field. Some apps don't mark theirs as one, but say that text can be put into it. */
+    private fun writes(n: AccessibilityNodeInfo) = n.isEditable || n.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT } || n.className?.toString() == "android.widget.EditText"
 
     /** A progress bar without an amount: something is loading. */
     private fun spins(n: AccessibilityNodeInfo): Boolean {
@@ -155,7 +158,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
 
     override fun type(display: Int, x: Int, y: Int, text: String, enter: Boolean): Boolean = try {
         fun find(n: AccessibilityNodeInfo): AccessibilityNodeInfo? =
-            children(n).firstNotNullOfOrNull(::find) ?: n.takeIf { it.isEditable && !it.isPassword && bounds(it).contains(x, y) }
+            children(n).firstNotNullOfOrNull(::find) ?: n.takeIf { writes(it) && !it.isPassword && bounds(it).contains(x, y) }
         val roots = if (display == HiddenScreen.REAL) listOf(root()) else {
             check(hidden.containsKey(display)) { "the hidden screen has ended" }
             windows(display).filter { it.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD }.sortedByDescending { it.layer }.mapNotNull { it.root }
@@ -247,7 +250,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         if (display == HiddenScreen.REAL) {
             // Opening it here would take it off a hidden display, where a watch may need it.
             if (tasks().any { it.app == component.substringBefore('/') && it.display in hidden.keys }) IPhoneService.TAKEN
-            else if (start(display, component).also { closeShade() }) IPhoneService.OPENED else IPhoneService.REFUSED
+            else if (start(display, component.also { clear(it.substringBefore('/')) }).also { closeShade() }) IPhoneService.OPENED else IPhoneService.REFUSED
         } else open(display, component)
     } catch (e: Exception) {
         Log.w("AgentProbe", "Opening $component failed", e)
@@ -259,12 +262,13 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         // Under the lock screen nothing is visible, so the app the user has in front can't be told apart.
         if (locked()) return IPhoneService.REFUSED
         val app = component.substringBefore('/')
-        val tasks = tasks()
+        var tasks = tasks()
         when (HiddenScreen.start(tasks, app, display, hidden.keys)) {
             HiddenScreen.Start.IN_USE -> return IPhoneService.IN_USE
             HiddenScreen.Start.TAKEN -> return IPhoneService.TAKEN
             HiddenScreen.Start.OPEN -> {}
         }
+        if (clear(app)) tasks = tasks()
         val before = tasks.filter { it.app == app && it.display == HiddenScreen.REAL }
         // Any card of the user's, because a link can bring over another app's too.
         h.borrowed += tasks.filter { it.display == HiddenScreen.REAL }.map { it.id }
@@ -277,7 +281,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
                 if (!arrived) { runCatching(way).onFailure { Log.w("AgentProbe", "A way to move failed", it) }; arrived = within(2_000, ::there) }
             }
         } else {
-            // A card of its own, on the app's first page. The user's card stays where it is, unless the app only allows one.
+            // A card of its own, on the app's first page.
             if (!start(display, component, another = !HiddenScreen.web(app))) return IPhoneService.REFUSED
             // A web app starts its browser first.
             arrived = within(if (HiddenScreen.web(app)) 10_000 else 5_000, ::there)
@@ -309,6 +313,23 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     } catch (e: Exception) {
         Log.w("AgentProbe", "Moving to the real screen failed", e)
         IPhoneService.NOT_MOVED
+    }
+
+    /**
+     * Takes the cards of [app] out of recents, so that it starts fresh and not on a page that the user left open. One that the user has in
+     * front stays, and so does an installed web app, whose card belongs to the browser. False when there was none.
+     */
+    private fun clear(app: String): Boolean {
+        if (HiddenScreen.web(app)) return false
+        val shown = tasks().filter { it.visible }.map { it.id }.toSet()
+        val recent = runCatching {
+            // Up to 100 cards of the main user.
+            val slice = activityTasks("getRecentTasks", 100, 0, 0)!!
+            (slice.javaClass.getMethod("getList").invoke(slice) as List<*>).filterIsInstance<android.app.TaskInfo>()
+        }.onFailure { Log.w("AgentProbe", "Recents can't be read", it) }.getOrDefault(emptyList())
+        val cards = recent.filter { it.taskId !in shown && (it.baseIntent.component ?: it.baseActivity)?.packageName == app }.map { it.taskId }
+        cards.forEach { id -> runCatching { activityTasks("removeTask", id) }.onFailure { Log.w("AgentProbe", "A card couldn't be cleared", it) } }
+        return cards.isNotEmpty()
     }
 
     /** Tries the ways to move a task, the one that keeps the app's place best first. */

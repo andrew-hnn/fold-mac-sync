@@ -60,7 +60,8 @@ screen, because another phone or a system update can refuse a hidden one.
   installed web apps by their kind, and notes, health, money and password apps by their names. The card says so before the start.
 - In a look-up and any goal without rules of its own, `Guard.navigates` only lets Agent tap what opens a page: rows and tabs, and buttons that say
   where they lead. Android tells a button from a row by its class, but marks nothing as destructive. Everything else is the user's last tap.
-- On the hidden display an app starts as a task of its own (NEW_TASK and MULTIPLE_TASK), on its first page. The user's card stays where it is. `leave`
+- On the hidden display an app starts as a task of its own (NEW_TASK and MULTIPLE_TASK), on its first page. The
+  app's cards are cleared from recents before that, unless the user has the app in front. `leave`
   removes the task again. An app that allows only one task still moves the user's card over and back.
 - A line with the name of what is wanted is opened without the model (`Walk.direct`). When no line leads there, the app's own search is used.
 - `Wish` is the list a task is checked against. `Wish.read` fills it in for simple requests in English and Vietnamese, without a model. Gemma

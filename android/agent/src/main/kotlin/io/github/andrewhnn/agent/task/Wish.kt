@@ -69,7 +69,7 @@ Each text is a few words copied from the request. A field that the request says 
         }
         private fun whole(words: String) = Regex(words, RegexOption.IGNORE_CASE)
         private val POLITE = whole("^(?:(?:please|can you|could you|hey|hãy|giúp (?:tôi|mình|em)|làm ơn|cho (?:tôi|mình))[ ,]+)+|[ ,]+(?:please|for me|giúp (?:tôi|mình|em)|nhé|đi|với)$")
-        private const val MY = "(?:(?:the|my|a|an) )?"
+        private const val MY = "(?:(?:me|for me) )?(?:(?:the|my|a|an) )?"
         private val SWITCHES = listOf(whole("(?:turn|switch) (?:on|off) $MY(.+)"), whole("(?:turn|switch) $MY(.+) (?:on|off)"), whole("(?:enable|disable|bật|tắt) $MY(.+)"))
         private val SET = whole("(?:set|change|đổi|chỉnh|đặt|chuyển) $MY(.+?) (?:to|thành|sang|về|là) (.+)")
         private val GET = whole("(install|update|download|cài đặt|cài|cập nhật|tải) $MY(.+)")
