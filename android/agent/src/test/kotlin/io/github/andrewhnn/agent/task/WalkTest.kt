@@ -289,4 +289,12 @@ class WalkTest {
         assertEquals("tap \"Ít đá\"", walk.name(walk.choose(screen("Cà phê sữa đá", "Ít đá", "Nhiều đá", bottom = "Add to Basket - 35.000"))))
         assertEquals(Walk.Move.End("Ready: Cà phê sữa đá, 35,000₫, 25 min. Tap \"Add to Basket - 35.000\" yourself."), walk.choose(screen("Cà phê sữa đá", "Ít đá", bottom = "Add to Basket - 35.000")))
     }
+
+    @Test fun waitsForTheRidesAfterThePickup() {
+        val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"Some Mall","vehicle":"bike"}"""), { _, _, _ -> error("no question needed") }, {})
+        assertEquals("tap \"Choose This Pickup\"", walk.name(walk.choose(screen("Gate 1", "Choose This Pickup"))))
+        // Half loaded, this can look like the start page of the app.
+        repeat(3) { assertEquals(Walk.Move.Wait, walk.choose(screen("Offers", "Cash"))) }
+        assertEquals("tap \"${list.items[1].label}\"", walk.name(walk.choose(list)))
+    }
 }

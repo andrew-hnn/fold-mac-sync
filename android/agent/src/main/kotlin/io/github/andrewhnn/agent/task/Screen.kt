@@ -161,15 +161,15 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         val row = n.field || n.tappable && n.bottom - n.top < height / 3
         // What stands inside a row isn't walked through.
         if (n.spins || row && spinning(n)) spins = true
-        val said = if (row) words(n).distinct().joinToString(", ") else clean(n.text).takeIf { it !in above }.orEmpty()
+        val said = if (row) once(words(n)).joinToString(", ") else clean(n.text).takeIf { it !in above }.orEmpty()
         val icon = row && !n.field && said.isEmpty()
-        val label = if (icon) n.name.replace('_', ' ') else said
+        val label = if (icon) Guard.split(n.name) else said
         val inside = if (row) buttons(n) else emptyList()
         // The middle of a row can lie on a button of its own, which the row's words don't name.
         val at = if (inside.none { x in it.left..it.right && y in it.top..it.bottom }) x
             else listOf(1, 7, 2, 6, 3, 5).map { n.left + (n.right - n.left) * it / 8 }.firstOrNull { p -> p in 0 until width && inside.none { p in it.left..it.right && y in it.top..it.bottom } }
         if (at != null && label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), at ?: x, y, n.field, if (row) on(n) else n.on, icon, switch(n), label.take(TEXT) + if (row) state(n) else "", row,
-            shown = if (quiet) "" else (if (icon) label else if (row) seen(n).distinct().joinToString(", ") else said(n, said)).take(TEXT) + if (row) state(n) else "", entry = entry, heading = n.heading)
+            shown = if (quiet) "" else (if (icon) label else if (row) once(seen(n)).joinToString(", ") else said(n, said)).take(TEXT) + if (row) state(n) else "", entry = entry, heading = n.heading)
         // The switch of a row that says its state already has nothing to add.
         if (row) inside.forEach { walk(it, inEntry = entry, quiet = it.switch && state(n).isNotEmpty() && seen(it.copy(spoken = false, text = if (it.spoken) "" else it.text)).isEmpty()) } else shown(n).forEach { walk(it, said.ifEmpty { above }, entry) }
     }
@@ -191,6 +191,9 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     }
 
     private fun labels(n: Node): Int = (if (n.text.isBlank()) 0 else 1) + n.children.sumOf(::labels)
+
+    /** Apps repeat a text in the parts of a row. One letter twice isn't a repeat: the days in "M, T, W, T". */
+    private fun once(texts: List<String>) = mutableSetOf<String>().let { before -> texts.filter { it.length == 1 || before.add(it) } }
 
     /** The words in a row, stopping at anything that can be tapped by itself. */
     private fun words(n: Node): List<String> {

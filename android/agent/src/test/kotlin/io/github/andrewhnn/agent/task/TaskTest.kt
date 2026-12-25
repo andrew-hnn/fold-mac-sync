@@ -207,4 +207,33 @@ class TaskTest {
         assertEquals("Order. Tea", other.answered("Order", "Tea"))
         assertEquals("What do you want to order? → Tea", other.remembered("Tea"))
     }
+
+    @Test fun forcesOnlyAnswersThatDontFit() {
+        val line = Shape.all("id" to Shape.numbers(listOf(0, 3, 4)))
+        for (answer in listOf("""{"id": 3}""", "```json\n{\"id\": \"4\"}\n```")) assertEquals(answer, true, Shape.fits(answer, line))
+        for (answer in listOf("""{"id": 5}""", "{}", "the third line", """{"id": """)) assertEquals(answer, false, Shape.fits(answer, line))
+        val lines = Shape.all("ids" to Shape.list(listOf(1, 2)), "answer" to Shape.TEXT)
+        assertEquals(listOf(true, true, false, false), listOf("""{"ids": [1, 2], "answer": "x"}""", """{"ids": [], "answer": ""}""", """{"ids": [7], "answer": "x"}""", """{"ids": [1]}""").map { Shape.fits(it, lines) })
+        val ride = Shape.some("vehicle" to Shape.names(listOf("bike", "car")), "max_price" to Shape.NUMBER)
+        assertEquals(listOf(true, true, false), listOf("{}", """{"vehicle": "Bike", "max_price": 40000}""", """{"vehicle": "train"}""").map { Shape.fits(it, ride) })
+        assertEquals(listOf(true, false), listOf("""{"yes": true}""", """{"yes": "maybe"}""").map { Shape.fits(it, Shape.YES) })
+    }
+
+    @Test fun keepsTheSecondT() {
+        val days = listOf("06:00", "M", "T", "W", "T", "06:00").mapIndexed { i, t -> Node("app", t, left = i * 100, right = i * 100 + 90, top = 10, bottom = 60) }
+        assertEquals("06:00, M, T, W, T", Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(Node("app", right = 1000, bottom = 100, tappable = true, children = days)))).items.first().label)
+    }
+
+    @Test fun neverTapsABookingButtonWithoutWords() {
+        fun page(name: String) = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(Node("app", name = name, top = 1000, right = 900, bottom = 1100, tappable = true), Node("app", "Food", right = 500, bottom = 100, tappable = true))))
+        for (name in listOf("transportBookButton", "placeOrderButton", "btnPay", "btnpay", "book_now", "confirmOrderBtn", "checkoutButton", "addToCart", "submit_btn"))
+            page(name).let { s -> for (kind in Plan.Kind.entries) assertEquals("$name $kind", false, Guard.taps(s.items.first { it.icon }, s, kind)) }
+        // In a ride, a button that says nothing isn't tapped at all, unless it leads away.
+        fun ride(name: String) = page(name).let { s -> Guard.taps(s.items.first { it.icon }, s, Plan.Kind.RIDE) }
+        assertEquals(listOf(false, true, true), listOf("mainFab", "close_button", "backIcon").map(::ride))
+        assertEquals(true, page("searchButton").let { s -> Guard.taps(s.items.first { it.icon }, s, Plan.Kind.LOOKUP) })
+        // The app can give the same name as the spoken text.
+        val spoken = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(Node("app", "transportBookButton", right = 900, bottom = 100, tappable = true))))
+        assertEquals(false, Guard.taps(spoken.items.first(), spoken, Plan.Kind.RIDE))
+    }
 }

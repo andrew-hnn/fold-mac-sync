@@ -67,7 +67,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             Guard.stop(screen)?.let { return it }
             if (screen.loading) return "The page didn't load."
             val now = screen.outline()
-            if (now == before && misses > 0) {
+            if (now == before && (misses > 0 || last == Move.Wait)) {
                 // Nothing was done here, so nothing could change.
             } else if (now == before) {
                 (last as? Move.Tap)?.let { dead += it.item.label }
@@ -143,7 +143,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
     private fun memory(): () -> Unit {
         val counts = taps.toMap()
         val left = wanted.toList()
-        val ride = listOf(inside, saved, recent, typed, switched)
+        val ride = listOf(inside, saved, recent, typed, switched, started)
         val (guesses, opened) = guessed to opening
         val before = closed
         val (step, tap, tapStep) = Triple(at, lastTap, tappedAt)
@@ -160,7 +160,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             scrolls = scrolled
             taps.clear(); taps += counts
             wanted.clear(); wanted += left
-            inside = ride[0]; saved = ride[1]; recent = ride[2]; typed = ride[3]; switched = ride[4]
+            inside = ride[0]; saved = ride[1]; recent = ride[2]; typed = ride[3]; switched = ride[4]; started = ride[5]
             guessed = guesses; opening = opened; closed = before
             at = step; lastTap = tap; tappedAt = tapStep
         }
@@ -204,6 +204,9 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         return if (inside) null else s.items.firstOrNull { !it.field && plain(it.label) in SERVICES.getValue(vehicle) && fresh(it) }
     }
     private var inside = false
+    /** The pickup point is confirmed. */
+    private var started = false
+    private var waits = 0
     /** The destination by its own name. */
     private fun named(s: Screen) = plain(want("destination")).takeIf { it.isNotEmpty() }?.let { to -> s.items.firstOrNull { !it.field && plain(it.label.substringBefore(',')) == to && fresh(it) } }
 
@@ -214,7 +217,9 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         // The button to book can come later than the list.
         if (offers(s).count { kind(it) != null } >= 2) return Move.Wait
         val clear = clear(s)
-        if (clear != null && clear != named(s)) { inside = true; return Move.Tap(clear) }
+        if (clear != null && clear != named(s)) { inside = true; if (PICKUP.containsMatchIn(clear.label)) started = true; return Move.Tap(clear) }
+        // Only the list of rides comes after the pickup point. While it loads, the page can look like any other.
+        if (started) return if (waits++ < 10) Move.Wait else stuckAt("the page after the pickup point")
         return when (if (clear != null) "places" else page(s, RIDE_PAGES)) {
             "popup" -> tap(s, CLOSE) ?: Move.Back
             // A ride for later isn't what was asked.
@@ -521,7 +526,7 @@ Shape: {"next": <the letter of the step, "popup" or "done">}""",
         // The app's own words are better than words that they don't prove.
         val answer = if (said.isEmpty() || said == "null" || NOTHING.containsMatchIn(said) || NUMBER.findAll(said).any { it.value !in around }) proof.take(400) else said
         val sure = Plan.json(ask("""Compare an answer with the question that it is for.
-- `yes` is true when the answer gives the user what they asked for.
+- `yes` is true when the answer gives the user what they asked for. That can be a no, a zero or 0%, such as for "Will it rain?".
 - `yes` is false when it is about another day or thing, or tells the user where to look.
 Shape: {"yes": true or false}""",
             "It is now ${Plan.now()}.\n$question\n\nAnswer: $answer\nFrom the app: ${proof.take(800)}", Shape.YES))?.optString("yes")
@@ -533,9 +538,11 @@ Shape: {"yes": true or false}""",
     private fun evidence(lines: List<String>, menu: Set<String> = emptySet()): Pair<String, List<Int>>? {
         var room = 5_000
         val shown = lines.takeWhile { room -= it.length + 6; room > 0 }
-        val proofs = shown.indices.filter { shown[it] !in menu && !shown[it].startsWith("## ") && (shown[it].any(Char::isDigit) || shown[it].split(' ').size >= 3) }
+        // What is switched off isn't what counts, when something else in the list is on.
+        val off = if (WHOLE.containsMatchIn(plan.goal) || OFF.containsMatchIn(plan.goal) || shown.none { it.endsWith("(on)") }) emptySet() else shown.indices.filter { shown[it].endsWith("(off)") }.toSet()
+        val proofs = shown.indices.filter { it !in off && shown[it] !in menu && !shown[it].startsWith("## ") && (shown[it].any(Char::isDigit) || shown[it].split(' ').size >= 3) }
             // A page can say it in one word, such as "Offline".
-            .ifEmpty { shown.indices.filter { shown[it] !in menu && !shown[it].startsWith("## ") } }
+            .ifEmpty { shown.indices.filter { it !in off && shown[it] !in menu && !shown[it].startsWith("## ") } }
         if (proofs.isEmpty()) return null
         val reply = Plan.json(ask("""Find the lines on a page of a phone app that answer a question. Each line starts with its number, such as L3, and "##" marks the heading of the lines below it.
 - An answer line says what the user wants to know: a time, an amount, a name, or that there is nothing, such as "No events today".
@@ -544,7 +551,7 @@ Shape: {"yes": true or false}""",
 - `ids`: the numbers of the answer lines. Empty when the page is about something else.
 - `answer`: what those lines say, in a few words.
 Shape: {"ids": [<numbers>], "answer": <text>}""",
-            "It is now ${Plan.now()}.\n$question\n\nLines:\n${shown.mapIndexed { i, l -> (if (l.startsWith("## ")) "\n" else "") + "L${i + 1}: $l" }.joinToString("\n")}",
+            "It is now ${Plan.now()}.\n$question\n\nLines:\n${shown.indices.filter { it !in off }.joinToString("\n") { (if (shown[it].startsWith("## ")) "\n" else "") + "L${it + 1}: ${shown[it]}" }}",
             Shape.all("ids" to Shape.list(proofs.map { it + 1 }), "answer" to Shape.TEXT))) ?: return null
         val ids = NUMBER_ANY.findAll(reply.optString("ids")).mapNotNull { it.value.toIntOrNull()?.minus(1) }.filter { it in proofs }.distinct().sorted().take(Shape.MOST).toList()
         say("Lines with the answer: ${ids.map { it + 1 }}")
@@ -569,7 +576,7 @@ Shape: {"page": <one of these names>}""", "Lines:\n${s.text(dead, 2_500)}\n\nWhi
     private fun pick(s: Screen, question: String) = pick(s.items, question, s)
 
     private fun pick(items: List<Screen.Item>, question: String, s: Screen? = null): Screen.Item? {
-        val lines = items.filter { fresh(it) && (s == null || !Guard.never(it, s) && !Guard.last(it, s)) }
+        val lines = items.filter { fresh(it) && (s == null || !Guard.never(it, s) && !Guard.last(it, s) && (plan.kind != Plan.Kind.RIDE || Guard.taps(it, s, plan.kind))) }
         // Some apps don't say what can be tapped, so plain text gets its numbers when nothing else fits.
         return choose(lines, question) { it.target } ?: choose(lines.filter { !it.target }, question) { true }
     }
@@ -645,6 +652,7 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
         private const val PART = 4_000
         /** Questions that one line can't answer. */
         private val WHOLE = Regex("(?<![\\p{L}])(?:how many|all|total|sum|cheapest|most|least|lowest|highest|longest|shortest|latest|earliest|largest|biggest|smallest|mấy(?! giờ)|tất cả|tổng|nhất)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+        private val OFF = Regex("(?<![\\p{L}])(?:off|disabled|tắt)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private const val SETTLE_MS = 1_500L
         private const val KEY_BACK = 4
         private const val FAR_KM = 30

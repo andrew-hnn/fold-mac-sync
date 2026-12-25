@@ -35,9 +35,10 @@ screen, because another phone or a system update can refuse a hidden one.
   how reliable it has been on this phone). A clear winner runs at once. When the score is unsure, `FunctionRoute` lets Gemma on the NPU
   choose between the functions and the screen. An empty answer means "unknown", so the screen is tried. Gemini never sees the results.
   A function that needs a yes shows its exact arguments in Agent.
-- `Walk` asks Gemma one small question at a time (`Ask`), each with a JSON schema for its answer (`Shape`), so that it can only name a line
-  that is on the screen. Code keeps the state, and a tap that missed is decided again.
+- `Walk` asks Gemma one small question at a time (`Ask`). Code checks each answer against a JSON schema (`Shape`), and only an
+  answer that doesn't fit is asked for again with the schema forced, because forcing takes over a second longer on the NPU. Code keeps the state, and a tap that missed is decided again.
 - Every tap and every typing reads the page again first (`Hands.find`) and asks `Guard` about the page as it is then.
+- In a ride, `Guard` never taps a button that shows no words, only a name from the app's code. After the pickup point, `Walk` waits for the list of rides.
 - What a task does is only logged after `adb shell setprop log.tag.AgentProbe DEBUG`, because the lines can hold an address.
 - `TaskService.begin` chooses the model before anything is loaded, so that the card can say who does the task. Gemma does rides, and
   everything in calendar, mail, message and contact apps and installed web apps, whose screens never go to Gemini. Gemini does the rest.

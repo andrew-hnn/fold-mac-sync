@@ -73,7 +73,7 @@ class Task(
                 "tap" -> done += when {
                     target == null -> "tried to tap [${choice.id}], which isn't on the screen"
                     Guard.last(target, screen, plan.kind) -> "tried to tap \"${target.label}\". That tap is the user's. Use finish with status ready"
-                    Guard.never(target, screen) || plan.kind == Plan.Kind.LOOKUP && Guard.changes(target) -> "tried to tap \"${target.label}\", which isn't allowed"
+                    !Guard.taps(target, screen, plan.kind) -> "tried to tap \"${target.label}\", which isn't allowed"
                     target.label in dead -> "tried \"${target.label}\" again, which does nothing here"
                     taps.getOrDefault(target.label, 0) >= 2 -> "tried \"${target.label}\" a third time, which isn't allowed. Choose something else"
                     !phone.touch(target, app) { i, s -> Guard.taps(i, s, plan.kind) } -> "tried to tap \"${target.label}\", which moved or is gone"

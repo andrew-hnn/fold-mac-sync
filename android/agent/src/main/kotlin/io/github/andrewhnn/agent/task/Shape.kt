@@ -1,13 +1,16 @@
 package io.github.andrewhnn.agent.task
 
+import org.json.JSONArray
+import org.json.JSONObject
+
 /** One question for the model. [Shape] is the JSON schema that its answer has to fit. */
 fun interface Ask {
     operator fun invoke(rules: String, situation: String, shape: String): String
 }
 
 /**
- * JSON schemas for the model's answers. The model can only write text that fits, so an answer is always readable and never
- * names a line that isn't there. It can still be wrong, so every question keeps a way to say "none of these". The schemas are
+ * JSON schemas for the model's answers. A free answer is checked with [fits], and one that doesn't fit is asked for again so that the
+ * model can only write text that does. So an answer is always readable and never names a line that isn't there. It can still be wrong, so every question keeps a way to say "none of these". The schemas are
  * plain text, because the fields are written in the order they stand in and org.json doesn't promise to keep it.
  */
 object Shape {
@@ -29,6 +32,23 @@ object Shape {
 
     fun names(names: Collection<String>) = names.joinToString(",", """{"enum":[""", "]}") { "\"$it\"" }
     fun numbers(numbers: Iterable<Int>) = numbers.joinToString(",", """{"enum":[""", "]}")
+    /** Whether [answer] is JSON that has the fields of [shape] and only choices that it allows. */
+    fun fits(answer: String, shape: String): Boolean {
+        val said = Plan.json(answer) ?: return false
+        val schema = JSONObject(shape)
+        val fields = schema.optJSONObject("properties") ?: return true
+        val required = schema.optJSONArray("required")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
+        return required.all { said.has(it) && !said.isNull(it) } && said.keys().asSequence().all { name -> said.isNull(name) || fields.optJSONObject(name)?.let { fits(said.get(name), it) } != false }
+    }
+
+    private fun fits(value: Any, field: JSONObject): Boolean = when {
+        field.has("enum") -> field.getJSONArray("enum").let { a -> (0 until a.length()).any { a.get(it).toString().equals(value.toString().trim(), ignoreCase = true) } }
+        field.optString("type") == "array" -> value is JSONArray && field.optJSONObject("items").let { item -> item == null || (0 until value.length()).all { fits(value.get(it), item) } }
+        field.optString("type") == "boolean" -> value.toString().lowercase() in listOf("true", "false")
+        field.optString("type") == "integer" -> value.toString().any { it.isDigit() }
+        else -> value !is JSONObject && value !is JSONArray
+    }
+
     /** Some of [numbers], or none. */
     fun list(numbers: Collection<Int>) = """{"type":"array","items":${numbers(numbers)},"maxItems":$MOST}"""
 

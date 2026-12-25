@@ -93,7 +93,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
                 target == null -> "That line isn't on the screen."
                 looking && (Guard.changes(target) || Guard.last(target, now)) -> "\"${target.label}\" can change something, and this goal only looks. Find another way."
                 Guard.last(target, now, plan.kind) -> "\"${target.label}\" is the user's tap. Call finish with status ready and that button."
-                Guard.never(target, now) -> "Tapping \"${target.label}\" isn't allowed."
+                !Guard.taps(target, now, plan.kind) -> "Tapping \"${target.label}\" isn't allowed."
                 phone.touch(target, app) { i, s -> Guard.taps(i, s, plan.kind) } -> { acts += Act.Tap(target.label); look("Tapped \"${target.label}\".") }
                 else -> look("\"${target.label}\" moved or is gone, so nothing was tapped.")
             }

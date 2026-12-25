@@ -19,6 +19,15 @@ object Guard {
     private val NOTE = Regex("pick-?up details|chi tiết điểm đón|\\bnotes?\\b.*\\b(?:driver|pick-?up)\\b|\\b(?:driver|pick-?up)\\b.*\\bnotes?\\b|(?:ghi chú|lời nhắn|nhắn).*(?:tài xế|điểm đón)", RegexOption.IGNORE_CASE)
     /** Buttons with only an icon are known by their name in the app's code. */
     private val ICON = Regex("(?:^| )(?:add|plus|minus|cart|basket|checkout|order|pay|book|confirm|delete|remove|star|rate|rating|tip|submit|send)(?: |$)", RegexOption.IGNORE_CASE)
+    /** The same in one run, such as "btnpay". Only for names from code, where words such as "border" are rare. */
+    private val RUN = Regex("(?<!b)order(?!ed|ing)|book(?!mark)|(?<!dis)pay|checkout|basket|purchase|confirm|submit", RegexOption.IGNORE_CASE)
+    private val CODE = Regex("[a-z][a-z0-9]*(?:[A-Z][A-Za-z0-9]*)+|[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+")
+    private val HUMP = Regex("(?<=[a-z0-9])(?=[A-Z])|_")
+    /** The words in a name from the app's code: "transportBookButton" is "transport Book Button". */
+    fun split(name: String) = name.replace(HUMP, " ")
+    /** Shows no words to the user, so what it does is only a guess. */
+    fun unnamed(item: Screen.Item) = !item.field && (item.icon || CODE.matches(item.label))
+
     private val CHECK = Regex("captcha|\\botp\\b|mã xác (?:minh|thực)|verification code|unusual activity|hoạt động bất thường", RegexOption.IGNORE_CASE)
 
     /** Takes the nearest driver at once. Grab shows "GrabNow" right next to "Book". */
@@ -34,21 +43,24 @@ object Guard {
     private val INSTALL = Regex("^(?:install|update|pre-?register|cài đặt|cập nhật|đăng ký trước|mua)(?![\\p{L}])|\\bbuy\\b|^[₫đ$€] ?\\d[\\d.,]*$|^\\d[\\d.,]* ?(?:[₫đ$€]|vnd)$", RegexOption.IGNORE_CASE)
     private fun installs(item: Screen.Item, screen: Screen) = screen.app == "com.android.vending" && INSTALL.containsMatchIn(item.text)
 
+    private fun words(item: Screen.Item) = if (unnamed(item)) split(item.text) else item.text
+
     /** Leaves an advert or a notice. */
     private val CLOSES = Regex("(?:dismiss|close|not now|no,? thanks|maybe later|skip|đóng|bỏ qua|để sau|lúc khác|không,? cảm ơn)", RegexOption.IGNORE_CASE)
     fun closes(label: String) = CLOSES.matches(label)
+    private val AWAY = Regex("(?:^| )(?:close|dismiss|back|cancel|cross|x)(?: |$)", RegexOption.IGNORE_CASE)
 
     // Adverts put a way out right next to a button that books.
     fun last(item: Screen.Item, screen: Screen) = !closes(item.label) && (
-        LAST.containsMatchIn(item.text) || installs(item, screen) || screen.items.any { books(it, screen) && kotlin.math.abs(it.y - item.y) < screen.height * 0.03 })
+        LAST.containsMatchIn(words(item)) || installs(item, screen) || screen.items.any { books(it, screen) && kotlin.math.abs(it.y - item.y) < screen.height * 0.03 })
 
     /** A button beside this one is taken for another way to book, whatever it is called. */
-    private fun books(item: Screen.Item, screen: Screen) = RIDE.containsMatchIn(item.text) && item.y > screen.height * 0.75
+    private fun books(item: Screen.Item, screen: Screen) = RIDE.containsMatchIn(words(item)) && item.y > screen.height * 0.75
 
     // The whole line counts: a label is cut, and what it does can stand at its end.
     fun never(item: Screen.Item, screen: Screen): Boolean {
-        val said = item.text
-        if (listOf(NEVER, ACTS, RIDE, SAVE, NOTE).any { it.containsMatchIn(said) } || item.icon && ICON.containsMatchIn(said)) return true
+        val said = words(item)
+        if (listOf(NEVER, ACTS, RIDE, SAVE, NOTE).any { it.containsMatchIn(said) } || unnamed(item) && (ICON.containsMatchIn(said) || RUN.containsMatchIn(said))) return true
         return START.containsMatchIn(said) && !(PLACE.matches(said) && screen.items.none { PRICE.containsMatchIn(it.text) })
     }
 
@@ -66,8 +78,8 @@ object Guard {
     fun usersOwn(field: Screen.Item) = NOTE.containsMatchIn(field.text) || WRITES.containsMatchIn(field.text) && !SEARCHES.containsMatchIn(field.text)
     fun searches(field: Screen.Item) = SEARCHES.containsMatchIn(field.text)
 
-    /** Whether a task of [kind] may tap [item], or type into it, on this page. */
-    fun taps(item: Screen.Item, screen: Screen, kind: Plan.Kind) = !(kind == Plan.Kind.LOOKUP && changes(item)) && !last(item, screen, kind) && !never(item, screen)
+    /** Whether a task of [kind] may tap [item], or type into it, on this page. In a ride, a button without words can be the one that books. */
+    fun taps(item: Screen.Item, screen: Screen, kind: Plan.Kind) = !(kind == Plan.Kind.RIDE && unnamed(item) && !AWAY.containsMatchIn(split(item.label))) && !(kind == Plan.Kind.LOOKUP && changes(item)) && !last(item, screen, kind) && !never(item, screen)
     fun types(item: Screen.Item, kind: Plan.Kind) = !usersOwn(item) && !(kind == Plan.Kind.LOOKUP && changes(item))
 
     /** A login or a security check, or null. */
