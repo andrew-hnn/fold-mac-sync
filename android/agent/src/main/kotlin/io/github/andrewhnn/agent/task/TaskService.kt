@@ -12,6 +12,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.andrewhnn.agent.Actions
 import io.github.andrewhnn.agent.Agy
+import io.github.andrewhnn.agent.GEMINI as AGY_MODEL
 import io.github.andrewhnn.agent.Gemma
 import io.github.andrewhnn.agent.History
 import io.github.andrewhnn.agent.IPhoneService
@@ -421,6 +422,15 @@ class TaskService : Service() {
         /** Whether tasks run on a hidden display. */
         fun hidden(ctx: Context) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).getBoolean("hidden", true)
         fun setHidden(ctx: Context, on: Boolean) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).edit().putBoolean("hidden", on).apply()
+
+        /**
+         * Whether Gemma does [goal] on the phone. It knows the way through a ride and is faster there, and what [Actions.personal]
+         * apps show stays on the phone. Everything else has to be found in the app, which only Gemini does well.
+         */
+        fun here(ctx: Context, goal: String): Boolean = Plan.saysRide(goal) && Gemma.npuReady(ctx) || Actions.appIn(ctx, goal)?.let { Actions.personal(ctx, it.second) } == true
+
+        /** Starts the task with the model that fits it. */
+        fun begin(ctx: Context, goal: String) { if (here(ctx, goal)) start(ctx, goal, small = true, npu = true) else startGemini(ctx, goal, AGY_MODEL) }
 
         /** Gives the task to Gemini. An empty [model] is agy's own choice. */
         fun startGemini(ctx: Context, goal: String, model: String = "") = ContextCompat.startForegroundService(ctx,

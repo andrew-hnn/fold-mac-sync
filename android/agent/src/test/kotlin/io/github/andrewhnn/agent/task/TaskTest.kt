@@ -187,4 +187,9 @@ class TaskTest {
         assertEquals("lịch hôm nay (Friday 25 December)", Plan.dated("lịch hôm nay", at))
         assertEquals("the day after tomorrow (Sunday 27 December)", Plan.dated("the day after tomorrow", at))
     }
+
+    @Test fun knowsARideBeforeAnyModelIsLoaded() {
+        for (goal in listOf("Đặt xe máy tới trường trên Grab", "Book a normal bike to school in Grab", "Grab car to the airport", "gọi xe về nhà")) assertEquals(goal, true, Plan.saysRide(goal))
+        for (goal in listOf("Order a phở on Grab", "Báo cho tôi khi xe máy trên Grab dưới 45k", "What's my schedule for today?", "Find a video on how to ride a bike", "send my card to Lan")) assertEquals(goal, false, Plan.saysRide(goal))
+    }
 }

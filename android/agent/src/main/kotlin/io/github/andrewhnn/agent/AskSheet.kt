@@ -113,12 +113,12 @@ private class Asker(
     }
 
     private fun task(text: String) {
-        asking = Asking.Task(text, Actions.appIn(ctx, text)?.first, Watch.asked(text), first = !prefs.getBoolean("explained", false))
+        asking = Asking.Task(text, Actions.appIn(ctx, text)?.first, Watch.asked(text), first = !prefs.getBoolean("explained", false), here = TaskService.here(ctx, text))
     }
 
     override fun edit(text: String) {
         asking = when (val now = asking) {
-            is Asking.Task -> now.copy(text = text, app = Actions.appIn(ctx, text)?.first, watch = Watch.asked(text))
+            is Asking.Task -> now.copy(text = text, app = Actions.appIn(ctx, text)?.first, watch = Watch.asked(text), here = TaskService.here(ctx, text))
             is Asking.Trouble -> now.copy(text = text)
             else -> return
         }
@@ -135,10 +135,11 @@ private class Asker(
                 Phone.problem() != null && !Phone.running() ->
                     trouble(text, Missing.SHIZUKU, "Start Shizuku first", "It lets me work inside other apps, and it stops when the phone restarts. Apps, timers and calls still work.", "Open Shizuku")
                 Phone.problem() != null -> trouble(text, Missing.PERMISSION, "Allow screen control", "I need it to work in ${now.app}.", "Allow")
-                !signedIn() -> trouble(text, Missing.SIGN_IN, "Sign in to Gemini first", "It does the tapping inside ${now.app}. Apps, timers and calls work without it.", "Sign in")
+                now.here && !Gemma.npuReady(ctx) -> trouble(text, Missing.PERSON, "I can’t do this one yet", "What ${now.app} shows stays on this phone, so Gemini doesn’t get it, and Gemma isn’t installed for this phone’s chip.", "Try again")
+                !now.here && !signedIn() -> trouble(text, Missing.SIGN_IN, "Sign in to Gemini first", "It does the tapping inside ${now.app}. Apps, timers and calls work without it.", "Sign in")
                 else -> withNotifications {
-                    prefs.edit().putBoolean("explained", true).apply()
-                    TaskService.startGemini(ctx, text, GEMINI)
+                    if (!now.here) prefs.edit().putBoolean("explained", true).apply()
+                    TaskService.begin(ctx, text)
                     onStarted()
                 }
             }

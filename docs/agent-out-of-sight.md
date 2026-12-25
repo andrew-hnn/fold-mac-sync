@@ -37,6 +37,8 @@ screen, because another phone or a system update can refuse a hidden one.
   A function that needs a yes shows its exact arguments in Agent.
 - `Walk` asks Gemma one small question at a time (`Ask`), each with a JSON schema for its answer (`Shape`), so that it can only name a line
   that is on the screen. Code keeps the state, and a tap that missed is decided again.
+- `TaskService.begin` chooses the model before anything is loaded, so that the card can say who does the task. Gemma does rides, and
+  everything in calendar, mail, message and contact apps and installed web apps, whose screens never go to Gemini. Gemini does the rest.
 - `About` sorts each line of "About you" once into place, ride, food or other. Code fills in a ride from it, and a model only gets the
   lines that fit the kind of task.
 - `PhoneUserService` makes the hidden display and works on it. `Hands` hides from the models which display they work on.

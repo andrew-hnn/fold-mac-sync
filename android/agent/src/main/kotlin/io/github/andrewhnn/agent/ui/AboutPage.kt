@@ -31,7 +31,7 @@ fun AboutPage(saved: String, max: Int, onSave: (String) -> Unit, onBack: () -> U
             Card {
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Icon(Icons.Cloud, null, Modifier.size(22.dp), tint = look.main)
-                    Words("Kept on this phone. When Gemini does a task, Google gets this page too, so leave out passwords and card numbers.", modifier = Modifier.weight(1f))
+                    Words("Kept on this phone. When Gemini does a task, Google can get lines of this page too, so leave out passwords and card numbers.", modifier = Modifier.weight(1f))
                 }
             }
         }

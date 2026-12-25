@@ -138,7 +138,7 @@ private fun Pages(intent: Intent) {
         override fun open(work: Work) { if (work.parked) TaskService.open(ctx) else Actions.run(ctx, Command.OpenApp(work.app)) }
         override fun answer(work: Work, answer: String, remember: Boolean) {
             if (remember) Profile.set(ctx, (Profile.get(ctx) + "\n${work.outcome?.said()} → $answer").trim())
-            TaskService.startGemini(ctx, "${work.goal}. $answer", GEMINI)
+            TaskService.begin(ctx, "${work.goal}. $answer")
             shown = null
         }
         override fun showWork() { shown = null; page = MainActivity.TASK }

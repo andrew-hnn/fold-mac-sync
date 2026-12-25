@@ -10,6 +10,7 @@ import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import io.github.andrewhnn.agent.task.HiddenScreen
 import java.time.LocalTime
 
 /** Carries out a [Command]. Calls stop at the dialer, so the user makes the call. */
@@ -33,6 +34,15 @@ object Actions {
         }.getOrNull()?.let { app to it }
         else -> null
     }
+
+    /**
+     * Whether an app shows what should stay on the phone, so that Gemini never works in it: calendar, mail, messages and contacts,
+     * and installed web apps, because those are usually a school's or a company's own.
+     */
+    fun personal(ctx: Context, app: String) = HiddenScreen.web(app) || PERSONAL.any { category ->
+        ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(category), 0).any { it.activityInfo.packageName == app }
+    }
+    private val PERSONAL = listOf(Intent.CATEGORY_APP_CALENDAR, Intent.CATEGORY_APP_EMAIL, Intent.CATEGORY_APP_MESSAGING, Intent.CATEGORY_APP_CONTACTS)
 
     /** What was done, or null when this needs Gemma or Gemini after all. */
     fun run(ctx: Context, command: Command): String? = try {

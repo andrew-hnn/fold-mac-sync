@@ -222,6 +222,10 @@ class Plan(val kind: Kind, val goal: String) {
             return if (m.groupValues[2].isNotEmpty()) number * 1_000 else number.takeIf { it >= 1_000 }
         }
 
+        /** "đặt xe tới ...", "a bike to ...". Read by code, because the user sees which model does a task before any model is loaded. */
+        fun saysRide(goal: String) = RIDE.containsMatchIn(Normalizer.normalize(goal, Normalizer.Form.NFC))
+        private val RIDE = Regex("(?:bike|(?<![\\p{L}])(?:car|ride|taxi|xe|moto))(?![\\p{L}]).*(?<![\\p{L}])(?:to|tới|đến|đi|về|ra)(?![\\p{L}])", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
         fun saysTier(goal: String) = Normalizer.normalize(goal, Normalizer.Form.NFC).let { said -> TIERS.values.any { it.containsMatchIn(said) } }
         private val TIERS = mapOf(
             "cheapest" to Regex("(?<![\\p{L}])(?:cheapest|saver|rẻ nhất|tiết kiệm)(?![\\p{L}])", RegexOption.IGNORE_CASE),

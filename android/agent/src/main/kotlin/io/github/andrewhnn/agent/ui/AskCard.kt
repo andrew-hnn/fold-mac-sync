@@ -32,8 +32,8 @@ sealed interface Asking {
     /** [level] is how loud it is now, from 0 to 1. */
     data class Listening(val level: Float = 0f) : Asking
     data object Thinking : Asking
-    /** More than a simple command. [app] is the app it names, or null. [first] is true until a first task was given to Gemini. */
-    data class Task(val text: String, val app: String?, val watch: Boolean = false, val first: Boolean = false, val checking: Boolean = false) : Asking
+    /** More than a simple command. [app] is the app it names, or null. [first] is true until a first task was given to Gemini. [here] is true when Gemma does it on the phone. */
+    data class Task(val text: String, val app: String?, val watch: Boolean = false, val first: Boolean = false, val here: Boolean = false, val checking: Boolean = false) : Asking
     data class Done(val text: String, val did: String) : Asking
     /** Something is missing. [fix] is the button that helps, and [text] can be corrected. */
     data class Trouble(val text: String, val title: String, val why: String, val fix: String, val kind: Missing) : Asking
@@ -80,6 +80,8 @@ fun AskCard(asking: Asking, on: AskActions, modifier: Modifier = Modifier) {
                 Said(asking.text, on::edit)
                 when {
                     asking.app == null -> Words("I don’t see an app in this. Add its name to work in it, or ask Gemini. Google then gets this question.", color = look.soft)
+                    asking.here -> Words("Gemma does this one. What ${asking.app} shows stays on this phone." +
+                        if (asking.watch) " Agent then watches ${asking.app} while the screen is on." else "", color = look.soft)
                     asking.first -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Words("Gemini does this one in ${asking.app}. It taps and types for you, and you still place every order. Google gets:", color = look.soft)
                         Group {
