@@ -5,8 +5,8 @@ import io.github.andrewhnn.agent.IPhoneService
 /** One app task as the system lists it. [app] owns it, [top] is the component it shows, [root] is what gets moved between displays. */
 data class AppTask(val id: Int, val root: Int, val display: Int, val app: String, val top: String, val activities: Int, val visible: Boolean)
 
-/** What one window shows. [type] is one of AccessibilityWindowInfo's, a higher [layer] is on top. */
-data class Window(val type: Int, val layer: Int, val root: Node)
+/** What one window shows. [type] is one of AccessibilityWindowInfo's, a higher [layer] is on top. Typing goes to the [focused] one. */
+data class Window(val type: Int, val layer: Int, val root: Node, val focused: Boolean = false)
 
 /** The decisions about hidden displays, apart from Android so that they can be tested. [PhoneUserService] carries them out. */
 object HiddenScreen {
@@ -53,15 +53,29 @@ object HiddenScreen {
 
     /**
      * The window in use as a tree, with small ones above it, lowest first. A page under a sheet can't be touched, so it is left
-     * out, and so is every window of another app. Null when no window is worth reading.
+     * out, and so is another app's window behind it. What stands next to it stays, because an app can show two pages side by side, and
+     * one of them can come from a helper app. Null when no window is worth reading.
      */
     fun compose(windows: List<Window>, width: Int, height: Int): Node? {
         val kept = windows.filter { it.type !in NOT_THE_APP && !(it.type == SYSTEM && it.root.app == "com.android.systemui") }
             .sortedBy { it.layer }
-        val top = kept.lastOrNull { it.type == APPLICATION } ?: kept.lastOrNull() ?: return null
-        val page = kept.indexOfLast { it.type == APPLICATION && it.root.let { r -> (r.right - r.left).toLong() * (r.bottom - r.top) >= width.toLong() * height / 3 } }
-        return Node(app = top.root.app, right = width, bottom = height, children = kept.drop(page.coerceAtLeast(0)).filter { it.root.app == top.root.app }.map { it.root })
+        // A large window hides what it lies on. On an unfolded phone, a list and its page can be two windows next to each other.
+        fun hidden(n: Int) = kept.drop(n + 1).any { it.type == APPLICATION && area(it.root) >= width.toLong() * height / 3 && over(kept[n].root, it.root) > area(kept[n].root) / 2 }
+        val open = kept.filterIndexed { n, _ -> !hidden(n) }
+        val top = open.lastOrNull { it.type == APPLICATION && it.focused } ?: open.lastOrNull { it.type == APPLICATION } ?: open.lastOrNull() ?: return null
+        return Node(app = top.root.app, right = width, bottom = height, children = open.filter { it.root.app == top.root.app || it.type == APPLICATION && over(it.root, top.root) == 0L }.map { it.root })
     }
+
+    /**
+     * Whether lines of a window say where they are inside it, instead of on the screen. That happens when an app fills only the middle of a
+     * wide screen, and then a tap would hit something else. [left] and [top] are where the window begins.
+     */
+    fun shifted(n: Node, left: Int, top: Int): Boolean =
+        n.right > n.left && n.bottom > n.top && (left > EDGE && n.left < left - EDGE || top > EDGE && n.top < top - EDGE) || n.children.any { shifted(it, left, top) }
+    private const val EDGE = 8
+
+    private fun area(n: Node) = (n.right - n.left).toLong() * (n.bottom - n.top)
+    private fun over(a: Node, b: Node) = (minOf(a.right, b.right) - maxOf(a.left, b.left)).coerceAtLeast(0).toLong() * (minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)).coerceAtLeast(0)
 }
 
 /**

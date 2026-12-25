@@ -231,7 +231,7 @@ internal fun pages(ctx: Context, vision: String, width: Int, only: String, say: 
             val screen = Screen.of(node)
             val think = Ask { rules, situation, shape -> Gemma.decide(loaded.engine, rules, situation, shape) }
             val wish by lazy { Plan(Plan.Kind.LOOKUP, question).also { it.fill(think) }.filled }
-            fun walk(ask: Ask, wording: Walk.Wording = Walk.Wording.TODAY) = Walk(Plan(Plan.Kind.LOOKUP, question).also { it.filled = wish }, ask, say, wording)
+            fun walk(ask: Ask) = Walk(Plan(Plan.Kind.LOOKUP, question).also { it.filled = wish }, ask, say)
             val free = Ask { rules, situation, _ -> Gemma.decide(loaded.engine, rules, situation) }
             // Further lines, such as "without: 31%", take the answer off the page. Then the only right answer is none.
             val bare = asked.drop(1).filter { it.startsWith("without:") }.takeIf { it.isNotEmpty() }?.fold(node) { n, l -> n.without(l.removePrefix("without:").trim()) }?.let(Screen::of)
@@ -246,14 +246,7 @@ internal fun pages(ctx: Context, vision: String, width: Int, only: String, say: 
             }
             if (only.isEmpty() || "real" in only.split(',')) time("real") { walk(think).answerOn(screen) }
             if (bare != null && (only.isEmpty() || "real" in only.split(','))) time("real, not there") { walk(think).answerOn(bare) }
-            // The newer sets of instructions on the same page, and what each set opens when the answer isn't there.
-            for (wording in listOf(Walk.Wording.FORM, Walk.Wording.LINE)) {
-                val name = wording.name.lowercase()
-                if (name !in only.split(',')) continue
-                time(name) { walk(think, wording).answerOn(screen) }
-                if (bare != null) time("$name, not there") { walk(think, wording).answerOn(bare) }
-            }
-            if ("way" in only.split(',')) for (wording in Walk.Wording.entries) time("way, ${wording.name.lowercase()}") { walk(think, wording).wayOn(bare ?: screen) }
+            if ("way" in only.split(',')) time("way") { walk(think).wayOn(bare ?: screen) }
             if (only.isEmpty() || "free" in only.split(',')) time("real, free shape") { walk(free).answerOn(screen) }
             val picture = File(folder, "$case.png").takeIf { it.exists() }?.let { listOf(picture(it, width)) }.orEmpty()
             val pieces = File(folder, "$case.png").takeIf { it.exists() }?.let(::pieces).orEmpty()

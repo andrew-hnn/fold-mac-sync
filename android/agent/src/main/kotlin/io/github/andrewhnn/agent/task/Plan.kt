@@ -189,6 +189,9 @@ class Plan(val kind: Kind, val goal: String) {
             about.forEach { it.fill(plan) }
             // A small model takes the app for the shop.
             if (plan.filled.optString("shop").trim().equals(app, ignoreCase = true)) plan.filled.put("shop", "")
+            // Or for the thing: "storage used, in Settings".
+            val wanted = text(plan.filled, "wanted")
+            if (wanted.isNotEmpty() && Wish.same(text(plan.filled, "thing"), app)) plan.filled.put("thing", wanted).put("wanted", "")
             return plan
         }
 
@@ -203,6 +206,14 @@ class Plan(val kind: Kind, val goal: String) {
         }
         /** The words for a day in [goal]. */
         fun days(goal: String) = (DAYS.values + WEEKDAYS).asSequence().flatMap { it.findAll(goal) }
+        /** Whether [text] names days, and none of them is the one in [goal]. A text without a day can be about any. */
+        fun otherDay(goal: String, text: String, at: LocalDateTime = LocalDateTime.now()): Boolean {
+            fun dates(s: String) = DAYS.flatMap { (n, words) -> words.findAll(s).map { at.toLocalDate().plusDays(n).dayOfWeek } } +
+                NAMES.flatMapIndexed { i, names -> names.findAll(s).map { java.time.DayOfWeek.of(i + 1) } }
+            val (wanted, there) = dates(goal).toSet() to dates(text).toSet()
+            return wanted.isNotEmpty() && there.isNotEmpty() && wanted.none { it in there }
+        }
+        private val NAMES = listOf("mon(?:day)?|thứ hai", "tue(?:s(?:day)?)?|thứ ba", "wed(?:nesday)?|thứ tư", "thu(?=,| ?\\d)|thurs(?:day)?|thứ năm", "fri(?:day)?|thứ sáu", "sat(?:urday)?|thứ bảy", "sun(?:day)?|chủ nhật").map(::day)
         private val WEEKDAYS = day("(?:(?:next|this) )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:thứ (?:hai|ba|tư|năm|sáu|bảy)|chủ nhật)(?: tuần sau| này)?|next week|tuần sau|cuối tuần")
         private fun day(words: String) = Regex("(?<![\\p{L}])(?:$words)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private val DAYS = mapOf(-1L to day("yesterday|hôm qua"), 0L to day("today|tonight|hôm nay|tối nay"), 1L to day("(?<!day after )tomorrow|ngày mai|sáng mai|chiều mai|tối mai"), 2L to day("day after tomorrow|ngày kia"))

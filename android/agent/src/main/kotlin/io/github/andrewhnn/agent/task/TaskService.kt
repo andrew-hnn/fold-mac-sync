@@ -68,8 +68,6 @@ class TaskService : Service() {
     @Volatile private var app: String? = null
     /** Nothing may come to the user's screen, because they are using it. */
     @Volatile private var quiet = false
-    /** Which set of instructions to try, see [Walk.Wording]. */
-    @Volatile private var wording = Walk.Wording.FORM
     /** Gemini goes on where Gemma finds nothing. Google then gets the text of the app's screens, so it is never set for [Actions.personal] apps. */
     @Volatile private var fallback = false
     /** Gemma didn't find the way, and Gemini goes on. */
@@ -121,7 +119,6 @@ class TaskService : Service() {
         val npu = intent?.getBooleanExtra(NPU, false) ?: false
         val gemini = intent?.getStringExtra(GEMINI)
         quiet = intent?.getBooleanExtra(QUIET, false) ?: false
-        wording = Walk.Wording.entries.firstOrNull { it.name.equals(intent?.getStringExtra(WORDING), ignoreCase = true) } ?: Walk.Wording.FORM
         fallback = intent?.getBooleanExtra(FALLBACK, false) ?: false
         handing = false
         val saved = intent?.getStringExtra(PAGES)
@@ -316,7 +313,14 @@ class TaskService : Service() {
 
     private suspend fun handOver(phone: IPhoneService, display: Int, component: String, app: String, done: Done): String {
         while (true) {
-            withTimeoutOrNull(KEEP_MS) { opened.receive() } ?: return "${done.text}\nIt waited ${KEEP_MS / 60_000} minutes, so I closed the app again."
+            if (withTimeoutOrNull(KEEP_MS) { opened.receive() } == null) {
+                // The user asked early and comes back later. The app doesn't have to run for that, because the steps can be done again.
+                phone.leave(display)
+                say("The app is closed again until the user comes back")
+                withTimeoutOrNull(LATER_MS) { opened.receive() } ?: return "${done.text}\nThat was a while ago, so ask again for how it is now."
+                phone.launch(0, component)
+                break
+            }
             // Nothing may be tapped in an app that the user is using.
             if (phone.changed(display, 0) == IPhoneService.GONE) return "Stopped, because you opened the app yourself. ${done.text}"
             when (phone.show(display)) {
@@ -343,9 +347,14 @@ class TaskService : Service() {
     /** After the move the page can still load again, when the phone was folded meanwhile for example. */
     private suspend fun intact(hands: Hands, app: String, done: Done): Boolean {
         val button = (Outcome.of(done.text) as? Outcome.HandOff)?.button.orEmpty().replace(DIGITS, "#")
-        repeat(4) {
+        var tries = 0
+        // The notification shade or the lock screen can still be in front. That says nothing about the page, so it only counts after a while.
+        val end = System.currentTimeMillis() + 30_000
+        while (tries < 4) {
             delay(1_000)
-            val screen = runCatching { hands.read() }.getOrNull()?.takeIf { it.app == app } ?: return@repeat
+            val front = runCatching { hands.read() }.getOrNull()
+            if (front?.app != SYSTEM_UI || System.currentTimeMillis() > end) tries++
+            val screen = front?.takeIf { it.app == app } ?: continue
             if (button.isEmpty() || screen.items.any { it.label.replace(DIGITS, "#") == button }) return true
         }
         return false
@@ -370,7 +379,7 @@ class TaskService : Service() {
                 toEvent(plan, ask)
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
                 // Without thinking, a small model loses its way when it has to plan and act at once.
-                plan to if (thinking == 0) Walk(plan, ask, ::say, wording) else null
+                plan to if (thinking == 0) Walk(plan, ask, ::say) else null
             }
             fun known(s: Screen) = planned.isCompleted && runCatching { planned.getCompleted().second?.knows(s) }.getOrNull() == true
             try {
@@ -496,7 +505,10 @@ class TaskService : Service() {
         private const val AWAKE_MS = 6 * 60_000L
         private val DIGITS = Regex("\\d+")
         /** How long a finished app waits on the hidden display. */
-        private const val KEEP_MS = 10 * 60_000L
+        private const val KEEP_MS = 30 * 60_000L
+        /** How long Open works after that. */
+        private const val LATER_MS = 2 * 60 * 60_000L
+        private const val SYSTEM_UI = "com.android.systemui"
         private const val GOAL = "goal"
         private const val SMALL = "small"
         private const val NPU = "npu"
@@ -504,7 +516,6 @@ class TaskService : Service() {
         /** For phone tests: `am start-foreground-service -n <package>/.task.TaskService --es goal "..." --ez small true --ez npu true --ez quiet true`. */
         private const val QUIET = "quiet"
         private const val FALLBACK = "fallback"
-        private const val WORDING = "wording"
         /** Asks about the saved pages instead, as the `pages` probe does: `--es pages real,form,line,way`. */
         private const val PAGES = "pages"
         private const val THINKING = "thinking"

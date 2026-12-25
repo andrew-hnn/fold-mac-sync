@@ -16,7 +16,7 @@ class WalkTest {
         else {
             val words = answers.firstOrNull { it.first in situation.substringAfterLast("\n\n") }?.second?.split("|").orEmpty()
             val ids = situation.lines().filter { l -> words.any { it in l } && l.startsWith("[") }.map { it.substringAfter("[").substringBefore("]") }
-            if ("ids" in rules) "{\"ids\":$ids}" else "{\"id\":${ids.firstOrNull() ?: 0}}"
+            if ("ids" in rules) "{\"ids\":$ids}" else "{\"id\":${ids.firstOrNull() ?: 0},\"leads\":\"${if (ids.isEmpty()) "no" else "yes"}\"}"
         }
     }
 
@@ -151,16 +151,16 @@ class WalkTest {
     private fun looker(proof: String, answer: String, sees: (String) -> Unit = {}) = Ask { rules, situation, shape ->
         when {
             "comes next" in rules -> "{\"next\":\"A\"}"
-            "that answer a question" in rules -> situation.substringAfter("Lines:\n").let { text -> sees(text)
-                "{\"ids\":${text.lines().filter { Regex(proof).containsMatchIn(it.substringAfter(": ")) }.map { it.substringAfter("L").substringBefore(":") }},\"answer\":\"$answer\"}" }
-            else -> model({ "" }, "opens the page" to "Schedule")(rules, situation, shape)
+            "answer a request" in rules -> situation.substringAfter("Lines:\n").let { text -> sees(text)
+                "{\"ids\":${text.lines().filter { Regex(proof).containsMatchIn(it.substringAfter(": ")) }.map { it.substringAfter("L").substringBefore(":") }},\"answer\":\"$answer\",\"match\":\"same\"}" }
+            else -> model({ "" }, "leads to" to "Schedule")(rules, situation, shape)
         }
     }
     private fun lookup(steps: String = "\"Open the schedule\"") = plan(Plan.Kind.LOOKUP, "lịch hôm nay", """{"question":"today's classes","steps":[$steps]}""")
 
     @Test fun answersFromTheWholePage() {
         var read = ""
-        val walk = Walk(lookup(), looker("\\d\\d:|Class", "07:30 Class A, 15:45 Class B") { read = it }, {}, Walk.Wording.TODAY)
+        val walk = Walk(lookup(), looker("\\d\\d:|Class", "07:30 Class A, 15:45 Class B") { read = it }, {})
         assertEquals("tap \"Schedule\"", walk.name(walk.choose(screen("Home", "Schedule"))))
         assertEquals(Walk.Move.Scroll, walk.choose(screen("Today", "07:30", "Class A", bottom = "Menu")))
         repeat(4) { assertEquals(Walk.Move.Scroll, walk.choose(screen("Today", "Class A", "15:4$it", "Class B", bottom = "Menu"))) }
@@ -173,7 +173,7 @@ class WalkTest {
     @Test fun readsALongPageInParts() {
         // Each screen has new lines, about 1,000 characters, and the answer stands on the ninth.
         fun page(n: Int) = screen(*(0..9).map { "Row $n.$it " + (if (n == 9 && it == 4) "Needle 42 " else "") + "word ".repeat(18) }.toTypedArray())
-        fun walk(goal: String, words: String) = Walk(plan(Plan.Kind.LOOKUP, goal, """{"question":"q","steps":[]}"""), looker(words, "42"), {}, Walk.Wording.TODAY)
+        fun walk(goal: String, words: String) = Walk(plan(Plan.Kind.LOOKUP, goal, """{"question":"q","steps":[]}"""), looker(words, "42"), {})
         fun turns(walk: Walk, last: Int): Pair<Int, Walk.Move> { for (n in 1..40) { val m = walk.choose(page(minOf(n, last))); if (m is Walk.Move.End) return n to m }; return 0 to Walk.Move.Wait }
         val (n, end) = turns(walk("where is it", "Needle"), 20)
         assertEquals("Answer: 42", (end as Walk.Move.End).message)
@@ -186,12 +186,12 @@ class WalkTest {
     @Test fun wantsProofForAnAnswer() {
         fun plain(vararg lines: String) = Screen.of(Node("app", right = 1000, bottom = 2000, children = lines.mapIndexed { i, t -> Node("app", t, "", 0, i * 100, 1000, i * 100 + 100, tappable = t.startsWith("Schedule")) }))
         val page = plain("Settings", "Schedule", "No sessions scheduled for today.", "a", "b", "c", "d")
-        fun first(proof: String, answer: String) = Walk(lookup(), looker(proof, answer), {}, Walk.Wording.TODAY).let { it.name(it.choose(page)) to it }
+        fun first(proof: String, answer: String) = Walk(lookup(), looker(proof, answer), {}).let { it.name(it.choose(page)) to it }
         // A heading and the way to a page are no answers.
         assertEquals("tap \"Schedule\"", first("Settings|Schedule$", "Settings").first)
-        assertEquals(Walk.Move.End("Answer: Nothing today"), Walk(lookup(), looker("No sessions", "Nothing today"), {}, Walk.Wording.TODAY).choose(page))
+        assertEquals(Walk.Move.End("Answer: Nothing today"), Walk(lookup(), looker("No sessions", "Nothing today"), {}).choose(page))
         // Its own words don't count when the line doesn't prove them.
-        for (wrong in listOf("The lines do not specify that", "41 sessions", "")) assertEquals(Walk.Move.End("Answer: No sessions scheduled for today."), Walk(lookup(), looker("No sessions", wrong), {}, Walk.Wording.TODAY).choose(page))
+        for (wrong in listOf("The lines do not specify that", "41 sessions", "")) assertEquals(Walk.Move.End("Answer: No sessions scheduled for today."), Walk(lookup(), looker("No sessions", wrong), {}).choose(page))
     }
 
     @Test fun knowsTheDayAndWhatIsOff() {
@@ -207,7 +207,7 @@ class WalkTest {
     @Test fun findsItsWayPageByPage() {
         // The wrong page first, back again, and then the right one. A page without the way isn't a reason to tap anything.
         val steps = mutableListOf<String>()
-        val walk = Walk(lookup("\"\""), looker("Free", "Free: 93 GB").let { l -> Ask { r, s, shape -> if ("opens the page" in s) model({ "" }, "opens the page" to "Battery|Storage")(r, s, shape) else l(r, s, shape) } }, {}, Walk.Wording.TODAY)
+        val walk = Walk(lookup("\"\""), looker("Free", "Free: 93 GB").let { l -> Ask { r, s, shape -> if ("leads to" in s) model({ "" }, "leads to" to "Battery|Storage")(r, s, shape) else l(r, s, shape) } }, {})
         fun turn(vararg lines: String) { steps += walk.name(walk.choose(screen(*lines))) }
         turn("Display", "Battery", "Storage")
         repeat(5) { turn("Usage", "Charging") }
@@ -218,21 +218,24 @@ class WalkTest {
 
     @Test fun theNewerInstructionsCanSayNone() {
         val page = screen("Clock", "Timer is running", "Alarm")
-        fun walk(leads: String, match: String, wording: Walk.Wording) = Walk(lookup(), { rules, _, _ -> when {
+        fun walk(leads: String, match: String) = Walk(lookup(), { rules, _, _ -> when {
             "line to open next" in rules -> """{"page":"x","offers":"y","leads":"$leads","id":3}"""
             "answer a request" in rules -> """{"wants":"x","ids":[2],"states":"y","match":"$match"}"""
-            "state what is wanted" in rules -> """{"page":"x","about":"y","match":"$match","ids":[2],"answer":"it runs"}"""
             else -> """{"subject":"a","value":"b"}"""
-        } }, {}, wording = wording)
+        } }, {})
         // The line itself is the answer when the model only names it.
-        for ((wording, answer) in listOf(Walk.Wording.FORM to "it runs", Walk.Wording.LINE to "Timer is running")) {
-            assertEquals(listOf(answer, null), listOf("same", "different").map { walk("no", it, wording).answerOn(page) })
-            assertEquals(listOf("Alarm", null), listOf("yes", "no").map { walk(it, "same", wording).wayOn(page) })
-        }
+        assertEquals(listOf("Timer is running", null), listOf("same", "different").map { walk("no", it).answerOn(page) })
+        assertEquals(listOf("Alarm", null), listOf("yes", "no").map { walk(it, "same").wayOn(page) })
+    }
+
+    @Test fun anotherDayIsNoAnswer() {
+        val at = java.time.LocalDateTime.of(2026, 12, 25, 9, 0) // A Friday.
+        assertEquals(listOf(true, false, false, false, true), listOf("Sunday, 30°", "Sat, 28°", "28°", "Thứ bảy | Chủ nhật", "Hôm nay, 25°").map { Plan.otherDay("weather tomorrow", it, at) })
+        assertEquals(false, Plan.otherDay("battery level", "Sunday", at))
     }
 
     @Test fun givesUpAfterAFewPages() {
-        val walk = Walk(lookup(), model({ "" }, "opens the page" to "Link"), {}, Walk.Wording.TODAY)
+        val walk = Walk(lookup(), model({ "" }, "leads to" to "Link"), {})
         val moves = (1..30).map { walk.choose(screen("Link $it", "Other")) }
         assertEquals(5, moves.count { it is Walk.Move.Tap })
         assertEquals(true, (moves.first { it is Walk.Move.End } as Walk.Move.End).message.startsWith("I need you"))
@@ -241,7 +244,7 @@ class WalkTest {
     @Test fun takesNoneForAnAnswer() {
         fun page(vararg tappable: Boolean) = Screen.of(Node("app", right = 1000, bottom = 2000, children = tappable.mapIndexed { i, t -> Node("app", "Line $i", "", 0, i * 100, 1000, i * 100 + 100, tappable = t) }))
         var questions = 0
-        fun walk(id: Int) = Walk(lookup(), { _, _, _ -> questions++; "{\"id\":$id}" }, {}, Walk.Wording.TODAY)
+        fun walk(id: Int) = Walk(lookup(), { _, _, _ -> questions++; "{\"id\":$id}" }, {})
         assertEquals(null, walk(0).lineOn(page(true, false), "Which line?"))
         assertEquals(1, questions)
         // Where nothing says that it can be tapped, all of it is offered.
@@ -455,6 +458,8 @@ class WalkTest {
     @Test fun writesOnlyInRealSearchFields() {
         fun field(text: String, name: String = "", filled: Boolean = false) = Screen.of(Node(app = "a", right = 1000, bottom = 2000, children = listOf(
             Node(app = "a", text = text, name = name, right = 1000, top = 100, bottom = 200, tappable = true, field = true, filled = filled)))).items.single()
+        listOf("Search", "Search, Button", "menu_search", "action_search", "search_action_bar", "homepage_search", "Tìm kiếm", "Search settings").forEach { assertEquals(it, true, Walk.OPENS_SEARCH.matches(Guard.split(it))) }
+        listOf("Search history", "Clear search", "Delete recent search", "Research", "Search for a driver").forEach { assertEquals(it, false, Walk.OPENS_SEARCH.matches(Guard.split(it))) }
         assertEquals(true, Guard.enters(field("Search settings"), Plan.Kind.OTHER))
         for (f in listOf(field("Search or type a message"), field("find my keys", filled = true), field("Say something"), field("Nhập tin nhắn"), field("Tìm hoặc nhập nội dung"), field("Search or message"), field("Address"))) assertEquals(f.text, false, Guard.enters(f, Plan.Kind.OTHER))
         for (f in listOf(field("Search or type a message"), field("find my keys", filled = true), field("Say something"), field("Aa"), field("Display name"), field("Bio"))) assertEquals(f.text, false, Guard.types(f, Plan.Kind.OTHER))
@@ -540,7 +545,24 @@ class WalkTest {
         // The field comes before what the search suggests, and the line with the name before the model.
         assertEquals("type \"dark mode\"", walk.name(walk.choose(screen("Recent: battery", "field:Search settings"))))
         assertEquals("tap \"Dark mode, Display\"", walk.name(walk.choose(screen("field:Search settings", "Dark mode, Display", "Battery"))))
-        assertEquals("tap \"Battery\"", Walk(plan(Plan.Kind.LOOKUP, "battery", """{"thing":"battery"}"""), none, {}).let { it.name(it.choose(screen("Display", "Battery"))) })
+        // The results of a search stay beside the page that one of them opened.
+        val beside = Walk(plan(Plan.Kind.OTHER, "turn on dark mode", """{"thing":"dark mode"}"""), Ask { _, _, _ -> """{"leads":"yes","id":2}""" }, {})
+        val found = arrayOf("field:Search: dark mode", "Turn on Dark mode, Battery", "Sound", "Dark mode, Display")
+        assertEquals(listOf("tap \"Search\"", "type \"dark mode\"", "tap \"Dark mode, Display\"", false), listOf(beside.name(beside.choose(screen("Display", "Search"))), beside.name(beside.choose(screen("field:Search settings"))),
+            beside.name(beside.choose(screen(*found))), "Battery" in beside.name(beside.choose(screen(*found, "Light", "Dark")))))
+        // Two tiles instead of a switch.
+        fun tiles(dark: Boolean) = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf("Light" to !dark, "Dark" to dark, "Dark mode schedule" to false).mapIndexed { i, (t, on) -> Node("app", t, "", 0, i * 100, 1000, i * 100 + 100, tappable = true, choice = i < 2, on = on) }))
+        fun dark(goal: String, now: Boolean) = (Walk(plan(Plan.Kind.OTHER, goal, """{"thing":"dark mode"}"""), none, {}).choose(tiles(now)) as Walk.Move.End).message
+        assertEquals(listOf("Ready: dark mode. Tap \"Dark\" yourself.", "I need you: Dark is selected already. Is that what you want?", "Ready: dark mode. Tap \"Light\" yourself."),
+            listOf(dark("turn on dark mode", false), dark("turn on dark mode", true), dark("turn off dark mode", true)))
+        // The field can come late, and a search that finds nothing is tried with one word.
+        val late = Walk(plan(Plan.Kind.LOOKUP, "how much storage is used", """{"thing":"storage used"}"""), none, {})
+        assertEquals(listOf("tap \"Search\"", "Wait", "type \"storage used\"", "type \"storage\""), listOf(screen("Display", "Search"), screen("Connections"), screen("field:Search settings"), screen("field:Search: storage used", "No results"))
+            .map { late.name(late.choose(it)) })
+        // The app's own name for its field says what the hint doesn't.
+        val field = { name: String -> Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(Node("app", "What are you looking for?", name, 0, 0, 1000, 100, tappable = true, field = true)))).items.single() }
+        assertEquals(listOf(true, false), listOf("search_src_text", "edit_text").map { Guard.types(field(it), Plan.Kind.LOOKUP) })
+        assertEquals("tap \"Battery\"", Walk(plan(Plan.Kind.LOOKUP, "battery level", """{"thing":"battery level"}"""), none, {}).let { it.name(it.choose(screen("Display", "Battery"))) })
     }
 
     @Test fun asksBeforeARideAcrossTheCountry() {
@@ -565,5 +587,11 @@ class WalkTest {
             Node(app = "a", text = n, right = 1000, top = i * 100, bottom = i * 100 + 90, tappable = true, switch = true, on = true) }))
         assertEquals(null, dark.switch(switches("Airplane mode", "Dark mode schedule")))
         assertEquals("Dark mode", dark.switch(switches("Airplane mode", "Dark mode"))?.let(Wish::name))
+    }
+
+    @Test fun aPageHidesTheOneBelowWhenTheAppUsesPartOfTheScreen() {
+        fun page(name: String) = Node("app", right = 1500, bottom = 1800, children = (1..5).map { Node("app", "$name $it", "", 0, it * 100, 1500, it * 100 + 90, tappable = true) })
+        val s = Screen.of(Node("app", right = 2100, bottom = 1800, children = listOf(Node("app", right = 1500, bottom = 1800, children = listOf(page("Old"), page("New"))))))
+        assertEquals((1..5).map { "New $it" }, s.items.map { it.label })
     }
 }

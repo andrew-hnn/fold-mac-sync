@@ -56,7 +56,20 @@ class HiddenScreenTest {
         // A sheet as large as the page hides it.
         val sheet = HiddenScreen.compose(listOf(window(HiddenScreen.APPLICATION, 1, "test.food"), window(HiddenScreen.APPLICATION, 2, "test.sheet")), 100, 200)!!
         assertEquals(listOf("test.sheet"), sheet.children.map { it.app })
+        // A list and its page next to each other both show, whichever is on top.
+        fun part(layer: Int, left: Int, right: Int) = Window(HiddenScreen.APPLICATION, layer, Node(app = "test.food", left = left, right = right, bottom = 200))
+        for (list in listOf(1, 3)) assertEquals(setOf(0, 41), HiddenScreen.compose(listOf(part(list, 0, 40), part(2, 41, 100)), 100, 200)!!.children.map { it.left }.toSet())
+        assertEquals(listOf(0 to 100), HiddenScreen.compose(listOf(part(1, 0, 40), part(2, 41, 100), part(3, 0, 100)), 100, 200)!!.children.map { it.left to it.right })
+        // The search of an app can be a helper app next to the page that was open. Typing goes to it, so it is the app.
+        val both = HiddenScreen.compose(listOf(Window(HiddenScreen.APPLICATION, 0, Node(app = "test.search", right = 40, bottom = 200), true), part(1, 41, 100)), 100, 200)!!
+        assertEquals("test.search" to listOf("test.search", "test.food"), both.app to both.children.map { it.app })
         assertNull(HiddenScreen.compose(listOf(window(2, 1, "test.keyboard")), 100, 200))
+    }
+
+    @Test fun linesOutsideTheirWindowAreShifted() {
+        fun window(vararg left: Int) = Node(left = 283, right = 1878, bottom = 1800, children = left.map { Node(left = it, right = it + 360, bottom = 90) })
+        assertEquals(listOf(false, true), listOf(window(319, 1000), window(319, 27)).map { HiddenScreen.shifted(it, 283, 0) })
+        assertEquals(false, HiddenScreen.shifted(window(-20), 0, 0))
     }
 
     private var now = 0L

@@ -104,7 +104,7 @@ object Guard {
 
     /** Text fields that stay the user's own: Enter would send what is in them. */
     fun usersOwn(field: Screen.Item) = COMPOSE.containsMatchIn(field.text) || NOTE.containsMatchIn(field.text) || WRITES.containsMatchIn(field.text) && !SEARCHES.containsMatchIn(field.text)
-    fun searches(field: Screen.Item) = field.field && !field.draft && SEARCHES.containsMatchIn(field.text) && !COMPOSE.containsMatchIn(field.text)
+    fun searches(field: Screen.Item) = field.field && !field.draft && (field.search || SEARCHES.containsMatchIn(field.text)) && !COMPOSE.containsMatchIn(field.text)
     /** Whether Enter may follow the typing. It sends a message, so outside a ride or an order only a search gets it. */
     fun enters(field: Screen.Item, kind: Plan.Kind) = kind == Plan.Kind.RIDE || kind == Plan.Kind.ORDER || searches(field)
 

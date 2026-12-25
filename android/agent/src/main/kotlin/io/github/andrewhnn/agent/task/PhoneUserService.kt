@@ -87,7 +87,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
 
     // Only a few exception types cross to the app's process, IllegalStateException is one.
     override fun screen(display: Int): String = try {
-        if (display == HiddenScreen.REAL) read(root()).json().toString() else readHidden(display).json().toString()
+        if (display == HiddenScreen.REAL) root().also { listen() }.let { read(it).also { n -> aimed(display, listOf(it.window to n)) } }.json().toString() else readHidden(display).json().toString()
     } catch (e: Exception) { error("The screen can't be read: $e") }
 
     /**
@@ -109,8 +109,16 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     private fun readHidden(display: Int): Node {
         val h = hidden[display] ?: error("the hidden screen has ended")
         changes.read(display)
-        val windows = windows(display).mapNotNull { w -> w.root?.let { Window(w.type, w.layer, read(it)) } }
-        return HiddenScreen.compose(windows, h.width, h.height) ?: error("no window")
+        val windows = windows(display).mapNotNull { w -> w.root?.let { w to Window(w.type, w.layer, read(it), w.isFocused) } }
+        aimed(display, windows.filter { it.second.type == HiddenScreen.APPLICATION }.map { it.first to it.second.root })
+        return HiddenScreen.compose(windows.map { it.second }, h.width, h.height) ?: error("no window")
+    }
+
+    /** Displays where the lines aren't where they say, see [HiddenScreen.shifted]. */
+    private val shifted = ConcurrentHashMap.newKeySet<Int>()
+    private fun aimed(display: Int, windows: List<Pair<AccessibilityWindowInfo?, Node>>) {
+        val off = windows.any { (w, n) -> w != null && Rect().also(w::getBoundsInScreen).let { HiddenScreen.shifted(n, it.left, it.top) } }
+        if (off) shifted += display else shifted -= display
     }
 
     private fun bounds(n: AccessibilityNodeInfo) = Rect().also(n::getBoundsInScreen)
@@ -160,7 +168,10 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         }
     } catch (e: Exception) { error("Typing failed: $e") }
 
-    override fun tap(display: Int, x: Int, y: Int) = input(display, "tap", x, y)
+    override fun tap(display: Int, x: Int, y: Int) {
+        check(display !in shifted) { "The app fills only a part of the screen, so a tap could hit the wrong thing. Turn the phone upright and ask again." }
+        input(display, "tap", x, y)
+    }
     override fun swipe(display: Int, x1: Int, y1: Int, x2: Int, y2: Int, ms: Int) = input(display, "swipe", x1, y1, x2, y2, ms)
     override fun key(display: Int, code: Int) = input(display, "keyevent", code)
 
@@ -181,14 +192,18 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         -1
     }
 
-    /** A copy of the real screen in size and density, so that an app doesn't restart when it moves between them. */
+    /**
+     * A copy of the real screen in size and density, so that an app doesn't restart when it moves between them. Always upright, because
+     * an app that doesn't fill a wide screen says wrongly where its lines are.
+     */
     private fun create(context: Context): Int {
         val info = Class.forName("android.hardware.display.DisplayManagerGlobal").let { type ->
             type.getMethod("getDisplayInfo", Int::class.javaPrimitiveType).invoke(type.getMethod("getInstance").invoke(null), HiddenScreen.REAL)!!
         }
         fun value(name: String) = info.javaClass.getField(name).getInt(info)
-        val width = value("logicalWidth")
-        val height = value("logicalHeight")
+        val sides = listOf(value("logicalWidth"), value("logicalHeight"))
+        val width = sides.min()
+        val height = sides.max()
         val manager = DisplayManager::class.java.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }.newInstance(Shell(context))
         // An app stops drawing when nobody takes its pictures, so they are taken and thrown away.
         val thread = HandlerThread("pictures").apply { start() }
@@ -232,7 +247,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         if (display == HiddenScreen.REAL) {
             // Opening it here would take it off a hidden display, where a watch may need it.
             if (tasks().any { it.app == component.substringBefore('/') && it.display in hidden.keys }) IPhoneService.TAKEN
-            else if (start(display, component)) IPhoneService.OPENED else IPhoneService.REFUSED
+            else if (start(display, component).also { closeShade() }) IPhoneService.OPENED else IPhoneService.REFUSED
         } else open(display, component)
     } catch (e: Exception) {
         Log.w("AgentProbe", "Opening $component failed", e)
@@ -289,7 +304,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         when {
             h == null || before == null -> IPhoneService.NOT_MOVED
             locked() -> IPhoneService.LOCKED
-            else -> move(display, h, before)
+            else -> { closeShade(); move(display, h, before) }
         }
     } catch (e: Exception) {
         Log.w("AgentProbe", "Moving to the real screen failed", e)
@@ -371,6 +386,9 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             "-c", "android.intent.category.LAUNCHER", "-f", if (another) "0x18000000" else "0x10200000", "-n", component))
         return !FAILED.containsMatchIn(out)
     }
+
+    /** A tap on a notification leaves the shade open, on top of what the tap brought. */
+    private fun closeShade() { runCatching { run(listOf("cmd", "statusbar", "collapse")) }.onFailure { Log.w("AgentProbe", "The shade couldn't be closed", it) } }
 
     private fun within(ms: Long, done: () -> Boolean): Boolean {
         val end = SystemClock.uptimeMillis() + ms

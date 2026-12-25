@@ -60,7 +60,9 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         /** A text field with the user's own text in it, not a search. */
         val draft: Boolean = false,
         /** See [Node.does] and [Node.guarded]. */
-        val does: String = "", val guarded: Boolean = false, val button: Boolean = false, val choice: Boolean = false) {
+        val does: String = "", val guarded: Boolean = false, val button: Boolean = false, val choice: Boolean = false,
+        /** A field that the app itself calls a search. Its hint can be anything, such as "What are you looking for?". */
+        val search: Boolean = false) {
         val target get() = tappable || field
         private val type get() = if (field) "field" else if (switch) "switch" else if (icon) "icon" else if (tappable) "button" else if (heading) "heading" else "text"
 
@@ -186,7 +188,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         val at = if (inside.none { x in it.left..it.right && y in it.top..it.bottom }) x
             else listOf(1, 7, 2, 6, 3, 5).map { n.left + (n.right - n.left) * it / 8 }.firstOrNull { p -> p in 0 until width && inside.none { p in it.left..it.right && y in it.top..it.bottom } }
         if (at != null && label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), at ?: x, y, n.field, if (row) on(n) else n.on, icon, switch(n), label.take(TEXT) + if (row) state(n) else "", row,
-            shown = if (quiet) "" else (if (icon) label else if (row) once(seen(n)).joinToString(", ") else said(n, said)).take(TEXT) + if (row) state(n) else "", entry = entry, heading = n.heading, draft = n.field && n.filled && !TARGET.containsMatchIn(n.name), does = n.does, guarded = n.guarded, button = n.button, choice = choice(n))
+            shown = if (quiet) "" else (if (icon) label else if (row) once(seen(n)).joinToString(", ") else said(n, said)).take(TEXT) + if (row) state(n) else "", entry = entry, heading = n.heading, draft = n.field && n.filled && !TARGET.containsMatchIn(n.name), does = n.does, guarded = n.guarded, button = n.button, choice = choice(n), search = n.field && SEARCH.containsMatchIn(n.name))
         // The switch of a row that says its state already has nothing to add.
         if (row) inside.forEach { walk(it, inEntry = entry, quiet = it.switch && state(n).isNotEmpty() && seen(it.copy(spoken = false, text = if (it.spoken) "" else it.text)).isEmpty()) } else shown(n).forEach { walk(it, said.ifEmpty { above }, entry) }
     }
@@ -201,8 +203,10 @@ class Screen private constructor(val app: String, val width: Int, val height: In
 
     /** What is inside [n], without what a page drawn on top of it hides. */
     private fun shown(n: Node): List<Node> {
+        // An app can use only a part of a wide screen, so a page is measured against what holds it.
+        val wide = minOf(n.right - n.left, width)
         val top = n.children.indexOfLast {
-            (it.right - it.left) >= width * 0.9 && (it.bottom - it.top) >= height * 0.8 && labels(it) >= 5
+            (it.right - it.left) >= maxOf(wide * 0.9, width * 0.5) && (it.bottom - it.top) >= height * 0.8 && labels(it) >= 5
         }
         return if (top > 0) n.children.drop(top) else n.children
     }
@@ -244,6 +248,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         private const val LABEL = 90
         /** Names in the code for the field of a search or of a place, whose old text may go. */
         private val TARGET = Regex("search|query|dest|drop|address|location|place|poi", RegexOption.IGNORE_CASE)
+        private val SEARCH = Regex("search|query", RegexOption.IGNORE_CASE)
         private const val TEXT = 400
         /** What a screen reader adds to a row. */
         private val HINT = Regex("(?:[ ,.]+|^)double[- ]tap to [^,.]*\\.?", RegexOption.IGNORE_CASE)
