@@ -490,6 +490,16 @@ class WalkTest {
             assertEquals(emptyList<String>(), allowed(rows(Node(text = "5 minutes", choice = true)), kind))
         }
         for (l in listOf("Yes", "Archive", "Apply", "Join", "Leave group")) assertEquals(l, emptyList<String>(), allowed(rows(Node(text = l)), Plan.Kind.ORDER))
+        // A button with only an icon goes by its name in the code.
+        for (kind in listOf(Plan.Kind.LOOKUP, Plan.Kind.OTHER)) for (button in listOf(true, false)) {
+            for (name in listOf("fab_compose", "btnArchive", "close_account", "likeButton", "saveButton", "mainFab")) assertEquals(name, emptyList<String>(), allowed(rows(Node(name = name, button = button)), kind))
+            for (name in listOf("searchButton", "more_options", "btnMenu")) assertEquals(name, 1, allowed(rows(Node(name = name, button = button)), kind).size)
+        }
+        for (l in listOf("Power off", "End call", "Lock card", "Khoá thẻ", "Rút tiền", "Chuyển khoản", "Move to trash", "Empty bin", "Update all", "SOS")) assertEquals(l, emptyList<String>(), allowed(rows(Node(text = l)), Plan.Kind.OTHER))
+        for (l in listOf("Turn off", "Restart", "Clear all", "Disconnect")) assertEquals(l, emptyList<String>(), allowed(rows(Node(text = l)), Plan.Kind.ORDER))
+        // Another value than the one asked for is a question, also when the app doesn't say that these are choices.
+        val timeout = Walk(plan(Plan.Kind.OTHER, "set the screen timeout to 2 minutes", """{"thing":"screen timeout","wanted":"2 minutes"}"""), chooser("5 minutes"), {})
+        assertEquals(true, (timeout.choose(rows(Node(text = "5 minutes"), Node(text = "10 minutes"))) as Walk.Move.End).message.startsWith("I need you"))
         // Closing a ringing alarm ends it.
         val alarm = rows(Node(text = "Snooze"), Node(text = "Dismiss"), Node(text = "7:00"))
         assertEquals(false, "Dismiss" in allowed(alarm, Plan.Kind.LOOKUP))

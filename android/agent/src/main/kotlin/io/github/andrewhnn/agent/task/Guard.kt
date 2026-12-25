@@ -71,8 +71,8 @@ object Guard {
     private val SEARCHES = Regex("search|find|tìm", RegexOption.IGNORE_CASE)
     private val DOES = Regex("^(?:optimi[sz]e|clean|clear|reset|turn|enable|disable|restart|start|stop|connect|disconnect|download|create|add|new|edit|update now|tối ưu|dọn|đặt lại|bật|tắt|khởi động|kết nối|tải|tạo|thêm|sửa)(?![\\p{L}])", RegexOption.IGNORE_CASE)
     /** Does something at once with what follows it, whatever the app calls that. */
-    private val COMMITS = Regex("^(?:leave|reserve|apply|join|rsvp|unsubscribe|archive|vote|confirm|submit|accept|decline|reject|agree|register|enrol+|invite|un(?:mute|pin|like|follow|pair|friend|archive)|withdraw|redeem|activate|deactivate|snooze|close(?= (?!button|btn|icon|sheet|menu|search)\\p{L})|forget|discard|purchase|trash|swap|finish|send|give|check[- ]?in|request" +
-        "|rời|tham gia|áp dụng|bình chọn|đồng ý|xác nhận|hoàn tất|đặt|từ chối|kích hoạt|đánh dấu|kết thúc|gửi|bỏ(?! qua)|chốt|nhận (?:quà|ưu đãi|thưởng|mã)|hẹn lịch|báo lại)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+    private val COMMITS = Regex("^(?:leave|reserve|apply|join|rsvp|unsubscribe|archive|vote|confirm|submit|accept|decline|reject|agree|register|enrol+|invite|un(?:mute|pin|like|follow|pair|friend|archive)|withdraw|redeem|activate|deactivate|snooze|close(?= (?!button|btn|icon|sheet|menu|search)\\p{L})|forget|discard|purchase|trash|swap|finish|send|give|check[- ]?in|request|power off|shut ?down|end call|hang up|(?:un)?lock (?:card|account)|move to|empty|mark (?:all|as)|update all|export chat|emergency|sos" +
+        "|rời|tham gia|áp dụng|bình chọn|đồng ý|xác nhận|hoàn tất|đặt|từ chối|kích hoạt|đánh dấu|kết thúc|gửi|bỏ(?! qua)|chốt|nhận (?:quà|ưu đãi|thưởng|mã)|hẹn lịch|báo lại|tắt máy|kho[áa] (?:thẻ|tài khoản)|khóa (?:thẻ|tài khoản)|rút tiền|chuyển (?:khoản|vào)|khẩn cấp|dập máy)(?![\\p{L}])", RegexOption.IGNORE_CASE)
     /** The same alone. With more words it is the name of a page, such as "Print" and "Import contacts" in a menu. */
     private val ALONE = Regex("(?:yes|ok(?:ay)?|save|like|hide|mute|pin|done|end|set|mark|move|swap|bin|add|create|continue|next|proceed|empty|merge|record|log ?in|sign ?in|sign ?up|go|start|stop|remove|có|lưu|thích|ẩn|ghim|xong|thêm|tạo|tiếp|tiếp tục|tiếp theo|đăng nhập|bắt đầu|dừng|đi)", RegexOption.IGNORE_CASE)
     private fun commits(item: Screen.Item) = says(COMMITS, item) || ALONE.matches(Wish.name(item).trim()) || ALONE.matches(item.does.trim())
@@ -83,7 +83,10 @@ object Guard {
      * Whether a tap on [item] only opens a page, as far as the page tells. No list of forbidden words is ever complete, so in an app
      * without rules of its own everything else is the user's: switches, choices, and buttons that don't say where they lead.
      */
-    fun navigates(item: Screen.Item) = !item.switch && !item.choice && !item.guarded && !commits(item) && (!item.button || LEADS.containsMatchIn(item.label))
+    fun navigates(item: Screen.Item) = !item.switch && !item.choice && !item.guarded && !commits(item) &&
+        (if (unnamed(item)) NAMED.containsMatchIn(split(item.label)) && split(item.label).split(' ').none { COMMITS.containsMatchIn(it) || it.lowercase() in listOf("like", "save", "add", "ok") } else !item.button || LEADS.containsMatchIn(item.label))
+    /** The names in the code of what leads to another page. */
+    private val NAMED = Regex("(?:^| )(?:search|more|overflow|menu|back|up|navigate|expand|details?|settings|history|home|tabs?|list|row|item|card|tile|entry)(?: |$)", RegexOption.IGNORE_CASE)
 
     /** A field to write to somebody in, also when it can search. */
     private val COMPOSE = Regex("(?<![\\p{L}])(?:write|say|send|reply|type (?:a|your)|on your mind|(?:nhập|viết|soạn|gửi) (?:tin|bình|một|gì|nội)|trả lời|nhắn|(?:or|hoặc) (?:type|enter|nhập|message|ask|say|write|chat|viết|hỏi))(?![\\p{L}])|^aa$", RegexOption.IGNORE_CASE)
@@ -118,8 +121,9 @@ object Guard {
      */
     fun taps(item: Screen.Item, screen: Screen, kind: Plan.Kind) = (kind == Plan.Kind.ORDER || kind != Plan.Kind.RIDE && screen.items.none { PRICE.containsMatchIn(it.text) } || rides(item, screen)) &&
         !(kind == Plan.Kind.LOOKUP && changes(item) && !closes(item.label)) && !last(item, screen, kind) && !never(item, screen) && !(closes(item.label) && rings(screen)) &&
+        (kind == Plan.Kind.RIDE || kind == Plan.Kind.ORDER || item.field || closes(item.label) || navigates(item)) &&
         // A ride goes on from page to page with such buttons, and an order chooses options. What they never need is left alone there too.
-        !(kind == Plan.Kind.ORDER && commits(item) || kind == Plan.Kind.RIDE && COMMITS.containsMatchIn(item.label) && !PLACE.containsMatchIn(item.label))
+        !(kind == Plan.Kind.ORDER && !item.field && (commits(item) || says(SETS, item)) || kind == Plan.Kind.RIDE && COMMITS.containsMatchIn(item.label) && !PLACE.containsMatchIn(item.label))
     /** An alarm, a timer or a call: closing it ends it. */
     private val RINGS = Regex("(?<![\\p{L}])(?:snooze|báo lại|answer|decline|incoming call|cuộc gọi đến|time['’]?s up|hết giờ)(?![\\p{L}])", RegexOption.IGNORE_CASE)
     fun rings(screen: Screen) = screen.items.any { RINGS.containsMatchIn(it.label) }

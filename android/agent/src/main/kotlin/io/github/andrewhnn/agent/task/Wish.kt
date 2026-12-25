@@ -20,10 +20,13 @@ class Wish(val thing: String, val wanted: String, val details: List<String>, pri
      * The details that [s] doesn't show as they were asked for. One line has to have all the words, and a choice has to be the selected
      * one. A limit or a "not" can't be seen in one line, so those are always for the user to check.
      */
-    fun missing(s: Screen) = details.filter { d -> LIMIT.containsMatchIn(d) || NOT.containsMatchIn(d) || s.items.none { (!it.target || it.on || it.field && !Guard.searches(it)) && has(it.text, d.replace(AT, "")) } }
+    fun missing(s: Screen, written: Boolean = true) = details.filter { d -> LIMIT.containsMatchIn(d) || NOT.containsMatchIn(d) || s.items.none { (!it.target || it.on || written && it.field && !Guard.searches(it)) && has(it.text, d.replace(AT, "")) } }
 
     /** The switch of [thing] on [s], by exactly its name. */
     fun switch(s: Screen) = s.items.filter { it.switch && same(name(it), thing) }.singleOrNull()
+
+    /** [line] is another value than the one asked for, such as "5 minutes" for "2 minutes". It counts as soon as it is tapped. */
+    fun another(line: Screen.Item) = wanted.isNotEmpty() && !has(line.label, wanted) && (line.choice || listOf(wanted, name(line)).all { VALUE.matches(it.trim()) })
 
     /** The line of [s] that says that [thing] is as [wanted], or null. One that says more can say something else, such as "Large text is off". */
     fun shown(s: Screen): Screen.Item? {
@@ -53,7 +56,7 @@ Each text is a few words copied from the request. A field that the request says 
                 SWITCHES.firstNotNullOfOrNull { it.matchEntire(said) }?.let { it.groupValues[1] to "" } ?: SET.matchEntire(said)?.let { it.groupValues[1] to it.groupValues[2] } ?:
                 GET.matchEntire(said)?.let { it.groupValues[2] to it.groupValues[1] } ?: OPEN.matchEntire(said)?.let { it.groupValues[1] to "" } ?: return null
             val name = thing.trim()
-            if (listOf(name, wanted).any { MORE.containsMatchIn(it) || words(it).size > 5 } || words(name).isEmpty() || Plan.days(name).any() || NUMBERS.containsMatchIn(name)) return null
+            if (listOf(name, wanted).any { MORE.containsMatchIn(it) || words(it).size > 5 } || words(name).isEmpty() || words(name) == listOf("may") || Plan.days(name).any() || NUMBERS.containsMatchIn(name)) return null
             return JSONObject().put("thing", name).put("wanted", wanted.trim())
         }
         private fun whole(words: String) = Regex(words, RegexOption.IGNORE_CASE)
@@ -102,6 +105,7 @@ Each text is a few words copied from the request. A field that the request says 
 
         private fun short(s: String) = s.take(60)
         private const val MOST = 8
+        private val VALUE = Regex("\\d+(?:[.,:]\\d+)*(?: ?\\p{L}+){0,2}")
         private val WORDS = Regex("[\\p{L}\\p{N}]+(?:[.,:]\\d+)*")
         private val MARKS = Regex("\\p{Mn}+")
         private const val LIMITS = "(?:không quá|không dưới|ít nhất|nhiều nhất|tối đa|tối thiểu|dưới|trên|hơn|no more than|no less than|at most|at least|less than|more than|up to|under|below|above|over|before|after|within|trước|sau)"

@@ -449,7 +449,7 @@ Shape: {"id": <the number of the ride, or 0>}""",
         if (tried.isNotEmpty() && wish.on == null && opens(plan.goal) && (wish.wanted.isEmpty() || OPENS.matches(wish.wanted)) && s.items.any { !it.target && Wish.same(it.label, wish.thing) }) return Move.End("Done: ${wish.thing} is open.")
         val line = if (tried.size == FAR) null else leads(s.items.filter { it.label !in tried && (Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) || Guard.last(it, s, plan.kind)) }, wish.what) ?: searchable(s)
         if (line == null) return if (atEnd || tried.size == FAR || scrolls++ == 3) leave() else Move.Scroll
-        if (!Guard.last(line, s, plan.kind)) return onward(line, s)
+        if (!Guard.last(line, s, plan.kind) && !wish.another(line)) return onward(line, s)
         plan.at = plan.steps.size - 1
         for (detail in wish.missing(s).filter { it !in given }) {
             given += detail
@@ -461,7 +461,7 @@ Shape: {"id": <the number of the ride, or 0>}""",
     /** [line] is the last tap, or a switch that is as it should be already. */
     private fun end(line: Screen.Item, s: Screen): Move {
         plan.at = plan.steps.size
-        val check = wish.missing(s).let { if (it.isEmpty()) "" else " (check: ${it.joinToString(", ")})" }
+        val check = wish.missing(s, written = !line.switch).let { if (it.isEmpty()) "" else " (check: ${it.joinToString(", ")})" }
         if (line.switch && wish.on == line.on) {
             val now = "${Wish.name(line)} is ${if (line.on) "on" else "off"}"
             // In another language the model can have found the right one, and only the user can tell.
@@ -469,7 +469,7 @@ Shape: {"id": <the number of the ride, or 0>}""",
             return Move.End(if (check.isEmpty() && Wish.same(Wish.name(line), wish.thing)) "Done: $now." else "I need you: $now already$check. Is that what you want?")
         }
         // A choice that says something else than what was asked for.
-        if (wish.wanted.isNotEmpty() && line.choice && !Wish.has(line.label, wish.wanted)) return Move.End("I need you: I don't see \"${wish.wanted}\" here. Is \"${line.label}\" what you want?")
+        if (wish.another(line)) return Move.End("I need you: I don't see \"${wish.wanted}\" here. Is \"${line.label}\" what you want?")
         return Move.End("Ready: ${wish.what}$check. Tap \"${line.label}\" yourself.")
     }
 
