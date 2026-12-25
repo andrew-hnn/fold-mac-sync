@@ -266,8 +266,8 @@ class WalkTest {
         val page = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(text(whole, text("A1"), text("English")), text("B2 Maths", text("B2"), text("Maths"), tap = true), text("A1"))))
         assertEquals(listOf(whole, "B2 Maths", "A1"), page.items.map { it.text })
         assertEquals(90, page.items[0].label.length)
-        assertEquals("""{"a":"web"}""", named("""{"a":"browser"}""", "web", "browser"))
-        assertEquals("""{"a":"other"}""", named("""{"a":"other"}""", "web", "browser"))
+        assertEquals("""{"a":"web"}""", named("""{"a":"browser"}""", "web", setOf("browser")))
+        assertEquals("""{"a":"other"}""", named("""{"a":"other"}""", "web", setOf("browser")))
     }
 
     @Test fun joinsPages() = assertEquals(listOf("Head", "1", "a", "2", "a", "Menu", "3", "a"),
@@ -531,6 +531,22 @@ class WalkTest {
         assertEquals(emptyList<String>(), wish("class on thứ hai tuần sau", """{"thing":"class","day":"thứ hai tuần sau"}""").missing(page("x").let { Screen.of(Node(app = "a", right = 1000, bottom = 2000, children = listOf(Node(app = "a", text = "Thứ hai tuần sau", right = 1000, top = 10, bottom = 90)))) }))
         fun shown(line: String) = wish("set the screen timeout to 2 minutes", """{"thing":"screen timeout","wanted":"2 minutes"}""").shown(Screen.of(Node(app = "a", right = 1000, bottom = 2000, children = listOf(Node(app = "a", text = line, right = 1000, top = 10, bottom = 90, tappable = true)))))?.label
         assertEquals(listOf("Screen timeout, 2 minutes", null, null), listOf("Screen timeout, 2 minutes", "Lock after screen timeout, 2 minutes", "A screen timeout of 2 minutes uses more battery").map(::shown))
+    }
+
+    @Test fun findsByNameAndThenByTheSearchOfTheApp() {
+        val none = Ask { _, _, _ -> """{"leads":"no","id":0,"match":"different"}""" }
+        val walk = Walk(plan(Plan.Kind.OTHER, "turn on dark mode", """{"thing":"dark mode"}"""), none, {})
+        assertEquals("tap \"Search\"", walk.name(walk.choose(screen("Display", "Sound", "Search"))))
+        // The field comes before what the search suggests, and the line with the name before the model.
+        assertEquals("type \"dark mode\"", walk.name(walk.choose(screen("Recent: battery", "field:Search settings"))))
+        assertEquals("tap \"Dark mode, Display\"", walk.name(walk.choose(screen("field:Search settings", "Dark mode, Display", "Battery"))))
+        assertEquals("tap \"Battery\"", Walk(plan(Plan.Kind.LOOKUP, "battery", """{"thing":"battery"}"""), none, {}).let { it.name(it.choose(screen("Display", "Battery"))) })
+    }
+
+    @Test fun asksBeforeARideAcrossTheCountry() {
+        val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"Landmark 81","vehicle":"bike"}"""), model({ "places" }), {})
+        walk.choose(screen("field:Where to?"))
+        assertEquals(true, (walk.choose(screen("field:Where to?", "Landmark 81, Some Street, 1139 km")) as Walk.Move.End).message.contains("1139 km"))
     }
 
     @Test fun aNewNumberIsAnotherLine() {
