@@ -94,6 +94,31 @@ that aren't a search are blocked for both models. An installed web app (WebAPK) 
 
 Every question is a fresh conversation. The probes `screen` and `walk` save screens and try the questions on them without touching an app.
 
+## Photos
+"Photos of me on December 10" goes to the search inside Google Photos, which knows the user's faces and places. Google removed
+whole-library search from its API for other apps, and Photos' only app function opens a page. So Agent opens Photos on the hidden
+screen, taps Search, types the question and leaves the results open for the user (`Photos`). Code does all of it. No model sees the page.
+
+Only requests with a sign that the photos are the user's own count: a day, "of me", "my", or the app's name. Sending, deleting, editing
+or taking a photo is another task. `Past` works out the days: "Tuesday" is the last one, and a date without a year the latest that has been.
+
+Not tried on the phone yet: the names of the search entry and field, whether "me" works there, whether a range of days does, and how long an
+answer takes. The Gemini app has its own connection to Google Photos, but the user doesn't want Agent to go through it.
+
+## Mails
+"What did the school send me last Tuesday" is answered from the lists of the Gmail app, with whatever account is in it (`Mails`). Agent
+opens Gmail on the hidden screen and searches for the days. Google documents `after:` and `before:` only for its own accounts, so code
+checks the days in the list, and goes through the inbox when they don't fit. Gemma on the phone picks the mails, and only when the request says
+more than a day. Code writes the answer from the list. Agent never opens a mail, because that would mark it as read.
+
+Not tried on the phone yet: how Gmail's lists read, which account it opens with, and how far back it gets.
+
+## Choosing the app
+A request that names an app goes there: "book a Grab bike". One that only says what it is for, "book a bike", shows the installed apps that
+can do it, the one chosen last first (`Purpose`). With only one, Agent takes it and writes its name into the request. The kinds are rides,
+food and mail. Photos always go to Google Photos, as the user wants, and the calendar is read without an app. Xanh SM is in the list, but
+Agent only opens it, because a tool on the user's phone stops Shizuku for it.
+
 ## Running agy
 Agent downloads agy from Google when it is first needed, checks the sha512 from Google's manifest, and never ships it in the
 APK. It is a native Android binary (about 221 MB) and needs no Node. Node would only serve MCP plugins that use `npx`; if we

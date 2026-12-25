@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,14 +28,16 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.andrewhnn.agent.task.Purpose
 
 /** Where a spoken or typed request stands, before it becomes a task. */
 sealed interface Asking {
     /** [level] is how loud it is now, from 0 to 1. */
     data class Listening(val level: Float = 0f) : Asking
     data object Thinking : Asking
-    /** More than a simple command. [app] is the app it names, or null. [first] is true until a first task was given to Gemini. [here] is true when it stays on the phone, [local] when Gemma tries it there first, and [calendar] when the answer is in the calendar. */
-    data class Task(val text: String, val app: String?, val watch: Boolean = false, val first: Boolean = false, val here: Boolean = false, val local: Boolean = false, val calendar: Boolean = false, val checking: Boolean = false) : Asking
+    /** More than a simple command. [app] is the app it names, or null. [first] is true until a first task was given to Gemini. [here] is true when it stays on the phone, [local] when Gemma tries it there first, [calendar] when the answer is in the calendar, and [photos] when it is in Google Photos. [choices] are the apps that can do it alike, when it names none. */
+    data class Task(val text: String, val app: String?, val watch: Boolean = false, val first: Boolean = false, val here: Boolean = false, val local: Boolean = false, val calendar: Boolean = false, val photos: Boolean = false, val checking: Boolean = false,
+        val choices: Pair<Purpose, List<String>>? = null) : Asking
     data class Done(val text: String, val did: String) : Asking
     /** Something is missing. [fix] is the button that helps, and [text] can be corrected. */
     data class Trouble(val text: String, val title: String, val why: String, val fix: String, val kind: Missing) : Asking
@@ -50,6 +54,8 @@ interface AskActions {
     /** The words were corrected by hand. */
     fun edit(text: String)
     fun start()
+    /** One of [Asking.Task.choices]. */
+    fun choose(app: String)
     fun askGemini()
     fun fix(kind: Missing)
 }
@@ -78,8 +84,14 @@ fun AskCard(asking: Asking, on: AskActions, modifier: Modifier = Modifier) {
             }
             is Asking.Task -> {
                 Said(asking.text, on::edit)
+                val choices = asking.choices
                 when {
+                    choices != null -> {
+                        Group(choices.first.question) { for (app in choices.second) Line(app, back = look.pane, onClick = { if (!asking.checking) on.choose(app) }) { Icon(Icons.Next, null, Modifier.size(18.dp), tint = look.soft) } }
+                        Words(if (asking.here) "What the app shows stays on this phone." else if (asking.local) "I work in it on this phone first. Only if Gemini has to take over, Google gets the text on the app’s screens and your About you." else "Gemini works in it. Google gets the text on the app’s screens and your About you.", color = look.soft)
+                    }
                     asking.calendar -> Words("I look in your calendar. What it says stays on this phone.", color = look.soft)
+                    asking.photos -> Words("I search in Google Photos and leave the results open for you. Google Photos gets the search, and nothing else goes to Google.", color = look.soft)
                     asking.app == null -> Words("I don’t see an app in this. Add its name to work in it, or ask Gemini. Google then gets this question.", color = look.soft)
                     asking.here -> Words("Gemma does this one. What ${asking.app} shows stays on this phone." +
                         if (asking.watch) " Agent then watches ${asking.app} while the screen is on." else "", color = look.soft)
@@ -96,7 +108,8 @@ fun AskCard(asking: Asking, on: AskActions, modifier: Modifier = Modifier) {
                 }
                 Buttons {
                     Pill("Cancel", on::close, Modifier.weight(1f), Kind.PLAIN)
-                    if (asking.app == null && !asking.calendar) Pill("Ask Gemini", on::askGemini, Modifier.weight(1f), enabled = !asking.checking && asking.text.isNotBlank())
+                    // A tap on an app starts it.
+                    if (choices != null) {} else if (asking.app == null && !asking.calendar) Pill("Ask Gemini", on::askGemini, Modifier.weight(1f), enabled = !asking.checking && asking.text.isNotBlank())
                     else Pill(if (asking.checking) "Checking…" else "Start", on::start, Modifier.weight(1f), enabled = !asking.checking)
                 }
             }
