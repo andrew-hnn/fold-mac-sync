@@ -30,9 +30,16 @@ object Shape {
     /** An object that can leave out any of [fields], because the user doesn't mention everything. */
     fun some(vararg fields: Pair<String, String>) = fields(fields.toList(), emptyList())
 
+    /** An object that needs only the first of [fields]. With no lines to name there is nothing to say about them either. */
+    fun first(vararg fields: Pair<String, String>) = fields(fields.toList(), listOf(fields[0].first))
+
     fun names(names: Collection<String>) = names.joinToString(",", """{"enum":[""", "]}") { "\"$it\"" }
     fun numbers(numbers: Iterable<Int>) = numbers.joinToString(",", """{"enum":[""", "]}")
-    /** Whether [answer] is JSON that has the fields of [shape] and only choices that it allows. */
+    /**
+     * Whether [answer] is JSON that has the fields of [shape], with a choice for each name. A number that isn't among the choices, or
+     * one written as "L3", still fits: the code that asked takes a line that isn't there for none. Forced to choose again, the model
+     * would only name a line that is there and wrong.
+     */
     fun fits(answer: String, shape: String): Boolean {
         val said = Plan.json(answer) ?: return false
         val schema = JSONObject(shape)
@@ -42,6 +49,7 @@ object Shape {
     }
 
     private fun fits(value: Any, field: JSONObject): Boolean = when {
+        field.has("enum") && field.getJSONArray("enum").let { it.length() > 0 && it.get(0).toString().toIntOrNull() != null } -> value.toString().any { it.isDigit() }
         field.has("enum") -> field.getJSONArray("enum").let { a -> (0 until a.length()).any { a.get(it).toString().equals(value.toString().trim(), ignoreCase = true) } }
         field.optString("type") == "array" -> value is JSONArray && field.optJSONObject("items").let { item -> item == null || (0 until value.length()).all { fits(value.get(it), item) } }
         field.optString("type") == "boolean" -> value.toString().lowercase() in listOf("true", "false")

@@ -43,9 +43,13 @@ class FunctionRouteTest {
 
     @Test fun looksAtTheScreenWhenAFunctionGivesNoAnswer() {
         assertEquals(null, route("what's my next alarm", answer = ""))
+        assertEquals(listOf(false), worked)
+        // An empty list is an answer, and an answer in another form isn't.
         output = """{ "androidAppfunctionsReturnValue": [] }"""
+        assertEquals("Done: Clock has no alarms for that.", route("what's my next alarm"))
+        output = "{}"
         assertEquals(null, route("what's my next alarm"))
-        assertEquals(listOf(false, false), worked)
+        assertEquals(listOf(false, true, false), worked)
     }
 
     @Test fun writesWhatComesBackAsLines() {
@@ -88,6 +92,11 @@ class FunctionRouteTest {
         run()
         assertEquals(listOf("findTimers"), ran)
         assertEquals(listOf(true, true), worked)
+    }
+
+    @Test fun takesNumbersOnlyFromTheLinesOfTheAnswer() {
+        output = """{"androidAppfunctionsReturnValue":[{"note":"on 28"},{"note":"off 16"}]}"""
+        assertEquals("Done: note: on 28", route("what's my next alarm", answer = "on 16"))
     }
 
     @Test fun worksOutDaysAndTimes() {

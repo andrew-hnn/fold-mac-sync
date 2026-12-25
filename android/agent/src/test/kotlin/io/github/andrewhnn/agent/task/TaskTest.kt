@@ -210,10 +210,11 @@ class TaskTest {
 
     @Test fun forcesOnlyAnswersThatDontFit() {
         val line = Shape.all("id" to Shape.numbers(listOf(0, 3, 4)))
-        for (answer in listOf("""{"id": 3}""", "```json\n{\"id\": \"4\"}\n```")) assertEquals(answer, true, Shape.fits(answer, line))
-        for (answer in listOf("""{"id": 5}""", "{}", "the third line", """{"id": """)) assertEquals(answer, false, Shape.fits(answer, line))
-        val lines = Shape.all("ids" to Shape.list(listOf(1, 2)), "answer" to Shape.TEXT)
-        assertEquals(listOf(true, true, false, false), listOf("""{"ids": [1, 2], "answer": "x"}""", """{"ids": [], "answer": ""}""", """{"ids": [7], "answer": "x"}""", """{"ids": [1]}""").map { Shape.fits(it, lines) })
+        for (answer in listOf("""{"id": 3}""", "```json\n{\"id\": \"4\"}\n```", """{"id": "L3"}""", """{"id": 5}""")) assertEquals(answer, true, Shape.fits(answer, line))
+        for (answer in listOf("{}", """{"id": "none"}""", "the third line", """{"id": """)) assertEquals(answer, false, Shape.fits(answer, line))
+        // A line that isn't there counts as none, and none needs no words. Another try would only name a wrong one.
+        val lines = Shape.first("ids" to Shape.list(listOf(1, 2)), "answer" to Shape.TEXT)
+        assertEquals(listOf(true, true, true, false), listOf("""{"ids": [1, 2], "answer": "x"}""", """{"ids": [], "answer": ""}""", """{"ids": ["L7"]}""", """{"answer": "x"}""").map { Shape.fits(it, lines) })
         val ride = Shape.some("vehicle" to Shape.names(listOf("bike", "car")), "max_price" to Shape.NUMBER)
         assertEquals(listOf(true, true, false), listOf("{}", """{"vehicle": "Bike", "max_price": 40000}""", """{"vehicle": "train"}""").map { Shape.fits(it, ride) })
         assertEquals(false, Shape.fits("""{"steps": [""]}""", Shape.all("steps" to Shape.TEXTS)))

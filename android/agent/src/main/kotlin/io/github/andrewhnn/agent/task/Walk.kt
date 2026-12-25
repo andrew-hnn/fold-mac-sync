@@ -579,7 +579,7 @@ Shape: {"id": <the number of the ride, or 0>}""",
 - `answer`: what those lines say, in a few words.
 Shape: {"ids": [<numbers>], "answer": <text>}""",
             "It is now ${Plan.now()}.\n$question\n\nLines:\n${shown.indices.filter { it !in off }.joinToString("\n") { (if (shown[it].startsWith("## ")) "\n" else "") + "L${it + 1}: ${shown[it]}" }}",
-            Shape.all("ids" to Shape.list(proofs.map { it + 1 }), "answer" to Shape.TEXT))) ?: return null
+            Shape.first("ids" to Shape.list(proofs.map { it + 1 }), "answer" to Shape.TEXT))) ?: return null
         val ids = NUMBER_ANY.findAll(reply.optString("ids")).mapNotNull { it.value.toIntOrNull()?.minus(1) }.filter { it in proofs }.distinct().sorted().take(Shape.MOST).toList()
         say("Lines with the answer: ${ids.map { it + 1 }}")
         if (ids.isEmpty()) return null

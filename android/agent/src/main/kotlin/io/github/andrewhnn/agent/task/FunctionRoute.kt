@@ -76,7 +76,8 @@ class FunctionRoute(
         }
         return when (result) {
             is FunctionResult.Done -> if (!reads || function.name.startsWith("show")) "Done with ${label(function.app)}: ${words(function.name)}.".also { learned.ran(function, true) }
-                // Nothing returned can mean that there is nothing, or that the app doesn't tell. The screen shows which.
+                // The app was asked for its list and has none.
+                else if (function.name.startsWith("find") && empty(result.output)) "Done: ${label(function.app)} has no ${words(function.name).removePrefix("find ")} for that.".also { learned.ran(function, true) }
                 else answer(goal, lines(result.output)).also { learned.ran(function, it != null); if (it == null) say("The function gave no answer") }
             is FunctionResult.Failed -> {
                 learned.ran(function, false)
@@ -101,7 +102,7 @@ Shape: one object with the arguments""",
 - The app's screen is for every other request. Its number is 0.
 Shape: {"id": <the number of the function that fits, or 0>}""",
             "Functions:\n${offers.mapIndexed { i, o -> "[${i + 1}] ${label(o.function.app)}: ${o.line}" + if (o.about.isEmpty()) "" else " \"${o.about.replace('"', '\'')}\"" }.joinToString("\n")}\n\nRequest: $goal", Shape.all("id" to Shape.numbers(0..offers.size))))
-            ?.optString("id")?.toIntOrNull()?.let { offers.getOrNull(it - 1) }
+            ?.optString("id")?.let { NUMBER.find(it)?.value?.toIntOrNull() }?.let { offers.getOrNull(it - 1) }
 
     /** Null when [data] doesn't have the answer. */
     private fun answer(goal: String, data: String): String? {
@@ -112,14 +113,14 @@ Shape: {"id": <the number of the function that fits, or 0>}""",
 - `ids`: the numbers of the lines that the answer comes from. Empty when the data is about something else.
 - `answer`: one or two sentences with the values from those lines. Name days and times the way the data does.
 Shape: {"ids": [<numbers>], "answer": <text>}""", "It is now ${Plan.now()}.\nRequest: ${Plan.dated(goal)}\n\nData:\n${lines.mapIndexed { i, l -> "L${i + 1}: $l" }.joinToString("\n")}",
-            Shape.all("ids" to Shape.list(lines.indices.map { it + 1 }), "answer" to Shape.TEXT))) ?: return null
-        val proof = Regex("\\d+").findAll(reply.optString("ids")).mapNotNull { lines.getOrNull(it.value.toInt() - 1) }.distinct().toList()
+            Shape.first("ids" to Shape.list(lines.indices.map { it + 1 }), "answer" to Shape.TEXT))) ?: return null
+        val proof = NUMBER.findAll(reply.optString("ids")).mapNotNull { it.value.toIntOrNull()?.let { n -> lines.getOrNull(n - 1) } }.distinct().toList()
         if (proof.isEmpty()) return null
         val text = reply.optString("answer").trim()
-        // A date or an amount that the data lacks was made up. Then the data speaks for itself.
-        val known = numbers("$data\n$goal").toSet()
-        val invented = numbers(text).any { it !in known && it + 12 !in known }
-        if (invented) say("The answer had numbers that the data lacks")
+        // A date or an amount that these lines lack was made up, or belongs to another line. Then the data speaks for itself.
+        val known = numbers(proof.joinToString("\n") + "\n$goal").toSet()
+        val invented = numbers(text).any { it !in known && !(it < 12 && it + 12 in known) }
+        if (invented) say("The answer had numbers that its lines lack")
         return "Done: " + if (invented || text.isEmpty() || text == "null") proof.joinToString("\n").take(600) else text
     }
     private fun numbers(text: String) = Regex("\\d{2,}").findAll(text).map { it.value.take(18).toLong() }
@@ -134,6 +135,7 @@ Shape: {"ids": [<numbers>], "answer": <text>}""", "It is now ${Plan.now()}.\nReq
         private const val FULL = 30
         /** Android's number for arguments that a function doesn't take. */
         private const val MISUSED = "code 1001"
+        private val NUMBER = Regex("\\d+")
         private val MISSING = Regex("\\[([A-Za-z][A-Za-z0-9]{0,39})]")
         /** A request names things by what they are, never by the number that an app gave them. */
         private val ID = Regex("(?:^i|I)ds?$")
@@ -149,6 +151,9 @@ Shape: {"ids": [<numbers>], "answer": <text>}""", "It is now ${Plan.now()}.\nReq
             val lines = (if (value is JSONArray) (0 until value.length()).map { value.opt(it) } else listOf(value)).map { line(it, now) }.filter { it.isNotEmpty() }
             return (lines + listOfNotNull("(there may be more)".takeIf { lines.size >= FULL })).joinToString("\n")
         }
+
+        /** A list was returned, and nothing is in it. */
+        fun empty(output: String) = runCatching { JSONObject(output) }.getOrNull()?.optJSONArray("androidAppfunctionsReturnValue")?.length() == 0
 
         private fun line(v: Any?, now: LocalDateTime, key: String = ""): String = when (val it = single(v)) {
             null, JSONObject.NULL -> ""
