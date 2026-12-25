@@ -26,12 +26,13 @@ object Calendar {
         }.build()
         val columns = arrayOf(Instances.TITLE, Instances.BEGIN, Instances.END, Instances.ALL_DAY, Instances.EVENT_LOCATION, Instances.SELF_ATTENDEE_STATUS)
         val events = ctx.contentResolver.query(uri, columns, "${Instances.VISIBLE} = 1", null, "${Instances.BEGIN} ASC")?.use { c ->
-            buildList {
+            buildList<Event> {
                 while (c.moveToNext()) {
                     if (c.getInt(5) == Attendees.ATTENDEE_STATUS_DECLINED) continue
                     val allDay = c.getInt(3) == 1
                     // A whole day is kept in UTC.
-                    fun time(column: Int) = LocalDateTime.ofInstant(Instant.ofEpochMilli(c.getLong(column)), if (allDay) ZoneOffset.UTC else zone)
+                    val from: ZoneId = if (allDay) ZoneOffset.UTC else zone
+                    fun time(column: Int): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(c.getLong(column)), from)
                     add(Event(c.getString(0).orEmpty().trim(), time(1), time(2), allDay, c.getString(4).orEmpty().trim()))
                 }
             }
