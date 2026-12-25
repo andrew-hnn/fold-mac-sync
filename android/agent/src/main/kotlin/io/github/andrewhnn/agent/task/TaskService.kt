@@ -455,7 +455,7 @@ class TaskService : Service() {
         /** For phone tests: `am start-foreground-service -n <package>/.task.TaskService --es goal "..." --ez small true --ez npu true --ez quiet true`. */
         private const val QUIET = "quiet"
         private const val WORDING = "wording"
-        /** Asks about the saved pages instead, as the `pages` probe does: `--es pages real,form,short,way`. */
+        /** Asks about the saved pages instead, as the `pages` probe does: `--es pages real,form,line,way`. */
         private const val PAGES = "pages"
         private const val THINKING = "thinking"
         private const val NOTIFICATION = 2

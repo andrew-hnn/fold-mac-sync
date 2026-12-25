@@ -246,7 +246,7 @@ internal fun pages(ctx: Context, vision: String, width: Int, only: String, say: 
             if (only.isEmpty() || "real" in only.split(',')) time("real") { walk(think).answerOn(screen) }
             if (bare != null && (only.isEmpty() || "real" in only.split(','))) time("real, not there") { walk(think).answerOn(bare) }
             // The newer sets of instructions on the same page, and what each set opens when the answer isn't there.
-            for (wording in listOf(Walk.Wording.FORM, Walk.Wording.SHORT)) {
+            for (wording in listOf(Walk.Wording.FORM, Walk.Wording.LINE)) {
                 val name = wording.name.lowercase()
                 if (name !in only.split(',')) continue
                 time(name) { walk(think, wording).answerOn(screen) }

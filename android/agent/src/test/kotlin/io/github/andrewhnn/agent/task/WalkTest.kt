@@ -218,13 +218,17 @@ class WalkTest {
 
     @Test fun theNewerInstructionsCanSayNone() {
         val page = screen("Clock", "Timer is running", "Alarm")
-        fun walk(leads: String, match: String) = Walk(lookup(), { rules, _, _ -> when {
+        fun walk(leads: String, match: String, wording: Walk.Wording) = Walk(lookup(), { rules, _, _ -> when {
             "line to open next" in rules -> """{"page":"x","offers":"y","leads":"$leads","id":3}"""
+            "answer a request" in rules -> """{"wants":"x","ids":[2],"states":"y","match":"$match"}"""
             "state what is wanted" in rules -> """{"page":"x","about":"y","match":"$match","ids":[2],"answer":"it runs"}"""
             else -> """{"subject":"a","value":"b"}"""
-        } }, {}, wording = Walk.Wording.FORM)
-        assertEquals(listOf("it runs", null), listOf("same", "different").map { walk("no", it).answerOn(page) })
-        assertEquals(listOf("Alarm", null), listOf("yes", "no").map { walk(it, "same").wayOn(page) })
+        } }, {}, wording = wording)
+        // The line itself is the answer when the model only names it.
+        for ((wording, answer) in listOf(Walk.Wording.FORM to "it runs", Walk.Wording.LINE to "Timer is running")) {
+            assertEquals(listOf(answer, null), listOf("same", "different").map { walk("no", it, wording).answerOn(page) })
+            assertEquals(listOf("Alarm", null), listOf("yes", "no").map { walk(it, "same", wording).wayOn(page) })
+        }
     }
 
     @Test fun givesUpAfterAFewPages() {

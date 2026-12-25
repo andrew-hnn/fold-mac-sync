@@ -499,8 +499,8 @@ Shape: {"id": <the number of the ride, or 0>}""",
 
     // Two newer sets of instructions, on trial against the ones above on the same pages. The best set stays and the others go.
 
-    /** [FORM] lets the model say what a page is before it chooses. [SHORT] asks for the numbers only, and code writes the answer from the lines. */
-    enum class Wording { TODAY, FORM, SHORT }
+    /** [FORM] lets the model say what a page is before it chooses. [LINE] lets it name the closest line first, then say what that line is about. */
+    enum class Wording { TODAY, FORM, LINE }
 
     /** What the request is about and what to know about it, so that each question can name it. */
     private val aim: Pair<String, String> by lazy {
@@ -511,7 +511,8 @@ Every word is taken from the request.
 Form: {"subject": <text>, "value": <text>}""", "Request: ${Plan.dated(plan.goal)}", Shape.all("subject" to Shape.TEXT, "value" to Shape.TEXT)))
         ((form?.optString("subject").orEmpty().ifEmpty { plan.goal }) to form?.optString("value").orEmpty().ifEmpty { "the answer" }).also { say("Wanted: ${it.second} of ${it.first}") }
     }
-    private fun about() = "Request: ${Plan.dated(plan.goal)}\nWanted: ${aim.second} of ${aim.first}\nNow: ${Plan.now()}" + if (tried.isEmpty()) "" else "\nOpened so far: ${tried.joinToString(", then ")}"
+    private val request get() = "Request: ${Plan.dated(plan.goal)}\nNow: ${Plan.now()}" + if (tried.isEmpty()) "" else "\nOpened so far: ${tried.joinToString(", then ")}"
+    private fun about() = "$request\nWanted: ${aim.second} of ${aim.first}"
 
     private fun leads(items: List<Screen.Item>): Screen.Item? {
         val lines = items.filter(::fresh)
@@ -519,16 +520,15 @@ Form: {"subject": <text>, "value": <text>}""", "Request: ${Plan.dated(plan.goal)
         val (text, seen) = fitting(lines) { it.target || !marked }
         val offered = seen.filter { it.target || !marked }
         if (offered.isEmpty()) return null
-        if (wording == Wording.SHORT) {
-            val answer = ask("""Choose one numbered line that opens the requested destination, starts the relevant search or selects the requested object.
-${Screen.LEGEND}
-Match the action and the object. A named object needs its identity established by the line and its context.
-Use 0 for missing, ambiguous or merely similar choices.
-Return one field, id, an integer.""", "Goal: ${Plan.dated(plan.goal)}\nAlready opened: ${tried.joinToString(", then ").ifEmpty { "nothing" }}\nScreen:\n$text\nNext objective: open the page that shows ${aim.second} of ${aim.first}",
-                Shape.all("id" to Shape.numbers(listOf(0) + offered.map { it.id })))
-            say("Asked: what leads there. Answer: ${answer.take(300)}")
-            val id = NUMBER_ANY.find(Plan.json(answer)?.optString("id").orEmpty())?.value?.toIntOrNull()
-            return offered.firstOrNull { it.id == id }
+        if (wording == Wording.LINE) {
+            val answer = ask("""Task: choose the line to open next. ${Screen.LEGEND}
+- wants (text): what the request asks for, as an app would call the page that shows it.
+- id (number): the line that most likely opens that page, or a page on the way there. A menu, a list or a search field that can hold it counts.
+- opens (text): what is behind that line, judged by its name.
+- leads (yes or no): yes when what is wanted belongs there. no when that is about another thing.
+Form: {"wants": <text>, "id": <number>, "opens": <text>, "leads": "yes" or "no"}""", "$request\n\nLines:\n$text\n\nQuestion: which line leads to what the request asks for?",
+                Shape.needs(listOf("id", "leads"), "wants" to Shape.TEXT, "id" to Shape.numbers(listOf(0) + offered.map { it.id }), "opens" to Shape.TEXT, "leads" to Shape.names(listOf("yes", "no"))))
+            return led(answer, offered)
         }
         val answer = ask("""Task: choose the line to open next. ${Screen.LEGEND}
 - page (text): what this page is, in at most 8 words.
@@ -537,25 +537,27 @@ Return one field, id, an integer.""", "Goal: ${Plan.dated(plan.goal)}\nAlready o
 - id (number): for yes, the number of that line. For no, 0.
 Form: {"page": <text>, "offers": <text>, "leads": "yes" or "no", "id": <number>}""", "${about()}\n\nLines:\n$text\n\nQuestion: does a line lead to ${aim.second} of ${aim.first}, and which one?",
             Shape.all("page" to Shape.TEXT, "offers" to Shape.TEXT, "leads" to Shape.names(listOf("yes", "no")), "id" to Shape.numbers(listOf(0) + offered.map { it.id })))
+        return led(answer, offered)
+    }
+
+    private fun led(answer: String, offered: List<Screen.Item>): Screen.Item? {
         say("Asked: what leads there. Answer: ${answer.take(300)}")
-        val reply = Plan.json(answer) ?: return null
-        if (!reply.optString("leads").equals("yes", ignoreCase = true)) return null
+        val reply = Plan.json(answer)?.takeIf { it.optString("leads").equals("yes", ignoreCase = true) } ?: return null
         val id = NUMBER_ANY.find(reply.optString("id"))?.value?.toIntOrNull()
         return offered.firstOrNull { it.id == id }
     }
 
     /** What the lines say, and which ones, or null when the page is about something else. */
     private fun states(text: String, proofs: List<Int>): JSONObject? {
-        if (wording == Wording.SHORT) {
-            val answer = ask("""Find the rows that state the requested fact.
-Each L number identifies a row. ## gives the heading that the rows below it belong to.
-Match the subject, day and property together.
-An explicit zero, negative state or empty result is evidence.
-Headings and navigation labels give context.
-For a missing fact, a different subject or an uncertain match, return an empty list.
-Return one field, ids, an array of integer row numbers.""", "Current time: ${Plan.now()}\nQuestion: ${Plan.dated(plan.goal)}\nRows:\n$text", Shape.all("ids" to Shape.list(proofs.map { it + 1 })))
-            say("Asked: what states it. Answer: ${answer.take(400)}")
-            return Plan.json(answer)
+        if (wording == Wording.LINE) {
+            val answer = ask("""Task: find the lines of a page that answer a request. Each line starts with its number, such as L3, and "##" marks the heading of the lines below it.
+- wants (text): the fact that the request asks for, with its thing and its day.
+- ids (numbers): the lines that come closest to that fact. The page can use other words or another language for it. A line that says there is nothing is a fact too.
+- states (text): the fact that those lines give, with its thing and its day, as the lines and their heading name them.
+- match (same or different): same when both are one fact about one thing on one day. different when the lines give another fact, or the fact of another thing or day.
+Form: {"wants": <text>, "ids": [<numbers>], "states": <text>, "match": "same" or "different"}""", "$request\n\nLines:\n$text\n\nQuestion: which lines answer the request?",
+                Shape.needs(listOf("ids", "match"), "wants" to Shape.TEXT, "ids" to Shape.list(proofs.map { it + 1 }), "states" to Shape.TEXT, "match" to Shape.names(listOf("same", "different"))))
+            return stated(answer)
         }
         val answer = ask("""Task: find the lines of a page that state what is wanted. Each line starts with its number, such as L3, and "##" marks the heading of the lines below it.
 - page (text): what this page is, in at most 8 words.
@@ -565,6 +567,10 @@ Return one field, ids, an array of integer row numbers.""", "Current time: ${Pla
 - answer (text): what those lines say.
 Form: {"page": <text>, "about": <text>, "match": "same" or "different", "ids": [<numbers>], "answer": <text>}""", "${about()}\n\nLines:\n$text\n\nQuestion: which lines state ${aim.second} of ${aim.first}?",
             Shape.needs(listOf("match"), "page" to Shape.TEXT, "about" to Shape.TEXT, "match" to Shape.names(listOf("same", "different")), "ids" to Shape.list(proofs.map { it + 1 }), "answer" to Shape.TEXT))
+        return stated(answer)
+    }
+
+    private fun stated(answer: String): JSONObject? {
         say("Asked: what states it. Answer: ${answer.take(400)}")
         return Plan.json(answer)?.takeIf { it.optString("match").equals("same", ignoreCase = true) }
     }
