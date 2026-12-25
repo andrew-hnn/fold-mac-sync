@@ -17,7 +17,7 @@ class MarkdownTest {
     @Test fun `half an answer and plain signs stay readable`() {
         assertEquals("It is **bo", read("It is **bo").single().third)
         assertEquals("2 * 3 * 4 and a_b_c", read("2 * 3 * 4 and a_b_c").single().third)
-        assertEquals("very important", read("*very **important***").single().third)
+        assertEquals("see Lệ, a very good one", read("**see [Lệ](https://a.vn/x)**, a *very* good one").single().third)
         assertEquals("a", read("```\na").single().third)
     }
 
