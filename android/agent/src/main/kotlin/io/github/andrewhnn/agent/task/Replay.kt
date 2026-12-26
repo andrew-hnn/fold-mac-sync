@@ -65,7 +65,7 @@ class Replay(
     /** The screen of [app], checked by [Guard] before anything is done on it. */
     private suspend fun look(): Screen {
         repeat(TRIES) {
-            val screen = hands.look(app, say) ?: throw Stop(if (hands.alive()) "I couldn't read the screen." else LOST)
+            val screen = hands.look(app, say) ?: throw Stop(hands.unread())
             if (screen.app == app) {
                 Guard.stop(screen)?.let { throw Stop(it) }
                 return screen

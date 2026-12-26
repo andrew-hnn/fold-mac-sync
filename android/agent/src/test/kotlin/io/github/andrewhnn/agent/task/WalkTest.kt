@@ -336,7 +336,7 @@ class WalkTest {
         assertEquals("tap \"Top charts\"", walk.name(walk.choose(store("For you", "Top charts"))))
         assertEquals("tap \"1, Some App\"", walk.name(walk.choose(store("1, Some App", "2, Other App"))))
         assertEquals(true, "Opened so far: Top charts" in asked.last())
-        assertEquals(Walk.Move.End("Ready: most popular app, get. Tap \"Install\" yourself."), walk.choose(store("Some App", "Install", "About this app")))
+        assertEquals(Walk.Move.End("Ready: most popular app, get, which is \"Some App\". Tap \"Install\" yourself."), walk.choose(store("Some App", "Install", "About this app")))
         // A goal can be reached on the first page, and a page that leads nowhere is left again.
         fun other(shows: String) = Walk(plan(Plan.Kind.OTHER, "make the font size large", """{"thing":"font size","wanted":"large"}"""), chooser("Display", shows), {})
         assertEquals(Walk.Move.End("Done: Font size: large"), other("large").choose(screen("Font size: large", "Display")))
@@ -390,11 +390,104 @@ class WalkTest {
         assertEquals(Walk.Move.End("Ready: Cà phê sữa đá, 35,000₫, 25 min. Tap \"Add to Basket - 35.000\" yourself."), walk.choose(screen("Cà phê sữa đá", "Ít đá", bottom = "Add to Basket - 35.000")))
     }
 
+    @Test fun aLongListDoesntHideTheSearchAboveIt() {
+        fun rows(top: Int) = (0..7).map { Node("app", "Row $top $it", "", 0, top + it * 100, 1000, top + it * 100 + 100, tappable = true) }
+        val bar = Node("app", right = 1000, bottom = 130, children = listOf(Node("app", "", "", 100, 10, 900, 120, tappable = true, field = true, children = listOf(Node("app", "Search Apps", "", 100, 10, 900, 120)))))
+        fun page(under: Node, top: Int) = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(under, Node("app", "", "", 0, top, 1000, 2000, children = rows(top)))))
+        assertEquals("Search Apps", page(bar, 130).items.single { it.field }.label)
+        // A page that really lies on top still hides what is below it.
+        val below = Node("app", right = 1000, bottom = 2000, children = rows(0))
+        assertEquals(false, page(below, 200).items.any { it.label.startsWith("Row 0 ") })
+    }
+
+    @Test fun letsTheUserPickOneOfTheBestDishes() {
+        fun walk(goal: String) = Walk(plan(Plan.Kind.ORDER, goal, """{"item":"mì xào"}"""), model({ "home" }, "a kind of" to "noodles", "same thing" to "Mỳ xào hải sản"), {}).also { it.choose(screen("field:Search", "Food")) }
+        val results = screen("field:mì xào", "All", "Ad Quán Một, Ad, i 4.6 (92) · Porridge, i 30.000₫ 42.000₫ · From 36 mins", "12.000₫ off Delivery, Min. spend 70.000₫",
+            "75.000, Seafood stir-fried noodles", "55.000, Stir-fried noodles with beef", "49.000", "Quán Hai, i 4.8 (427) · Soup · From 20 mins", "60.000, Seafood stir-fried noodles", "20.000, Noodles")
+        val asks = walk("đặt mì xào trên grab")
+        assertEquals(Walk.Move.End("I need you: Which \"mì xào\" would you like?"), asks.choose(results))
+        assertEquals(listOf("Seafood stir-fried noodles, 75,000₫, Quán Một", "Seafood stir-fried noodles, 60,000₫, Quán Hai", "Stir-fried noodles with beef, 55,000₫, Quán Một"), asks.options.map { "${it.name}, ${it.detail}" })
+        // The pick stands in the next request, and finds the same dish.
+        val goal = "đặt mì xào trên grab. " + asks.options[0].pick
+        assertEquals("đặt mì xào trên grab. Take \"Seafood stir-fried noodles\" from \"Quán Một\" at 75000", goal)
+        assertEquals("đặt mì xào trên grab", Pick.without(goal))
+        val takes = walk(goal)
+        assertEquals("tap \"75.000, Seafood stir-fried noodles\"", takes.name(takes.choose(results)))
+        // One shop fills the page, so it looks at the next one too, and finds the pick there again.
+        fun shop(name: String, vararg dishes: String) = arrayOf("$name, i 4.8 (427) · Soup · From 20 mins", *dishes)
+        val one = screen("field:mì xào", "All", *shop("Quán Một", "75.000, Seafood stir-fried noodles", "55.000, Stir-fried noodles with beef", "59.000, Mixed stir-fried noodles"))
+        val two = screen("field:mì xào", "All", *shop("Quán Hai", "60.000, Mì xào bò", "20.000, Porridge"), *shop("Quán Ba", "45.000, Mì xào"))
+        val far = Walk(plan(Plan.Kind.ORDER, "", """{"item":"mì xào"}"""), model({ "home" }, "a kind of" to "noodles"), {}).also { it.choose(screen("field:Search", "Food")) }
+        assertEquals(Walk.Move.Scroll, far.choose(one))
+        assertEquals(Walk.Move.End("I need you: Which \"mì xào\" would you like?"), far.choose(two))
+        assertEquals(listOf("75,000₫, Quán Một", "60,000₫, Quán Hai", "45,000₫, Quán Ba"), far.options.map { it.detail })
+        val again = walk("đặt mì xào trên grab. " + far.options[1].pick)
+        assertEquals(Walk.Move.Scroll, again.choose(one))
+        assertEquals("tap \"60.000, Mì xào bò\"", again.name(again.choose(two)))
+        // The shop's page has its own names.
+        assertEquals("tap \"Mỳ xào hải sản, 75.000\"", takes.name(takes.choose(screen("Quán Một", "Cháo, 30.000", "Mỳ xào hải sản, 75.000"))))
+        // A translator knows that name, so nobody is asked and there is nothing to check.
+        val reads = Meaning { mapOf("Mỳ xào hải sản" to "Seafood fried noodles", "Mỳ xào bò" to "Beef fried noodles")[it] }
+        val knows = Walk(plan(Plan.Kind.ORDER, goal, """{"item":"mì xào"}"""), model({ "home" }), {}, reads).also { it.choose(screen("field:Search", "Food")); it.choose(results) }
+        assertEquals("tap \"Mỳ xào hải sản, 75.000\"", knows.name(knows.choose(screen("Quán Một", "Mỳ xào bò, 75.000", "Mỳ xào hải sản, 75.000"))))
+        val asked = mutableListOf<String>()
+        Plan.make(goal, "Grab", emptyList()) { rules, situation, _ -> asked += situation; if ("what a request is about" in rules) """{"kind":"order"}""" else """{"item":"mì xào"}""" }
+        assertEquals(false, asked.any { "Take" in it })
+    }
+
+    @Test fun neverHandsOverTheButtonOfSomethingElse() {
+        fun store(vararg lines: String) = Screen.of(Node("com.android.vending", right = 1000, bottom = 2000, children =
+            lines.mapIndexed { i, t -> Node("com.android.vending", t, "", 0, i * 100, 1000, i * 100 + 100, tappable = true, button = true) }))
+        fun walk() = Walk(plan(Plan.Kind.OTHER, "install rednote on the play store", """{"thing":"rednote","wanted":"install"}"""), chooser("Install"), {})
+        // The button of an advert.
+        val home = walk()
+        assertEquals("tap \"Search\"", home.name(home.choose(store("Some Game", "Install", "Install on more devices", "Search"))))
+        assertEquals(Walk.Move.End("Ready: rednote, install. Tap \"Install\" yourself."), walk().choose(store("rednote", "Install", "About this app")))
+        // A row with facts about an app opens its page, also when it counts as a button.
+        val row = store("Top free", "1, Some Game, Action, Star rating: 4.6")
+        assertEquals(listOf("1, Some Game, Action, Star rating: 4.6"), row.items.filter { Guard.taps(it, row, Plan.Kind.OTHER) }.map { it.label })
+    }
+
+    @Test fun aBigPictureWithItsNameIsOneChoice() {
+        fun tile(name: String, left: Int, on: Boolean) = Node("app", "", "", left, 200, left + 480, 1000, tappable = true, children = listOf(Node("app", name, "", left, 850, left + 480, 900), Node("app", "", "", left, 920, left + 480, 980, choice = true, on = on)))
+        val s = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(tile("Light", 0, false), tile("Dark", 500, true), Node("app", "Dark mode schedule", "", 0, 1200, 1000, 1300, tappable = true))))
+        assertEquals(listOf("Light", "Dark"), s.items.filter { it.choice }.map { it.label })
+        val walk = Walk(plan(Plan.Kind.OTHER, "turn off dark mode", """{"thing":"dark mode"}"""), chooser("nothing"), {})
+        assertEquals(Walk.Move.End("Ready: dark mode. Tap \"Light\" yourself."), walk.choose(s))
+    }
+
+    @Test fun tapsAFieldThatOnlyOpensTheSearch() {
+        val home = arrayOf("Food", "Mart", "Rides", "Noodles advert, 45.000₫", "Offers")
+        fun walk() = Walk(plan(Plan.Kind.ORDER, "đặt mì xào trên grab", """{"item":"mì xào"}"""), model({ "home" }, "a kind of" to "Fried noodles"), {})
+        val walk = walk()
+        assertEquals("type \"mì xào\"", walk.name(walk.choose(screen("field:", *home))))
+        assertEquals("tap \"mì xào\"", walk.name(walk.choose(screen("field:mì xào", *home))))
+        assertEquals(Walk.Move.Wait, walk.choose(screen("field:mì xào", *home)))
+        assertEquals("type \"mì xào\"", walk.name(walk.choose(screen("field:Search food", "Recent", "Milk tea"))))
+        // The results have it in another language, and the first ones count.
+        assertEquals("tap \"Fried noodles with beef, 55.000₫\"", walk.name(walk.choose(screen("field:mì xào", "All", "A shop", "Fried noodles with beef, 55.000₫", "Milk tea, 30.000₫"))))
+        // A search that worked isn't repeated.
+        val works = walk()
+        works.choose(screen("field:Search", *home))
+        assertEquals("tap \"Mì xào bò, 50.000₫\"", works.name(works.choose(screen("field:mì xào", "All", "Mì xào bò, 50.000₫"))))
+    }
+
+    @Test fun leavesTheTitleOfTheResultsAlone() {
+        fun results(vararg lines: Pair<String, Boolean>) = Screen.of(Node("app", right = 1000, bottom = 2000, children = lines.mapIndexed { i, (t, tappable) -> Node("app", t, "", 0, i * 100, 1000, i * 100 + 100, tappable = tappable) }))
+        val walk = Walk(plan(Plan.Kind.ORDER, "order mì xào", """{"item":"mì xào"}"""), model({ "food" }), {})
+        walk.choose(screen("field:Search"))
+        assertEquals("tap \"Quán Mì Xào Bà Tư\"", walk.name(walk.choose(results("Results for mì xào" to false, "Filters" to true, "Quán Mì Xào Bà Tư" to true))))
+        assertEquals("tap \"Mì xào bò, 45.000₫\"", walk.name(walk.choose(results("Mì xào" to false, "Mì xào bò, 45.000₫" to true, "Phở, 40.000₫" to true))))
+    }
+
     @Test fun neverTakesAnotherLineForTheDestination() {
         // Once the destination is asked for, only places can be chosen, whatever the page looks like.
         val names = mutableListOf<String>()
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"trường","vehicle":"bike"}"""), { rules, _, _ -> if ("kind of page" in rules) "{\"page\":\"home\"}".also { names += rules } else "{\"id\":1}" }, {})
         walk.choose(screen("Where to?", "Bike rides"))
+        // The field can come a moment later, so the model isn't asked at once.
+        assertEquals(listOf<Walk.Move>(Walk.Move.Wait, Walk.Move.Wait), List(2) { walk.choose(screen("A Mall, 11.5 km", "Other")) })
+        assertEquals(0, names.size)
         assertEquals(false, walk.choose(screen("A Mall, 11.5 km", "Other")) is Walk.Move.Tap)
         assertEquals(listOf(false, true), listOf("- home:", "- places:").map { it in names.last() })
         // Without a place that was chosen as the destination there is nothing to book.
@@ -404,6 +497,8 @@ class WalkTest {
     @Test fun takesOnlyAPlaceWithItsName() {
         val names = listOf("Vinhomes Landmark 81, 20 km" to "Landmark 81", "Noi Bai International Airport" to "sân bay Nội Bài", "Landmark 72" to "Landmark 81", "Tower A, 0.04 km" to "Landmark 81")
         assertEquals(listOf(true, true, false, false), names.map { (label, name) -> Walk.named(label, name) })
+        assertEquals(listOf(4, 4, 3), listOf("Rice House East Lake", "RiceHouse, Ward East Lake", "Another House East Lake").map { Walk.found(it, "rice house east lake") })
+        assertEquals(3, Walk.found("Rice House, East", "ricehouse east house"))
         fun walk() = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"Landmark 81","vehicle":"bike"}"""), { rules, _, _ -> if ("kind of page" in rules) "{\"page\":\"places\"}" else "{\"id\":1}" }, {}).also { it.choose(screen("Where to?")) }
         // Before the search only the app's own suggestions are there.
         assertEquals(Walk.Move.Wait, walk().choose(screen("Tower A, 0.04 km", "Tower B")))
@@ -413,6 +508,71 @@ class WalkTest {
         val other = walk().also { it.choose(screen("field:Where to?", "Tower A")) }
         repeat(3) { assertEquals(Walk.Move.Wait, other.choose(screen("field:Where to?", "Tower A"))) }
         assertEquals(true, (other.choose(screen("field:Where to?", "Tower A")) as Walk.Move.End).message.startsWith("I need you: I can't find"))
+    }
+
+    @Test fun knowsButtonsAndDishesByTheirMeaning() {
+        val words = mapOf("Bạn cần đến nơi nào" to "Where do you want to go", "Chốt chỗ lên xe" to "Select pick-up point", "Đặt chuyến này" to "Order this trip", "Tiến hành trả tiền" to "Proceed to payment", "Lịch sử chuyến" to "Trip history",
+            "mì xào" to "Fried noodles", "Quà tặng" to "Gifts", "Nhà hàng Đích Đến" to "Destination Restaurant")
+        val meaning = Meaning { words[it] }
+        assertEquals(listOf(true, true, false, false), listOf("Bạn cần đến nơi nào", "Choose a destination", "Quà tặng", "Nhà hàng Đích Đến").map { meaning.has(it, Meaning.Does.WHERE) })
+        assertEquals(listOf(true, true, false), listOf("Chốt chỗ lên xe", "Set pick-up location", "Lịch sử chuyến").map { meaning.has(it, Meaning.Does.PICKUP) })
+        // A translation only adds to what is stopped.
+        assertEquals(listOf(true, true, false, false), listOf("Đặt chuyến này", "Tiến hành trả tiền", "Lịch sử chuyến", "Order history").map(meaning::commits))
+        assertEquals(listOf(true, true, false, false), listOf("Stir-fried noodles with beef", "Seafood stir fry noodle", "Fried rice", "Noodle soup").map { meaning.alike(it, "mì xào") })
+        // Without a translator nothing changes.
+        assertEquals(false, Meaning().has("Chốt chỗ lên xe", Meaning.Does.PICKUP))
+        val ride = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"Some Mall","vehicle":"bike"}"""), { _, _, _ -> error("no question needed") }, {}, meaning)
+        assertEquals("tap \"Bạn cần đến nơi nào\"", ride.name(ride.choose(screen("Quà tặng", "Bạn cần đến nơi nào"))))
+        // Two dishes by translation: the user picks, and Gemma is only asked about what is left.
+        val order = Walk(plan(Plan.Kind.ORDER, "đặt mì xào trên grab", """{"item":"mì xào"}"""), model({ "home" }), {}, meaning)
+        order.choose(screen("field:Search", "Food"))
+        assertEquals(Walk.Move.End("I need you: Which \"mì xào\" would you like?"), order.choose(screen("field:mì xào", "All", "A shop", "Stir-fried noodles with beef, 55.000₫", "Seafood stir-fried noodles, 60.000₫", "Milk tea, 30.000₫")))
+        assertEquals(2, order.options.size)
+    }
+
+    @Test fun aKnownPlaceButtonIsNoOrder() {
+        // The translator makes "Confirm location" of it, and "confirm" is a word that orders.
+        assertEquals(listOf(true, true, false), listOf("Xác nhận vị trí", "Confirm pick-up point", "Xác nhận đơn hàng").map(Guard::place))
+    }
+
+    @Test fun readsTheAddressOfAPlace() {
+        // The district of the first one stands behind the 90 characters of a label.
+        val places = screen("field:fried rice house east lake", "Fried Rice House - Block 03-04 Some Long Street Name, 4.49km, The Big Mall, Block 03-04 Some Long Street Name, Ward East Lake, City", "Rice House Another East Lake, 4.99km, Some Avenue, Ward West, City",
+            "Fried Rice House - 89 First Street, 4.59km, 89 First Street, Ward West, City", "Fried Rice House - 20 Second Street, 6.01km, 20 Second Street, Ward North, City")
+        fun walk(to: String, goal: String = "") = Walk(plan(Plan.Kind.RIDE, goal, """{"destination":"$to","vehicle":"bike"}"""), { rules, _, _ -> if ("kind of page" in rules) "{\"page\":\"places\"}" else error("no question needed") }, {}).also { it.choose(screen("Where to?")); it.choose(screen("field:Where to?")) }
+        assertEquals(true, (walk("Fried Rice House East Lake").choose(places) as Walk.Move.Tap).item.label.startsWith("Fried Rice House - Block 03-04"))
+        // Branches that are apart: the user chooses, and the choice finds the same one again.
+        val asks = walk("fried rice house")
+        assertEquals(Walk.Move.End("I need you: Which \"fried rice house\" do you mean?"), asks.choose(places))
+        assertEquals(3, asks.options.size)
+        assertEquals("4.59 km, 89 First Street, Ward West, City", asks.options[1].detail)
+        // More than fit: the nearest ones, wherever the app lists them.
+        val many = walk("rice house")
+        assertEquals(Walk.Move.End("I need you: Which \"rice house\" do you mean? These are the nearest of 4. For another one, add its street."),
+            many.choose(screen("field:rice house", "Rice House, 9.1km, A Street", "Rice House, 6km, B Street", "Rice House, 3km, C Street", "Rice House, 4.5km, D Street")))
+        assertEquals(listOf("3.0 km, C Street", "4.5 km, D Street", "6.0 km, B Street"), many.options.map { it.detail })
+        val again = walk("fried rice house", "a bike to fried rice house. " + asks.options[1].pick)
+        assertEquals(true, (again.choose(places) as Walk.Move.Tap).item.label.startsWith("Fried Rice House - 89"))
+    }
+
+    @Test fun choosesOnlyFromWhatTheSearchFound() {
+        fun walk() = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"FungHa Rice East Lake","vehicle":"bike"}"""), { rules, _, _ -> if ("kind of page" in rules) "{\"page\":\"places\"}" else error("no question needed") }, {}).also { it.choose(screen("Where to?")) }
+        val suggested = arrayOf("Other Rice East Lake, 4.99km, Some Avenue, City", "Tower B, 2km, Some Street, City")
+        val walk = walk()
+        assertEquals("type \"FungHa Rice East Lake\"", walk.name(walk.choose(screen("field:Where to?", *suggested))))
+        // The suggestions from before the search look close, but aren't results.
+        assertEquals(Walk.Move.Wait, walk.choose(screen("field:FungHa Rice East Lake", *suggested)))
+        assertEquals("tap \"Fung Ha Rice, 3km, Ward East Lake, City\"", walk.name(walk.choose(screen("field:FungHa Rice East Lake", "Other Rice East Lake, 4.99km, Some Avenue, City", "Fung Ha Rice, 3km, Ward East Lake, City"))))
+        // Without a word of its name, it is another place.
+        val other = walk().also { it.choose(screen("field:Where to?", "Tower B, 2km")) }
+        assertEquals(Walk.Move.End("I need you: I can't find \"FungHa Rice East Lake\" itself. Is it one of these?"), other.choose(screen("field:FungHa Rice East Lake", *suggested)))
+        assertEquals(listOf("Other Rice East Lake"), other.options.map { it.name })
+        // Only the kind of place is missing.
+        val airport = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"sân bay Nội Bài","vehicle":"bike"}"""), { _, _, _ -> "{\"page\":\"places\"}" }, {}).also { it.choose(screen("Where to?")); it.choose(screen("field:Where to?")) }
+        assertEquals("tap \"Noi Bai International Airport, 20km\"", airport.name(airport.choose(screen("field:sân bay Nội Bài", "Noi Bai International Airport, 20km"))))
+        // While only the start of the ride is there, nothing is typed into it.
+        val filled = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(Node("app", "Tower A", "edit_text", 0, 0, 1000, 100, tappable = true, field = true, filled = true), Node("app", "Other Rice East Lake, 4.99km", "", 0, 100, 1000, 200, tappable = true))))
+        assertEquals(Walk.Move.Wait, walk().choose(filled))
     }
 
     @Test fun leavesARideThatIsAlreadyOpen() {

@@ -107,7 +107,7 @@ class Plan(val kind: Kind, val goal: String) {
     /** The goal with the lines that fit this kind of task. What code fills in by itself isn't shown. */
     private fun with(about: List<About>): String {
         told = about.filter { kind in it.type.kinds && kind != Kind.RIDE && (kind == Kind.ORDER || About.needed(it.line, goal)) }.map { it.line }
-        return if (told.isEmpty()) goal else "$goal\n\nWhat the user told you about themselves, for what the goal leaves open:\n${told.joinToString("\n")}"
+        return Pick.without(goal).let { said -> if (told.isEmpty()) said else "$said\n\nWhat the user told you about themselves, for what the goal leaves open:\n${told.joinToString("\n")}" }
     }
 
     /** Has the model fill in [form]. */
@@ -179,9 +179,16 @@ class Plan(val kind: Kind, val goal: String) {
         private val NOUN = Regex("^(?:my |the )?(?:latest|last|newest|most recent|recent|current|upcoming|today['’]s|tomorrow['’]s)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         const val HOW_TO_FILL = "Take every value from the goal, or from what the user told you about themselves. Include the fields that they mention."
 
-        /** The two calls a small model gets before it sees the screen. A goal it can't classify is treated with the most care. */
+        /** What a small model does before it sees the screen, in two calls, where code can't read the goal. A goal it can't classify is treated with the most care. */
         fun make(goal: String, app: String, about: List<About>, ask: Ask): Plan {
-            val answer = json(ask("Decide what a request is about.\n$KINDS\nShape: {\"kind\": \"ride\", \"order\", \"lookup\" or \"other\"}", "Request: $goal",
+            Said.read(goal, app)?.let { (kind, form) ->
+                val plan = Plan(kind, goal)
+                // How the user likes their food is for the model to put into words. A ride takes what it needs from there by itself.
+                if (kind == Kind.ORDER && about.any { it.type == About.Type.FOOD }) plan.fill(ask, about) else plan.filled = form
+                about.forEach { it.fill(plan) }
+                return plan
+            }
+            val answer = json(ask("Decide what a request is about.\n$KINDS\nShape: {\"kind\": \"ride\", \"order\", \"lookup\" or \"other\"}", "Request: ${Pick.without(goal)}",
                 Shape.all("kind" to Shape.names(Kind.entries.map { it.name.lowercase() }))))
             // "Latest conversation in ..." asks for nothing to be done, so it is only looked at.
             val plan = Plan((kind(answer?.optString("kind").orEmpty()) ?: Kind.OTHER).let { if (it == Kind.OTHER && NOUN.containsMatchIn(goal)) Kind.LOOKUP else it }, goal)

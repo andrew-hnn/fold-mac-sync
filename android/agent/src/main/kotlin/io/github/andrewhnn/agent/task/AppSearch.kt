@@ -45,7 +45,7 @@ class AppSearch(private val hands: Hands, private val app: String, private val n
 
     /** The screen of the app, or null when nothing may be done on it. */
     suspend fun look(): Screen? {
-        val screen = hands.look(app, say) ?: return fail(if (hands.alive()) "I couldn't read the screen." else LOST)
+        val screen = hands.look(app, say) ?: return fail(hands.unread())
         if (screen.app != app) return fail("Stopped, because another app came to the front.")
         return Guard.stop(screen)?.let { fail(it) } ?: screen
     }

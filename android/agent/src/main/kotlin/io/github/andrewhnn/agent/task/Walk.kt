@@ -12,7 +12,7 @@ import java.text.Normalizer
  * and which line fits one question, each time without memory of earlier screens. An order and a ride have the steps that any
  * app for them has. Every other goal goes one page at a time, towards what has to be true at the end, see [Wish]. Nothing here names an app. [ask] is the model: rules, situation and the shape of the answer in, JSON out.
  */
-class Walk(private val plan: Plan, private val ask: Ask, private val say: (String) -> Unit) {
+class Walk(private val plan: Plan, private val ask: Ask, private val say: (String) -> Unit, private val meaning: Meaning = Meaning()) {
     sealed interface Move {
         data class Tap(val item: Screen.Item) : Move
         data class Type(val item: Screen.Item, val text: String) : Move
@@ -56,7 +56,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             // A miss is tried again, and is no step.
             if (misses == 0 && (!looking || last != Move.Scroll && last != Move.Up)) step++
             // The screen that the last wait ended on needn't be read again.
-            val screen = next?.takeIf { it.app == app } ?: phone.look(app, say) ?: return if (phone.alive()) "I couldn't read the screen." else LOST
+            val screen = next?.takeIf { it.app == app } ?: phone.look(app, say) ?: return phone.unread()
             if (screen.app != app) {
                 // A link can lead out of the app. On the hidden display nobody else can have opened something.
                 val link = (last as? Move.Tap)?.item?.label
@@ -124,7 +124,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
 
     /** What to do on [screen]. Changes only what this walk remembers, so saved screens can be tried without an app. */
     fun choose(screen: Screen): Move {
-        val move = close(screen) ?: when (plan.kind) {
+        val move = close(screen) ?: again(screen) ?: when (plan.kind) {
             Plan.Kind.RIDE -> ride(screen)
             Plan.Kind.ORDER -> order(screen)
             Plan.Kind.LOOKUP -> search(screen) ?: lookup(screen)
@@ -133,11 +133,18 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         if (move == Move.Scroll && atEnd && !(plan.kind == Plan.Kind.RIDE && list.isNotEmpty())) return lost(screen)
         // Each question leaves these out already. This is the one place that every tap goes through.
         val barred = when (move) {
-            is Move.Tap -> move.item.takeIf { !Guard.taps(it, screen, plan.kind) }
+            is Move.Tap -> move.item.takeIf { !Guard.taps(it, screen, plan.kind) || (plan.kind == Plan.Kind.RIDE && Meaning.Does.PICKUP !in means(it) || plan.kind == Plan.Kind.ORDER && Plan.price(it.label) == null) && !Guard.place(it.label) && meaning.commits(it.label) }
             is Move.Type -> move.item.takeIf { !Guard.types(it, plan.kind) }
             else -> null
         }
-        if (barred != null) { dead += barred.label; return lost(screen) }
+        if (barred != null) {
+            dead += barred.label
+            say("Left alone: ${barred.line()}")
+            // Nothing was typed after all.
+            if (move is Move.Type) typed = false
+            return lost(screen)
+        }
+        if (move is Move.Type && plan.kind != Plan.Kind.RIDE) entered = move.text to lines(screen)
         tapped = (move as? Move.Tap)?.item?.label.orEmpty()
         if (move is Move.Tap) taps.merge(move.item.label, 1, Int::plus)
         return move
@@ -162,7 +169,11 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         val (item, tries) = found to reads
         val (place, far, said) = Triple(from, farAway, note)
         val scrolled = scrolls
+        val texts = Triple(entered, retype, retried)
+        val (seenRows, waited) = compared.toSet() to pauses
         return {
+            entered = texts.first; retype = texts.second; retried = texts.third
+            compared.clear(); compared += seenRows; pauses = waited
             list.clear(); list += offers; listed = all
             chosen = offer; options = shown
             found = item; reads = tries
@@ -176,6 +187,37 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             asked.clear(); asked += seen; missed = misses; searching = open; queries.clear(); queries += asks; results = beside
             tried.clear(); tried += links; depth = deep
         }
+    }
+
+    /** What was typed last, and the other lines that stood there then. */
+    private var entered: Pair<String, List<String>>? = null
+    /** What to type once the page behind a field that only looks like one has opened. */
+    private var retype: String? = null
+    private var retried = false
+    private var pauses = 0
+    private fun lines(s: Screen) = s.items.filter { !it.field }.map { it.label }
+
+    /**
+     * Some fields only open the page with the real one. They take the text, but nothing else on the page changes. Then the field is
+     * tapped, and the text goes into the field that comes. Once is enough: a search can also find nothing.
+     */
+    private fun again(s: Screen): Move? {
+        val (text, before) = entered ?: return null
+        val now = lines(s)
+        // Adverts change by themselves.
+        val same = before.isNotEmpty() && now.count { it in before } * 5 >= maxOf(now.size, before.size) * 4
+        if (retype == null) {
+            val field = if (retried || !same) null else s.items.firstOrNull { it.field && text in it.label && Guard.taps(it, s, plan.kind) }
+            if (field == null) { entered = null; return null }
+            retried = true
+            retype = text
+            return Move.Tap(field)
+        }
+        val field = if (same) null else s.items.filter { it.field && Guard.types(it, plan.kind) }.let { all -> all.firstOrNull(Guard::searches) ?: all.firstOrNull() }
+        if (field == null && pauses++ < 2) return Move.Wait
+        retype = null
+        entered = null
+        return field?.let { Move.Type(it, text) }
     }
 
     private var tapped = ""
@@ -210,12 +252,17 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
     private fun clear(s: Screen): Screen.Item? {
         if (offers(s).isNotEmpty() || s.items.any { Guard.last(it, s) }) return null
         if (s.items.none { it.field }) s.items.firstOrNull { WHERE.containsMatchIn(it.label) && fresh(it) }?.let { return it }
+        if (s.items.none { it.field }) s.items.firstOrNull { Meaning.Does.WHERE in means(it) && fresh(it) && Guard.taps(it, s, plan.kind) }?.let { return it }
         s.items.firstOrNull { PICKUP.containsMatchIn(it.label) && fresh(it) && !Guard.never(it, s) }?.let { return it }
+        s.items.firstOrNull { Meaning.Does.PICKUP in means(it) && fresh(it) && Guard.taps(it, s, plan.kind) }?.let { return it }
         named(s)?.let { return it }
         // Once is enough: further on the same word can be a filter.
         return if (inside) null else s.items.firstOrNull { !it.field && plain(it.label) in SERVICES.getValue(vehicle) && fresh(it) }
     }
     private var inside = false
+    /** What a line of a ride does, by the wordings that are known, or by its meaning in English. */
+    private fun means(i: Screen.Item): Set<Meaning.Does> = if (i.field) emptySet() else setOfNotNull(
+        Meaning.Does.WHERE.takeIf { WHERE.containsMatchIn(i.label) || meaning.has(i.label, it) }, Meaning.Does.PICKUP.takeIf { PICKUP.containsMatchIn(i.label) || meaning.has(i.label, it) })
     /** The pickup point is confirmed. */
     private var started = false
     /** The page to enter the destination is open. */
@@ -225,6 +272,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
     /** Taps [place] as the destination. Nothing else on the way counts as one. */
     private fun go(place: Screen.Item): Move { placed = first(place); return Move.Tap(place) }
     private var waits = 0
+    private var hintless = 0
     private var stale = 0
     /** The destination by its own name. */
     private fun named(s: Screen) = plain(want("destination")).takeIf { it.isNotEmpty() }?.let { to -> s.items.firstOrNull { !it.field && plain(it.label.substringBefore(',')) == to && fresh(it) } }
@@ -232,17 +280,20 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
     private fun ride(s: Screen): Move {
         plan.at = 1
         // The app is still where someone left it, on the way to a place that nobody asked for now.
-        if (!inside && !entering && placed.isEmpty() && (offers(s).count { kind(it) != null } >= 2 || s.items.any { PICKUP.containsMatchIn(it.label) }) && stale++ < 4) return Move.Back
+        if (!inside && !entering && placed.isEmpty() && (offers(s).count { kind(it) != null } >= 2 || s.items.any { Meaning.Does.PICKUP in means(it) }) && stale++ < 4) return Move.Back
         // An advert can have a button that books too, but no list of rides with prices.
         if (s.items.any { Guard.last(it, s) } && offers(s).isNotEmpty()) return rides(s)
         // The button to book can come later than the list.
         if (offers(s).count { kind(it) != null } >= 2) return Move.Wait
         val clear = clear(s)
-        if (clear != null && clear != named(s)) { inside = true; if (PICKUP.containsMatchIn(clear.label)) started = true; if (WHERE.containsMatchIn(clear.label)) entering = true; return Move.Tap(clear) }
+        if (clear != null && clear != named(s)) { inside = true; if (Meaning.Does.PICKUP in means(clear)) started = true; if (Meaning.Does.WHERE in means(clear)) entering = true; return Move.Tap(clear) }
         // Only the list of rides comes after the pickup point. While it loads, the page can look like any other.
         if (started) return if (waits++ < 10) Move.Wait else stuckAt("the page after the pickup point")
         // A ride only goes forward, so earlier pages are no answer any more: suggested places can look like the start of the app.
-        val page = if (clear != null) "places" else page(s, if (entering || placed.isNotEmpty()) RIDE_PAGES.lines().filterNot { it.startsWith("- home") || it.startsWith("- start") }.joinToString("\n") else RIDE_PAGES)
+        val searching = entering && s.items.any { it.field && (TO.containsMatchIn(it.label) || places(s).isNotEmpty() || typed && plain(it.label) == plain(want("destination"))) }
+        // Its hint can come a moment after the page, and Gemma takes longer than that.
+        if (clear == null && entering && !searching && placed.isEmpty() && hintless++ < 2) return Move.Wait.also { say("No field for the destination yet, only: ${s.items.filter { it.field }.map { it.label.take(40) }}") }
+        val page = if (clear != null || searching) "places" else page(s, if (entering || placed.isNotEmpty()) RIDE_PAGES.lines().filterNot { it.startsWith("- home") || it.startsWith("- start") }.joinToString("\n") else RIDE_PAGES)
         // This page still loads.
         if (placed.isNotEmpty() && page == "other") return if (waits++ < 10) Move.Wait else stuckAt("the page after the destination")
         return when (page) {
@@ -258,7 +309,12 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
 
     private fun place(s: Screen): Move? {
         val to = want("destination").ifEmpty { return Move.End("I need you: Where do you want to go?") }
-        named(s)?.let {
+        // The user chose it from the list of an earlier run.
+        if (picked != null) s.items.firstOrNull { !it.field && fresh(it) && head(it) == plain(picked.name) && address(it) == picked.shop }?.let { return go(it) }
+        // Branches of a chain all have exactly this name, so the first one is no answer.
+        val branches = s.items.filter { !it.field && fresh(it) && plain(it.label.substringBefore(',')) == plain(to) }.mapNotNull { km(it.text) }
+        val apart = plain(to) !in PERSONAL && branches.isNotEmpty() && branches.max() - branches.min() > ONE_PLACE_KM
+        named(s)?.takeIf { !apart }?.let {
             if (plain(to) !in PERSONAL) far(listOf(it))?.let { ask -> return ask }
             // A saved place in another city is probably an old one. Then a recent place can still fit.
             val far = Regex("(\\d+)(?:[.,]\\d+)? ?km").find(it.label)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { km -> km > FAR_KM && plain(to) in PERSONAL }
@@ -268,16 +324,18 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         }
         if (plain(to) !in PERSONAL) {
             // With two fields, the other one is where the ride starts.
-            val fields = s.items.filter { it.field }
+            val fields = s.items.filter { it.field && fresh(it) && Guard.types(it, plan.kind) }
             val field = fields.firstOrNull { TO.containsMatchIn(it.label) } ?: fields.lastOrNull { it.label.isBlank() } ?: fields.lastOrNull()
-            if (!typed && field != null) { typed = true; waits = 0; return Move.Type(field, to) }
+            if (!typed && field != null) { typed = true; waits = 0; suggested = places(s); return Move.Type(field, to) }
             // What is shown before a search is the app's own idea of where to go.
             if (!typed) return if (waits++ < 3) Move.Wait else null
-            val fits = s.items.filter { !it.field && fresh(it) && named(it.label, to) }
+            // The app's own suggestions stand there until the results come.
+            if (suggested.isNotEmpty() && places(s) == suggested && waits++ < 5) return Move.Wait
+            // The address counts too, and [Screen.Item.label] can end before the district.
+            val fits = s.items.filter { !it.field && fresh(it) && named(it.text, to) }
             if (fits.isEmpty()) return if (waits++ < 3) Move.Wait else Move.End("I need you: I can't find \"$to\" in this app. What is the place called there, or what is its address?")
             far(fits)?.let { return it }
-            fits.singleOrNull()?.let { return go(it) }
-            return pick(fits, "Which line is the place \"$to\"? Take the one whose name matches best.", s)?.let(::go) ?: Move.End("I need you: Which one is \"$to\"? There is ${fits.take(4).joinToString("; ") { first(it) }}.")
+            return closest(s, fits, to)
         }
         // Only the user knows which place this is, so a search would find someone else's school.
         if (!saved) { saved = true; tap(s, "Which line opens the user's saved places?")?.let { return it } }
@@ -286,12 +344,52 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         if (guessed > 0 && guessed++ == 1) return Move.Wait
         val near = s.items.filter { !it.field && !HERE.containsMatchIn(it.label) && fresh(it) && (km(it.label) ?: 1.0) in NEAR_KM..FAR_KM.toDouble() }
         // The word for a school is in its name. Any other place, or one of two schools, only the user knows.
-        val guess = (if (guessed == 0 && plain(to) in SCHOOL) near.filter { A_SCHOOL.containsMatchIn(it.label) }.distinctBy { it.label }.singleOrNull() else null) ?: return Move.End("I need you: Which place is \"$to\"? ${near.filter { A_SCHOOL.containsMatchIn(it.label) }.map { it.label.substringBefore(',').take(40) }.distinct().take(3).let { if (it.size < 2) "" else "I see ${it.joinToString(" and ") { n -> "\"$n\"" }}. " }}Write its name or address.${if (farAway.isEmpty()) "" else " I ask because $farAway."}")
+        val guess = (if (guessed == 0 && plain(to) in SCHOOL) near.filter { A_SCHOOL.containsMatchIn(it.label) }.distinctBy { it.label }.singleOrNull() else null) ?: return Move.End("I need you: Which place is \"$to\"? ${near.filter { A_SCHOOL.containsMatchIn(it.label) }.map { it.label.substringBefore(',').substringBefore(" - ").trim() }.distinct().take(3).let { if (it.size < 2) "" else "I see ${it.joinToString(" and ") { n -> "\"$n\"" }}. " }}Write its name or address.${if (farAway.isEmpty()) "" else " I ask because $farAway."}")
         guessed = 1
         from = "recent"
         note = "took a recent place for \"$to\"" + if (farAway.isEmpty()) "" else ", because $farAway"
         return go(guess)
     }
+
+    /** The places that the app suggested before the search. */
+    private var suggested = emptySet<String>()
+    private fun places(s: Screen) = s.items.filter { !it.field && km(it.text) != null }.map { it.text }.toSet()
+
+    /** The one of [fits] with the most words of [to], first in all it says and then in its name. The user chooses between branches that are apart. */
+    private fun closest(s: Screen, fits: List<Screen.Item>, to: String): Move {
+        val asked = Wish.words(to).distinct()
+        fun has(text: String) = found(text, to)
+        val near = fits.filter { (km(it.text) ?: 0.0) <= TOO_FAR_KM }
+        val most = near.maxOf { has(it.text) }
+        val best = near.filter { has(it.text) == most }.let { all -> val named = all.maxOf { has(first(it)) }; all.filter { has(first(it)) == named } }
+        say("Places: ${fits.joinToString("; ") { "${first(it)} (${has(it.text)} of ${asked.size}, ${km(it.text)} km)" }}")
+        // The kind of place can be missing or in another language. A word of its name can't: then it is another place.
+        val there = Wish.words(best.joinToString(" ") { it.text + " " + meaning.read(first(it)) }).let { words -> (words + words.zipWithNext { a, b -> a + b }).toSet() }
+        if (most < asked.size && asked.any { it !in there && it !in KINDS && asked.zipWithNext().none { (a, b) -> (a == it || b == it) && a + b in there } }) {
+            offer(best)
+            return Move.End("I need you: I can't find \"$to\" itself. Is it one of these?")
+        }
+        if (most < asked.size) note = "check that this is \"$to\""
+        best.singleOrNull()?.let { return go(it) }
+        val away = best.mapNotNull { km(it.text) }
+        // All of them are called that, and they aren't doors of one building.
+        if (most == asked.size && away.isNotEmpty() && away.max() - away.min() > ONE_PLACE_KM) {
+            val left = offer(best)
+            return Move.End("I need you: Which \"$to\" do you mean?${if (left > 0) " These are the nearest of ${options.size + left}. For another one, add its street." else ""}")
+        }
+        val line = pick(best.map { it.copy(label = it.text) }, "Which line is the place \"$to\"? Take the one whose name and address match best.", s)
+        return best.firstOrNull { it.id == line?.id }?.let(::go) ?: Move.End("I need you: Which one is \"$to\"? There is ${best.take(4).joinToString("; ") { first(it) }}.")
+    }
+
+    /** Lets the user choose between the nearest of [places]. Returns how many others there are. */
+    private fun offer(places: List<Screen.Item>): Int {
+        val all = places.distinctBy { head(it) to address(it) }.sortedBy { km(it.text) ?: Double.MAX_VALUE }
+        options = all.take(CHOICES).map { Option(first(it), listOfNotNull(km(it.text)?.let { d -> "$d km" }, address(it).ifEmpty { null }).joinToString(", "), pick = Pick(first(it), address(it), null).toString()) }
+        return all.size - options.size
+    }
+
+    /** What stands under the name of a place, without how far it is. */
+    private fun address(i: Screen.Item) = i.text.substringAfter(first(i)).replace(AWAY, "").trim { !it.isLetterOrDigit() }.replace('"', '\'').take(80).trim()
 
     /** A place with the right name can be in another part of the country. */
     private fun far(places: List<Screen.Item>) = places.minOfOrNull { km(it.label) ?: 0.0 }?.takeIf { it > TOO_FAR_KM }?.let { Move.End("I need you: The nearest \"${want("destination")}\" is ${it.toInt()} km away. Is that where you want to go?") }
@@ -386,6 +484,8 @@ Shape: {"id": <the number of the ride, or 0>}""",
     private val wanted = list("options").filter { said -> (plan.told + plan.goal).any { plain(it).contains(plain(said)) } }.toMutableList()
     private var found: Screen.Item? = null
     private var reads = 0
+    /** Results that were compared with the item already. */
+    private val compared = mutableSetOf<String>()
 
     private fun order(s: Screen): Move {
         plan.at = if (typed) 2 else 1
@@ -393,13 +493,24 @@ Shape: {"id": <the number of the ride, or 0>}""",
         if (s.items.any { Guard.last(it, s) }) return ordering(s)
         if (typed) {
             val most = plan.maxPrice()
-            val rows = s.items.filter { i -> !i.field && Plan.price(i.label).let { it != null && (most == null || it <= most) } }
-            named(rows, item)?.let { found = it; return Move.Tap(it) }
-            // A suggestion with the item's name leads to the results.
-            s.items.firstOrNull { !it.field && Plan.price(it.label) == null && plain(it.label).contains(plain(item)) && fresh(it) && !Guard.never(it, s) }?.let { return Move.Tap(it) }
-            if (scrolls++ < 3) return Move.Scroll
-            // The app may call it something else, in another language for example.
-            val other = pick(rows, "Which line is the same thing as \"$item\", perhaps in another language?", s) ?: return Move.End("I need you: I can't find \"$item\"${most?.let { " for at most $it" }.orEmpty()}. What else would you like?")
+            val rows = s.items.filter { i -> !i.field && !shop(i) && !OFFER.containsMatchIn(i.text) && Plan.price(i.label).let { it != null && (most == null || it <= most) } }
+            // The first dish with the name isn't always the one the user has in mind, so the best few are theirs to pick from.
+            if (picked == null && found == null) best(s, rows, item)?.let { return it }
+            // Its shop can stand further down.
+            if (found == null && picked != null && picked.shop.isNotEmpty() && s.items.any(::shop) && rows.none { shopOf(it, s) == picked.shop }) {
+                if (scrolls++ < 3) return Move.Scroll
+                return Move.End("I need you: I can't find \"${picked.name}\" from ${picked.shop} any more. What else would you like?")
+            }
+            // The same search finds the picked dish again. The shop's own page can have it in another language, but at the same price.
+            val fit = rows.filter { picked?.price == null || Plan.price(it.label) == picked.price }.ifEmpty { rows }
+            (picked?.let { p -> fit.filter { shopOf(it, s) == p.shop }.ifEmpty { fit }.let { named(it, p.name) } } ?: named(fit, item))?.let { found = it; return Move.Tap(it) }
+            // On the shop's own page the picked dish has its name in the other language. The price is the same, and a translation has the same words.
+            if (picked?.price != null) fit.filter { Plan.price(it.label) == picked.price && meaning.same(first(it), picked.name) && fresh(it) }.distinctBy(::head).singleOrNull()?.let { found = it; return Move.Tap(it) }
+            // A suggestion or a shop with the item's name leads to the results. The title above them has the name too, but opens nothing.
+            val marked = s.items.any { it.target && !it.field }
+            s.items.firstOrNull { !it.field && (it.target || !marked) && (Plan.price(it.label) == null || shop(it)) && plain(it.label).contains(plain(item)) && fresh(it) && !Guard.never(it, s) }?.let { return Move.Tap(it) }
+            // The app may call it something else, in another language for example. The best results come first, so each part is asked about before going on.
+            val other = pick(fit.filter { compared.add(it.label) }, "Which line is the same thing as \"$item\", perhaps in another language?", s) ?: return if (scrolls++ < 3) Move.Scroll else Move.End("I need you: I can't find \"$item\"${most?.let { " for at most $it" }.orEmpty()}. What else would you like?")
             found = other
             note = "check that this is \"$item\""
             return Move.Tap(other)
@@ -408,10 +519,64 @@ Shape: {"id": <the number of the ride, or 0>}""",
         return when (page(s, ORDER_PAGES)) {
             "popup" -> tap(s, CLOSE) ?: Move.Back
             "home" -> tap(s, "Which line opens ordering food and drinks?")
-            "food" -> s.items.firstOrNull { SEARCH.containsMatchIn(it.label) && fresh(it) }?.let { Move.Tap(it) } ?: tap(s, "Which line starts a search for food?")
+            "food" -> s.items.firstOrNull { (SEARCH.containsMatchIn(it.label) || meaning.has(it.label, Meaning.Does.SEARCH)) && fresh(it) }?.let { Move.Tap(it) } ?: tap(s, "Which line starts a search for food?")
             else -> null
         } ?: lost(s)
     }
+
+    /** What the user picked from the list of an earlier run. */
+    private val picked = Pick.of(plan.goal)
+
+    /** Asks the user which of the results it is, or null when there is only one. What has the name comes before what is only called alike. */
+    private fun best(s: Screen, rows: List<Screen.Item>, item: String): Move? {
+        val all = rows.filter { !AGAIN.containsMatchIn(it.label) && fresh(it) && first(it).any(Char::isLetter) }
+        // The second look, for other shops.
+        if (offered.isNotEmpty()) {
+            val more = all.filter { shopOf(it, s).isNotEmpty() && (Wish.has(it.label, item) || meaning.alike(first(it), item)) }
+            say("Next page: shops ${s.items.filter(::shop).map(::first)}, dishes ${all.map { first(it).take(40) }}, ${more.size} fit")
+            offer(more, s)
+            return if (offered.distinctBy { it.first }.size == 1 && looks++ < 2) Move.Scroll else whichOne(item)
+        }
+        // Called exactly that, and only once.
+        if (all.count { head(it) == plain(item) } == 1) return null
+        val (same, others) = all.partition { Wish.has(it.label, item) }
+        // A translation finds the same dish in the other language, so there is less to ask.
+        val translated = if (same.size >= CHOICES) emptyList() else others.filter { meaning.alike(first(it), item) }
+        if (translated.isNotEmpty()) say("By translation: ${translated.map(::first)}")
+        val alike = translated + if (same.size + translated.size >= CHOICES) emptyList() else pickAll((others - translated).filter { compared.add(it.label) }, "Which lines are a kind of \"$item\", perhaps in another language?")
+        val few = (same + alike).distinctBy { head(it) to shopOf(it, s) }
+        // Asked already, so the search below doesn't have to ask again.
+        if (few.size == 1 && alike.isNotEmpty()) { found = few[0]; note = "check that this is \"$item\""; return Move.Tap(few[0]) }
+        if (few.size < 2) return null
+        offer(few, s)
+        // Results stand by shop, so one shop can fill the page. Unless the user named it, the next page has others.
+        if (want("shop").isEmpty() && few.map { shopOf(it, s) }.distinct().singleOrNull()?.isNotEmpty() == true) return Move.Scroll
+        return whichOne(item)
+    }
+
+    /** The dishes that fit so far, each with its shop. */
+    private var looks = 0
+    private val offered = mutableListOf<Pair<String, Option>>()
+
+    private fun offer(dishes: List<Screen.Item>, s: Screen) {
+        for (i in dishes) {
+            val price = Plan.price(i.label)
+            val shop = shopOf(i, s)
+            val option = Option(first(i), listOfNotNull(price?.let { "%,d₫".format(java.util.Locale.ROOT, it) }, shop.takeIf { it.isNotEmpty() }).joinToString(", "), pick = Pick(first(i), shop, price).toString())
+            if (offered.none { it.first == shop && plain(it.second.name) == plain(option.name) }) offered += shop to option
+        }
+    }
+
+    /** The first dish of every shop comes before the second of any. */
+    private fun whichOne(item: String): Move {
+        options = offered.groupBy({ it.first }, { it.second }).values.flatMap { it.withIndex() }.sortedBy { it.index }.map { it.value }.take(CHOICES)
+        return Move.End("I need you: Which \"$item\" would you like?")
+    }
+
+    /** Whether [i] is a shop in a list of results: it says how far or how long, and has a rating or no price of its own. What it says of delivery isn't the price of a dish. */
+    private fun shop(i: Screen.Item) = !i.field && (km(i.text) != null || minutes(i.text) != null) && (Plan.price(i.label) == null || RATING.containsMatchIn(i.text))
+    /** The name of the shop that [dish] stands under, or empty. */
+    private fun shopOf(dish: Screen.Item, s: Screen) = s.items.takeWhile { it != dish }.lastOrNull(::shop)?.let { first(it).removePrefix("Ad ") }.orEmpty()
 
     /** The row with the item's own name, or else the shortest name that holds it: "đặc biệt" and sets make names longer. */
     private fun named(rows: List<Screen.Item>, item: String) = rows.filter { plain(it.label).contains(plain(item)) && !AGAIN.containsMatchIn(it.label) && Plan.price(it.label) != null && fresh(it) }
@@ -429,6 +594,8 @@ Shape: {"id": <the number of the ride, or 0>}""",
             // The page can be longer than the screen.
             if (reads++ < 4 && !atEnd) return Move.Scroll
             wanted.removeAt(0)
+            // A habit from About you, such as less sugar, doesn't fit every item.
+            if (!plain(plan.goal).contains(plain(option))) continue
             pick(s.items.filter { !it.field && !it.on && !Guard.last(it, s) }, "Which line selects \"$option\"?", s)?.let { return Move.Tap(it) }
             note += (if (note.isEmpty()) "" else ", ") + "check \"$option\""
         }
@@ -457,7 +624,7 @@ Shape: {"id": <the number of the ride, or 0>}""",
         wish.shown(s)?.let { plan.at = plan.steps.size; return Move.End("Done: ${it.label}") }
         if (tried.isNotEmpty() && wish.on == null && opens(plan.goal) && (wish.wanted.isEmpty() || OPENS.matches(wish.wanted)) && s.items.any { !it.target && Wish.same(it.label, wish.thing) }) return Move.End("Done: ${wish.thing} is open.")
         val gone = left(s)
-        val lines = s.items.filter { it.label !in gone && (Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) || Guard.last(it, s, plan.kind)) }
+        val lines = s.items.filter { it.label !in gone && (Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) || Guard.last(it, s, plan.kind) && (!Guard.bare(it, s) || whose(it, s) != null)) }
         val line = if (tried.size == FAR) null else direct(lines, s) ?: leads(lines, wish.what) ?: searchable(s)
         if (line == null) return if (atEnd || tried.size == FAR || scrolls++ == 3) leave() else Move.Scroll
         if (!Guard.last(line, s, plan.kind) && !wish.another(line)) return onward(line, s)
@@ -482,7 +649,20 @@ Shape: {"id": <the number of the ride, or 0>}""",
         if (line.choice && line.on && wish.on != null) return Move.End("I need you: ${Wish.name(line)} is selected already$check. Is that what you want?")
         // A choice that says something else than what was asked for.
         if (wish.another(line)) return Move.End("I need you: I don't see \"${wish.wanted}\" here. Is \"${line.label}\" what you want?")
-        return Move.End("Ready: ${wish.what}$check. Tap \"${line.label}\" yourself.")
+        // The user reads this without the page, so it says what the button belongs to.
+        val name = if (Guard.bare(line, s)) whose(line, s)?.takeIf { !Wish.same(it, wish.thing) && !Wish.has(line.label, it) } else null
+        return Move.End("Ready: ${wish.what}${name?.let { ", which is \"$it\"" }.orEmpty()}$check. Tap \"${line.label}\" yourself.")
+    }
+
+    /**
+     * The name of what a button such as "Install" belongs to, or null when that isn't what is wanted: the name stands on the button, in
+     * the same entry of a list, or above it. The page of a row that was opened has the name from that row.
+     */
+    private fun whose(line: Screen.Item, s: Screen): String? {
+        if (Wish.has(line.label, wish.thing)) return wish.thing
+        val near = s.items.filter { it != line && !it.field && if (line.entry != 0) it.entry == line.entry else it.y <= line.y }
+        val opened = tried.lastOrNull()?.split(", ").orEmpty().takeIf { it.size > 1 }.orEmpty().filter { p -> p.any(Char::isLetter) }
+        return near.firstOrNull { i -> Wish.has(i.label, wish.thing) || opened.any { Wish.same(it, Wish.name(i)) } }?.let(Wish::name)
     }
 
     /** The search field of an app is a way to anything in it, when no line leads there. */
@@ -790,9 +970,17 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
          */
         fun named(label: String, name: String): Boolean {
             val there = Wish.words(label).toSet()
-            val asked = Wish.words(name)
-            val found = asked.count { it in there }
+            val asked = Wish.words(name).distinct()
+            val found = found(label, name)
             return found > 0 && found * 2 >= asked.size && asked.filter { it[0].isDigit() }.all { it in there }
+        }
+        /** How many different words of [name] are in [label]. "Fung Ha" and "FungHa" are the same. */
+        fun found(label: String, name: String): Int {
+            fun pairs(words: List<String>) = words.zipWithNext { a, b -> a + b }
+            val there = Wish.words(label).let { (it + pairs(it)).toSet() }
+            val asked = Wish.words(name)
+            val split = asked.zipWithNext().filter { (a, b) -> a + b in Wish.words(label) }.flatMap { listOf(it.first, it.second) }
+            return asked.distinct().count { it in there || it in split }
         }
         /** The whole label of a button that opens the search, also as a resource name such as "action_search_layout". */
         internal val OPENS_SEARCH = Regex(
@@ -817,8 +1005,19 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
         private const val FAR_KM = 30
         /** Nobody takes a ride this far without saying so. */
         private const val TOO_FAR_KM = 100
+        /** Words for a kind of place, without accents. */
+        private val KINDS = "san bay truong dai hoc benh vien cho quan nha hang toa trung tam thuong mai tttm cong ty ga ben xe khach san duong pho phuong tp thanh the at in on of airport station hospital university school college mall market restaurant cafe coffee shop hotel building tower street road district city center centre park".split(' ').toSet()
+        /** Results this close to each other are entrances of one place. */
+        private const val ONE_PLACE_KM = 1.0
+        private val AWAY = Regex("(?<![\\p{L}\\p{N}])\\d+(?:[.,]\\d+)? ?k?m(?![\\p{L}])", RegexOption.IGNORE_CASE)
         /** Pages that a look-up opens at most. */
         private const val FAR = 5
+        /** "4.6 (92)". */
+        private val RATING = Regex("\\d[.,]\\d ?\\(\\d")
+        /** What is taken off, or has to be spent for it. */
+        private val OFFER = Regex("(?<![\\p{L}])(?:off|min\\.? spend|giảm|đơn tối thiểu|voucher)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+        /** How many results the user picks from. */
+        private const val CHOICES = 3
         private const val NOWHERE = "I need you: I didn't find that on the pages I opened. Where in the app is it?"
         /** One digit alone can be a count. */
         private val NUMBER = Regex("\\d{2,}")

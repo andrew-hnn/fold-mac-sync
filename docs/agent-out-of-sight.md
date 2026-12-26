@@ -54,6 +54,9 @@ screen, because another phone or a system update can refuse a hidden one.
 - In a ride, and on any page with a price, `Guard` never taps a button that shows no words, only a name from the app's code. A ride only goes forward: once the destination is asked for,
   only places can be chosen, and after the pickup point `Walk` waits for the list of rides. The result names the place that was tapped, and
   without one it is a question.
+- A place is chosen by the words of its name and address together (`Walk.closest`). Code takes the only one with the most words. Branches more than 1 km
+  apart are the user's choice, up to three with distance and address. Gemma only decides between places that are close to each other.
+  Only results of the search count, not what the app suggested before. When a word of the name is missing in all of them, other than the kind of place, the user is asked.
 - What a task does is only logged after `adb shell setprop log.tag.AgentProbe DEBUG`, because the lines can hold an address.
 - `TaskService.begin` gives every task to Gemma first, which needs no internet. When it loses its way, the app closes and Gemini starts over
   (`onward`), if the user is signed in and the app is one of `Actions.open`, known to show nothing private. Never in `Actions.personal` apps: calendar, mail, messages, contacts, pictures, files, social apps and
@@ -63,11 +66,18 @@ screen, because another phone or a system update can refuse a hidden one.
 - On the hidden display an app starts as a task of its own (NEW_TASK and MULTIPLE_TASK), on its first page. The
   app's cards are cleared from recents before that, unless the user has the app in front. `leave`
   removes the task again. An app that allows only one task still moves the user's card over and back.
-- A line with the name of what is wanted is opened without the model (`Walk.direct`). When no line leads there, the app's own search is used.
+- A line with the name of what is wanted is opened without the model (`Walk.direct`). When no line leads there, the app's own search is used. A field that only opens the page with the real one is tapped, and the text is typed again there (`Walk.again`).
+- `Said` reads a ride or an order by its words, without a model, when every word has a place in it. Otherwise, and for an order when "About you" says how
+  the user likes their food, Gemma fills in the form.
+- `Meaning` matches buttons and dish names by what they mean. Known wordings come first. A short Vietnamese line that none of them fits is translated by ML Kit on
+  the phone (`Translate`, about 30 MB, loaded once over any network) and looked up in small groups of words with one meaning. Gemma is asked after that. A translation can stop a tap,
+  but never allows one that `Guard` stops. Test: `--es words "mì xào|Chọn điểm đón"` with `--ez quiet true` and any `--es goal`.
 - `Wish` is the list a task is checked against. `Wish.read` fills it in for simple requests in English and Vietnamese, without a model. Gemma
   reads the others. Its words come from the request, and code adds the numbers, limits, days and "don't" parts that the
   model left out. "Done" needs a line or a switch with the thing's own name in the wanted state. Otherwise the user gets the last tap, with what
   to check.
+- A button that doesn't say what it is for, such as "Install" or "Follow", only counts when the wanted name stands on it, in its list entry or above it (`Walk.whose`). An advert has the same button.
+- An order with several fitting results ends with up to three of them, each with its price and shop (`Walk.best`). The pick is added to the request (`Pick`), and the same search finds that dish again.
 - Typing presses Enter only in a search field (`Guard.enters`), and in the fields of a ride or an order. Enter anywhere else can send a message.
   Other goals only type into a search, because many fields save at once. What the user wrote stays.
 - `About` sorts each line of "About you" once into place, ride, food or other. Code fills in a ride from it, and a model only gets the
@@ -88,9 +98,9 @@ Checked in scrcpy's source, not yet on the phone:
 Expected, to be tested:
 - Flags: PUBLIC (accessibility skips private displays), OWN_CONTENT_ONLY, TRUSTED, OWN_FOCUS, SUPPORTS_TOUCH,
   TOUCH_FEEDBACK_DISABLED, DESTROY_CONTENT_ON_REMOVAL. Not ALWAYS_UNLOCKED: with the phone locked or the screen off,
-  watching pauses. Not OWN_DISPLAY_GROUP: such a display gets its own sleep timeout and may lock the phone when it ends.
+  watching pauses, and a task waits up to 5 minutes for the screen to come back. Not OWN_DISPLAY_GROUP: such a display gets its own sleep timeout and may lock the phone when it ends.
 - An `ImageReader` that throws its pictures away keeps the app drawing.
-- The same size and density as the real screen, so that the app doesn't restart when it moves. Folding the phone still restarts it.
+- The hidden screen has a size of its own, so an app can start its page again when it moves to the real screen. Folding the phone restarts it too.
 - Moving: `startActivityFromRecents` with display 0, then `am display move-stack`, then a new launch.
 - Reading: `getWindowsOnAllDisplays` with FLAG_RETRIEVE_INTERACTIVE_WINDOWS, every window in order, because popups are windows too.
 - `input -d <display>`, and the keyboard policy HIDE, so that no keyboard appears on the real screen.

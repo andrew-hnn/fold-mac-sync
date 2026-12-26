@@ -1,5 +1,6 @@
 package io.github.andrewhnn.agent.task
 
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -10,6 +11,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.google.ai.edge.litertlm.Engine
 import io.github.andrewhnn.agent.Actions
 import io.github.andrewhnn.agent.Calendar
 import io.github.andrewhnn.agent.Agy
@@ -19,10 +21,13 @@ import io.github.andrewhnn.agent.History
 import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.MainActivity
 import io.github.andrewhnn.agent.Profile
+import io.github.andrewhnn.agent.Translate
 import io.github.andrewhnn.agent.pages
 import io.github.andrewhnn.agent.task.watch.Watch
 import io.github.andrewhnn.agent.task.watch.WatchService
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -40,6 +45,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -80,12 +86,17 @@ class TaskService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
             say("Stopped.")
+            // Android ends the whole app when a service that was started as a foreground one doesn't become one, also when it only has to stop.
+            if (job == null) runCatching {
+                startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            }
             if (job != null && !ended && !stopped) {
                 stopped = true
                 tools?.stop()
                 // Stopping while the finished app waits doesn't undo its result.
                 Work.update { it.copy(outcome = it.outcome?.takeIf { _ -> it.parked } ?: Outcome.STOPPED, ask = null, parked = false) }
-                History.add(this, Work.now.value)
+                if (!quiet) History.add(this, Work.now.value)
             }
             stopSelf()
             return START_NOT_STICKY
@@ -109,7 +120,7 @@ class TaskService : Service() {
         // A finished app that waits on the hidden display makes room: the new task can be the answer to its question.
         val old = job?.takeIf { waiting || ended }
         val fresh = job == null || old != null
-        if (old != null && Work.now.value.parked) History.add(this, Work.now.value.copy(parked = false))
+        if (old != null && Work.now.value.parked && !quiet) History.add(this, Work.now.value.copy(parked = false))
         if (fresh) { waiting = false; ended = false; dismissed = false; Work.update { Work(goal) } }
         startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         if (!fresh) return START_NOT_STICKY
@@ -122,15 +133,16 @@ class TaskService : Service() {
         fallback = intent?.getBooleanExtra(FALLBACK, false) ?: false
         handing = false
         val saved = intent?.getStringExtra(PAGES)
+        val words = intent?.getStringExtra(WORDS)
         old?.cancel()
         job = scope.launch {
             // It closes its app first.
             old?.join()
-            val result = try { if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
+            val result = try { if (words != null) "Done.".also { translate(words) } else if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
             if (stopped) return@launch // Another task can be running by now.
             say(result)
             Work.update { it.copy(outcome = Outcome.of(result), ask = null) }
-            History.add(this@TaskService, Work.now.value)
+            if (!quiet) History.add(this@TaskService, Work.now.value)
             ended = true
             dismissed = false // The result is news, even after the steps were swiped away.
             // The result stays in the notification after the service has ended.
@@ -141,6 +153,21 @@ class TaskService : Service() {
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    private suspend fun translate(lines: String) {
+        Translate.prepare(this)
+        val meaning = Meaning(Translate)
+        try {
+            // The first time, the model has to come first.
+            for (i in 1..60) if (Translate.of("có") == null) delay(1_000) else break
+            say("The translator: ${Translate.state}")
+            for (line in lines.split('|')) {
+                val t0 = System.nanoTime()
+                val english = Translate.of(line)
+                say("$line = $english, ${(System.nanoTime() - t0) / 1_000_000} ms, ${Meaning.Does.entries.filter { meaning.has(line, it) }}${if (meaning.commits(line)) " stops" else ""}")
+            }
+        } finally { Translate.close() }
     }
 
     /** Whether Gemini may go on with [goal] and can. */
@@ -268,7 +295,7 @@ class TaskService : Service() {
         if (display == 0 && phone.launch(0, component) == IPhoneService.TAKEN) return@use watched(label)
         Work.update { it.copy(app = label, route = if (display == 0) Route.REAL else Route.HIDDEN) }
         step("Opened $label")
-        val hands = DisplayHands(phone, display, Actions.web(this, app))
+        val hands = DisplayHands(phone, display, Actions.web(this, app)) { getSystemService(KeyguardManager::class.java).isKeyguardLocked || !getSystemService(PowerManager::class.java).isInteractive }
         try {
             // A screen that turns off also stops the hidden display.
             @Suppress("DEPRECATION")
@@ -361,25 +388,38 @@ class TaskService : Service() {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun work(goal: String, small: Boolean, thinking: Int, npu: Boolean): String {
-        val (label, packageName) = Actions.appIn(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
+    private suspend fun work(asked: String, small: Boolean, thinking: Int, npu: Boolean): String {
+        // Agent's page lets the user choose the app first. A request from elsewhere can come without one.
+        val fitting = if (Actions.appIn(this, asked) == null) choices(this, asked)?.second.orEmpty() else emptyList()
+        val goal = fitting.singleOrNull()?.let { Purpose.on(asked, it) } ?: asked
+        val (label, packageName) = Actions.appIn(this, goal) ?: return if (fitting.isEmpty()) "Name the app in your request, for example \"trên Grab\"." else "I need you: In which app? ${fitting.joinToString(", ")} can do that. Name one in your request."
         Phone.problem()?.let { return it }
+        Translate.prepare(this)
         val about = Profile.with(this, goal)
         val model = AtomicReference<Gemma.Loaded?>()
-        fun close() { model.getAndSet(null)?.engine?.close() }
-        fun engine() = checkNotNull(model.get()) { "Gemma was closed." }.engine
-        val ask = Ask { rules, situation, shape -> Gemma.decide(engine(), rules, situation, shape) }
+        fun close() { model.getAndSet(null)?.engine?.close(); Translate.close() }
+        val loading = CompletableDeferred<Unit>()
         return supervisorScope {
-            // The model loads and plans while the app opens, which takes about as long.
+            // It takes about 1 GB, so it only loads for a question. Most rides and orders have none.
+            val load = launch(start = CoroutineStart.LAZY) {
+                runCatching { if (npu) Gemma.openNpu(this@TaskService, small) else Gemma.open(this@TaskService, file = if (small) Gemma.small(this@TaskService) else Gemma.model(this@TaskService)) }
+                    .onSuccess { model.set(it); say("Loaded on ${it.backend} in ${it.loadMs} ms"); loading.complete(Unit) }.onFailure { loading.completeExceptionally(it) }
+            }
+            // Also when it was cancelled before it began, or a question would wait forever.
+            load.invokeOnCompletion { loading.completeExceptionally(it ?: IllegalStateException("Gemma didn't load.")) }
+            // The first question waits until the model has loaded.
+            fun engine(): Engine { load.start(); runBlocking { loading.await() }; return checkNotNull(model.get()) { "Gemma was closed." }.engine }
+            val ask = Ask { rules, situation, shape -> Gemma.decide(engine(), rules, situation, shape) }
+            // One that never began would keep this scope open.
+            suspend fun loaded() { if (load.isActive) load.join() else load.cancel() }
             val planned = async {
-                val loaded = if (npu) Gemma.openNpu(this@TaskService, small) else Gemma.open(this@TaskService, file = if (small) Gemma.small(this@TaskService) else Gemma.model(this@TaskService))
-                model.set(loaded)
-                say("Loaded on ${loaded.backend} in ${loaded.loadMs} ms")
                 val plan = Plan.make(goal, label, Profile.sorted(this@TaskService, ask), ask)
+                // These always have questions, so it loads while the app opens, which takes about as long.
+                if (plan.kind != Plan.Kind.RIDE && plan.kind != Plan.Kind.ORDER) load.start()
                 toEvent(plan, ask)
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
                 // Without thinking, a small model loses its way when it has to plan and act at once.
-                plan to if (thinking == 0) Walk(plan, ask, ::say) else null
+                plan to if (thinking == 0) Walk(plan, ask, ::say, Meaning(Translate)) else null
             }
             fun known(s: Screen) = planned.isCompleted && runCatching { planned.getCompleted().second?.knows(s) }.getOrNull() == true
             try {
@@ -391,11 +431,11 @@ class TaskService : Service() {
                         if (walk != null) walk.run(packageName, hands).let { Done(it, walk.acts, walk.options, plan.kind, walk.lost) }
                         else Done(Task(about, packageName, hands, plan, { rules, situation -> Gemma.decide(engine(), rules, situation, thinking = thinking) }, ::say).run())
                         // Before the app waits for the user, which can take minutes. Never while the model still works.
-                    } finally { if (planned.isCompleted) close() }
+                    } finally { if (planned.isCompleted) { loaded(); close() } }
                 }
             } finally {
                 // It can't stop in the middle of a question or while it loads.
-                withContext(NonCancellable) { planned.cancelAndJoin() }
+                withContext(NonCancellable) { planned.cancelAndJoin(); loaded() }
                 close()
             }
         }
@@ -518,6 +558,8 @@ class TaskService : Service() {
         private const val FALLBACK = "fallback"
         /** Asks about the saved pages instead, as the `pages` probe does: `--es pages real,form,line,way`. */
         private const val PAGES = "pages"
+        /** Only translates these lines, for tests: `--es words "Chọn điểm đón|mì xào"`. */
+        private const val WORDS = "words"
         private const val THINKING = "thinking"
         private const val NOTIFICATION = 2
 

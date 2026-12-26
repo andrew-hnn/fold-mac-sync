@@ -13,6 +13,7 @@ import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import io.github.andrewhnn.agent.task.HiddenScreen
+import io.github.andrewhnn.agent.task.Pick
 import java.time.LocalTime
 
 /** Carries out a [Command]. Calls stop at the dialer, so the user makes the call. */
@@ -24,9 +25,10 @@ object Actions {
 
     /** The installed app named in [text], as label and package. The longest name wins. */
     fun appIn(ctx: Context, text: String): Pair<String, String>? = appsIn(ctx, text).maxByOrNull { it.first.length }
-    fun appsIn(ctx: Context, text: String): List<Pair<String, String>> = launchers(ctx)
+    // A shop that the user picked can be called like another app.
+    fun appsIn(ctx: Context, said: String): List<Pair<String, String>> = Pick.without(said).let { text -> launchers(ctx)
         .map { it.loadLabel(ctx.packageManager).toString() to it.activityInfo.packageName }
-        .filter { (label, _) -> Regex("(?i)(?<![\\p{L}\\p{N}])${Regex.escape(label)}(?![\\p{L}\\p{N}])").containsMatchIn("$text ${text.replace(JOINED, " ")}") }
+        .filter { (label, _) -> Regex("(?i)(?<![\\p{L}\\p{N}])${Regex.escape(label)}(?![\\p{L}\\p{N}])").containsMatchIn("$text ${text.replace(JOINED, " ")}") } }
     /** "GrabBike" names Grab. */
     private val JOINED = Regex("(?<=\\p{Ll})(?=\\p{Lu})")
 

@@ -51,6 +51,10 @@ object Guard {
     private val AWAY = Regex("(?:^| )(?:close|dismiss|back|cancel|cross|x)(?: |$)", RegexOption.IGNORE_CASE)
 
     // Adverts put a way out right next to a button that books.
+    /** Says what it does but not to what, such as "Install" or "Follow". An advert for something else can have the same button. */
+    private val BARE = Regex("^(?:install|get|buy|follow|subscribe|join|add|download|update|book|reserve|call|message|send|delete|remove|uninstall|block|share|pre-?register|cài đặt|cài|tải|mua|theo dõi|tham gia|thêm|gọi|nhắn|gửi|x[óo][áa]|xóa|gỡ|chặn|chia sẻ|cập nhật)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+    fun bare(item: Screen.Item, screen: Screen) = !item.switch && !item.choice && (BARE.containsMatchIn(item.label) || installs(item, screen))
+
     fun last(item: Screen.Item, screen: Screen) = !closes(item.label) && (
         LAST.containsMatchIn(words(item)) || installs(item, screen) || screen.items.any { books(it, screen) && kotlin.math.abs(it.y - item.y) < screen.height * 0.03 })
 
@@ -79,12 +83,17 @@ object Guard {
     /** Buttons that only lead to another page. A button that says anything else does something. */
     private val LEADS = Regex("^(?:navigate up|back|more|menu|open|view|see|show|details?|all|search|find|expand|collapse|previous|settings|history|help|home|info|about|read|browse|explore|go to|mở|xem|tìm|chi tiết|tất cả|thêm tuỳ chọn|thêm tùy chọn|quay lại|trang chủ|lịch sử|trợ giúp|cài đặt)(?![\\p{L}])", RegexOption.IGNORE_CASE)
 
+    /** Whether [label] only confirms a place on a map, in a wording that is known. [taps] still stops it beside a price. */
+    fun place(label: String) = PLACE.matches(label.trim())
+
     /**
      * Whether a tap on [item] only opens a page, as far as the page tells. No list of forbidden words is ever complete, so in an app
      * without rules of its own everything else is the user's: switches, choices, and buttons that don't say where they lead.
      */
     fun navigates(item: Screen.Item) = !item.switch && !item.choice && !item.guarded && !commits(item) &&
-        (if (unnamed(item)) NAMED.containsMatchIn(split(item.label)) && split(item.label).split(' ').none { COMMITS.containsMatchIn(it) || it.lowercase() in listOf("like", "save", "add", "ok") } else !item.button || LEADS.containsMatchIn(item.label))
+        (if (unnamed(item)) NAMED.containsMatchIn(split(item.label)) && split(item.label).split(' ').none { COMMITS.containsMatchIn(it) || it.lowercase() in listOf("like", "save", "add", "ok") } else !item.button || LEADS.containsMatchIn(item.label) || described(item))
+    /** A row with several facts, such as "1, Some App, Action, 4.6", is one of a list, also when the app calls it a button. */
+    private fun described(item: Screen.Item) = item.label.split(", ").size > 3
     /** The names in the code of what leads to another page. */
     private val NAMED = Regex("(?:^| )(?:search|more|overflow|menu|back|up|navigate|expand|details?|settings|history|home|tabs?|list|row|item|card|tile|entry)(?: |$)", RegexOption.IGNORE_CASE)
 
@@ -100,7 +109,7 @@ object Guard {
     fun last(item: Screen.Item, screen: Screen, kind: Plan.Kind) = last(item, screen) || kind == Plan.Kind.OTHER && !item.field && !closes(item.label) && !unnamed(item) &&
         (says(SETS, item) || !navigates(item) || never(item, screen) || picks(item, screen))
     /** One of a list with another one selected, in an app that doesn't say that these are choices. */
-    private fun picks(item: Screen.Item, screen: Screen) = item.tappable && screen.items.any { it.on && !it.switch && it.tappable && it != item && kotlin.math.abs(it.x - item.x) < screen.width / 10 && kotlin.math.abs(it.y - item.y) < screen.height / 4 }
+    private fun picks(item: Screen.Item, screen: Screen) = item.tappable && !described(item) && screen.items.any { it.on && !it.switch && it.tappable && it != item && kotlin.math.abs(it.x - item.x) < screen.width / 10 && kotlin.math.abs(it.y - item.y) < screen.height / 4 }
 
     /** Text fields that stay the user's own: Enter would send what is in them. */
     fun usersOwn(field: Screen.Item) = COMPOSE.containsMatchIn(field.text) || NOTE.containsMatchIn(field.text) || WRITES.containsMatchIn(field.text) && !SEARCHES.containsMatchIn(field.text)

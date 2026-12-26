@@ -74,7 +74,7 @@ class TaskTest {
         // A place that isn't in the line was made up, so that line isn't sorted.
         assertEquals(listOf("PLACE", "RIDE", "FOOD"), about.map { it.type.name })
         fun plan(goal: String, kind: String, form: String, sees: (String) -> Unit = {}) = Plan.make(goal, "Grab", about) { rules, situation, _ -> if ("what a request" in rules) "{\"kind\":\"$kind\"}" else { sees(situation); form } }
-        plan("Đặt xe đến trường", "ride", """{"destination":"trường","vehicle":"car"}""") { assertEquals("Đặt xe đến trường", it) }.filled.let {
+        plan("Đặt xe đến trường", "ride", "") { error("no question needed") }.filled.let {
             assertEquals(listOf("Some University", "bike", "normal"), listOf("destination", "vehicle", "tier").map(it::optString))
         }
         // A line that says it needs no second question, and a kind of ride that code doesn't know still counts.
@@ -82,14 +82,34 @@ class TaskTest {
         plan("electric bike to the mall", "ride", """{"destination":"mall","vehicle":"bike","tier":"electric"}""").filled.let { assertEquals("electric", it.optString("tier")) }
         // What the user says now wins.
         plan("GrabCar Plus to the mall", "ride", """{"destination":"mall","vehicle":"car","tier":"premium"}""").filled.let {
-            assertEquals(listOf("mall", "car", "premium"), listOf("destination", "vehicle", "tier").map(it::optString))
+            assertEquals(listOf("mall", "car"), listOf("destination", "vehicle").map(it::optString))
         }
+        assertEquals("premium", plan("GrabCar Plus to the mall", "ride", "").tier)
         plan("cà phê sữa đá", "order", """{"item":"cà phê sữa đá"}""") { assertEquals(listOf(true, false), listOf("ít đường" in it, "University" in it)) }
+    }
+
+    @Test fun readsRidesAndOrdersByTheirWords() {
+        fun read(goal: String, app: String = "Grab") = Said.read(goal, app)?.let { (_, f) -> listOf("destination", "vehicle", "item", "quantity", "shop").mapNotNull { k -> f.optString(k).ifEmpty { null } }.joinToString("|") }
+        for ((goal, form) in listOf(
+            "grab me a bike to rice house hà đông" to "rice house hà đông|bike", "book a premium GrabBike to Landmark 81 on Grab" to "Landmark 81|bike", "Đặt xe máy đến trường dưới 60k trên Grab" to "trường|bike",
+            "đặt xe về nhà" to "nhà", "gọi taxi cho mình tới sân bay Nội Bài nhé" to "sân bay Nội Bài|car", "book a grab to the mall please" to "mall", "chở tôi đến 89 Lê Đức Thọ bằng xe máy" to "89 Lê Đức Thọ|bike",
+            "bắt grab đi Hồ Gươm loại rẻ nhất" to "Hồ Gươm", "a ride to school" to "school", "take me to the station by car" to "station|car",
+            "đặt mì xào trên grab" to "mì xào|1", "order me noodles in grab" to "noodles|1", "order mì xào on Grab under 50k" to "mì xào|1", "mua 2 ly bạc xỉu ở Quán Một trên Grab" to "bạc xỉu|2|Quán Một",
+            "gọi cho mình một phần cơm tấm trên grab" to "cơm tấm|1", "order two bowls of pho from Some Shop on Grab" to "pho|2|Some Shop",
+            // Words that code can't place are for the model.
+            "a bike to school, but not the expensive one" to null, "book a bike from work to home" to null, "đặt xe đến trường lúc 7h" to null, "a bike to school under 5 minutes" to null, "book a bike home and order noodles" to null, "đặt cà phê ít đường trên grab" to null,
+            "đặt phở không hành trên grab" to null, "order my usual on grab" to null, "đặt bàn cho 4 người trên grab" to null, "order food on grab" to null, "book a bike to my next meeting" to null, "đặt xe" to null, "cancel my order on grab" to null,
+            "a bike to the nearest hospital" to null, "đặt cơm và trà đá trên grab" to null, "call mom on grab" to null, "grab order history" to null,
+        )) assertEquals(goal, form, read(goal))
+        // The same verbs mean something else in other apps.
+        assertEquals(null, read("đặt báo thức", "Clock"))
+        assertEquals(null, read("order headphones on Some Store", "Some Store"))
+        assertEquals("tầng 5 toà A|bike", read("đặt xe ôm đến tầng 5 toà A trên be", "be"))
     }
 
     @Test fun showsOnlyTheRulesForTheKind() {
         val asked = mutableListOf<String>()
-        val plan = Plan.make("Đặt xe máy đến trường dưới 60k", "Grab", emptyList()) { rules, _, _ ->
+        val plan = Plan.make("Đặt xe máy đến trường dưới 60k, đừng lấy Plus", "Grab", emptyList()) { rules, _, _ ->
             asked += rules
             if (asked.size == 1) "```json\n{\"kind\": \"ride\"}\n```" else "{\"destination\": \"trường\", \"max_minutes\": 5}"
         }

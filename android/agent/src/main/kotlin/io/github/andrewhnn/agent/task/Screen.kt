@@ -176,8 +176,8 @@ class Screen private constructor(val app: String, val width: Int, val height: In
             shown(n).forEach { walk(it, above, entry) }
             return
         }
-        // A tappable row is one item with all its words. A tappable page isn't.
-        val row = n.field || n.tappable && n.bottom - n.top < height / 3
+        // A tappable row is one item with all its words, and so is a big picture with its name. A tappable page isn't.
+        val row = n.field || n.tappable && (n.bottom - n.top < height / 3 || n.bottom - n.top < height / 2 && labels(n) in 1..3)
         // What stands inside a row isn't walked through.
         if (n.spins || row && spinning(n)) spins = true
         val said = if (row) once(words(n)).joinToString(", ") else clean(n.text).takeIf { it !in above }.orEmpty()
@@ -208,7 +208,16 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         val top = n.children.indexOfLast {
             (it.right - it.left) >= maxOf(wide * 0.9, width * 0.5) && (it.bottom - it.top) >= height * 0.8 && labels(it) >= 5
         }
-        return if (top > 0) n.children.drop(top) else n.children
+        if (top <= 0) return n.children
+        // A bar above a long list isn't hidden by it.
+        return n.children.filterIndexed { i, it -> i >= top || !covers(n.children[top], it) }
+    }
+
+    /** Whether more than half of [under] lies below [page]. */
+    private fun covers(page: Node, under: Node): Boolean {
+        fun area(left: Int, top: Int, right: Int, bottom: Int) = (right - left).coerceAtLeast(0).toLong() * (bottom - top).coerceAtLeast(0)
+        val all = area(under.left, under.top, under.right, under.bottom)
+        return all == 0L || area(maxOf(page.left, under.left), maxOf(page.top, under.top), minOf(page.right, under.right), minOf(page.bottom, under.bottom)) * 2 > all
     }
 
     private fun labels(n: Node): Int = (if (n.text.isBlank()) 0 else 1) + n.children.sumOf(::labels)
