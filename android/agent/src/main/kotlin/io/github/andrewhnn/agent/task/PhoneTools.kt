@@ -57,7 +57,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
 
     private fun act(name: String, args: JSONObject): String {
         if (name == "classify") {
-            val kind = Plan.kind(args.optString("kind")) ?: return "The kind must be ride, order, lookup or other."
+            val kind = Plan.kind(args.optString("kind")) ?: return "Call classify with {\"kind\": \"ride\"}, \"order\", \"lookup\" or \"other\"."
             if (started) return "The task has started already."
             val first = plan == null
             val p = Plan(kind, goal).also { plan = it; it.onStep = onStep }
@@ -137,6 +137,13 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
     /** The screen once it has stopped changing, after at most 5 s. */
     fun look(did: String): String {
         val before = screen?.outline()
+        // Apps on the hidden display stop with the phone's screen. A call may take 60 s, so the model has to come back for more.
+        if (phone.asleep()) {
+            for (i in 1..45) if (phone.asleep() && ended == null && phone.alive()) Thread.sleep(1_000) else break
+            ended?.let { return "The task is over: $it" }
+            if (phone.asleep()) return "$did The phone's screen is off, and the app waits for it. Call read_screen to go on waiting.".trim()
+            Thread.sleep(1_000)
+        }
         var newest: Screen? = null
         for (i in 1..10) {
             Thread.sleep(500)
@@ -180,7 +187,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         private const val KEY_BACK = 4
 
         const val RULES = """You operate an app on the user's phone to reach their goal. Work only with the "phone" tools, one call at a time, in this order:
-1. classify: say what the goal is about. You get the rules, two forms for that kind of task, and what the user told you about themselves.
+1. classify: say what the goal is about, as its one argument "kind": "ride", "order", "lookup" or "other". You get the rules, two forms for that kind of task, and what the user told you about themselves.
 2. fill_in: the goal form. You get the first screen.
 3. read_screen, tap, type, scroll_down, scroll_up and back: work through the app by those rules. Say with each tap and typing which step you are at. Each answers with the new screen.
 4. finish: the result form. Agent checks it against the goal and the screen, and says what is wrong with it. The user reads it, so write its texts in the language of the goal.
