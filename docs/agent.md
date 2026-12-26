@@ -106,11 +106,12 @@ Every question is a fresh conversation. The probes `screen` and `walk` save scre
   Gemini's own turns: nothing that was answered on the phone, and not "About you".
 
 `Stream` shows the answer while agy writes it. Each answer says who gave it. "New chat" and clearing the history in Setup delete the chat from
-the phone; Google keeps what it got by its own rules. agy can't open web pages in this mode, because that needs an approval that nobody can give.
+the phone; Google keeps what it got by its own rules. agy can search the web, but Agent's rules in its settings (`Agy.DENIED`) keep it from running commands, touching files and opening addresses, in every mode.
 To test Gemini's part without the screen: `adb shell setprop log.tag.AgentProbe DEBUG`, then `am start-foreground-service -n
 io.github.andrewhnn.agent/.AgyService -a ask --es question "..."` and read the log tag `AgentProbe`. `--es conversation <id>` asks on, and `-a stop` stops it.
 Such a test leaves nothing in the chat.
-Not run on the phone yet. Questions about the screen's memory come once that part is merged, and stay on the phone as well.
+On the Fold on 26 December the first words came after 5 s, or 10 s with a web search. The calendar from the chat and the rules above aren't tested there yet.
+Questions about the screen's memory come once that part is merged, and stay on the phone as well.
 
 ## Photos
 "Photos of me on December 10" goes to the search inside Google Photos, which knows the user's faces and places. Google removed

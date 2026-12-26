@@ -79,6 +79,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Otherwise Android draws a white strip behind the gesture bar.
+        window.isNavigationBarContrastEnforced = false
         Translate.prepare(this)
         setContent { AgentTheme(BeVietnam) { Pages(latest.value) } }
     }

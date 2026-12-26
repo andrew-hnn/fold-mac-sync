@@ -128,8 +128,8 @@ class AgyService : Service() {
         val t0 = SystemClock.elapsedRealtime()
         var first = true
         val prompt = Chat.prompt(question, conversation)
-        // "default" mode: agy skips any action that would need approval instead of taking it.
-        val args = arrayOf("-p", prompt, "--output-format", "stream-json", "--mode", "default", "--model", GEMINI) +
+        // No mode: what agy may not do is in its settings, see Agy.
+        val args = arrayOf("-p", prompt, "--output-format", "stream-json", "--model", GEMINI) +
             if (conversation == null) emptyArray() else arrayOf("--conversation", conversation)
         val r = Agy.alone {
             Agy.run(this, 300, *args, onLine = {

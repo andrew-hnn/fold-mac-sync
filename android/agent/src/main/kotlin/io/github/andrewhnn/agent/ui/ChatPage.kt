@@ -42,6 +42,7 @@ import io.github.andrewhnn.agent.chat.Talk
 import io.github.andrewhnn.agent.chat.Turn
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Work
+import kotlinx.coroutines.delay
 
 interface ChatActions : TaskActions {
     /** A new message. Agent finds out who answers it. */
@@ -72,10 +73,13 @@ fun ChatPage(talk: Talk?, now: Work, on: ChatActions, onBack: () -> Unit, modifi
             items(turns.asReversed(), key = { it.id }) { TurnRow(it, now, on) }
         }
         val waiting = talk?.waiting == true
+        // A tap on Stop that comes just too late must not start the microphone, which takes its place.
+        var ending by remember { mutableStateOf(false) }
+        LaunchedEffect(waiting) { if (waiting) ending = true else { delay(1_000); ending = false } }
         val send = { if (text.isNotBlank() && !waiting) { on.send(text.trim()); text = "" } }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             Field(text, { text = it }, "Ask or tell Agent", Modifier.weight(1f).heightIn(min = 64.dp), look.card, onDone = send)
-            if (waiting) RoundButton(Icons.Stop, "Stop Gemini", on::stopAsking, 64.dp, main = true)
+            if (waiting || ending && text.isBlank()) RoundButton(Icons.Stop, "Stop Gemini", { if (waiting) on.stopAsking() }, 64.dp, main = true)
             else if (text.isBlank()) RoundButton(Icons.Mic, "Speak", on::speak, 64.dp, main = true)
             else RoundButton(Icons.Send, "Send", send, 64.dp, main = true)
         }
