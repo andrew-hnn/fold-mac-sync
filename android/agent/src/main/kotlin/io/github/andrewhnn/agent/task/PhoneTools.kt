@@ -10,7 +10,7 @@ import org.json.JSONObject
  */
 class PhoneTools(private val app: String, private val phone: Hands, private val goal: String, private val onStep: (Plan) -> Unit = {},
     /** The lines of "About you" that fit a kind of task. The model only gets those. */
-    private val about: (Plan.Kind) -> List<String> = { emptyList() }, private val say: (String) -> Unit) {
+    private val about: (Plan.Kind) -> List<String> = { emptyList() }, private val say: (String) -> Unit) : Offered {
     /** Set once the user takes over. No tool works after that. */
     @Volatile var ended: String? = null
         private set
@@ -27,7 +27,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
     private var away = 0
     private var last = System.currentTimeMillis()
 
-    fun list(): JSONArray = JSONArray()
+    override fun list(): JSONArray = JSONArray()
         .put(tool("classify", "Always first. Says what the goal is about, and answers with the rules and the forms for that kind of task. ${Plan.KINDS}", "kind" to Shape.names(Plan.Kind.entries.map { it.name.lowercase() })))
         .put(tool("fill_in", "Always second. Takes the filled goal form from classify, as JSON text, and answers with the first screen.", "form" to "string"))
         .put(tool("finish", "Always last. Takes the filled result form from classify, as JSON text.", "result" to "string"))
@@ -40,7 +40,7 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         .put(tool("back", "Goes back one screen."))
 
     @Synchronized
-    fun call(name: String, args: JSONObject): String {
+    override fun call(name: String, args: JSONObject): String {
         ended?.let { return "The task is over: $it" }
         val waited = System.currentTimeMillis() - last
         val t0 = System.currentTimeMillis()

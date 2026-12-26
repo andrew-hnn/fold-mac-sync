@@ -45,6 +45,8 @@ object Agenda {
         }
         val monday = today.with(DayOfWeek.MONDAY)
         if (NEXT_WEEK.containsMatchIn(said) && WEEK.none { it.containsMatchIn(said) }) return Days(monday.plusDays(7), monday.plusDays(13), true)
+        if (LAST_WEEK.containsMatchIn(said) && WEEK.none { it.containsMatchIn(said) }) return Days(monday.minusDays(7), monday.minusDays(1), true)
+        if (THIS_MONTH.containsMatchIn(said)) return Days(today.withDayOfMonth(1), today.withDayOfMonth(today.lengthOfMonth()), true)
         if (THIS_WEEK.containsMatchIn(said)) return Days(today, monday.plusDays(6), true)
         if (WEEKEND.containsMatchIn(said)) return Days(maxOf(today, monday.plusDays(5)), monday.plusDays(6), true)
         for ((ahead, words) in NEAR) if (words.containsMatchIn(said)) return day(today.plusDays(ahead))
@@ -109,11 +111,13 @@ Shape: {"ids": [<numbers>]}""", "It is now ${Plan.now(now)}.\n\nEvents:\n${shown
     private val NEXT = words("next (?:meeting|appointment|event|class|lesson|one)|(?:tiếp theo|sắp tới|kế tiếp)")
     /** Words that say nothing about which event it is. */
     private val COMMON = words("what(?:'s|’s)?|which|when(?:'s|’s)?|is|are|do|does|i|have|got|there|any(?:thing)?|on|in|at|for|the|a|my|me|show|tell|check|read|open|and|of|am|free|busy|up|coming|" +
-        "calendars?|agenda|schedules?|events?|appointments?|meetings?|next|class|lesson|one|today(?:'s|’s)?|tonight|tomorrow(?:'s|’s)?|yesterday|day|after|this|week|weekend|" +
+        "calendars?|agenda|schedules?|events?|appointments?|meetings?|next|class|lesson|one|today(?:'s|’s)?|tonight|tomorrow(?:'s|’s)?|yesterday|day|after|this|last|week|weekend|month|" +
         "monday|tuesday|wednesday|thursday|friday|saturday|sunday|" +
-        "lịch|của|tôi|mình|em|anh|xem|kiểm|tra|có|gì|những|các|nào|cuộc|họp|hẹn|sự|kiện|buổi|học|lớp|hôm|nay|qua|ngày|mai|kia|tối|sáng|chiều|tuần|này|sau|tới|cuối|thứ|hai|ba|tư|năm|sáu|bảy|chủ|nhật|rảnh|bận|không|ko|k|ko|tiếp|theo|sắp|kế|vào|trong|trên|cho|biết|đang|là|mấy|giờ|khi|bao")
+        "lịch|của|tôi|mình|em|anh|xem|kiểm|tra|có|gì|những|các|nào|cuộc|họp|hẹn|sự|kiện|buổi|học|lớp|hôm|nay|qua|ngày|mai|kia|tối|sáng|chiều|tuần|tháng|này|trước|sau|tới|cuối|thứ|hai|ba|tư|năm|sáu|bảy|chủ|nhật|rảnh|bận|không|ko|k|ko|tiếp|theo|sắp|kế|vào|trong|trên|cho|biết|đang|là|mấy|giờ|khi|bao")
     private val NEXT_WEEK = words("next week|tuần sau|tuần tới")
     private val THIS_WEEK = words("this week|tuần này")
+    private val LAST_WEEK = words("last week|tuần trước|tuần rồi")
+    private val THIS_MONTH = words("this month|tháng này")
     private val WEEKEND = words("weekend|cuối tuần")
     private val NEAR = listOf(2L to words("day after tomorrow|ngày kia"), -1L to words("yesterday(?:'s|’s)?|hôm qua"), 1L to words("tomorrow(?:'s|’s)?|ngày mai|(?:sáng|chiều|tối) mai"), 0L to words("today(?:'s|’s)?|tonight|hôm nay|(?:sáng|chiều|tối) nay"))
     private val WEEK = listOf("monday|thứ (?:hai|2)", "tuesday|thứ (?:ba|3)", "wednesday|thứ (?:tư|4)", "thursday|thứ (?:năm|5)", "friday|thứ (?:sáu|6)", "saturday|thứ (?:bảy|7)", "sunday|chủ nhật|cn").map(::words)

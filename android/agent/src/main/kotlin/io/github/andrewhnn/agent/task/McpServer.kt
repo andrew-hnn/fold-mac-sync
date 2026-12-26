@@ -11,11 +11,17 @@ import java.security.MessageDigest
 import java.util.UUID
 import kotlin.concurrent.thread
 
+/** Tools that agy may use, in the shape that MCP wants. */
+interface Offered {
+    fun list(): JSONArray
+    fun call(name: String, args: JSONObject): String
+}
+
 /**
  * Offers [tools] to agy over MCP (Streamable HTTP, plain JSON answers), for as long as one task runs. Only this phone can
  * reach it, and only with [token], because other apps can reach local ports too.
  */
-class McpServer(private val tools: PhoneTools) : AutoCloseable {
+class McpServer(private val tools: Offered) : AutoCloseable {
     val token = UUID.randomUUID().toString()
     private val socket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
     val url = "http://127.0.0.1:${socket.localPort}/mcp"
