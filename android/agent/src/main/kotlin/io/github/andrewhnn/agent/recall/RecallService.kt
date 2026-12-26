@@ -122,14 +122,9 @@ class RecallService : Service() {
     }
 
     private fun look(phone: IPhoneService) {
-        val read = phone.unprotected()
-        if (read.isEmpty() || pause() != null) return
-        val screen = Screen.of(Node.parse(JSONObject(read)))
-        if (screen.app.isEmpty() || screen.loading) return
-        val label = label(screen.app)
-        if (Private.app(screen.app, label) || screen.app in Memory.leftOut(this) || Private.page(screen)) return
+        val page = read(this, phone).page ?: return
+        if (pause() != null) return
         val memory = Memory.of(this)
-        val page = Moment.of(screen, label, System.currentTimeMillis()) ?: return
         val kept = memory.keep(page) ?: return
         // Only what is on the screen now counts, not all that was on the page before.
         suggest(page.copy(id = kept.id), memory)
@@ -179,8 +174,6 @@ class RecallService : Service() {
         else -> null
     }
 
-    private fun label(app: String) = try { packageManager.getApplicationInfo(app, 0).loadLabel(packageManager).toString() } catch (_: PackageManager.NameNotFoundException) { app }
-
     private fun ongoing(): Notification {
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, "Memory", NotificationManager.IMPORTANCE_MIN))
         val stop = PendingIntent.getForegroundService(this, 2, Intent(this, RecallService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
@@ -200,7 +193,27 @@ class RecallService : Service() {
     /** [news] is why nothing is kept at the moment, or empty. */
     data class State(val news: String = "", val running: Boolean = false)
 
+    /** One reading: the [page] when it may be kept, and else [why] not. */
+    class Reading(val why: String, val page: Moment? = null)
+
     companion object {
+        /** Reads the page in front and decides whether it may be kept. Keeps nothing itself. */
+        fun read(ctx: Context, phone: IPhoneService): Reading {
+            val read = phone.unprotected()
+            if (read.isEmpty()) return Reading("protected window")
+            val screen = Screen.of(Node.parse(JSONObject(read)))
+            if (screen.app.isEmpty() || screen.loading) return Reading("still loading")
+            val label = label(ctx, screen.app)
+            return when {
+                Private.app(screen.app, label) -> Reading("private or system app")
+                screen.app in Memory.leftOut(ctx) -> Reading("left out by the user")
+                Private.page(screen) -> Reading("private page")
+                else -> Moment.of(screen, label, System.currentTimeMillis())?.let { Reading("", it) } ?: Reading("hardly any text")
+            }
+        }
+
+        private fun label(ctx: Context, app: String) = try { ctx.packageManager.getApplicationInfo(app, 0).loadLabel(ctx.packageManager).toString() } catch (_: PackageManager.NameNotFoundException) { app }
+
         private const val TAG = "AgentRecall"
         private const val STOP = "stop"
         private const val COPY = "copy"

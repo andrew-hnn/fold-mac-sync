@@ -46,7 +46,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
             setContent {
                 AgentTheme(BeVietnam) {
                     val time = opened.intValue
-                    if (time > 0) key(time) { AskSheet(null, ::hide, ::hide, askPermission = null) }
+                    if (time > 0) key(time) { AskSheet(null, ::hide, { hide() }, askPermission = null) }
                 }
             }
         }

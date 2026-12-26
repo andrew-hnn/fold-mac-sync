@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,8 +44,10 @@ import androidx.compose.ui.unit.dp
 import io.github.andrewhnn.agent.assistant.WakeService
 import io.github.andrewhnn.agent.recall.RecallScreen
 import io.github.andrewhnn.agent.recall.RecallService
+import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Phone
+import io.github.andrewhnn.agent.task.Pick
 import io.github.andrewhnn.agent.task.TaskService
 import io.github.andrewhnn.agent.task.Work
 import io.github.andrewhnn.agent.task.watch.WatchService
@@ -52,6 +55,8 @@ import io.github.andrewhnn.agent.task.watch.Watching
 import io.github.andrewhnn.agent.ui.AboutPage
 import io.github.andrewhnn.agent.ui.AgentTheme
 import io.github.andrewhnn.agent.ui.BeVietnam
+import io.github.andrewhnn.agent.ui.ChatActions
+import io.github.andrewhnn.agent.ui.ChatPage
 import io.github.andrewhnn.agent.ui.Home
 import io.github.andrewhnn.agent.ui.HomeActions
 import io.github.andrewhnn.agent.ui.HomePage
@@ -66,6 +71,7 @@ import io.github.andrewhnn.agent.ui.over
 import io.github.andrewhnn.agent.ui.said
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Agent's own pages. An intent with a `probe` runs a phone test on the tests page, when it came through the alias `.Probe`, which only the shell can start. */
@@ -75,6 +81,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Otherwise Android draws a white strip behind the gesture bar.
+        window.isNavigationBarContrastEnforced = false
         Translate.prepare(this)
         setContent { AgentTheme(BeVietnam) { Pages(latest.value) } }
     }
@@ -91,6 +99,7 @@ class MainActivity : ComponentActivity() {
         var request: String? = null
         const val HOME = "home"
         const val TASK = "task"
+        const val CHAT = "chat"
         const val ABOUT = "about"
         const val RECALL = "recall"
         const val SETUP = "setup"
@@ -126,7 +135,7 @@ private fun Pages(intent: Intent) {
     LaunchedEffect(Unit) {
         AgyService.refresh(ctx)
         RecallService.start(ctx)
-        withContext(Dispatchers.IO) { History.load(ctx) }
+        withContext(Dispatchers.IO) { History.load(ctx); Chat.load(ctx) }
     }
 
     val work by Work.now.collectAsState()
@@ -134,7 +143,10 @@ private fun Pages(intent: Intent) {
     val watching by WatchService.now.collectAsState()
     val agy by AgyService.state.collectAsState()
 
-    val on = object : HomeActions {
+    val talk by Chat.talk.collectAsState()
+    val scope = rememberCoroutineScope()
+
+    val on = object : HomeActions, ChatActions {
         override fun ask(text: String) { typed = text; asking = true }
         override fun speak() { typed = null; asking = true }
         override fun again(goal: String) = ask(goal)
@@ -144,7 +156,9 @@ private fun Pages(intent: Intent) {
         override fun answer(work: Work, answer: String, remember: Boolean) {
             val question = work.outcome as? Outcome.Question ?: return
             if (remember) Profile.set(ctx, (Profile.get(ctx) + "\n" + question.remembered(answer)).trim())
-            TaskService.begin(ctx, question.answered(work.goal, answer))
+            val goal = question.answered(work.goal, answer)
+            TaskService.begin(ctx, goal)
+            if (page == MainActivity.CHAT) Chat.follow(ctx, Pick.of(answer)?.name ?: answer, goal)
             shown = null
         }
         override fun showWork() { shown = null; page = MainActivity.TASK }
@@ -153,6 +167,12 @@ private fun Pages(intent: Intent) {
         override fun stopWatching() { WatchService.stop(ctx) }
         override fun stopAsking() = AgyService.stop(ctx)
         override fun recall() { page = MainActivity.RECALL }
+        override fun chat() { page = MainActivity.CHAT }
+        override fun send(text: String) { scope.launch { if (!Chat.send(ctx, text)) ask(text) } }
+        override fun gemini(text: String) = Chat.ask(ctx, text)
+        override fun signIn() { page = MainActivity.SIGN_IN }
+        override fun link(address: String) = ctx.go(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
+        override fun new() = Chat.clear(ctx)
         override fun about() { page = MainActivity.ABOUT }
         override fun setup() { page = MainActivity.SETUP }
     }
@@ -183,6 +203,7 @@ private fun Pages(intent: Intent) {
                 AboutPage(saved, Profile.MAX, { Profile.set(ctx, it); saved = Profile.get(ctx) }, back, narrow)
             }
             MainActivity.RECALL -> RecallScreen(back, narrow)
+            MainActivity.CHAT -> ChatPage(talk, work, on, back, narrow)
             MainActivity.SETUP -> SetUp({ page = it }, back, narrow)
             MainActivity.SIGN_IN -> GeminiSignIn(back, narrow)
             MainActivity.TESTS -> TestsPage(intent, full)
@@ -197,7 +218,7 @@ private fun Pages(intent: Intent) {
             BackHandler { asking = false }
             key(typed) { AskSheet(
                 typed, onClose = { asking = false },
-                onStarted = { asking = false; on.showWork(); if (AgyService.state.value.working != null) page = MainActivity.HOME },
+                onStarted = { goal -> asking = false; if (page == MainActivity.CHAT) Chat.follow(ctx, goal, goal) else on.showWork() },
                 askPermission = { name, next -> then = next; permission.launch(name) },
             ) }
         }
@@ -210,6 +231,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
     val ctx = LocalContext.current
     val agy by AgyService.state.collectAsState()
     val entries by History.entries.collectAsState()
+    val talk by Chat.talk.collectAsState()
     var setup by remember { mutableStateOf(Setup(hidden = TaskService.hidden(ctx))) }
     var speechNews by remember { mutableStateOf("") }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) ctx.go(ctx.settings()) }
@@ -249,10 +271,10 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
             WakeService.set(ctx, on)
             setup = setup.copy(wake = on)
         }
-        override fun clearHistory() = History.clear(ctx)
+        override fun clearHistory() { History.clear(ctx); Chat.clear(ctx) }
         override fun tests() = open(MainActivity.TESTS)
     }
-    SetupPage(setup.copy(gemini = agy.signedIn, geminiBusy = agy.signInUrl != null, speechNews = speechNews, history = !entries.isNullOrEmpty()), on, onBack, modifier)
+    SetupPage(setup.copy(gemini = agy.signedIn, geminiBusy = agy.signInUrl != null, speechNews = speechNews, history = !entries.isNullOrEmpty() || talk?.turns?.isNotEmpty() == true), on, onBack, modifier)
 }
 
 @Composable

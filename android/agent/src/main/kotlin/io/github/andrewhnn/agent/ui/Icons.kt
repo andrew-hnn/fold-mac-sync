@@ -22,6 +22,10 @@ object Icons {
     val Stop = line("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z", "M9.500 9.500h5v5h-5z")
     /** A clock with an arrow back. */
     val Recall = line("M4 12a8 8 0 1 0 2.500-5.800L4 8.500M4 4v4.500h4.500", "M12 8v4.500l3 2")
+    val Chat = line("M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z")
+    val Phone = line("M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M11 18h2")
+    val Send = line("M12 19V5M6 11l6-6 6 6")
+    val New = line("M12 5v14M5 12h14")
     val Alert = line("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z", "M12 7.500v5M12 16.200v.1")
 
     val Pointer = ImageVector.Builder("pointer", 24.dp, 24.dp, 34f, 34f).addPath(
