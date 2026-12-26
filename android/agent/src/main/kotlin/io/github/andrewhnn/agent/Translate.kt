@@ -10,7 +10,7 @@ import io.github.andrewhnn.agent.task.English
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
-/** Google's small offline translator (ML Kit), Vietnamese to English. What it gets stays on the phone. Its model, about 30 MB, comes once over Wi-Fi. */
+/** Google's small offline translator (ML Kit), Vietnamese to English. What it gets stays on the phone. Its model, about 30 MB, comes once, over any network: the user wants it so. */
 object Translate : English {
     private var translator: Translator? = null
     @Volatile private var ready = false
@@ -22,7 +22,7 @@ object Translate : English {
         if (ready || translator != null) return
         val new = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.VIETNAMESE).setTargetLanguage(TranslateLanguage.ENGLISH).build())
         translator = new
-        new.downloadModelIfNeeded(DownloadConditions.Builder().requireWifi().build())
+        new.downloadModelIfNeeded(DownloadConditions.Builder().build())
             .addOnSuccessListener { ready = true }
             .addOnFailureListener { close() }
     }

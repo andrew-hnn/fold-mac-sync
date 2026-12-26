@@ -70,7 +70,7 @@ screen, because another phone or a system update can refuse a hidden one.
 - `Said` reads a ride or an order by its words, without a model, when every word has a place in it. Otherwise, and for an order when "About you" says how
   the user likes their food, Gemma fills in the form.
 - `Meaning` matches buttons and dish names by what they mean. Known wordings come first. A short Vietnamese line that none of them fits is translated by ML Kit on
-  the phone (`Translate`, about 30 MB, loaded over Wi-Fi) and looked up in small groups of words with one meaning. Gemma is asked after that. A translation can stop a tap,
+  the phone (`Translate`, about 30 MB, loaded once over any network) and looked up in small groups of words with one meaning. Gemma is asked after that. A translation can stop a tap,
   but never allows one that `Guard` stops. Test: `--es words "mì xào|Chọn điểm đón"` with `--ez quiet true` and any `--es goal`.
 - `Wish` is the list a task is checked against. `Wish.read` fills it in for simple requests in English and Vietnamese, without a model. Gemma
   reads the others. Its words come from the request, and code adds the numbers, limits, days and "don't" parts that the
