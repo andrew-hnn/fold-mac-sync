@@ -529,7 +529,12 @@ Shape: {"id": <the number of the ride, or 0>}""",
     private fun best(s: Screen, rows: List<Screen.Item>, item: String): Move? {
         val all = rows.filter { !AGAIN.containsMatchIn(it.label) && fresh(it) && first(it).any(Char::isLetter) }
         // The second look, for other shops.
-        if (offered.isNotEmpty()) { offer(all.filter { shopOf(it, s).isNotEmpty() && (Wish.has(it.label, item) || meaning.alike(first(it), item)) }, s); return whichOne(item) }
+        if (offered.isNotEmpty()) {
+            val more = all.filter { shopOf(it, s).isNotEmpty() && (Wish.has(it.label, item) || meaning.alike(first(it), item)) }
+            say("Next page: shops ${s.items.filter(::shop).map(::first)}, dishes ${all.map { first(it).take(40) }}, ${more.size} fit")
+            offer(more, s)
+            return if (offered.distinctBy { it.first }.size == 1 && looks++ < 2) Move.Scroll else whichOne(item)
+        }
         // Called exactly that, and only once.
         if (all.count { head(it) == plain(item) } == 1) return null
         val (same, others) = all.partition { Wish.has(it.label, item) }
@@ -548,6 +553,7 @@ Shape: {"id": <the number of the ride, or 0>}""",
     }
 
     /** The dishes that fit so far, each with its shop. */
+    private var looks = 0
     private val offered = mutableListOf<Pair<String, Option>>()
 
     private fun offer(dishes: List<Screen.Item>, s: Screen) {
