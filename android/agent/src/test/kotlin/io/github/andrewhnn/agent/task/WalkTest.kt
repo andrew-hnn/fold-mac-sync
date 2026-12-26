@@ -470,6 +470,9 @@ class WalkTest {
         val names = mutableListOf<String>()
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"trường","vehicle":"bike"}"""), { rules, _, _ -> if ("kind of page" in rules) "{\"page\":\"home\"}".also { names += rules } else "{\"id\":1}" }, {})
         walk.choose(screen("Where to?", "Bike rides"))
+        // The field can come a moment later, so the model isn't asked at once.
+        assertEquals(listOf<Walk.Move>(Walk.Move.Wait, Walk.Move.Wait), List(2) { walk.choose(screen("A Mall, 11.5 km", "Other")) })
+        assertEquals(0, names.size)
         assertEquals(false, walk.choose(screen("A Mall, 11.5 km", "Other")) is Walk.Move.Tap)
         assertEquals(listOf(false, true), listOf("- home:", "- places:").map { it in names.last() })
         // Without a place that was chosen as the destination there is nothing to book.

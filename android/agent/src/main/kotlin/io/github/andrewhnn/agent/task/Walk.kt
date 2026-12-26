@@ -272,6 +272,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
     /** Taps [place] as the destination. Nothing else on the way counts as one. */
     private fun go(place: Screen.Item): Move { placed = first(place); return Move.Tap(place) }
     private var waits = 0
+    private var hintless = 0
     private var stale = 0
     /** The destination by its own name. */
     private fun named(s: Screen) = plain(want("destination")).takeIf { it.isNotEmpty() }?.let { to -> s.items.firstOrNull { !it.field && plain(it.label.substringBefore(',')) == to && fresh(it) } }
@@ -289,7 +290,10 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         // Only the list of rides comes after the pickup point. While it loads, the page can look like any other.
         if (started) return if (waits++ < 10) Move.Wait else stuckAt("the page after the pickup point")
         // A ride only goes forward, so earlier pages are no answer any more: suggested places can look like the start of the app.
-        val page = if (clear != null || entering && s.items.any { it.field && (TO.containsMatchIn(it.label) || typed && plain(it.label) == plain(want("destination"))) }) "places" else page(s, if (entering || placed.isNotEmpty()) RIDE_PAGES.lines().filterNot { it.startsWith("- home") || it.startsWith("- start") }.joinToString("\n") else RIDE_PAGES)
+        val searching = entering && s.items.any { it.field && (TO.containsMatchIn(it.label) || places(s).isNotEmpty() || typed && plain(it.label) == plain(want("destination"))) }
+        // Its hint can come a moment after the page, and Gemma takes longer than that.
+        if (clear == null && entering && !searching && placed.isEmpty() && hintless++ < 2) return Move.Wait.also { say("No field for the destination yet, only: ${s.items.filter { it.field }.map { it.label.take(40) }}") }
+        val page = if (clear != null || searching) "places" else page(s, if (entering || placed.isNotEmpty()) RIDE_PAGES.lines().filterNot { it.startsWith("- home") || it.startsWith("- start") }.joinToString("\n") else RIDE_PAGES)
         // This page still loads.
         if (placed.isNotEmpty() && page == "other") return if (waits++ < 10) Move.Wait else stuckAt("the page after the destination")
         return when (page) {
