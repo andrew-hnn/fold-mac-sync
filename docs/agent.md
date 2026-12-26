@@ -74,7 +74,7 @@ does this on Pixels, is closed to other apps, so suggestions come as a quiet not
   screen already. Each detail is suggested once a day, and at most one a minute.
 - `Screenshots` reads the user's own screenshots with ML Kit, whose model is in the app. The pictures stay on the phone; ML Kit may send
   Google usage and performance figures. These are kept as they are, also those of private apps, because the user took them. Card numbers and codes are still left out.
-- Untested on the phone: battery use, whether One UI marks protected windows as expected in `dumpsys`, and how often suggestions are useful.
+- Untested on the phone: battery use, a real protected window on One UI (it prints the flags as a bare number, `0x2000` is the mark), and how often suggestions are useful.
   A `uiautomator` test over adb can't run at the same time.
 
 ## Working inside other apps
