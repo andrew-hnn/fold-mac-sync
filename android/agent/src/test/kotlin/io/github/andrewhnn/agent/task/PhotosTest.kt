@@ -73,6 +73,9 @@ class PhotosTest {
         val end = search(Fake(node("Photo", tab = "Search"), node("field:Search your photos"), node("field:me", "No results")))
         assertEquals("Answer: Google Photos found no photos of you from December 10, 2026.", end.text)
         assertTrue(!end.found)
+        // Google Photos then shows photos of other days below it.
+        val other = Fake(node("Photo", tab = "Search"), node("field:Search your photos"), node("field:Search or follow up", "Your photo library doesn't have any photos of you from December 10, 2026", "Photo taken on 2 Mar"))
+        assertTrue(!search(other).found)
     }
 
     @Test fun leavesOtherFieldsAndButtonsAlone() {

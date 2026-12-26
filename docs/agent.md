@@ -140,8 +140,9 @@ screen, taps Search, types the question and leaves the results open for the user
 Only requests with a sign that the photos are the user's own count: a day, "of me", "my", or the app's name. Sending, deleting, editing
 or taking a photo is another task. `Past` works out the days: "Tuesday" is the last one, and a date without a year the latest that has been.
 
-Not tried on the phone yet: the names of the search entry and field, whether "me" works there, whether a range of days does, and how long an
-answer takes. The Gemini app has its own connection to Google Photos, but the user doesn't want Agent to go through it.
+On the Fold (Dec 26) a search took 10 to 14 seconds. For a day without photos, Google Photos writes "Your photo library doesn't have any" and
+shows photos of other days, so that sentence means that nothing was found. Its links (`photos.google.com/search/...`) only open an empty
+search. Whether the photos shown are from the right days hasn't been checked. The Gemini app has its own connection to Google Photos, but the user doesn't want Agent to go through it.
 
 ## Mails
 "What did the school send me last Tuesday" is answered from the lists of the Gmail app, with whatever account is in it (`Mails`). Agent
@@ -149,7 +150,9 @@ opens Gmail on the hidden screen and searches for the days. Google documents `af
 checks the days in the list, and goes through the inbox when they don't fit. Gemma on the phone picks the mails, and only when the request says
 more than a day. Code writes the answer from the list. Agent never opens a mail, because that would mark it as read.
 
-Not tried on the phone yet: how Gmail's lists read, which account it opens with, and how far back it gets.
+On the Fold (Dec 26) Gmail opens with the iCloud account. A row ends with "at 15:44" or "on 25 Dec". Searching for days seems to be ignored
+there, so the inbox is the usual way. How far back that gets isn't known yet. When Agent can't read any row it says so, and doesn't say
+that there are no mails.
 
 ## Choosing the app
 A request that names an app goes there: "book a Grab bike". One that only says what it is for, "book a bike", shows the installed apps that
