@@ -109,10 +109,12 @@ object Agy {
 
     private fun settings(ctx: Context) = File(home(ctx), ".gemini/antigravity-cli/settings.json").apply { parentFile?.mkdirs() }
 
-    /** Changes the rules in agy's settings, and leaves the rest of them. */
+    /** Changes the rules in agy's settings. It asks before anything they don't name, and without a screen that means no. */
     @Synchronized private fun rule(ctx: Context, change: JSONObject.() -> Unit) {
         val file = settings(ctx)
         val all = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+        // An empty mode is agy's "default". Without one it can choose "auto", which asks less.
+        all.put("agentMode", "").put("toolPermission", "request-review")
         val text = all.put("permissions", (all.optJSONObject("permissions") ?: JSONObject()).apply(change)).toString()
         if (!file.exists() || file.readText() != text) file.writeText(text)
     }
