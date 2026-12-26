@@ -83,6 +83,9 @@ object Guard {
     /** Buttons that only lead to another page. A button that says anything else does something. */
     private val LEADS = Regex("^(?:navigate up|back|more|menu|open|view|see|show|details?|all|search|find|expand|collapse|previous|settings|history|help|home|info|about|read|browse|explore|go to|mở|xem|tìm|chi tiết|tất cả|thêm tuỳ chọn|thêm tùy chọn|quay lại|trang chủ|lịch sử|trợ giúp|cài đặt)(?![\\p{L}])", RegexOption.IGNORE_CASE)
 
+    /** Whether [label] only confirms a place on a map, in a wording that is known. [taps] still stops it beside a price. */
+    fun place(label: String) = PLACE.matches(label.trim())
+
     /**
      * Whether a tap on [item] only opens a page, as far as the page tells. No list of forbidden words is ever complete, so in an app
      * without rules of its own everything else is the user's: switches, choices, and buttons that don't say where they lead.

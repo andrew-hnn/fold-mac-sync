@@ -133,7 +133,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         if (move == Move.Scroll && atEnd && !(plan.kind == Plan.Kind.RIDE && list.isNotEmpty())) return lost(screen)
         // Each question leaves these out already. This is the one place that every tap goes through.
         val barred = when (move) {
-            is Move.Tap -> move.item.takeIf { !Guard.taps(it, screen, plan.kind) || (plan.kind == Plan.Kind.RIDE && Meaning.Does.PICKUP !in means(it) || plan.kind == Plan.Kind.ORDER && Plan.price(it.label) == null) && meaning.commits(it.label) }
+            is Move.Tap -> move.item.takeIf { !Guard.taps(it, screen, plan.kind) || (plan.kind == Plan.Kind.RIDE && Meaning.Does.PICKUP !in means(it) || plan.kind == Plan.Kind.ORDER && Plan.price(it.label) == null) && !Guard.place(it.label) && meaning.commits(it.label) }
             is Move.Type -> move.item.takeIf { !Guard.types(it, plan.kind) }
             else -> null
         }

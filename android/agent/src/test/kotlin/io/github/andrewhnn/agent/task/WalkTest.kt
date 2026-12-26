@@ -512,6 +512,11 @@ class WalkTest {
         assertEquals(2, order.options.size)
     }
 
+    @Test fun aKnownPlaceButtonIsNoOrder() {
+        // The translator makes "Confirm location" of it, and "confirm" is a word that orders.
+        assertEquals(listOf(true, true, false), listOf("Xác nhận vị trí", "Confirm pick-up point", "Xác nhận đơn hàng").map(Guard::place))
+    }
+
     @Test fun readsTheAddressOfAPlace() {
         // The district of the first one stands behind the 90 characters of a label.
         val places = screen("field:fried rice house east lake", "Fried Rice House - Block 03-04 Some Long Street Name, 4.49km, The Big Mall, Block 03-04 Some Long Street Name, Ward East Lake, City", "Rice House Another East Lake, 4.99km, Some Avenue, Ward West, City",
