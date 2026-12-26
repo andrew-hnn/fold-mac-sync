@@ -137,7 +137,13 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             is Move.Type -> move.item.takeIf { !Guard.types(it, plan.kind) }
             else -> null
         }
-        if (barred != null) { dead += barred.label; return lost(screen) }
+        if (barred != null) {
+            dead += barred.label
+            say("Left alone: ${barred.line()}")
+            // Nothing was typed after all.
+            if (move is Move.Type) typed = false
+            return lost(screen)
+        }
         if (move is Move.Type && plan.kind != Plan.Kind.RIDE) entered = move.text to lines(screen)
         tapped = (move as? Move.Tap)?.item?.label.orEmpty()
         if (move is Move.Tap) taps.merge(move.item.label, 1, Int::plus)
@@ -283,7 +289,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         // Only the list of rides comes after the pickup point. While it loads, the page can look like any other.
         if (started) return if (waits++ < 10) Move.Wait else stuckAt("the page after the pickup point")
         // A ride only goes forward, so earlier pages are no answer any more: suggested places can look like the start of the app.
-        val page = if (clear != null || s.items.any { it.field && TO.containsMatchIn(it.label) }) "places" else page(s, if (entering || placed.isNotEmpty()) RIDE_PAGES.lines().filterNot { it.startsWith("- home") || it.startsWith("- start") }.joinToString("\n") else RIDE_PAGES)
+        val page = if (clear != null || entering && s.items.any { it.field && (TO.containsMatchIn(it.label) || typed && plain(it.label) == plain(want("destination"))) }) "places" else page(s, if (entering || placed.isNotEmpty()) RIDE_PAGES.lines().filterNot { it.startsWith("- home") || it.startsWith("- start") }.joinToString("\n") else RIDE_PAGES)
         // This page still loads.
         if (placed.isNotEmpty() && page == "other") return if (waits++ < 10) Move.Wait else stuckAt("the page after the destination")
         return when (page) {
@@ -311,11 +317,13 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         }
         if (plain(to) !in PERSONAL) {
             // With two fields, the other one is where the ride starts.
-            val fields = s.items.filter { it.field }
+            val fields = s.items.filter { it.field && fresh(it) && Guard.types(it, plan.kind) }
             val field = fields.firstOrNull { TO.containsMatchIn(it.label) } ?: fields.lastOrNull { it.label.isBlank() } ?: fields.lastOrNull()
-            if (!typed && field != null) { typed = true; waits = 0; return Move.Type(field, to) }
+            if (!typed && field != null) { typed = true; waits = 0; suggested = places(s); return Move.Type(field, to) }
             // What is shown before a search is the app's own idea of where to go.
             if (!typed) return if (waits++ < 3) Move.Wait else null
+            // The app's own suggestions stand there until the results come.
+            if (suggested.isNotEmpty() && places(s) == suggested && waits++ < 5) return Move.Wait
             // The address counts too, and [Screen.Item.label] can end before the district.
             val fits = s.items.filter { !it.field && fresh(it) && named(it.text, to) }
             if (fits.isEmpty()) return if (waits++ < 3) Move.Wait else Move.End("I need you: I can't find \"$to\" in this app. What is the place called there, or what is its address?")
@@ -336,6 +344,10 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         return go(guess)
     }
 
+    /** The places that the app suggested before the search. */
+    private var suggested = emptySet<String>()
+    private fun places(s: Screen) = s.items.filter { !it.field && km(it.text) != null }.map { it.text }.toSet()
+
     /** The one of [fits] with the most words of [to], first in all it says and then in its name. The user chooses between branches that are apart. */
     private fun closest(s: Screen, fits: List<Screen.Item>, to: String): Move {
         val asked = Wish.words(to).distinct()
@@ -344,16 +356,26 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         val most = near.maxOf { has(it.text) }
         val best = near.filter { has(it.text) == most }.let { all -> val named = all.maxOf { has(first(it)) }; all.filter { has(first(it)) == named } }
         say("Places: ${fits.joinToString("; ") { "${first(it)} (${has(it.text)} of ${asked.size}, ${km(it.text)} km)" }}")
+        // The kind of place can be missing or in another language. A word of its name can't: then it is another place.
+        val there = Wish.words(best.joinToString(" ") { it.text + " " + meaning.read(first(it)) }).let { words -> (words + words.zipWithNext { a, b -> a + b }).toSet() }
+        if (most < asked.size && asked.any { it !in there && it !in KINDS && asked.zipWithNext().none { (a, b) -> (a == it || b == it) && a + b in there } }) {
+            offer(best)
+            return Move.End("I need you: I can't find \"$to\" itself. Is it one of these?")
+        }
         if (most < asked.size) note = "check that this is \"$to\""
         best.singleOrNull()?.let { return go(it) }
         val away = best.mapNotNull { km(it.text) }
         // All of them are called that, and they aren't doors of one building.
         if (most == asked.size && away.isNotEmpty() && away.max() - away.min() > ONE_PLACE_KM) {
-            options = best.distinctBy { head(it) to address(it) }.take(CHOICES).map { Option(first(it), listOfNotNull(km(it.text)?.let { d -> "$d km" }, address(it).ifEmpty { null }).joinToString(", "), pick = Pick(first(it), address(it), null).toString()) }
+            offer(best)
             return Move.End("I need you: Which \"$to\" do you mean?")
         }
         val line = pick(best.map { it.copy(label = it.text) }, "Which line is the place \"$to\"? Take the one whose name and address match best.", s)
         return best.firstOrNull { it.id == line?.id }?.let(::go) ?: Move.End("I need you: Which one is \"$to\"? There is ${best.take(4).joinToString("; ") { first(it) }}.")
+    }
+
+    private fun offer(places: List<Screen.Item>) {
+        options = places.distinctBy { head(it) to address(it) }.take(CHOICES).map { Option(first(it), listOfNotNull(km(it.text)?.let { d -> "$d km" }, address(it).ifEmpty { null }).joinToString(", "), pick = Pick(first(it), address(it), null).toString()) }
     }
 
     /** What stands under the name of a place, without how far it is. */
@@ -941,6 +963,8 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
         private const val FAR_KM = 30
         /** Nobody takes a ride this far without saying so. */
         private const val TOO_FAR_KM = 100
+        /** Words for a kind of place, without accents. */
+        private val KINDS = "san bay truong dai hoc benh vien cho quan nha hang toa trung tam thuong mai tttm cong ty ga ben xe khach san duong pho phuong tp thanh the at in on of airport station hospital university school college mall market restaurant cafe coffee shop hotel building tower street road district city center centre park".split(' ').toSet()
         /** Results this close to each other are entrances of one place. */
         private const val ONE_PLACE_KM = 1.0
         private val AWAY = Regex("(?<![\\p{L}\\p{N}])\\d+(?:[.,]\\d+)? ?k?m(?![\\p{L}])", RegexOption.IGNORE_CASE)

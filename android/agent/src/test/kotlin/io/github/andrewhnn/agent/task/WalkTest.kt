@@ -527,6 +527,26 @@ class WalkTest {
         assertEquals(true, (again.choose(places) as Walk.Move.Tap).item.label.startsWith("Fried Rice House - 89"))
     }
 
+    @Test fun choosesOnlyFromWhatTheSearchFound() {
+        fun walk() = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"FungHa Rice East Lake","vehicle":"bike"}"""), { rules, _, _ -> if ("kind of page" in rules) "{\"page\":\"places\"}" else error("no question needed") }, {}).also { it.choose(screen("Where to?")) }
+        val suggested = arrayOf("Other Rice East Lake, 4.99km, Some Avenue, City", "Tower B, 2km, Some Street, City")
+        val walk = walk()
+        assertEquals("type \"FungHa Rice East Lake\"", walk.name(walk.choose(screen("field:Where to?", *suggested))))
+        // The suggestions from before the search look close, but aren't results.
+        assertEquals(Walk.Move.Wait, walk.choose(screen("field:FungHa Rice East Lake", *suggested)))
+        assertEquals("tap \"Fung Ha Rice, 3km, Ward East Lake, City\"", walk.name(walk.choose(screen("field:FungHa Rice East Lake", "Other Rice East Lake, 4.99km, Some Avenue, City", "Fung Ha Rice, 3km, Ward East Lake, City"))))
+        // Without a word of its name, it is another place.
+        val other = walk().also { it.choose(screen("field:Where to?", "Tower B, 2km")) }
+        assertEquals(Walk.Move.End("I need you: I can't find \"FungHa Rice East Lake\" itself. Is it one of these?"), other.choose(screen("field:FungHa Rice East Lake", *suggested)))
+        assertEquals(listOf("Other Rice East Lake"), other.options.map { it.name })
+        // Only the kind of place is missing.
+        val airport = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"sân bay Nội Bài","vehicle":"bike"}"""), { _, _, _ -> "{\"page\":\"places\"}" }, {}).also { it.choose(screen("Where to?")); it.choose(screen("field:Where to?")) }
+        assertEquals("tap \"Noi Bai International Airport, 20km\"", airport.name(airport.choose(screen("field:sân bay Nội Bài", "Noi Bai International Airport, 20km"))))
+        // While only the start of the ride is there, nothing is typed into it.
+        val filled = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(Node("app", "Tower A", "edit_text", 0, 0, 1000, 100, tappable = true, field = true, filled = true), Node("app", "Other Rice East Lake, 4.99km", "", 0, 100, 1000, 200, tappable = true))))
+        assertEquals(Walk.Move.Wait, walk().choose(filled))
+    }
+
     @Test fun leavesARideThatIsAlreadyOpen() {
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","vehicle":"bike"}"""), model({ "home" }), {})
         assertEquals(listOf<Walk.Move>(Walk.Move.Back, Walk.Move.Back), listOf(walk.choose(list), walk.choose(screen("Gate 1", "Choose This Pickup"))))
