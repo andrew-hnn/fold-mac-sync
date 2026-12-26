@@ -64,6 +64,18 @@ class MailsTest {
         assertEquals(listOf("key 4", "swipe"), hands.done.drop(2))
     }
 
+    /** As Gmail on the Fold writes its rows. */
+    @Test fun readsTheDayBehindAWord() {
+        val hands = Fake(listOf(inbox, field, page("field:after", "Unread, Minh, Lunch on Dec 30, Are you free, at 15:44", "Bank, Your bill, Meet me at noon on 25 Dec", "Shop, Sale, Buy, at 09:10")))
+        assertEquals("Answer: Fri 25 Dec: Minh, Lunch on Dec 30, Are you free\nFri 25 Dec: Bank, Your bill, Meet me at noon\nFri 25 Dec: Shop, Sale, Buy", find("mails from 25/12", hands))
+    }
+
+    @Test fun doesNotTakeAListItCannotReadForNoMails() {
+        assertTrue(find("find my mails about invoice", Fake(listOf(inbox, field, page("field:invoice", "Shop, Invoice, Dear customer", "Bank, Invoice, Hello")))).startsWith("I need you: I can't read"))
+        assertEquals("Answer: I found no mails about “invoice” in Gmail.", find("find my mails about invoice", Fake(listOf(inbox, field, page("field:invoice", "No results")))))
+        assertEquals("Answer: Tue 22 Dec: Shop, Invoice, No results yet", find("find my mails about invoice", Fake(listOf(inbox, field, page("field:invoice", "Shop, Invoice, No results yet, on 22 Dec")))))
+    }
+
     @Test fun saysHowFarItGot() {
         val hands = Fake(listOf(inbox, field, page("field:after", "No results"), inbox))
         assertEquals("Answer: I found no mails from 10 December 2026 in Gmail.\nI didn't get as far back as 10 December 2026, so there can be more.", find("mails from 10/12", hands))
