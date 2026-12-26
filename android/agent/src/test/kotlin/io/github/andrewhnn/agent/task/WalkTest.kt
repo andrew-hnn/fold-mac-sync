@@ -426,6 +426,10 @@ class WalkTest {
         assertEquals("tap \"60.000, Mì xào bò\"", again.name(again.choose(two)))
         // The shop's page has its own names.
         assertEquals("tap \"Mỳ xào hải sản, 75.000\"", takes.name(takes.choose(screen("Quán Một", "Cháo, 30.000", "Mỳ xào hải sản, 75.000"))))
+        // A translator knows that name, so nobody is asked and there is nothing to check.
+        val reads = Meaning { mapOf("Mỳ xào hải sản" to "Seafood fried noodles", "Mỳ xào bò" to "Beef fried noodles")[it] }
+        val knows = Walk(plan(Plan.Kind.ORDER, goal, """{"item":"mì xào"}"""), model({ "home" }), {}, reads).also { it.choose(screen("field:Search", "Food")); it.choose(results) }
+        assertEquals("tap \"Mỳ xào hải sản, 75.000\"", knows.name(knows.choose(screen("Quán Một", "Mỳ xào bò, 75.000", "Mỳ xào hải sản, 75.000"))))
         val asked = mutableListOf<String>()
         Plan.make(goal, "Grab", emptyList()) { rules, situation, _ -> asked += situation; if ("what a request is about" in rules) """{"kind":"order"}""" else """{"item":"mì xào"}""" }
         assertEquals(false, asked.any { "Take" in it })

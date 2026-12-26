@@ -44,6 +44,9 @@ class Meaning(private val english: English = English.NONE) {
         return asked.isNotEmpty() && there.containsAll(asked)
     }
 
+    /** Whether both are one thing, when they are in English: each has every word of the other. */
+    fun same(a: String, b: String) = alike(a, b) && alike(b, a)
+
     private fun kinds(s: String) = words(s).filter { it !in SMALL }.map { w -> SAME[w] ?: w.removeSuffix("s").let { SAME[it] ?: it } }.toSet()
 
     private companion object {

@@ -504,6 +504,8 @@ Shape: {"id": <the number of the ride, or 0>}""",
             // The same search finds the picked dish again. The shop's own page can have it in another language, but at the same price.
             val fit = rows.filter { picked?.price == null || Plan.price(it.label) == picked.price }.ifEmpty { rows }
             (picked?.let { p -> fit.filter { shopOf(it, s) == p.shop }.ifEmpty { fit }.let { named(it, p.name) } } ?: named(fit, item))?.let { found = it; return Move.Tap(it) }
+            // On the shop's own page the picked dish has its name in the other language. The price is the same, and a translation has the same words.
+            if (picked?.price != null) fit.filter { Plan.price(it.label) == picked.price && meaning.same(first(it), picked.name) && fresh(it) }.distinctBy(::head).singleOrNull()?.let { found = it; return Move.Tap(it) }
             // A suggestion or a shop with the item's name leads to the results. The title above them has the name too, but opens nothing.
             val marked = s.items.any { it.target && !it.field }
             s.items.firstOrNull { !it.field && (it.target || !marked) && (Plan.price(it.label) == null || shop(it)) && plain(it.label).contains(plain(item)) && fresh(it) && !Guard.never(it, s) }?.let { return Move.Tap(it) }
