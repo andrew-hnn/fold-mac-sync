@@ -26,7 +26,7 @@ import java.io.File
 object Gemma {
     private const val TAG = "AgentGemma"
     const val FILE = "gemma-4-E4B-it.litertlm"
-    private const val URL = "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/$FILE"
+    const val URL = "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/$FILE"
     private const val MIN_BYTES = 3_400_000_000L
 
     /** Audio costs about 26 tokens per second, so 4096 holds about 2.5 minutes. 16384 crashed the Fold. */

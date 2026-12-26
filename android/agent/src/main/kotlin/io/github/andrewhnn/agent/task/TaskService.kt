@@ -148,11 +148,12 @@ class TaskService : Service() {
     }
 
     private suspend fun translate(lines: String) {
-        Translate.prepare()
+        Translate.prepare(this)
         val meaning = Meaning(Translate)
         try {
             // The first time, the model has to come first.
             for (i in 1..60) if (Translate.of("có") == null) delay(1_000) else break
+            say("The translator: ${Translate.state}")
             for (line in lines.split('|')) {
                 val t0 = System.nanoTime()
                 val english = Translate.of(line)
@@ -382,7 +383,7 @@ class TaskService : Service() {
     private suspend fun work(goal: String, small: Boolean, thinking: Int, npu: Boolean): String {
         val (label, packageName) = Actions.appIn(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
         Phone.problem()?.let { return it }
-        Translate.prepare()
+        Translate.prepare(this)
         val about = Profile.with(this, goal)
         val model = AtomicReference<Gemma.Loaded?>()
         fun close() { model.getAndSet(null)?.engine?.close(); Translate.close() }

@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        Translate.prepare()
+        Translate.prepare(this)
         setContent { AgentTheme(BeVietnam) { Pages(latest.value) } }
     }
 
