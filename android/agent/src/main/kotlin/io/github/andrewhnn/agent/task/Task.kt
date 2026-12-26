@@ -29,7 +29,7 @@ class Task(
         var failures = 0
         for (step in 1..MAX_STEPS) {
             val t0 = System.currentTimeMillis()
-            val screen = phone.look(app, say) ?: return if (phone.alive()) "I couldn't read the screen." else LOST
+            val screen = phone.look(app, say) ?: return phone.unread()
             val t1 = System.currentTimeMillis()
             if (screen.app != app) return "Stopped, because another app came to the front."
             Guard.stop(screen)?.let { return it }

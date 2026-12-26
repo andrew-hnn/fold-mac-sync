@@ -194,13 +194,26 @@ const val LOST = "Shizuku was stopped, so I can't see or tap anything. Some apps
 
 fun Hands.read(): Screen = Screen.of(Node.parse(JSONObject(screen())))
 
+/** Why [look] gave nothing. */
+fun Hands.unread() = when { !alive() -> LOST; asleep() -> "Your phone's screen stayed off, so I stopped. Ask again when you're back."; else -> "I couldn't read the screen." }
+
+private const val OFF_MS = 5 * 60_000L
+
 /** The screen, or another app's when that stays in front. Between two screens there can be nothing to read, so it tries for 6 s, and longer while the app says that it is loading. */
 suspend fun Hands.look(app: String, say: (String) -> Unit): Screen? {
     var other: Screen? = null
     var failed = ""
-    val start = System.currentTimeMillis()
+    var start = System.currentTimeMillis()
     while (true) {
         if (!alive()) return null
+        if (asleep()) {
+            say("The phone's screen is off, so it waits")
+            val end = System.currentTimeMillis() + OFF_MS
+            while (asleep()) { if (System.currentTimeMillis() >= end || !alive()) return null; delay(1_000) }
+            // The app draws its page again first.
+            delay(1_000)
+            start = System.currentTimeMillis()
+        }
         val time = System.currentTimeMillis() - start
         if (time >= 20_000 || time >= 6_000 && other?.loading != true) return other
         runCatching { read() }

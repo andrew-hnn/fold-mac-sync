@@ -56,7 +56,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             // A miss is tried again, and is no step.
             if (misses == 0 && (!looking || last != Move.Scroll && last != Move.Up)) step++
             // The screen that the last wait ended on needn't be read again.
-            val screen = next?.takeIf { it.app == app } ?: phone.look(app, say) ?: return if (phone.alive()) "I couldn't read the screen." else LOST
+            val screen = next?.takeIf { it.app == app } ?: phone.look(app, say) ?: return phone.unread()
             if (screen.app != app) {
                 // A link can lead out of the app. On the hidden display nobody else can have opened something.
                 val link = (last as? Move.Tap)?.item?.label

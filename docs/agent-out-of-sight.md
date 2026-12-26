@@ -98,7 +98,7 @@ Checked in scrcpy's source, not yet on the phone:
 Expected, to be tested:
 - Flags: PUBLIC (accessibility skips private displays), OWN_CONTENT_ONLY, TRUSTED, OWN_FOCUS, SUPPORTS_TOUCH,
   TOUCH_FEEDBACK_DISABLED, DESTROY_CONTENT_ON_REMOVAL. Not ALWAYS_UNLOCKED: with the phone locked or the screen off,
-  watching pauses. Not OWN_DISPLAY_GROUP: such a display gets its own sleep timeout and may lock the phone when it ends.
+  watching pauses, and a task waits up to 5 minutes for the screen to come back. Not OWN_DISPLAY_GROUP: such a display gets its own sleep timeout and may lock the phone when it ends.
 - An `ImageReader` that throws its pictures away keeps the app drawing.
 - The hidden screen has a size of its own, so an app can start its page again when it moves to the real screen. Folding the phone restarts it too.
 - Moving: `startActivityFromRecents` with display 0, then `am display move-stack`, then a new launch.

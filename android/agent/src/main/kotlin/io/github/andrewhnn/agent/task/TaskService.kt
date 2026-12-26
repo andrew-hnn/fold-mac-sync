@@ -1,5 +1,6 @@
 package io.github.andrewhnn.agent.task
 
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -289,7 +290,7 @@ class TaskService : Service() {
         if (display == 0 && phone.launch(0, component) == IPhoneService.TAKEN) return@use watched(label)
         Work.update { it.copy(app = label, route = if (display == 0) Route.REAL else Route.HIDDEN) }
         step("Opened $label")
-        val hands = DisplayHands(phone, display, Actions.web(this, app))
+        val hands = DisplayHands(phone, display, Actions.web(this, app)) { getSystemService(KeyguardManager::class.java).isKeyguardLocked || !getSystemService(PowerManager::class.java).isInteractive }
         try {
             // A screen that turns off also stops the hidden display.
             @Suppress("DEPRECATION")
