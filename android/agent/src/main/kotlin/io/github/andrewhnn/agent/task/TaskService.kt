@@ -86,6 +86,11 @@ class TaskService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
             say("Stopped.")
+            // Android ends the whole app when a service that was started as a foreground one doesn't become one, also when it only has to stop.
+            if (job == null) runCatching {
+                startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            }
             if (job != null && !ended && !stopped) {
                 stopped = true
                 tools?.stop()
