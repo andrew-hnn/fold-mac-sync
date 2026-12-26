@@ -103,7 +103,8 @@ Only requests with a sign that the photos are the user's own count: a day, "of m
 or taking a photo is another task. `Past` works out the days: "Tuesday" is the last one, and a date without a year the latest that has been.
 
 On the Fold (Dec 26) a search took 10 to 14 seconds. For a day without photos, Google Photos writes "Your photo library doesn't have any" and
-shows photos of other days, so that sentence means that nothing was found. Its links (`photos.google.com/search/...`) only open an empty
+shows photos of other days, so that sentence means that nothing was found. It comes some seconds late, so Agent waits for it, or for a photo whose
+description names a day that fits ("Photo taken on ..."). When only other days show, Agent says so. Its links (`photos.google.com/search/...`) only open an empty
 search. Whether the photos shown are from the right days hasn't been checked. The Gemini app has its own connection to Google Photos, but the user doesn't want Agent to go through it.
 
 ## Mails
@@ -113,7 +114,7 @@ checks the days in the list, and goes through the inbox when they don't fit. Gem
 more than a day. Code writes the answer from the list. Agent never opens a mail, because that would mark it as read.
 
 On the Fold (Dec 26) Gmail opens with the iCloud account. A row ends with "at 15:44" or "on 25 Dec". Searching for days seems to be ignored
-there, so the inbox is the usual way. How far back that gets isn't known yet. When Agent can't read any row it says so, and doesn't say
+there, so the inbox is the usual way. For the last two days Agent starts there, without a search. "Mails from yesterday" took 50 seconds before that. How far back that gets isn't known yet. When Agent can't read any row it says so, and doesn't say
 that there are no mails.
 
 ## Choosing the app
