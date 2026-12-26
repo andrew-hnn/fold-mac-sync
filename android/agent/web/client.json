@@ -1,0 +1,10 @@
+{
+  "client_id": "https://andrew-hnn.github.io/fold-mac-sync/agent/client.json",
+  "client_name": "Agent",
+  "client_uri": "https://github.com/andrew-hnn/fold-mac-sync",
+  "application_type": "native",
+  "redirect_uris": ["http://127.0.0.1:47119/callback"],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none"
+}

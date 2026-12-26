@@ -117,8 +117,11 @@ Not tried on the phone yet: how Gmail's lists read, which account it opens with,
 Agent is an MCP client for servers that the user adds in Setup, under Services (`mcp/`). It only looks things up, and it has no code or
 wording for one service, because this repository is public. What a service can do is read from the service when it connects, and stays on the phone.
 - `McpClient` speaks Streamable HTTP, both with the `initialize` handshake and in the stateless form of 2026-07-28. `OAuth` signs in with PKCE in the
-  browser and comes back to 127.0.0.1:47119, registers itself where the server allows that, and asks for no scope that writes, unless the server doesn't
+  browser and comes back to 127.0.0.1:47119, and asks for no scope that writes, unless the server doesn't
   name its scopes. `ConnectService` keeps Agent awake meanwhile. The tokens are encrypted with a key from Android's keystore.
+- Who Agent is, in the order of MCP's specification (`OAuth.client`): a client ID that the user typed in, Agent's own web address (CIMD, when the
+  server offers it and the page is online), registering (DCR), or asking the user for an ID. The page is `android/agent/web/client.json`, meant for
+  `https://andrew-hnn.github.io/fold-mac-sync/agent/client.json`. Its address is the ID, so moving it means changing both.
 - A question is for a service when it names it or has one of its words, which the user can edit. This comes before the calendar and apps.
 - `Requests` reads the ready-made calls from the service's own skill pages, or makes them from its read-only tools. Gemma chooses one and
   copies the details out of the question, code makes the call (`Lookup`), and Gemma reads the result in parts that fit into its 4,096 tokens.

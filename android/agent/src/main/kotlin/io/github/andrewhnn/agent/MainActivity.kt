@@ -291,7 +291,7 @@ private fun ServicePages(onBack: () -> Unit, modifier: Modifier) {
         override fun signIn(id: String, chosen: List<String>) { next = { ConnectService.start(ctx, id, chosen) }; permission.launch(Manifest.permission.POST_NOTIFICATIONS) }
         override fun page() { state.page?.let { ctx.go(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } }
         override fun stop() = ConnectService.stop(ctx)
-        override fun client(id: String, client: String) { Services.change(ctx, id) { it.copy(client = client.trim()) }; ConnectService.start(ctx, id) }
+        override fun client(id: String, client: String) { Services.change(ctx, id) { it.copy(client = client.trim(), typed = true) }; ConnectService.start(ctx, id) }
         override fun on(id: String, on: Boolean) = Services.change(ctx, id) { it.copy(on = on) }
         override fun gemini(id: String, on: Boolean) = Services.change(ctx, id) { it.copy(gemini = on) }
         override fun words(id: String, words: String) = Services.change(ctx, id) { it.copy(words = words.trim()) }

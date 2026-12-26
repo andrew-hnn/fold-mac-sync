@@ -14,8 +14,8 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 
-/** Where the user signs in for a server. [resource] is what the server calls itself. */
-data class Door(val issuer: String, val authorize: String, val token: String, val register: String?, val scopes: List<String>, val resource: String, val saysIssuer: Boolean)
+/** Where the user signs in for a server. [resource] is what the server calls itself, and [documents] whether an app's ID can be a web address (CIMD). */
+data class Door(val issuer: String, val authorize: String, val token: String, val register: String?, val scopes: List<String>, val resource: String, val saysIssuer: Boolean, val documents: Boolean = false)
 
 /** A sign-in. [until] is when [access] ends, in ms. */
 data class Tokens(val access: String, val refresh: String?, val until: Long)
@@ -28,6 +28,8 @@ object OAuth {
     /** Fixed, because some servers only accept the exact address that was registered. */
     const val PORT = 47_119
     const val BACK = "http://127.0.0.1:$PORT/callback"
+    /** Agent's own ID for servers that read who an app is from the web. The page there is android/agent/web/client.json. */
+    const val ME = "https://andrew-hnn.github.io/fold-mac-sync/agent/client.json"
 
     /** Finds out where to sign in for the server at [url]. [metadata] is the address that its refusal named. */
     fun door(url: String, metadata: String?): Door {
@@ -47,8 +49,24 @@ object OAuth {
             .firstNotNullOfOrNull { a -> page(a)?.takeIf { it.optString("issuer") == issuer } } ?: throw IOException("The sign-in page of this service didn't answer.")
         if ("S256" !in server.optJSONArray("code_challenge_methods_supported").strings()) throw IOException("The sign-in of this service isn't safe enough for an app (no PKCE).")
         return Door(issuer, safe(server.getString("authorization_endpoint")), safe(server.getString("token_endpoint")), server.optString("registration_endpoint").ifEmpty { null }?.let(::safe),
-            about.optJSONArray("scopes_supported").strings().ifEmpty { server.optJSONArray("scopes_supported").strings() }, resource, server.optBoolean("authorization_response_iss_parameter_supported"))
+            about.optJSONArray("scopes_supported").strings().ifEmpty { server.optJSONArray("scopes_supported").strings() }, resource, server.optBoolean("authorization_response_iss_parameter_supported"),
+            server.optBoolean("client_id_metadata_document_supported"))
     }
+
+    /**
+     * Agent's ID for [door], in the order of MCP's specification: the one that the user [typed], the web address, or registering. [registered] is
+     * the ID from an earlier registration that still fits. Null when only the user can get one.
+     */
+    fun client(door: Door, typed: String, registered: String, scope: String, me: String = ME): String? = when {
+        typed.isNotEmpty() -> typed
+        door.documents && published(me) -> me
+        registered.isNotEmpty() -> registered
+        door.register != null -> register(door, scope)
+        else -> null
+    }
+
+    /** Whether Agent's page is online and says what a server will check. Without it, registering can still work. */
+    private fun published(me: String) = page(me)?.let { it.optString("client_id") == me && BACK in it.optJSONArray("redirect_uris").strings() } ?: false
 
     /** Tells the sign-in server about Agent once, and returns the ID it gives Agent. */
     fun register(door: Door, scope: String): String {
