@@ -430,6 +430,9 @@ class WalkTest {
         val reads = Meaning { mapOf("Mỳ xào hải sản" to "Seafood fried noodles", "Mỳ xào bò" to "Beef fried noodles")[it] }
         val knows = Walk(plan(Plan.Kind.ORDER, goal, """{"item":"mì xào"}"""), model({ "home" }), {}, reads).also { it.choose(screen("field:Search", "Food")); it.choose(results) }
         assertEquals("tap \"Mỳ xào hải sản, 75.000\"", knows.name(knows.choose(screen("Quán Một", "Mỳ xào bò, 75.000", "Mỳ xào hải sản, 75.000"))))
+        // Its own page, before the button is there.
+        val dish = screen("Mỳ xào hải sản", "Some words about it")
+        assertEquals(listOf<Walk.Move>(Walk.Move.Wait, Walk.Move.Scroll), listOf(knows.choose(dish), knows.choose(dish)))
         val asked = mutableListOf<String>()
         Plan.make(goal, "Grab", emptyList()) { rules, situation, _ -> asked += situation; if ("what a request is about" in rules) """{"kind":"order"}""" else """{"item":"mì xào"}""" }
         assertEquals(false, asked.any { "Take" in it })
