@@ -95,7 +95,10 @@ private fun TurnRow(turn: Turn, now: Work, on: ChatActions) {
         when {
             work == null -> Gemini(turn, on)
             // Something in an app has its own card, with the buttons that fit how it stands.
-            work.app.isNotEmpty() || work.outcome == null || work.outcome is Outcome.Question -> WorkCard(work, on, live = work == now)
+            work.app.isNotEmpty() || work.outcome == null || work.outcome is Outcome.Question -> {
+                WorkCard(work, on, live = work == now)
+                if (work.options.isNotEmpty()) Options(work.options, if (work == now && work.outcome is Outcome.Question) ({ on.answer(work, it.pick, false) }) else null)
+            }
             else -> Column(Modifier.padding(horizontal = 8.dp), Arrangement.spacedBy(10.dp)) {
                 SelectionContainer { Words(work.outcome.said(), color = if (work.outcome is Outcome.Failed && work.outcome != Outcome.STOPPED) look.bad else look.ink) }
                 From(Icons.Phone, "On this phone")

@@ -45,6 +45,7 @@ import io.github.andrewhnn.agent.assistant.WakeService
 import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Phone
+import io.github.andrewhnn.agent.task.Pick
 import io.github.andrewhnn.agent.task.TaskService
 import io.github.andrewhnn.agent.task.Work
 import io.github.andrewhnn.agent.task.watch.WatchService
@@ -151,7 +152,7 @@ private fun Pages(intent: Intent) {
             if (remember) Profile.set(ctx, (Profile.get(ctx) + "\n" + question.remembered(answer)).trim())
             val goal = question.answered(work.goal, answer)
             TaskService.begin(ctx, goal)
-            if (page == MainActivity.CHAT) Chat.follow(ctx, answer, goal)
+            if (page == MainActivity.CHAT) Chat.follow(ctx, Pick.of(answer)?.name ?: answer, goal)
             shown = null
         }
         override fun showWork() { shown = null; page = MainActivity.TASK }
