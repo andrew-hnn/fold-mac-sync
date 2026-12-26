@@ -67,6 +67,8 @@ dependencies {
     // NPU test build of Gemma: LiteRT's Qualcomm bridge and Qualcomm's runtime. The bridge must match LiteRT-LM's version.
     implementation(libs.litert.npu.qualcomm)
     implementation(libs.qnn.runtime)
+    // Turns app buttons and dish names into English on the phone, to match them by meaning.
+    implementation(libs.mlkit.translate)
     // Hears "Okay Agent". Its model is in assets/wake (sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01, Apache 2.0).
     implementation(libs.sherpa.onnx)
     // Reads and touches other apps' screens as the shell user.

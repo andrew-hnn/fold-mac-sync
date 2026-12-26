@@ -14,6 +14,8 @@ class Replay(
     private val app: String,
     private val hands: Hands,
     private val say: (String) -> Unit,
+    /** The kind of task that did it, which has the same limits here. */
+    private val kind: Plan.Kind = Plan.Kind.OTHER,
     private val settleMs: Long = SETTLE_MS,
 ) {
     private class Stop(message: String) : Exception(message)
@@ -35,7 +37,7 @@ class Replay(
                 // An advert that was closed the first time may not come back.
                 if (Guard.closes(act.label) && lines(look()).isEmpty()) return
                 val (screen, item) = find("\"${act.label}\"", lines)
-                if (Guard.last(item, screen) || Guard.never(item, screen)) throw Stop("I stopped at \"${item.label}\". That tap is yours.")
+                if (!Guard.taps(item, screen, kind)) throw Stop("I stopped at \"${item.label}\". That tap is yours.")
                 say("Tapping \"${item.label}\" again")
                 hands.tap(item.x, item.y)
             }
@@ -45,12 +47,12 @@ class Replay(
                     // An empty field and a filled one read differently, so a lone field is taken for the one, unless it says that it is for something else.
                     match(act.field, fields).ifEmpty { fields.takeIf { it.size == 1 && (it[0].label.isBlank() || act.text in it[0].label || act.field.isBlank() || Guard.searches(it[0])) }.orEmpty() }
                 }
-                if (Guard.usersOwn(field)) throw Stop("I stopped at \"${field.label}\". Only you write there.")
+                if (!Guard.types(field, kind)) throw Stop("I stopped at \"${field.label}\". Only you write there.")
                 say("Typing again")
-                if (!hands.type(field.x, field.y, act.text)) {
+                if (!hands.type(field.x, field.y, act.text, Guard.enters(field, kind))) {
                     hands.tap(field.x, field.y)
                     delay(settleMs)
-                    if (!hands.type(field.x, field.y, act.text)) throw Stop("The app didn't take the text. Please type it yourself.")
+                    if (!hands.type(field.x, field.y, act.text, Guard.enters(field, kind))) throw Stop("The app didn't take the text. Please type it yourself.")
                 }
             }
             Act.Down -> look().let { hands.scroll(it, 0.7, 0.3) }
@@ -63,7 +65,7 @@ class Replay(
     /** The screen of [app], checked by [Guard] before anything is done on it. */
     private suspend fun look(): Screen {
         repeat(TRIES) {
-            val screen = hands.look(app, say) ?: throw Stop(if (hands.alive()) "I couldn't read the screen." else LOST)
+            val screen = hands.look(app, say) ?: throw Stop(hands.unread())
             if (screen.app == app) {
                 Guard.stop(screen)?.let { throw Stop(it) }
                 return screen

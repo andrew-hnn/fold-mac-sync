@@ -88,7 +88,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
 
     // Only a few exception types cross to the app's process, IllegalStateException is one.
     override fun screen(display: Int): String = try {
-        if (display == HiddenScreen.REAL) read(root()).json().toString() else readHidden(display).json().toString()
+        if (display == HiddenScreen.REAL) root().also { listen() }.let { read(it).also { n -> aimed(display, listOf(it.window to n)) } }.json().toString() else readHidden(display).json().toString()
     } catch (e: Exception) { error("The screen can't be read: $e") }
 
     /**
@@ -110,8 +110,16 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     private fun readHidden(display: Int): Node {
         val h = hidden[display] ?: error("the hidden screen has ended")
         changes.read(display)
-        val windows = windows(display).mapNotNull { w -> w.root?.let { Window(w.type, w.layer, read(it)) } }
-        return HiddenScreen.compose(windows, h.width, h.height) ?: error("no window")
+        val windows = windows(display).mapNotNull { w -> w.root?.let { w to Window(w.type, w.layer, read(it), w.isFocused) } }
+        aimed(display, windows.filter { it.second.type == HiddenScreen.APPLICATION }.map { it.first to it.second.root })
+        return HiddenScreen.compose(windows.map { it.second }, h.width, h.height) ?: error("no window")
+    }
+
+    /** Displays where the lines aren't where they say, see [HiddenScreen.shifted]. */
+    private val shifted = ConcurrentHashMap.newKeySet<Int>()
+    private fun aimed(display: Int, windows: List<Pair<AccessibilityWindowInfo?, Node>>) {
+        val off = windows.any { (w, n) -> w != null && Rect().also(w::getBoundsInScreen).let { HiddenScreen.shifted(n, it.left, it.top) } }
+        if (off) shifted += display else shifted -= display
     }
 
     private fun bounds(n: AccessibilityNodeInfo) = Rect().also(n::getBoundsInScreen)
@@ -125,13 +133,20 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             text = if (seen) (n.text?.takeIf { it.isNotBlank() } ?: n.contentDescription ?: "").toString() else "",
             name = n.viewIdResourceName?.substringAfter('/').orEmpty(),
             left = b.left, top = b.top, right = b.right, bottom = b.bottom,
-            tappable = seen && n.isClickable, field = seen && n.isEditable, on = n.isChecked || n.isSelected || n.stateDescription?.let(ON::matches) == true, secret = seen && n.isPassword,
+            tappable = seen && n.isClickable, field = seen && writes(n), on = n.isChecked || n.isSelected || n.stateDescription?.let(ON::matches) == true, secret = seen && n.isPassword,
             switch = n.isCheckable && n.className?.let { "Switch" in it || "CheckBox" in it || "Toggle" in it } == true,
             spoken = n.text.isNullOrBlank(), heading = n.isHeading, entry = n.collectionItemInfo != null, spins = seen && (spins(n) || n.viewIdResourceName?.let(PENDING::containsMatchIn) == true),
+            filled = writes(n) && !n.isShowingHintText && !n.text.isNullOrBlank(),
+            does = if (seen) n.actionList.firstOrNull { it.id == AccessibilityNodeInfo.ACTION_CLICK }?.label?.toString().orEmpty() else "", guarded = n.isAccessibilityDataSensitive,
+            button = n.className?.let { it.endsWith("Button") && !it.endsWith("RadioButton") && !it.endsWith("ToggleButton") } == true,
+            choice = n.className?.let { it.endsWith("RadioButton") || it.endsWith("CheckedTextView") } == true,
             // In the order they are drawn, so the last one is on top.
             children = children(n).sortedBy { it.drawingOrder }.map(::read),
         )
     }
+
+    /** A text field. Some apps don't mark theirs as one, but say that text can be put into it. */
+    private fun writes(n: AccessibilityNodeInfo) = n.isEditable || n.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT } || n.className?.toString() == "android.widget.EditText"
 
     /** A progress bar without an amount: something is loading. */
     private fun spins(n: AccessibilityNodeInfo): Boolean {
@@ -142,9 +157,9 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
 
     private fun children(n: AccessibilityNodeInfo) = (0 until n.childCount).mapNotNull { n.getChild(it) }
 
-    override fun type(display: Int, x: Int, y: Int, text: String): Boolean = try {
+    override fun type(display: Int, x: Int, y: Int, text: String, enter: Boolean): Boolean = try {
         fun find(n: AccessibilityNodeInfo): AccessibilityNodeInfo? =
-            children(n).firstNotNullOfOrNull(::find) ?: n.takeIf { it.isEditable && !it.isPassword && bounds(it).contains(x, y) }
+            children(n).firstNotNullOfOrNull(::find) ?: n.takeIf { writes(it) && !it.isPassword && bounds(it).contains(x, y) }
         val roots = if (display == HiddenScreen.REAL) listOf(root()) else {
             check(hidden.containsKey(display)) { "the hidden screen has ended" }
             windows(display).filter { it.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD }.sortedByDescending { it.layer }.mapNotNull { it.root }
@@ -153,11 +168,14 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         field != null && field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
             Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }).also {
             // Enter would send what stood there before.
-            if (it) field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            if (it && enter) field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
         }
     } catch (e: Exception) { error("Typing failed: $e") }
 
-    override fun tap(display: Int, x: Int, y: Int) = input(display, "tap", x, y)
+    override fun tap(display: Int, x: Int, y: Int) {
+        check(display !in shifted) { "The app fills only a part of the screen, so a tap could hit the wrong thing. Turn the phone upright and ask again." }
+        input(display, "tap", x, y)
+    }
     override fun swipe(display: Int, x1: Int, y1: Int, x2: Int, y2: Int, ms: Int) = input(display, "swipe", x1, y1, x2, y2, ms)
     override fun key(display: Int, code: Int) = input(display, "keyevent", code)
 
@@ -178,14 +196,12 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         -1
     }
 
-    /** A copy of the real screen in size and density, so that an app doesn't restart when it moves between them. */
+    /**
+     * An ordinary phone screen, upright, whatever the real one is. Apps then show one page at a time and fill it. On a wide screen they put
+     * two next to each other, or fill only the middle and say wrongly where their lines are.
+     */
     private fun create(context: Context): Int {
-        val info = Class.forName("android.hardware.display.DisplayManagerGlobal").let { type ->
-            type.getMethod("getDisplayInfo", Int::class.javaPrimitiveType).invoke(type.getMethod("getInstance").invoke(null), HiddenScreen.REAL)!!
-        }
-        fun value(name: String) = info.javaClass.getField(name).getInt(info)
-        val width = value("logicalWidth")
-        val height = value("logicalHeight")
+        val (width, height) = 1080 to 1920
         val manager = DisplayManager::class.java.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }.newInstance(Shell(context))
         // An app stops drawing when nobody takes its pictures, so they are taken and thrown away.
         val thread = HandlerThread("pictures").apply { start() }
@@ -193,7 +209,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         images.setOnImageAvailableListener({ it.acquireLatestImage()?.close() }, Handler(thread.looper))
         var display: VirtualDisplay? = null
         try {
-            val made = manager.createVirtualDisplay("agent", width, height, value("logicalDensityDpi"), images.surface, FLAGS)
+            val made = manager.createVirtualDisplay("agent", width, height, DENSITY, images.surface, FLAGS)
                 ?: error("refused")
             display = made
             val id = made.display.displayId
@@ -229,7 +245,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         if (display == HiddenScreen.REAL) {
             // Opening it here would take it off a hidden display, where a watch may need it.
             if (tasks().any { it.app == component.substringBefore('/') && it.display in hidden.keys }) IPhoneService.TAKEN
-            else if (start(display, component)) IPhoneService.OPENED else IPhoneService.REFUSED
+            else if (start(display, component.also { clear(it.substringBefore('/')) }).also { closeShade() }) IPhoneService.OPENED else IPhoneService.REFUSED
         } else open(display, component)
     } catch (e: Exception) {
         Log.w("AgentProbe", "Opening $component failed", e)
@@ -241,14 +257,16 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         // Under the lock screen nothing is visible, so the app the user has in front can't be told apart.
         if (locked()) return IPhoneService.REFUSED
         val app = component.substringBefore('/')
-        val tasks = tasks()
+        var tasks = tasks()
         when (HiddenScreen.start(tasks, app, display, hidden.keys)) {
             HiddenScreen.Start.IN_USE -> return IPhoneService.IN_USE
             HiddenScreen.Start.TAKEN -> return IPhoneService.TAKEN
             HiddenScreen.Start.OPEN -> {}
         }
+        if (clear(app)) tasks = tasks()
         val before = tasks.filter { it.app == app && it.display == HiddenScreen.REAL }
-        h.borrowed += before.map { it.id }
+        // Any card of the user's, because a link can bring over another app's too.
+        h.borrowed += tasks.filter { it.display == HiddenScreen.REAL }.map { it.id }
         fun there() = tasks().any { HiddenScreen.shows(it, app) && it.display == display }
         val page = before.firstOrNull { HiddenScreen.web(app) && HiddenScreen.shows(it, app) }
         var arrived = false
@@ -258,7 +276,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
                 if (!arrived) { runCatching(way).onFailure { Log.w("AgentProbe", "A way to move failed", it) }; arrived = within(2_000, ::there) }
             }
         } else {
-            if (!start(display, component)) return IPhoneService.REFUSED
+            // A card of its own, on the app's first page.
+            if (!start(display, component, another = !HiddenScreen.web(app))) return IPhoneService.REFUSED
             // A web app starts its browser first.
             arrived = within(if (HiddenScreen.web(app)) 10_000 else 5_000, ::there)
         }
@@ -284,11 +303,28 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         when {
             h == null || before == null -> IPhoneService.NOT_MOVED
             locked() -> IPhoneService.LOCKED
-            else -> move(display, h, before)
+            else -> { closeShade(); move(display, h, before) }
         }
     } catch (e: Exception) {
         Log.w("AgentProbe", "Moving to the real screen failed", e)
         IPhoneService.NOT_MOVED
+    }
+
+    /**
+     * Takes the cards of [app] out of recents, so that it starts fresh and not on a page that the user left open. One that the user has in
+     * front stays, and so does an installed web app, whose card belongs to the browser. False when there was none.
+     */
+    private fun clear(app: String): Boolean {
+        if (HiddenScreen.web(app)) return false
+        val shown = tasks().filter { it.visible }.map { it.id }.toSet()
+        val recent = runCatching {
+            // Up to 100 cards of the main user.
+            val slice = activityTasks("getRecentTasks", 100, 0, 0)!!
+            (slice.javaClass.getMethod("getList").invoke(slice) as List<*>).filterIsInstance<android.app.TaskInfo>()
+        }.onFailure { Log.w("AgentProbe", "Recents can't be read", it) }.getOrDefault(emptyList())
+        val cards = recent.filter { it.taskId !in shown && (it.baseIntent.component ?: it.baseActivity)?.packageName == app }.map { it.taskId }
+        cards.forEach { id -> runCatching { activityTasks("removeTask", id) }.onFailure { Log.w("AgentProbe", "A card couldn't be cleared", it) } }
+        return cards.isNotEmpty()
     }
 
     /** Tries the ways to move a task, the one that keeps the app's place best first. */
@@ -318,6 +354,9 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         // Releasing the display destroys what is on it. What was the user's goes to the back of the real screen first.
         runCatching { tasks().filter { it.display == display && it.id in h.borrowed }.forEach(::toBack) }
             .onFailure { Log.w("AgentProbe", "A task couldn't be put back", it) }
+        // Agent's own cards would stay in recents, empty.
+        runCatching { tasks().filter { it.display == display && it.id !in h.borrowed }.forEach { activityTasks("removeTask", it.id) } }
+            .onFailure { Log.w("AgentProbe", "A task couldn't be removed", it) }
         runCatching { h.display.release() }
         h.images.close()
         h.thread.quitSafely()
@@ -372,12 +411,15 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         return out.get(2, TimeUnit.SECONDS)
     }
 
-    /** Starts an app the way its icon does, which brings an existing task forward. False when the system says no. */
-    private fun start(display: Int, component: String): Boolean {
+    /** Starts an app the way its icon does, which brings an existing task forward, or as [another] task beside it. False when the system says no. */
+    private fun start(display: Int, component: String, another: Boolean = false): Boolean {
         val out = run(listOf("am", "start", "--display", "$display", "-a", "android.intent.action.MAIN",
-            "-c", "android.intent.category.LAUNCHER", "-f", "0x10200000", "-n", component))
+            "-c", "android.intent.category.LAUNCHER", "-f", if (another) "0x18000000" else "0x10200000", "-n", component))
         return !FAILED.containsMatchIn(out)
     }
+
+    /** A tap on a notification leaves the shade open, on top of what the tap brought. */
+    private fun closeShade() { runCatching { run(listOf("cmd", "statusbar", "collapse")) }.onFailure { Log.w("AgentProbe", "The shade couldn't be closed", it) } }
 
     private fun within(ms: Long, done: () -> Boolean): Boolean {
         val end = SystemClock.uptimeMillis() + ms
@@ -440,6 +482,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     private companion object {
         const val SHELL = "com.android.shell"
         const val IME_HIDE = 2
+        /** Makes the hidden screen about 411 dp wide, as on most phones. */
+        const val DENSITY = 420
         /**
          * Public (accessibility skips private displays), own content only, supports touch, destroy content on removal,
          * trusted, no touch feedback, own focus, and never takes the focus from the user's screen.

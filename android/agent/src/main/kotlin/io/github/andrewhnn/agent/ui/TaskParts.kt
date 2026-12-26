@@ -94,7 +94,7 @@ fun WorkCard(work: Work, on: TaskActions, modifier: Modifier = Modifier, live: B
         }
         live && outcome is Outcome.HandOff && outcome.button.isNotEmpty() -> TurnCard("Your turn", outcome.said(), spoken) {
             Words("Check it in $app. The last tap is yours: “${outcome.button}”.", Type.body, look.onTurn)
-            if (work.parked) Words("I keep it open for 10 minutes.", Type.small, look.onTurn)
+            if (work.parked) Words("I keep it ready until you come back, for up to 2 hours.", Type.small, look.onTurn)
             Buttons {
                 if (work.parked) Pill("Stop", on::stop, Modifier.weight(1f), Kind.GHOST)
                 Pill("Open $app", { on.open(work) }, Modifier.weight(1f), Kind.TURN)
@@ -133,10 +133,10 @@ private fun Tick(on: Boolean) {
     Checkbox(on, null, colors = CheckboxDefaults.colors(checkedColor = look.onTurn, uncheckedColor = look.turnSoft, checkmarkColor = look.turn))
 }
 
-/** What there was to choose from, the chosen one first. */
+/** What there was to choose from, the chosen one first. With [onPick] a tap on one that can be picked chooses it. */
 @Composable
-fun Options(options: List<Option>) = Group("What I found") {
-    for (o in options.sortedByDescending { it.chosen }) Line(o.name, o.detail, back = if (o.chosen) LocalLook.current.mint else LocalLook.current.card) {
+fun Options(options: List<Option>, onPick: ((Option) -> Unit)? = null) = Group(if (onPick != null && options.any { it.pick.isNotEmpty() }) "Tap the one you want" else "What I found") {
+    for (o in options.sortedByDescending { it.chosen }) Line(o.name, o.detail, back = if (o.chosen) LocalLook.current.mint else LocalLook.current.card, onClick = onPick?.takeIf { o.pick.isNotEmpty() }?.let { { it(o) } }) {
         if (o.chosen) Icon(Icons.Check, "Chosen", tint = LocalLook.current.onMint)
     }
 }

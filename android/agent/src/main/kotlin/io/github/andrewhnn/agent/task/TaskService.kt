@@ -1,5 +1,6 @@
 package io.github.andrewhnn.agent.task
 
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -10,6 +11,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.google.ai.edge.litertlm.Engine
 import io.github.andrewhnn.agent.Actions
 import io.github.andrewhnn.agent.Calendar
 import io.github.andrewhnn.agent.Agy
@@ -19,9 +21,13 @@ import io.github.andrewhnn.agent.History
 import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.MainActivity
 import io.github.andrewhnn.agent.Profile
+import io.github.andrewhnn.agent.Translate
+import io.github.andrewhnn.agent.pages
 import io.github.andrewhnn.agent.task.watch.Watch
 import io.github.andrewhnn.agent.task.watch.WatchService
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -39,6 +45,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -65,6 +72,12 @@ class TaskService : Service() {
     @Volatile private var dismissed = false
     private val answers = Channel<Boolean>(Channel.CONFLATED)
     @Volatile private var app: String? = null
+    /** Nothing may come to the user's screen, because they are using it. */
+    @Volatile private var quiet = false
+    /** Gemini goes on where Gemma finds nothing. Google then gets the text of the app's screens, so it is never set for [Actions.personal] apps. */
+    @Volatile private var fallback = false
+    /** Gemma didn't find the way, and Gemini goes on. */
+    @Volatile private var handing = false
     /** Completed when the user taps Open. */
     private val opened = Channel<Unit>(Channel.CONFLATED)
 
@@ -73,12 +86,17 @@ class TaskService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
             say("Stopped.")
+            // Android ends the whole app when a service that was started as a foreground one doesn't become one, also when it only has to stop.
+            if (job == null) runCatching {
+                startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            }
             if (job != null && !ended && !stopped) {
                 stopped = true
                 tools?.stop()
                 // Stopping while the finished app waits doesn't undo its result.
                 Work.update { it.copy(outcome = it.outcome?.takeIf { _ -> it.parked } ?: Outcome.STOPPED, ask = null, parked = false) }
-                History.add(this, Work.now.value)
+                if (!quiet) History.add(this, Work.now.value)
             }
             stopSelf()
             return START_NOT_STICKY
@@ -102,7 +120,7 @@ class TaskService : Service() {
         // A finished app that waits on the hidden display makes room: the new task can be the answer to its question.
         val old = job?.takeIf { waiting || ended }
         val fresh = job == null || old != null
-        if (old != null && Work.now.value.parked) History.add(this, Work.now.value.copy(parked = false))
+        if (old != null && Work.now.value.parked && !quiet) History.add(this, Work.now.value.copy(parked = false))
         if (fresh) { waiting = false; ended = false; dismissed = false; Work.update { Work(goal) } }
         startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         if (!fresh) return START_NOT_STICKY
@@ -111,15 +129,20 @@ class TaskService : Service() {
         val thinking = intent?.getIntExtra(THINKING, 0) ?: 0
         val npu = intent?.getBooleanExtra(NPU, false) ?: false
         val gemini = intent?.getStringExtra(GEMINI)
+        quiet = intent?.getBooleanExtra(QUIET, false) ?: false
+        fallback = intent?.getBooleanExtra(FALLBACK, false) ?: false
+        handing = false
+        val saved = intent?.getStringExtra(PAGES)
+        val words = intent?.getStringExtra(WORDS)
         old?.cancel()
         job = scope.launch {
             // It closes its app first.
             old?.join()
-            val result = try { byCalendar(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu) } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
+            val result = try { if (words != null) "Done.".also { translate(words) } else if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
             if (stopped) return@launch // Another task can be running by now.
             say(result)
             Work.update { it.copy(outcome = Outcome.of(result), ask = null) }
-            History.add(this@TaskService, Work.now.value)
+            if (!quiet) History.add(this@TaskService, Work.now.value)
             ended = true
             dismissed = false // The result is news, even after the steps were swiped away.
             // The result stays in the notification after the service has ended.
@@ -130,6 +153,32 @@ class TaskService : Service() {
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    private suspend fun translate(lines: String) {
+        Translate.prepare(this)
+        val meaning = Meaning(Translate)
+        try {
+            // The first time, the model has to come first.
+            for (i in 1..60) if (Translate.of("có") == null) delay(1_000) else break
+            say("The translator: ${Translate.state}")
+            for (line in lines.split('|')) {
+                val t0 = System.nanoTime()
+                val english = Translate.of(line)
+                say("$line = $english, ${(System.nanoTime() - t0) / 1_000_000} ms, ${Meaning.Does.entries.filter { meaning.has(line, it) }}${if (meaning.commits(line)) " stops" else ""}")
+            }
+        } finally { Translate.close() }
+    }
+
+    /** Whether Gemini may go on with [goal] and can. */
+    private fun onwards(goal: String) = fallback && !here(this, goal) && Actions.open(this, app.orEmpty()) && !stopped && Agy.signedIn(this) && !stopped
+
+    /** Gemini's turn after Gemma ended with [said]. */
+    private suspend fun onward(goal: String, said: String): String {
+        say(said)
+        Work.update { it.copy(plan = emptyList(), at = 0, options = emptyList()) }
+        step("Gemma didn't find it, so Gemini looks")
+        return askGemini(goal, AGY_MODEL)
     }
 
     /** Answers a question about the user's calendar, which stays on the phone. Null for any other goal. Gemma only loads when it has to choose. */
@@ -153,7 +202,34 @@ class TaskService : Service() {
         val now = LocalDateTime.now()
         val place = if (!Calendar.allowed(this)) null else Agenda.place(said, Calendar.events(this, Agenda.Days(now.toLocalDate(), now.toLocalDate().plusDays(1), true)), now, ask)
         say(if (place == null) "No event with a place fits." else "The place of the event is used.")
+        // What the calendar says stays on this phone.
+        fallback = false
         plan.filled.put("destination", place.orEmpty())
+    }
+
+    /** Searches the user's photos in Google Photos and gives them the page with the results. Null for any other goal. Code does it all, so nothing of it goes to a model. */
+    private suspend fun byPhotos(goal: String): String? {
+        if (!photos(this, goal)) return null
+        Phone.problem()?.let { return it }
+        val search = Photos(goal)
+        return inApp(label(Photos.APP), Photos.APP) { hands ->
+            step("Searching your photos")
+            Done(search.search(hands, Photos.APP, ::say).text, again = { real -> search.search(real, Photos.APP, ::say).let { end -> end.text.takeIf { !end.found && !it.startsWith("Answer: ") } } })
+        }
+    }
+
+    /** Looks for the user's mails in Gmail. Only Gemma, on the phone, reads any of it. Null for any other goal. */
+    private suspend fun byMails(goal: String): String? {
+        if (!mails(this, goal)) return null
+        Phone.problem()?.let { return it }
+        val loaded = lazy { check(Gemma.npuReady(this)) { "Choosing among your mails needs Gemma, which isn't on this phone." }; Gemma.openNpu(this, small = true) }
+        return inApp(label(Mails.APP), Mails.APP) { hands ->
+            step("Looking through your mails")
+            try {
+                // The list stays as it is, so there is nothing to repeat.
+                Done(Mails(goal).find(hands, Mails.APP, ::say) { Ask { rules, situation, shape -> Gemma.decide(loaded.value.engine, rules, situation, shape) } }, again = { null })
+            } finally { if (loaded.isInitialized()) loaded.value.engine.close() }
+        }
     }
 
     /** Tries the functions other apps offer. Null when none fits. Only Gemma on the NPU chooses, because the GPU makes Android close other apps. */
@@ -161,24 +237,29 @@ class TaskService : Service() {
         if (Watch.asked(goal) || !Gemma.npuReady(this) || Phone.problem() != null) return null
         val app = Actions.appIn(this, goal)?.second
         return Phone.use(this) { phone ->
-            val functions = try { Functions(phone.functions(), phone::call) } catch (e: Exception) { say("${e.message}"); return@use null }
-            val offers = functions.offer().filter { app == null || it.function.app == app }
-            if (FunctionMatch.choose(goal, offers, app != null, ::trust) == FunctionMatch.Choice.Screen) return@use null
+            val functions = try { Functions(phone.functions(), !quiet, phone::call) } catch (e: Exception) { say("${e.message}"); return@use null }
+            if (FunctionMatch.choose(goal, FunctionRoute.offers(functions, app, learned), app != null, learned::trust) == FunctionMatch.Choice.Screen) return@use null
             Work.update { it.copy(route = Route.FUNCTION) }
             step("Looking for a way without the screen")
             // Only loaded for a question.
             val loaded = lazy { Gemma.openNpu(this, small = true) }
             try {
-                FunctionRoute(functions, { rules, situation, shape -> Gemma.decide(loaded.value.engine, rules, situation, shape) }, ::confirm, ::say, ::trust, ::learn).run(goal, app, ::label)
+                FunctionRoute(functions, { rules, situation, shape -> Gemma.decide(loaded.value.engine, rules, situation, shape) }, ::confirm, ::say, learned).run(goal, app, ::label)
             } finally { if (loaded.isInitialized()) loaded.value.engine.close() }
         }
     }
 
-    // How often each function worked and failed on this phone.
+    // How often each function worked and failed on this phone, and what it turned out to need.
     private val counts by lazy { getSharedPreferences("functions", MODE_PRIVATE) }
     private fun key(function: Fn, worked: Boolean) = "${function.app}/${function.id}/${if (worked) "worked" else "failed"}"
-    private fun trust(function: Fn) = FunctionMatch.trust(function, counts.getInt(key(function, true), 0), counts.getInt(key(function, false), 0))
-    private fun learn(function: Fn, worked: Boolean) = key(function, worked).let { counts.edit().putInt(it, counts.getInt(it, 0) + 1).apply() }
+    private val learned = object : Learned {
+        override fun trust(function: Fn) = FunctionMatch.trust(counts.getInt(key(function, true), 0), counts.getInt(key(function, false), 0))
+        override fun ran(function: Fn, worked: Boolean) = key(function, worked).let { counts.edit().putInt(it, counts.getInt(it, 0) + 1).apply() }
+        // An update of the app can change what its functions take.
+        private fun argument(function: Fn) = "${function.app}/${function.id}/needs/${runCatching { packageManager.getPackageInfo(function.app, 0).longVersionCode }.getOrDefault(0)}"
+        override fun needs(function: Fn) = counts.getString(argument(function), "").orEmpty()
+        override fun needs(function: Fn, argument: String) = counts.edit().putString(argument(function), argument).apply()
+    }
 
     private fun label(app: String) = runCatching { packageManager.getApplicationInfo(app, 0).loadLabel(packageManager).toString() }.getOrDefault(app)
 
@@ -195,11 +276,13 @@ class TaskService : Service() {
     }
 
     /** What a model did in the app, and what there was to choose from. */
-    private class Done(val text: String, val acts: List<Act> = emptyList(), val options: List<Option> = emptyList())
+    private class Done(val text: String, val acts: List<Act> = emptyList(), val options: List<Option> = emptyList(), val kind: Plan.Kind = Plan.Kind.OTHER, /** Nothing was found, so there is nothing to give back. */ val lost: Boolean = false,
+        /** Does it once more on the real screen, for what isn't repeated by [acts]. Null when it worked, else what to tell the user. */ val again: (suspend (Hands) -> String?)? = null)
 
     /** Runs [block] in the app, on a hidden display when the phone allows one and else on the real one, and gives back the app. */
     private suspend fun inApp(label: String, app: String, known: (Screen) -> Boolean = { false }, block: suspend (Hands) -> Done): String = Phone.use(this) { phone ->
         this.app = app
+        check(!stopped)
         val component = packageManager.getLaunchIntentForPackage(app)!!.component!!.flattenToString()
         var display = if (hidden(this)) phone.hide().coerceAtLeast(0) else 0
         if (display != 0) {
@@ -208,10 +291,11 @@ class TaskService : Service() {
             if (answer == IPhoneService.TAKEN) return@use watched(label)
             if (answer != IPhoneService.OPENED) display = 0
         }
+        if (display == 0 && quiet) return@use "Stopped, because $label doesn't open out of sight."
         if (display == 0 && phone.launch(0, component) == IPhoneService.TAKEN) return@use watched(label)
         Work.update { it.copy(app = label, route = if (display == 0) Route.REAL else Route.HIDDEN) }
         step("Opened $label")
-        val hands = DisplayHands(phone, display, Actions.web(this, app))
+        val hands = DisplayHands(phone, display, Actions.web(this, app)) { getSystemService(KeyguardManager::class.java).isKeyguardLocked || !getSystemService(PowerManager::class.java).isInteractive }
         try {
             // A screen that turns off also stops the hidden display.
             @Suppress("DEPRECATION")
@@ -227,8 +311,10 @@ class TaskService : Service() {
                     display = 0
                     "Watching $label for you."
                 }
+                display != 0 && phone.changed(display, 0) == IPhoneService.GONE -> "Stopped, because you opened $label."
+                // Asked while the app is still there, to give it back otherwise.
+                done.lost && onwards(Work.now.value.goal) -> { handing = true; done.text }
                 display == 0 -> done.text
-                phone.changed(display, 0) == IPhoneService.GONE -> "Stopped, because you opened $label."
                 else -> giveBack(phone, display, component, app, done)
             }
         } finally { if (display != 0 && phone.asBinder().isBinderAlive) phone.leave(display) }
@@ -254,7 +340,14 @@ class TaskService : Service() {
 
     private suspend fun handOver(phone: IPhoneService, display: Int, component: String, app: String, done: Done): String {
         while (true) {
-            withTimeoutOrNull(KEEP_MS) { opened.receive() } ?: return "${done.text}\nIt waited ${KEEP_MS / 60_000} minutes, so I closed the app again."
+            if (withTimeoutOrNull(KEEP_MS) { opened.receive() } == null) {
+                // The user asked early and comes back later. The app doesn't have to run for that, because the steps can be done again.
+                phone.leave(display)
+                say("The app is closed again until the user comes back")
+                withTimeoutOrNull(LATER_MS) { opened.receive() } ?: return "${done.text}\nThat was a while ago, so ask again for how it is now."
+                phone.launch(0, component)
+                break
+            }
             // Nothing may be tapped in an app that the user is using.
             if (phone.changed(display, 0) == IPhoneService.GONE) return "Stopped, because you opened the app yourself. ${done.text}"
             when (phone.show(display)) {
@@ -268,7 +361,8 @@ class TaskService : Service() {
         step("Doing the same steps again on your screen")
         val hands = DisplayHands(phone, web = Actions.web(this, app))
         waitFor(hands, app)
-        Replay(done.acts, app, hands, ::say).run()?.let { return "I need you: $it" }
+        if (done.again != null) done.again.invoke(hands)?.let { return it }
+        else Replay(done.acts, app, hands, ::say, done.kind).run()?.let { return "I need you: $it" }
         return done.text + priceNow(phone, app, done)
     }
 
@@ -280,34 +374,52 @@ class TaskService : Service() {
     /** After the move the page can still load again, when the phone was folded meanwhile for example. */
     private suspend fun intact(hands: Hands, app: String, done: Done): Boolean {
         val button = (Outcome.of(done.text) as? Outcome.HandOff)?.button.orEmpty().replace(DIGITS, "#")
-        repeat(4) {
+        var tries = 0
+        // The notification shade or the lock screen can still be in front. That says nothing about the page, so it only counts after a while.
+        val end = System.currentTimeMillis() + 30_000
+        while (tries < 4) {
             delay(1_000)
-            val screen = runCatching { hands.read() }.getOrNull()?.takeIf { it.app == app } ?: return@repeat
+            val front = runCatching { hands.read() }.getOrNull()
+            if (front?.app != SYSTEM_UI || System.currentTimeMillis() > end) tries++
+            val screen = front?.takeIf { it.app == app } ?: continue
             if (button.isEmpty() || screen.items.any { it.label.replace(DIGITS, "#") == button }) return true
         }
         return false
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun work(goal: String, small: Boolean, thinking: Int, npu: Boolean): String {
-        val (label, packageName) = Actions.appIn(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
+    private suspend fun work(asked: String, small: Boolean, thinking: Int, npu: Boolean): String {
+        // Agent's page lets the user choose the app first. A request from elsewhere can come without one.
+        val fitting = if (Actions.appIn(this, asked) == null) choices(this, asked)?.second.orEmpty() else emptyList()
+        val goal = fitting.singleOrNull()?.let { Purpose.on(asked, it) } ?: asked
+        val (label, packageName) = Actions.appIn(this, goal) ?: return if (fitting.isEmpty()) "Name the app in your request, for example \"trên Grab\"." else "I need you: In which app? ${fitting.joinToString(", ")} can do that. Name one in your request."
         Phone.problem()?.let { return it }
+        Translate.prepare(this)
         val about = Profile.with(this, goal)
         val model = AtomicReference<Gemma.Loaded?>()
-        fun close() { model.getAndSet(null)?.engine?.close() }
-        fun engine() = checkNotNull(model.get()) { "Gemma was closed." }.engine
-        val ask = Ask { rules, situation, shape -> Gemma.decide(engine(), rules, situation, shape) }
+        fun close() { model.getAndSet(null)?.engine?.close(); Translate.close() }
+        val loading = CompletableDeferred<Unit>()
         return supervisorScope {
-            // The model loads and plans while the app opens, which takes about as long.
+            // It takes about 1 GB, so it only loads for a question. Most rides and orders have none.
+            val load = launch(start = CoroutineStart.LAZY) {
+                runCatching { if (npu) Gemma.openNpu(this@TaskService, small) else Gemma.open(this@TaskService, file = if (small) Gemma.small(this@TaskService) else Gemma.model(this@TaskService)) }
+                    .onSuccess { model.set(it); say("Loaded on ${it.backend} in ${it.loadMs} ms"); loading.complete(Unit) }.onFailure { loading.completeExceptionally(it) }
+            }
+            // Also when it was cancelled before it began, or a question would wait forever.
+            load.invokeOnCompletion { loading.completeExceptionally(it ?: IllegalStateException("Gemma didn't load.")) }
+            // The first question waits until the model has loaded.
+            fun engine(): Engine { load.start(); runBlocking { loading.await() }; return checkNotNull(model.get()) { "Gemma was closed." }.engine }
+            val ask = Ask { rules, situation, shape -> Gemma.decide(engine(), rules, situation, shape) }
+            // One that never began would keep this scope open.
+            suspend fun loaded() { if (load.isActive) load.join() else load.cancel() }
             val planned = async {
-                val loaded = if (npu) Gemma.openNpu(this@TaskService, small) else Gemma.open(this@TaskService, file = if (small) Gemma.small(this@TaskService) else Gemma.model(this@TaskService))
-                model.set(loaded)
-                say("Loaded on ${loaded.backend} in ${loaded.loadMs} ms")
                 val plan = Plan.make(goal, label, Profile.sorted(this@TaskService, ask), ask)
+                // These always have questions, so it loads while the app opens, which takes about as long.
+                if (plan.kind != Plan.Kind.RIDE && plan.kind != Plan.Kind.ORDER) load.start()
                 toEvent(plan, ask)
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
                 // Without thinking, a small model loses its way when it has to plan and act at once.
-                plan to if (thinking == 0) Walk(plan, ask, ::say) else null
+                plan to if (thinking == 0) Walk(plan, ask, ::say, Meaning(Translate)) else null
             }
             fun known(s: Screen) = planned.isCompleted && runCatching { planned.getCompleted().second?.knows(s) }.getOrNull() == true
             try {
@@ -316,14 +428,14 @@ class TaskService : Service() {
                         val (plan, walk) = planned.await()
                         plan.onStep = ::progress
                         step("Working in $label")
-                        if (walk != null) walk.run(packageName, hands).let { Done(it, walk.acts, walk.options) }
+                        if (walk != null) walk.run(packageName, hands).let { Done(it, walk.acts, walk.options, plan.kind, walk.lost) }
                         else Done(Task(about, packageName, hands, plan, { rules, situation -> Gemma.decide(engine(), rules, situation, thinking = thinking) }, ::say).run())
                         // Before the app waits for the user, which can take minutes. Never while the model still works.
-                    } finally { if (planned.isCompleted) close() }
+                    } finally { if (planned.isCompleted) { loaded(); close() } }
                 }
             } finally {
                 // It can't stop in the middle of a question or while it loads.
-                withContext(NonCancellable) { planned.cancelAndJoin() }
+                withContext(NonCancellable) { planned.cancelAndJoin(); loaded() }
                 close()
             }
         }
@@ -334,7 +446,7 @@ class TaskService : Service() {
         val (label, packageName) = Actions.appIn(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
         Phone.problem()?.let { return it }
         // Whoever started it.
-        if (Actions.personal(this, packageName)) return "What $label shows stays on this phone, so Gemini doesn't work in it."
+        if (Actions.personal(this, packageName) || here(this, goal)) return "What $label shows stays on this phone, so Gemini doesn't work in it."
         if (!Agy.signedIn(this)) return "Sign in to Gemini in Agent first."
         // So that Gemini only gets the lines that fit. The model is gone again before agy starts.
         if (Profile.unsorted(this) && Gemma.npuReady(this)) runCatching {
@@ -347,14 +459,14 @@ class TaskService : Service() {
             step("Gemini is working in $label")
             this.tools = tools
             val prompt = "${PhoneTools.RULES}\n\nGoal: $goal\n\nThe app is open."
-            val args = arrayOf("-p", prompt, "--output-format", "json", "--mode", "default") +
+            val args = arrayOf("-p", prompt, "--output-format", "json") +
                 if (model.isEmpty()) emptyArray() else arrayOf("--model", model)
             val r = McpServer(tools).use { server ->
                 Agy.withPhone(this, server.url, server.token) { check(!stopped); Agy.run(this, 300, *args) { agy = it } }
             }
             val reply = runCatching { JSONObject(r.out) }.getOrNull()
             say("Gemini took ${r.ms} ms in all, exit ${r.code}. ${r.err.take(300)}")
-            Done(tools.ended ?: reply?.optString("response")?.ifBlank { null } ?: "Gemini gave no answer. ${reply?.optString("error").orEmpty()}", tools.acts, tools.options)
+            Done(tools.ended ?: reply?.optString("response")?.ifBlank { null } ?: "Gemini gave no answer. ${reply?.optString("error").orEmpty()}", tools.acts, tools.options, tools.kind)
         }
     }
 
@@ -433,11 +545,21 @@ class TaskService : Service() {
         private const val AWAKE_MS = 6 * 60_000L
         private val DIGITS = Regex("\\d+")
         /** How long a finished app waits on the hidden display. */
-        private const val KEEP_MS = 10 * 60_000L
+        private const val KEEP_MS = 30 * 60_000L
+        /** How long Open works after that. */
+        private const val LATER_MS = 2 * 60 * 60_000L
+        private const val SYSTEM_UI = "com.android.systemui"
         private const val GOAL = "goal"
         private const val SMALL = "small"
         private const val NPU = "npu"
         private const val GEMINI = "gemini"
+        /** For phone tests: `am start-foreground-service -n <package>/.task.TaskService --es goal "..." --ez small true --ez npu true --ez quiet true`. */
+        private const val QUIET = "quiet"
+        private const val FALLBACK = "fallback"
+        /** Asks about the saved pages instead, as the `pages` probe does: `--es pages real,form,line,way`. */
+        private const val PAGES = "pages"
+        /** Only translates these lines, for tests: `--es words "Chọn điểm đón|mì xào"`. */
+        private const val WORDS = "words"
         private const val THINKING = "thinking"
         private const val NOTIFICATION = 2
 
@@ -457,24 +579,41 @@ class TaskService : Service() {
         fun hidden(ctx: Context) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).getBoolean("hidden", true)
         fun setHidden(ctx: Context, on: Boolean) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).edit().putBoolean("hidden", on).apply()
 
-        /**
-         * Whether Gemma does [goal] on the phone. It knows the way through a ride and is faster there, and what [Actions.personal]
-         * apps show stays on the phone. Everything else has to be found in the app, which only Gemini does well.
-         */
-        fun here(ctx: Context, goal: String): Boolean = calendar(ctx, goal) || Plan.saysRide(goal) && Gemma.npuReady(ctx) || Actions.appIn(ctx, goal)?.let { Actions.personal(ctx, it.second) } == true
+        /** Whether [goal] stays on the phone, whatever happens: it is about the calendar or the user's photos or mails, or names an app of [Actions.personal]. */
+        fun here(ctx: Context, goal: String): Boolean = own(ctx, goal) || Actions.appsIn(ctx, goal).any { Actions.personal(ctx, it.second) }
 
         /** Whether Agent answers [goal] from the calendar itself: no app is named, or only the calendar app. */
-        fun calendar(ctx: Context, goal: String) = Agenda.asks(goal) && !Watch.asked(goal) && Actions.appIn(ctx, goal)?.let { Actions.calendar(ctx, it.second) } != false
+        fun calendar(ctx: Context, goal: String) = !photos(ctx, goal) && !mails(ctx, goal) && Agenda.asks(goal) && !Watch.asked(goal) && Actions.appIn(ctx, goal)?.let { Actions.calendar(ctx, it.second) } != false
 
-        /** Starts the task with the model that fits it. */
-        fun begin(ctx: Context, goal: String) { if (here(ctx, goal)) start(ctx, goal, small = true, npu = true) else startGemini(ctx, goal, AGY_MODEL) }
+        /** Whether Agent searches Google Photos for [goal]: it asks for the user's own photos, and names no other app. */
+        fun photos(ctx: Context, goal: String) = Photos.asks(goal) && !Watch.asked(goal) && ctx.packageManager.getLaunchIntentForPackage(Photos.APP) != null &&
+            Actions.appsIn(ctx, goal).none { (label, app) -> app != Photos.APP && !label.equals("Camera", ignoreCase = true) }
+
+        /** Whether Agent looks through Gmail for [goal]: it asks for mails that the user has, and names no other app. */
+        fun mails(ctx: Context, goal: String) = Mails.asks(goal) && !photos(ctx, goal) && !Watch.asked(goal) && ctx.packageManager.getLaunchIntentForPackage(Mails.APP) != null &&
+            Actions.appsIn(ctx, goal).none { (label, app) -> app != Mails.APP && Purpose.named(label, goal) }
+
+        /** The apps that can do [goal] alike when it names none, the one chosen last first. Null when there is nothing to choose from. */
+        fun choices(ctx: Context, goal: String): Pair<Purpose, List<String>>? = if (photos(ctx, goal) || Watch.asked(goal)) null else
+            Purpose.of(goal, Actions.apps(ctx))?.let { (purpose, apps) -> purpose to apps.sorted().sortedByDescending { it == choice(ctx).getString(purpose.name, null) } }
+        fun chose(ctx: Context, purpose: Purpose, app: String) = choice(ctx).edit().putString(purpose.name, app).apply()
+        private fun choice(ctx: Context) = ctx.getSharedPreferences("choices", MODE_PRIVATE)
+
+        /** Whether Agent answers [goal] in a way of its own, without a model working in an app. None of it goes to Gemini. */
+        fun own(ctx: Context, goal: String) = photos(ctx, goal) || mails(ctx, goal) || calendar(ctx, goal)
+
+        /** Starts the task with Gemma on the phone. Gemini only gets it when Gemma finds nothing, or isn't on this phone. */
+        fun begin(ctx: Context, goal: String) {
+            val here = here(ctx, goal)
+            if (here || Gemma.npuReady(ctx)) start(ctx, goal, small = true, npu = true, fallback = !here) else startGemini(ctx, goal, AGY_MODEL)
+        }
 
         /** Gives the task to Gemini. An empty [model] is agy's own choice. */
         fun startGemini(ctx: Context, goal: String, model: String = "") = ContextCompat.startForegroundService(ctx,
             Intent(ctx, TaskService::class.java).putExtra(GOAL, goal).putExtra(GEMINI, model))
 
         /** [thinking] is how many tokens the model may think before each step. */
-        fun start(ctx: Context, goal: String, small: Boolean = false, thinking: Int = 0, npu: Boolean = false) = ContextCompat.startForegroundService(ctx,
-            Intent(ctx, TaskService::class.java).putExtra(GOAL, goal).putExtra(SMALL, small).putExtra(THINKING, thinking).putExtra(NPU, npu))
+        fun start(ctx: Context, goal: String, small: Boolean = false, thinking: Int = 0, npu: Boolean = false, fallback: Boolean = false) = ContextCompat.startForegroundService(ctx,
+            Intent(ctx, TaskService::class.java).putExtra(GOAL, goal).putExtra(SMALL, small).putExtra(THINKING, thinking).putExtra(NPU, npu).putExtra(FALLBACK, fallback))
     }
 }

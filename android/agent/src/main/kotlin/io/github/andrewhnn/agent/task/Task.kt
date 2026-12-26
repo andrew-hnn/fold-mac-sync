@@ -29,7 +29,7 @@ class Task(
         var failures = 0
         for (step in 1..MAX_STEPS) {
             val t0 = System.currentTimeMillis()
-            val screen = phone.look(app, say) ?: return if (phone.alive()) "I couldn't read the screen." else LOST
+            val screen = phone.look(app, say) ?: return phone.unread()
             val t1 = System.currentTimeMillis()
             if (screen.app != app) return "Stopped, because another app came to the front."
             Guard.stop(screen)?.let { return it }
@@ -73,7 +73,7 @@ class Task(
                 "tap" -> done += when {
                     target == null -> "tried to tap [${choice.id}], which isn't on the screen"
                     Guard.last(target, screen, plan.kind) -> "tried to tap \"${target.label}\". That tap is the user's. Use finish with status ready"
-                    Guard.never(target, screen) || plan.kind == Plan.Kind.LOOKUP && Guard.changes(target) -> "tried to tap \"${target.label}\", which isn't allowed"
+                    !Guard.taps(target, screen, plan.kind) -> "tried to tap \"${target.label}\", which isn't allowed"
                     target.label in dead -> "tried \"${target.label}\" again, which does nothing here"
                     taps.getOrDefault(target.label, 0) >= 2 -> "tried \"${target.label}\" a third time, which isn't allowed. Choose something else"
                     !phone.touch(target, app) { i, s -> Guard.taps(i, s, plan.kind) } -> "tried to tap \"${target.label}\", which moved or is gone"
@@ -85,8 +85,8 @@ class Task(
                 }
                 "type" -> done += when {
                     target?.field != true -> "tried to type, but [${choice.id}] isn't a text field"
-                    Guard.usersOwn(target) || plan.kind == Plan.Kind.LOOKUP && Guard.changes(target) -> "tried to type into \"${target.label}\", which isn't allowed"
-                    phone.find(target, app) { i, _ -> Guard.types(i, plan.kind) }?.let { phone.type(it.x, it.y, choice.text) } == true -> "typed \"${choice.text}\" and pressed Enter"
+                    !Guard.types(target, plan.kind) -> "tried to type into \"${target.label}\", which isn't allowed"
+                    phone.find(target, app) { i, _ -> Guard.types(i, plan.kind) }?.let { phone.type(it.x, it.y, choice.text, Guard.enters(it, plan.kind)) } == true -> "typed \"${choice.text}\" "
                     else -> "tried to type \"${choice.text}\", but the app didn't take it. Tap the field first"
                 }
                 "scroll_down" -> { phone.scroll(screen, 0.7, 0.3); done += "scrolled down" }

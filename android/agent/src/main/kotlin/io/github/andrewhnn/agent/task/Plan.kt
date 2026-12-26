@@ -1,6 +1,5 @@
 package io.github.andrewhnn.agent.task
 
-import org.json.JSONArray
 import org.json.JSONObject
 import java.text.Normalizer
 import java.time.LocalDateTime
@@ -18,14 +17,15 @@ class Plan(val kind: Kind, val goal: String) {
     /** What the goal asks for, as the model understood it. */
     var filled = JSONObject()
 
-    /** The steps in short, one for each of [rules]' numbers. For other goals they are the ones the model wrote. The notification shows them. */
+    /** The steps in short, one for each of [rules]' numbers, or the list that has to be true at the end, see [Wish]. The notification shows them. */
     val steps: List<String> get() = when (kind) {
         Kind.RIDE -> listOf("Set the destination", "Keep the pickup point", "Compare the rides", "Check price and wait", "Select the ride")
         Kind.ORDER -> listOf("Search", "Choose the item", "Choose the options", "Check the whole price", "Ready to add")
-        Kind.LOOKUP -> own() + "Read the answer"
-        Kind.OTHER -> own()
+        Kind.LOOKUP, Kind.OTHER -> wish.steps
     }
-    private fun own() = filled.optJSONArray("steps")?.let { a -> (0 until minOf(a.length(), 6)).map { a.optString(it).trim().take(60) } }.orEmpty().filter { it.isNotEmpty() }
+
+    /** What has to be true at the end of a look-up or any other goal that has no steps of its own. */
+    val wish: Wish get() = Wish.of(filled, goal, kind == Kind.LOOKUP)
 
     /** The step being worked on, from 1. It never goes back, so that the bar doesn't either. */
     var at = 0
@@ -47,19 +47,14 @@ class Plan(val kind: Kind, val goal: String) {
 - shop (text): the shop that makes it, when the user names one. Empty for the name of an app, such as Grab.
 - max_price (number): the most it may cost, in whole đồng.
 - max_minutes (number): the longest delivery time, in minutes."""
-        Kind.LOOKUP -> """- question (text): what the user wants to know. Write a day as its date. It is now ${now()}.
-- steps (list of texts): 1 to 4 short steps inside the app to the page that shows it, in order. The app is open already. Each step is one thing to open or choose. The last one opens the page to read."""
-        Kind.OTHER -> """- outcome (text): what the screen shows once the goal is reached.
-- steps (list of texts): 2 to 6 short steps inside the app, in order. The app is open already. Each step is one thing to open, choose or type. Opening a list and choosing from it are two steps. For the most popular, the newest or the best, choose the first line of the right list.
-- conditions (list of texts): everything the user asked to respect."""
+        Kind.LOOKUP, Kind.OTHER -> Wish.FORM
     }
 
     /** [form] as a schema. A ride and an order leave out what the user didn't say, so that nothing gets made up. */
     val shape = when (kind) {
         Kind.RIDE -> Shape.some("destination" to Shape.TEXT, "vehicle" to Shape.names(listOf("bike", "car")), "tier" to Shape.TEXT, "max_price" to Shape.NUMBER, "max_minutes" to Shape.NUMBER)
         Kind.ORDER -> Shape.some("item" to Shape.TEXT, "options" to Shape.TEXTS, "quantity" to Shape.NUMBER, "shop" to Shape.TEXT, "max_price" to Shape.NUMBER, "max_minutes" to Shape.NUMBER)
-        Kind.LOOKUP -> Shape.all("question" to Shape.TEXT, "steps" to Shape.TEXTS)
-        Kind.OTHER -> Shape.all("outcome" to Shape.TEXT, "steps" to Shape.TEXTS, "conditions" to Shape.TEXTS)
+        Kind.LOOKUP, Kind.OTHER -> Wish.SHAPE
     }
 
     val rules = when (kind) {
@@ -73,14 +68,14 @@ class Plan(val kind: Kind, val goal: String) {
 3. Open the item and choose the options in the form. For a choice the app requires and the form leaves open, keep what is selected, or take the plainest, and say so in the note.
 4. Set the quantity. The price of the whole must still fit the form.
 5. When the button that adds it to the basket is on the screen, finish as ready with that button. Leave the baskets that are already there alone."""
-        Kind.LOOKUP -> """1. Go to the page that shows the answer. The steps in the form are your own guess at the way. When the app is different, follow the app.
+        Kind.LOOKUP -> """1. Go to the page that shows what is wanted about the thing in the form, one page at a time.
 2. Only look. Change nothing, switch nothing on or off, send nothing, and type only to search.
 3. Check that the page is about the day and the things in the question. It is now ${now()}.
 4. Read the whole page, then finish as done with the answer. When the app doesn't show it, finish with a question."""
-        Kind.OTHER -> """1. Do only what the goal says, and change nothing else.
-2. The steps in the form are your own guess at the way. When the app is different, follow the app.
-3. When the tap that is left installs an app, finish as ready with that button. Before anything else that sends, posts, buys, books, deletes or changes a setting, finish with a question.
-4. When the screen shows the outcome in the form, finish as done."""
+        Kind.OTHER -> """1. Check the first screen before the first tap. When the thing in the form is as wanted already, finish as done.
+2. Find the thing by its name. Then set each of the details, and keep everything else as the app has it.
+3. The tap that installs, sends, posts, buys, books, deletes or changes a setting is the user's: finish as ready with that button.
+4. When the screen shows that the thing is as wanted, finish as done."""
     }
 
     val result = """- status (text): ready when only the user's last tap is left, done when nothing is left, ask when the user must decide something, failed when it can't be done.
@@ -111,8 +106,13 @@ class Plan(val kind: Kind, val goal: String) {
 
     /** The goal with the lines that fit this kind of task. What code fills in by itself isn't shown. */
     private fun with(about: List<About>): String {
-        told = about.filter { kind in it.type.kinds && kind != Kind.RIDE }.map { it.line }
-        return if (told.isEmpty()) goal else "$goal\n\nWhat the user told you about themselves, for what the goal leaves open:\n${told.joinToString("\n")}"
+        told = about.filter { kind in it.type.kinds && kind != Kind.RIDE && (kind == Kind.ORDER || About.needed(it.line, goal)) }.map { it.line }
+        return Pick.without(goal).let { said -> if (told.isEmpty()) said else "$said\n\nWhat the user told you about themselves, for what the goal leaves open:\n${told.joinToString("\n")}" }
+    }
+
+    /** Has the model fill in [form]. */
+    fun fill(ask: Ask, about: List<About> = emptyList()) {
+        json(ask("Turn a request into a form. $HOW_TO_FILL\n$form\nShape: one object with these fields", with(about), shape))?.let { filled = it }
     }
 
     private val limit = limit(goal)
@@ -135,6 +135,12 @@ class Plan(val kind: Kind, val goal: String) {
             "ready" -> "Nothing is tapped for this goal. Finish as done with the answer."
             "done" -> "Give the answer.".takeIf { text(r, "answer").isEmpty() }
             else -> null
+        }
+        if (r.optString("status") == "done" && (kind == Kind.RIDE || kind == Kind.ORDER)) return "The last tap is the user's, so finish as ready with that button."
+        if (r.optString("status") == "done" && kind == Kind.OTHER) {
+            wish.switch(screen)?.takeIf { wish.on != null && it.on != wish.on }?.let { return "\"${it.label}\" isn't as wanted yet. That switch is the user's tap, so finish as ready with it." }
+            if (wish.on != null && wish.switch(screen) != null || wish.shown(screen) != null || Walk.opens(goal) && screen.items.any { !it.target && Wish.same(it.label, wish.thing) }) return null
+            return "The screen doesn't show that the goal is reached. When one tap of the user is left, finish as ready with it. Otherwise finish as ask, and say what to check."
         }
         if (r.optString("status") != "ready") return null
         val button = number(r, "button")?.let(screen::item) ?: return "Give the id of the button for the last tap, from the newest screen."
@@ -170,22 +176,31 @@ class Plan(val kind: Kind, val goal: String) {
 
     companion object {
         const val KINDS = "- ride: a person is taken somewhere.\n- order: food, drinks or goods are bought.\n- lookup: the user wants to know something that an app shows, such as a schedule, a balance or the weather.\n- other: everything else, such as changing a setting, and unclear requests."
+        private val NOUN = Regex("^(?:my |the )?(?:latest|last|newest|most recent|recent|current|upcoming|today['’]s|tomorrow['’]s)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         const val HOW_TO_FILL = "Take every value from the goal, or from what the user told you about themselves. Include the fields that they mention."
 
-        /** The two calls a small model gets before it sees the screen. A goal it can't classify is treated with the most care. */
+        /** What a small model does before it sees the screen, in two calls, where code can't read the goal. A goal it can't classify is treated with the most care. */
         fun make(goal: String, app: String, about: List<About>, ask: Ask): Plan {
-            val answer = json(ask("Decide what a request is about.\n$KINDS\nShape: {\"kind\": \"ride\", \"order\", \"lookup\" or \"other\"}", "Request: $goal",
+            Said.read(goal, app)?.let { (kind, form) ->
+                val plan = Plan(kind, goal)
+                // How the user likes their food is for the model to put into words. A ride takes what it needs from there by itself.
+                if (kind == Kind.ORDER && about.any { it.type == About.Type.FOOD }) plan.fill(ask, about) else plan.filled = form
+                about.forEach { it.fill(plan) }
+                return plan
+            }
+            val answer = json(ask("Decide what a request is about.\n$KINDS\nShape: {\"kind\": \"ride\", \"order\", \"lookup\" or \"other\"}", "Request: ${Pick.without(goal)}",
                 Shape.all("kind" to Shape.names(Kind.entries.map { it.name.lowercase() }))))
-            val plan = Plan(kind(answer?.optString("kind").orEmpty()) ?: Kind.OTHER, goal)
-            json(ask("Turn a request into a form. $HOW_TO_FILL\n${plan.form}\nShape: one object with these fields", plan.with(about), plan.shape))?.let { plan.filled = it }
+            // "Latest conversation in ..." asks for nothing to be done, so it is only looked at.
+            val plan = Plan((kind(answer?.optString("kind").orEmpty()) ?: Kind.OTHER).let { if (it == Kind.OTHER && NOUN.containsMatchIn(goal)) Kind.LOOKUP else it }, goal)
+            // A line about the user can explain a word in the request, which only the model can put together.
+            val simple = if (plan.kind != Kind.LOOKUP && plan.kind != Kind.OTHER || about.any { plan.kind in it.type.kinds && About.needed(it.line, goal) }) null else Wish.read(goal, app, plan.kind == Kind.LOOKUP)
+            if (simple != null) plan.filled = simple else plan.fill(ask, about)
             about.forEach { it.fill(plan) }
             // A small model takes the app for the shop.
             if (plan.filled.optString("shop").trim().equals(app, ignoreCase = true)) plan.filled.put("shop", "")
-            // The app is open already, and a step for that would be looked for inside it.
-            plan.filled.optJSONArray("steps")?.let { all ->
-                val steps = (0 until all.length()).map { all.optString(it) }
-                plan.filled.put("steps", JSONArray().also { a -> steps.filterNot { OPENS.containsMatchIn(it) && it.contains(app, ignoreCase = true) && app.isNotEmpty() }.forEach { a.put(it) } })
-            }
+            // Or for the thing: "storage used, in Settings".
+            val wanted = text(plan.filled, "wanted")
+            if (wanted.isNotEmpty() && Wish.same(text(plan.filled, "thing"), app)) plan.filled.put("thing", wanted).put("wanted", "")
             return plan
         }
 
@@ -198,6 +213,17 @@ class Plan(val kind: Kind, val goal: String) {
             val date = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)
             return DAYS.entries.fold(text) { said, (days, words) -> words.replace(said) { "${it.value} (${at.plusDays(days).format(date)})" } }
         }
+        /** The words for a day in [goal]. */
+        fun days(goal: String) = (DAYS.values + WEEKDAYS).asSequence().flatMap { it.findAll(goal) }
+        /** Whether [text] names days, and none of them is the one in [goal]. A text without a day can be about any. */
+        fun otherDay(goal: String, text: String, at: LocalDateTime = LocalDateTime.now()): Boolean {
+            fun dates(s: String) = DAYS.flatMap { (n, words) -> words.findAll(s).map { at.toLocalDate().plusDays(n).dayOfWeek } } +
+                NAMES.flatMapIndexed { i, names -> names.findAll(s).map { java.time.DayOfWeek.of(i + 1) } }
+            val (wanted, there) = dates(goal).toSet() to dates(text).toSet()
+            return wanted.isNotEmpty() && there.isNotEmpty() && wanted.none { it in there }
+        }
+        private val NAMES = listOf("mon(?:day)?|thứ hai", "tue(?:s(?:day)?)?|thứ ba", "wed(?:nesday)?|thứ tư", "thu(?=,| ?\\d)|thurs(?:day)?|thứ năm", "fri(?:day)?|thứ sáu", "sat(?:urday)?|thứ bảy", "sun(?:day)?|chủ nhật").map(::day)
+        private val WEEKDAYS = day("(?:(?:next|this) )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:thứ (?:hai|ba|tư|năm|sáu|bảy)|chủ nhật)(?: tuần sau| này)?|next week|tuần sau|cuối tuần")
         private fun day(words: String) = Regex("(?<![\\p{L}])(?:$words)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private val DAYS = mapOf(-1L to day("yesterday|hôm qua"), 0L to day("today|tonight|hôm nay|tối nay"), 1L to day("(?<!day after )tomorrow|ngày mai|sáng mai|chiều mai|tối mai"), 2L to day("day after tomorrow|ngày kia"))
 
@@ -238,7 +264,6 @@ class Plan(val kind: Kind, val goal: String) {
             "cheapest" to Regex("(?<![\\p{L}])(?:cheapest|saver|rẻ nhất|tiết kiệm)(?![\\p{L}])", RegexOption.IGNORE_CASE),
             "premium" to Regex("(?<![\\p{L}])(?:premium|plus|vip|cao cấp|hạng sang|xịn)(?![\\p{L}])", RegexOption.IGNORE_CASE),
             "normal" to Regex("(?<![\\p{L}])(?:normal|standard|regular|loại thường|xe thường|(?:grab)?bike thường|bình thường|tiêu chuẩn)(?![\\p{L}])", RegexOption.IGNORE_CASE))
-        private val OPENS = Regex("^(?:open|launch|start|go to|mở|vào)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private val LIMIT = Regex("(?:dưới|không quá|tối đa|under|below|at most|no more than|less than|max)\\s*(\\d{1,3}(?:[.,]\\d{3})+|\\d+)\\s*(k(?![\\p{L}])|nghìn|ngàn)?")
         private val PRICE = Regex("(?<!\\d)\\d{1,3}(?:[.,]\\d{3})+")
     }

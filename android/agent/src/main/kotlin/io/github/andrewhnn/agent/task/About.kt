@@ -55,6 +55,9 @@ class About(val line: String, val type: Type, private val details: JSONObject = 
             return details?.let { About(line, Type.valueOf(named.uppercase()), it) }
         }
 
+        /** Whether [goal] uses the user's word that [line] explains. A question about the battery needs no address. */
+        fun needed(line: String, goal: String) = Wish.words(line.substringBefore(':')).any { it.length > 2 && it in Wish.words(goal) }
+
         private val NAMED = Regex("([^:]{1,30}):\\s*(\\S.*)")
         private fun same(a: String, b: String) = plain(a).let { it.isNotEmpty() && (it == plain(b) || it in Walk.SCHOOL && plain(b) in Walk.SCHOOL) }
         private fun plain(s: String) = Normalizer.normalize(s, Normalizer.Form.NFC).lowercase().trim()

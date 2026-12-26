@@ -142,7 +142,7 @@ fun TestsPage(intent: Intent, modifier: Modifier = Modifier) {
             "pages" -> start { say -> pages(ctx, intent.getStringExtra("vision") ?: "npu", intent.getIntExtra("width", 0), intent.getStringExtra("only").orEmpty(), say) }
             // --es only text|grouped|markdown|picture|pieces|both takes some of them, with commas between.
             // functions: what other apps offer and Agent allows. Runs nothing.
-            "functions" -> start { say -> Phone.use(ctx) { p -> Functions(p.functions(), p::call).offer().forEach { say("${it.level} ${it.function.app} ${it.line}") } } }
+            "functions" -> start { say -> Phone.use(ctx) { p -> Functions(p.functions(), call = p::call).offer().forEach { say("${it.level} ${it.function.app} ${it.line}") } } }
             // hidden: opens --es app <package> on a hidden display, leaves it alone for --ei wait N seconds, and moves it to the real one. No taps.
             "hidden" -> start { say -> hidden(ctx, intent.getStringExtra("app").orEmpty(), intent.getIntExtra("wait", 10), say) }
             "models" -> start { say -> say(Agy.run(ctx, 60, "models").run { "$out $err" }) }
@@ -214,9 +214,9 @@ private fun walk(ctx: Context, open: () -> Gemma.Loaded, goal: String, say: (Str
 
 /**
  * What Gemma E2B answers from one page, by what it gets to see. In test/pages, each case has a <name>.json from the screen probe, a <name>.png
- * of the same screen and a <name>.txt with the question, or "tap: " and a question for a line to tap. "real" asks as a look-up does, and "free" does so without a schema. [vision] is where pictures are read, [width] makes them smaller.
+ * of the same screen and a <name>.txt with the question, or "tap: " and a question for a line to tap. See "without" for its further lines. "real" asks as a look-up does, and "free" does so without a schema. [vision] is where pictures are read, [width] makes them smaller.
  */
-private fun pages(ctx: Context, vision: String, width: Int, only: String, say: (String) -> Unit) {
+internal fun pages(ctx: Context, vision: String, width: Int, only: String, say: (String) -> Unit) {
     val folder = ctx.getExternalFilesDir("test/pages")!!
     val cases = folder.listFiles { f -> f.name.endsWith(".txt") }.orEmpty().sortedBy { it.name }.map { it.nameWithoutExtension }
     // 140 tokens for a picture is the most this file offers, about 570 x 570 pixels. So "pieces" cuts the page into four.
@@ -225,20 +225,28 @@ private fun pages(ctx: Context, vision: String, width: Int, only: String, say: (
     try {
         say("Loaded in ${loaded.loadMs} ms. ${memory(ctx)}")
         for (case in cases) {
-            val question = File(folder, "$case.txt").readText().trim()
-            val screen = Screen.of(Node.parse(JSONObject(File(folder, "$case.json").readText())))
-            fun walk(ask: Ask) = Walk(Plan(Plan.Kind.LOOKUP, question).also { it.filled = JSONObject().put("question", question) }, ask, say)
+            val asked = File(folder, "$case.txt").readText().trim().lines()
+            val question = asked[0].trim()
+            val node = Node.parse(JSONObject(File(folder, "$case.json").readText()))
+            val screen = Screen.of(node)
             val think = Ask { rules, situation, shape -> Gemma.decide(loaded.engine, rules, situation, shape) }
+            val wish by lazy { Plan(Plan.Kind.LOOKUP, question).also { it.fill(think) }.filled }
+            fun walk(ask: Ask) = Walk(Plan(Plan.Kind.LOOKUP, question).also { it.filled = wish }, ask, say)
             val free = Ask { rules, situation, _ -> Gemma.decide(loaded.engine, rules, situation) }
+            // Further lines, such as "without: 31%", take the answer off the page. Then the only right answer is none.
+            val bare = asked.drop(1).filter { it.startsWith("without:") }.takeIf { it.isNotEmpty() }?.fold(node) { n, l -> n.without(l.removePrefix("without:").trim()) }?.let(Screen::of)
             fun time(name: String, ask: () -> String?) { val t0 = System.currentTimeMillis(); say("Page $case, $name: ${runCatching(ask).getOrElse { "failed: ${it.message}" }}, ${System.currentTimeMillis() - t0} ms") }
             if (question.startsWith("tap:")) {
                 val line = question.removePrefix("tap:").trim()
                 time("marks") { walk(think).lineOn(screen, line) }
+                if (bare != null) time("marks, not there") { walk(think).lineOn(bare, line) }
                 time("marks, free shape") { walk(free).lineOn(screen, line) }
-                time("no marks") { walk { rules, situation, shape -> think(rules.replace(Screen.LEGEND, "Each line that can be tapped has a number in brackets."), situation.replace(Regex("\\{[a-z]+\\}"), ""), shape) }.lineOn(screen, line) }
+                time("no marks") { walk(Ask { rules, situation, shape -> think(rules.replace(Screen.LEGEND, "Each line that can be tapped has a number in brackets."), situation.replace(Regex("\\{[a-z]+\\}"), ""), shape) }).lineOn(screen, line) }
                 continue
             }
             if (only.isEmpty() || "real" in only.split(',')) time("real") { walk(think).answerOn(screen) }
+            if (bare != null && (only.isEmpty() || "real" in only.split(','))) time("real, not there") { walk(think).answerOn(bare) }
+            if ("way" in only.split(',')) time("way") { walk(think).wayOn(bare ?: screen) }
             if (only.isEmpty() || "free" in only.split(',')) time("real, free shape") { walk(free).answerOn(screen) }
             val picture = File(folder, "$case.png").takeIf { it.exists() }?.let { listOf(picture(it, width)) }.orEmpty()
             val pieces = File(folder, "$case.png").takeIf { it.exists() }?.let(::pieces).orEmpty()

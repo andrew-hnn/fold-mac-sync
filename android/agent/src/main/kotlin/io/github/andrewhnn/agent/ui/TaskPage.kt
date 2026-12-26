@@ -31,7 +31,7 @@ fun TaskPage(work: Work, on: TaskActions, onBack: (() -> Unit)?, onRemove: (() -
                 if (work.app.isNotEmpty()) Words(work.app, color = look.soft)
             }
             WorkCard(work, on, live = onRemove == null)
-            if (work.options.isNotEmpty()) Options(work.options)
+            if (work.options.isNotEmpty()) Options(work.options, if (onRemove == null && work.outcome is Outcome.Question) ({ on.answer(work, it.pick, false) }) else null)
             if (work.steps.isNotEmpty()) Steps(work)
         }
         if (work.over) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {

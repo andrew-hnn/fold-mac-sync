@@ -87,6 +87,12 @@ jobs:
           path: android/agent/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@v5
+        with:
+          name: foldsync-watch-debug-apk
+          path: android/watch/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
       - name: Stop Gradle
         if: always()
         run: ./gradlew --stop || true

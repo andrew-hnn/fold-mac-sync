@@ -83,7 +83,7 @@ class FunctionsTest {
             {"AppFunctionRuntimeMetadata-$pkg":{"functionId":["com.example.Service#get"],"enabled":[2]}},
             {"AppFunctionStaticMetadata-$pkg":{"functionId":["com.example.Service#createNote"],"schemaName":["createNote"],"enabledByDefault":[false]}}]}"""
         val out = ShellFunctions { listed }.list()
-        assertFalse(out.contains("long"))
+        assertEquals("long", org.json.JSONArray(out).getJSONObject(0).getString("about"))
         assertEquals(2, org.json.JSONArray(out).length())
         val first = org.json.JSONArray(out).getJSONObject(0)
         assertEquals(pkg, first.getString("app"))
@@ -112,7 +112,7 @@ class FunctionsTest {
     @Test fun plainTextFromTheCommandIsAFailure() {
         for (out in listOf("Timed out", "Error executing app function: x (code 1001)", "")) {
             val shell = ShellFunctions { out }
-            val result = Functions("[]", shell::call).run(contacts, "{}")
+            val result = Functions("[]", call = shell::call).run(contacts, "{}")
             assertTrue(out, result is FunctionResult.Failed && result.private)
         }
     }

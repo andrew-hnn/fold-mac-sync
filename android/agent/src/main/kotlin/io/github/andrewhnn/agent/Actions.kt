@@ -1,6 +1,7 @@
 package io.github.andrewhnn.agent
 
 import android.Manifest
+import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -12,6 +13,7 @@ import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import io.github.andrewhnn.agent.task.HiddenScreen
+import io.github.andrewhnn.agent.task.Pick
 import java.time.LocalTime
 
 /** Carries out a [Command]. Calls stop at the dialer, so the user makes the call. */
@@ -22,27 +24,39 @@ object Actions {
     fun apps(ctx: Context): List<String> = launchers(ctx).map { it.loadLabel(ctx.packageManager).toString() }
 
     /** The installed app named in [text], as label and package. The longest name wins. */
-    fun appIn(ctx: Context, text: String): Pair<String, String>? = launchers(ctx)
+    fun appIn(ctx: Context, text: String): Pair<String, String>? = appsIn(ctx, text).maxByOrNull { it.first.length }
+    // A shop that the user picked can be called like another app.
+    fun appsIn(ctx: Context, said: String): List<Pair<String, String>> = Pick.without(said).let { text -> launchers(ctx)
         .map { it.loadLabel(ctx.packageManager).toString() to it.activityInfo.packageName }
-        .filter { (label, _) -> Regex("(?i)(?<![\\p{L}\\p{N}])${Regex.escape(label)}(?![\\p{L}\\p{N}])").containsMatchIn(text) }
-        .maxByOrNull { it.first.length }
+        .filter { (label, _) -> Regex("(?i)(?<![\\p{L}\\p{N}])${Regex.escape(label)}(?![\\p{L}\\p{N}])").containsMatchIn("$text ${text.replace(JOINED, " ")}") } }
+    /** "GrabBike" names Grab. */
+    private val JOINED = Regex("(?<=\\p{Ll})(?=\\p{Lu})")
 
-    /** The [app] with another one that shows some of its pages: a browser for an installed web app, Samsung's Device care for Settings. */
-    fun web(ctx: Context, app: String): Pair<String, String>? = when {
-        app == "com.android.settings" -> app to "com.samsung.android.lool"
+    /** The [app] with another one that shows some of its pages: a browser for an installed web app, Samsung's Device care and the search for Settings. */
+    fun web(ctx: Context, app: String): Pair<String, Set<String>>? = when {
+        app == "com.android.settings" -> app to setOf("com.samsung.android.lool", "com.android.settings.intelligence")
         app.startsWith("org.chromium.webapk.") -> runCatching {
             ctx.packageManager.getApplicationInfo(app, PackageManager.GET_META_DATA).metaData?.getString("org.chromium.webapk.shell_apk.runtimeHost")
-        }.getOrNull()?.let { app to it }
+        }.getOrNull()?.let { app to setOf(it) }
         else -> null
     }
 
+    /** Whether an app is known to show nothing private, so that Gemini may go on in it without being asked for. A kind of app that nobody thought of isn't. */
+    fun open(ctx: Context, app: String) = !personal(ctx, app) && (OPEN.containsMatchIn(app) ||
+        runCatching { ctx.packageManager.getApplicationInfo(app, 0).category }.getOrNull() in setOf(ApplicationInfo.CATEGORY_MAPS, ApplicationInfo.CATEGORY_NEWS, ApplicationInfo.CATEGORY_GAME, ApplicationInfo.CATEGORY_VIDEO, ApplicationInfo.CATEGORY_AUDIO))
+    private val OPEN = Regex("^com\\.(?:android\\.settings|android\\.vending|google\\.android\\.(?:apps\\.maps|youtube|deskclock|calculator)|sec\\.android\\.app\\.(?:clockpackage|popupcalculator)|samsung\\.android\\.lool|grabtaxi|sec\\.android\\.daemonapp|google\\.android\\.apps\\.weather)(?:$|\\.)")
+
     /**
      * Whether an app shows what should stay on the phone, so that Gemini never works in it: calendar, mail, messages, contacts, calls,
-     * pictures, files and social apps, and installed web apps, because those are usually a school's or a company's own. Android knows
-     * no kind for notes, health or banks.
+     * pictures, files and social apps, Agent itself, and installed web apps, because those are usually a school's or a company's own. Android knows
+     * no kind for notes, health, money or passwords, so those go by their names.
      */
-    fun personal(ctx: Context, app: String) = HiddenScreen.web(app) || PERSONAL.any { isA(ctx, app, it) } || ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_DIAL), 0).any { it.activityInfo.packageName == app } ||
-        runCatching { ctx.packageManager.getApplicationInfo(app, 0).category }.getOrNull() == ApplicationInfo.CATEGORY_SOCIAL
+    fun personal(ctx: Context, app: String) = app == ctx.packageName || HiddenScreen.web(app) || PERSONAL.any { isA(ctx, app, it) } ||
+        // Samsung's file app doesn't say that it is one, but it shows the downloads.
+        listOf(Intent.ACTION_DIAL, DownloadManager.ACTION_VIEW_DOWNLOADS).any { action -> ctx.packageManager.queryIntentActivities(Intent(action), 0).any { it.activityInfo.packageName == app } } ||
+        runCatching { ctx.packageManager.getApplicationInfo(app, 0).category }.getOrNull() == ApplicationInfo.CATEGORY_SOCIAL ||
+        PRIVATE.containsMatchIn("$app ${runCatching { ctx.packageManager.getApplicationInfo(app, 0).loadLabel(ctx.packageManager) }.getOrDefault("")}")
+    private val PRIVATE = Regex("(?i)bank|health|sức kh[oỏ]|fitness|medic|wallet|momo|zalopay|paypal|password|mật khẩu|authenticator|bitwarden|lastpass|keepass|proton|vneid|vssid|vietcom|techcom|vietin|sacom|bidv|\\btp ?b|(?<![\\p{L}])(?:notes?|notion|obsidian|onenote|evernote|keep|ghi chú|ví)(?![\\p{L}])")
     fun calendar(ctx: Context, app: String) = isA(ctx, app, Intent.CATEGORY_APP_CALENDAR)
     private fun isA(ctx: Context, app: String, category: String) =
         ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(category), 0).any { it.activityInfo.packageName == app }

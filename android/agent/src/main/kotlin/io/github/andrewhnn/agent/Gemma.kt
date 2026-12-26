@@ -16,6 +16,7 @@ import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.ResponseFormat
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
+import io.github.andrewhnn.agent.task.Shape
 import java.io.File
 
 /**
@@ -25,7 +26,7 @@ import java.io.File
 object Gemma {
     private const val TAG = "AgentGemma"
     const val FILE = "gemma-4-E4B-it.litertlm"
-    private const val URL = "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/$FILE"
+    const val URL = "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/$FILE"
     private const val MIN_BYTES = 3_400_000_000L
 
     /** Audio costs about 26 tokens per second, so 4096 holds about 2.5 minutes. 16384 crashed the Fold. */
@@ -156,15 +157,17 @@ Write texts in the language of the request."""
 
     /**
      * One decision, after at most [thinking] tokens of thought. Each step is a fresh conversation, so old screens don't
-     * fill the context. The answer has to fit [shape], a JSON schema, when there is one.
+     * fill the context. The answer has to fit [shape], a JSON schema, when there is one. Forcing it takes over a second longer on
+     * the NPU and answers no better, so it is only forced when the free answer doesn't fit.
      */
     fun decide(engine: Engine, rules: String, situation: String, shape: String? = null, thinking: Int = 0, pictures: List<ByteArray> = emptyList()): String {
-        if (shape != null && shapes) runCatching { return turn(engine, rules, situation, shape, thinking, pictures).also { refused = 0 } }
-            // Without it the answer is only asked for in words, which mostly works too.
-            .onFailure { Log.w("AgentProbe", "Failed with a schema: ${it.message}") }
-        return turn(engine, rules, situation, null, thinking, pictures).also {
-            // It works without, so the schema was the reason.
-            if (shape != null && shapes && ++refused == 3) { shapes = false; Log.w("AgentProbe", "No more schemas on this model") }
+        val free = turn(engine, rules, situation, null, thinking, pictures)
+        if (shape == null || !shapes || Shape.fits(free, shape)) return free
+        Log.i("AgentProbe", "The answer doesn't fit, so it is asked again with a schema")
+        return runCatching { turn(engine, rules, situation, shape, thinking, pictures) }.onSuccess { refused = 0 }.getOrElse {
+            Log.w("AgentProbe", "Failed with a schema: ${it.message}")
+            if (++refused == 3) { shapes = false; Log.w("AgentProbe", "No more schemas on this model") }
+            free
         }
     }
 
