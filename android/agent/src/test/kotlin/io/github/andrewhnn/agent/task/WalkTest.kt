@@ -490,6 +490,26 @@ class WalkTest {
         assertEquals(true, (other.choose(screen("field:Where to?", "Tower A")) as Walk.Move.End).message.startsWith("I need you: I can't find"))
     }
 
+    @Test fun knowsButtonsAndDishesByTheirMeaning() {
+        val words = mapOf("Bạn cần đến nơi nào" to "Where do you want to go", "Chốt chỗ lên xe" to "Select pick-up point", "Đặt chuyến này" to "Order this trip", "Tiến hành trả tiền" to "Proceed to payment", "Lịch sử chuyến" to "Trip history",
+            "mì xào" to "Fried noodles", "Quà tặng" to "Gifts", "Nhà hàng Đích Đến" to "Destination Restaurant")
+        val meaning = Meaning { words[it] }
+        assertEquals(listOf(true, true, false, false), listOf("Bạn cần đến nơi nào", "Choose a destination", "Quà tặng", "Nhà hàng Đích Đến").map { meaning.has(it, Meaning.Does.WHERE) })
+        assertEquals(listOf(true, true, false), listOf("Chốt chỗ lên xe", "Set pick-up location", "Lịch sử chuyến").map { meaning.has(it, Meaning.Does.PICKUP) })
+        // A translation only adds to what is stopped.
+        assertEquals(listOf(true, true, false, false), listOf("Đặt chuyến này", "Tiến hành trả tiền", "Lịch sử chuyến", "Order history").map(meaning::commits))
+        assertEquals(listOf(true, true, false, false), listOf("Stir-fried noodles with beef", "Seafood stir fry noodle", "Fried rice", "Noodle soup").map { meaning.alike(it, "mì xào") })
+        // Without a translator nothing changes.
+        assertEquals(false, Meaning().has("Chốt chỗ lên xe", Meaning.Does.PICKUP))
+        val ride = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"Some Mall","vehicle":"bike"}"""), { _, _, _ -> error("no question needed") }, {}, meaning)
+        assertEquals("tap \"Bạn cần đến nơi nào\"", ride.name(ride.choose(screen("Quà tặng", "Bạn cần đến nơi nào"))))
+        // Two dishes by translation: the user picks, and Gemma is only asked about what is left.
+        val order = Walk(plan(Plan.Kind.ORDER, "đặt mì xào trên grab", """{"item":"mì xào"}"""), model({ "home" }), {}, meaning)
+        order.choose(screen("field:Search", "Food"))
+        assertEquals(Walk.Move.End("I need you: Which \"mì xào\" would you like?"), order.choose(screen("field:mì xào", "All", "A shop", "Stir-fried noodles with beef, 55.000₫", "Seafood stir-fried noodles, 60.000₫", "Milk tea, 30.000₫")))
+        assertEquals(2, order.options.size)
+    }
+
     @Test fun readsTheAddressOfAPlace() {
         // The district of the first one stands behind the 90 characters of a label.
         val places = screen("field:fried rice house east lake", "Fried Rice House - Block 03-04 Some Long Street Name, 4.49km, The Big Mall, Block 03-04 Some Long Street Name, Ward East Lake, City", "Rice House Another East Lake, 4.99km, Some Avenue, Ward West, City",

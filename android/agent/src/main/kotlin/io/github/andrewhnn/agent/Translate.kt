@@ -1,0 +1,40 @@
+package io.github.andrewhnn.agent
+
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.Translator
+import com.google.mlkit.nl.translate.TranslatorOptions
+import io.github.andrewhnn.agent.task.English
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/** Google's small offline translator (ML Kit), Vietnamese to English. What it gets stays on the phone. Its model, about 30 MB, comes once over Wi-Fi. */
+object Translate : English {
+    private var translator: Translator? = null
+    @Volatile private var ready = false
+    /** Apps show the same lines on every page. */
+    private val known = ConcurrentHashMap<String, String>()
+
+    /** Gets the model if it is missing. Until then every line stays untranslated. */
+    @Synchronized fun prepare() {
+        if (ready || translator != null) return
+        val new = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.VIETNAMESE).setTargetLanguage(TranslateLanguage.ENGLISH).build())
+        translator = new
+        new.downloadModelIfNeeded(DownloadConditions.Builder().requireWifi().build())
+            .addOnSuccessListener { ready = true }
+            .addOnFailureListener { close() }
+    }
+
+    /** Frees its memory. */
+    @Synchronized fun close() { ready = false; translator?.close(); translator = null }
+
+    /** Not on the main thread. */
+    override fun of(text: String): String? {
+        val now = translator?.takeIf { ready } ?: return null
+        known[text]?.let { return it }
+        if (known.size > 2_000) known.clear()
+        return runCatching { Tasks.await(now.translate(text), 2, TimeUnit.SECONDS) }.getOrNull()?.also { known[text] = it }
+    }
+}

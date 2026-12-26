@@ -19,6 +19,7 @@ import io.github.andrewhnn.agent.History
 import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.MainActivity
 import io.github.andrewhnn.agent.Profile
+import io.github.andrewhnn.agent.Translate
 import io.github.andrewhnn.agent.pages
 import io.github.andrewhnn.agent.task.watch.Watch
 import io.github.andrewhnn.agent.task.watch.WatchService
@@ -122,11 +123,12 @@ class TaskService : Service() {
         fallback = intent?.getBooleanExtra(FALLBACK, false) ?: false
         handing = false
         val saved = intent?.getStringExtra(PAGES)
+        val words = intent?.getStringExtra(WORDS)
         old?.cancel()
         job = scope.launch {
             // It closes its app first.
             old?.join()
-            val result = try { if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
+            val result = try { if (words != null) "Done.".also { translate(words) } else if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
             if (stopped) return@launch // Another task can be running by now.
             say(result)
             Work.update { it.copy(outcome = Outcome.of(result), ask = null) }
@@ -141,6 +143,20 @@ class TaskService : Service() {
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    private suspend fun translate(lines: String) {
+        Translate.prepare()
+        val meaning = Meaning(Translate)
+        try {
+            // The first time, the model has to come first.
+            for (i in 1..60) if (Translate.of("có") == null) delay(1_000) else break
+            for (line in lines.split('|')) {
+                val t0 = System.nanoTime()
+                val english = Translate.of(line)
+                say("$line = $english, ${(System.nanoTime() - t0) / 1_000_000} ms, ${Meaning.Does.entries.filter { meaning.has(line, it) }}${if (meaning.commits(line)) " stops" else ""}")
+            }
+        } finally { Translate.close() }
     }
 
     /** Whether Gemini may go on with [goal] and can. */
@@ -364,9 +380,10 @@ class TaskService : Service() {
     private suspend fun work(goal: String, small: Boolean, thinking: Int, npu: Boolean): String {
         val (label, packageName) = Actions.appIn(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
         Phone.problem()?.let { return it }
+        Translate.prepare()
         val about = Profile.with(this, goal)
         val model = AtomicReference<Gemma.Loaded?>()
-        fun close() { model.getAndSet(null)?.engine?.close() }
+        fun close() { model.getAndSet(null)?.engine?.close(); Translate.close() }
         fun engine() = checkNotNull(model.get()) { "Gemma was closed." }.engine
         val ask = Ask { rules, situation, shape -> Gemma.decide(engine(), rules, situation, shape) }
         return supervisorScope {
@@ -379,7 +396,7 @@ class TaskService : Service() {
                 toEvent(plan, ask)
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
                 // Without thinking, a small model loses its way when it has to plan and act at once.
-                plan to if (thinking == 0) Walk(plan, ask, ::say) else null
+                plan to if (thinking == 0) Walk(plan, ask, ::say, Meaning(Translate)) else null
             }
             fun known(s: Screen) = planned.isCompleted && runCatching { planned.getCompleted().second?.knows(s) }.getOrNull() == true
             try {
@@ -518,6 +535,8 @@ class TaskService : Service() {
         private const val FALLBACK = "fallback"
         /** Asks about the saved pages instead, as the `pages` probe does: `--es pages real,form,line,way`. */
         private const val PAGES = "pages"
+        /** Only translates these lines, for tests: `--es words "Chọn điểm đón|mì xào"`. */
+        private const val WORDS = "words"
         private const val THINKING = "thinking"
         private const val NOTIFICATION = 2
 
