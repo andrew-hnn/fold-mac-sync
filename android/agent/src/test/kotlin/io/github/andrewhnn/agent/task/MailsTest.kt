@@ -64,6 +64,26 @@ class MailsTest {
         assertEquals(listOf("key 4", "swipe"), hands.done.drop(2))
     }
 
+    /** As Gmail on the Fold writes its rows. */
+    @Test fun readsTheDayBehindAWord() {
+        val hands = Fake(listOf(page("Search in emails", "Unread, Contact photo, Minh, Lunch on Dec 30, Are you free, at 15:44", "Profile image Bank, Your bill, Meet me at noon on 25 Dec", "Shop, Sale, Buy, at 09:10", "Old, Thing, Text, on 24 Dec")))
+        assertEquals("Answer: Fri 25 Dec: Minh, Lunch on Dec 30, Are you free\nFri 25 Dec: Bank, Your bill, Meet me at noon\nFri 25 Dec: Shop, Sale, Buy", find("mails from 25/12", hands))
+        // The last days are in the inbox already, so there is no search.
+        assertTrue(hands.done.toString(), hands.done.isEmpty())
+    }
+
+    @Test fun goesBackWhenTheListRolledTooFar() {
+        val hands = Fake(listOf(page("Shop, One, Text, at 09:10"), page("Shop, Three, Text, on 24 Dec", "Shop, Four, Text, on 23 Dec"), page("Shop, Two, Text, at 08:00", "Shop, Three, Text, on 24 Dec")))
+        assertEquals("Answer: Fri 25 Dec: Shop, One, Text\nFri 25 Dec: Shop, Two, Text", find("mails from 25/12", hands))
+        assertEquals(listOf("swipe", "swipe"), hands.done)
+    }
+
+    @Test fun doesNotTakeAListItCannotReadForNoMails() {
+        assertTrue(find("find my mails about invoice", Fake(listOf(inbox, field, page("field:invoice", "Shop, Invoice, Dear customer", "Bank, Invoice, Hello")))).startsWith("I need you: I can't read"))
+        assertEquals("Answer: I found no mails about “invoice” in Gmail.", find("find my mails about invoice", Fake(listOf(inbox, field, page("field:invoice", "No results")))))
+        assertEquals("Answer: Tue 22 Dec: Shop, Invoice, No results yet", find("find my mails about invoice", Fake(listOf(inbox, field, page("field:invoice", "Shop, Invoice, No results yet, on 22 Dec")))))
+    }
+
     @Test fun saysHowFarItGot() {
         val hands = Fake(listOf(inbox, field, page("field:after", "No results"), inbox))
         assertEquals("Answer: I found no mails from 10 December 2026 in Gmail.\nI didn't get as far back as 10 December 2026, so there can be more.", find("mails from 10/12", hands))

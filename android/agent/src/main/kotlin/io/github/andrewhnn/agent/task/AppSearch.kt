@@ -8,13 +8,14 @@ import kotlinx.coroutines.ensureActive
  * Types something into the search of an [app] that the user knows as [name], and waits for the results. Code finds the way by the names
  * that a search has, and taps nothing but the search and what closes a notice.
  */
-class AppSearch(private val hands: Hands, private val app: String, private val name: String, private val say: (String) -> Unit, private val settleMs: Long = SETTLE_MS) {
+class AppSearch(private val hands: Hands, private val app: String, private val name: String, private val say: (String) -> Unit, private val settleMs: Long = SETTLE_MS,
+    /** How long the results have to stay the same before they count. */ private val quietMs: Long = settleMs / 2) {
     /** What to tell the user after [run] gave null. */
     var failed = ""
         private set
 
-    /** The page with the results of [query], or null when it didn't get there. */
-    suspend fun run(query: String): Screen? {
+    /** The page with the results of [query], or null when it didn't get there. It doesn't wait any longer for a page that is [sure]. */
+    suspend fun run(query: String, sure: (Screen) -> Boolean = { false }): Screen? {
         var tapped = false
         var backs = 0
         repeat(STEPS) {
@@ -29,7 +30,7 @@ class AppSearch(private val hands: Hands, private val app: String, private val n
                 field != null && (tapped || Guard.searches(field)) -> {
                     val now = hands.find(field, app) { i, _ -> asks(i) } ?: return@repeat
                     say("Typing the search")
-                    if (hands.type(now.x, now.y, query, true)) return results(before)
+                    if (hands.type(now.x, now.y, query, true)) return results(before, sure)
                     hands.tap(now.x, now.y)
                 }
                 notice != null -> hands.touch(notice, app) { i, s -> Guard.closes(i.label) && !Guard.rings(s) }
@@ -51,7 +52,7 @@ class AppSearch(private val hands: Hands, private val app: String, private val n
     }
 
     /** Waits for the answer. An app can think for some seconds, and shows its suggestions meanwhile. */
-    private suspend fun results(before: String): Screen? {
+    private suspend fun results(before: String, sure: (Screen) -> Boolean): Screen? {
         hands.settle(before, settleMs)
         val end = System.currentTimeMillis() + WAIT_MS
         var last = ""
@@ -64,7 +65,8 @@ class AppSearch(private val hands: Hands, private val app: String, private val n
             if (now != last) since = time
             last = now
             val busy = screen.spins || screen.loading || screen.items.any { THINKS.containsMatchIn(it.label) }
-            if (!busy && time - since >= settleMs / 2 || time >= end)
+            if (now != before && sure(screen)) return screen
+            if (!busy && time - since >= quietMs || time >= end)
                 return if (now == before) fail("I need you: $name didn't take the search. Open it and tap search on the keyboard.") else screen
             delay(CHECK_MS)
         }
@@ -74,7 +76,7 @@ class AppSearch(private val hands: Hands, private val app: String, private val n
 
     companion object {
         /** Whether [page] says that the search found nothing. */
-        fun nothing(page: Screen) = page.items.any { !it.field && NONE.containsMatchIn(it.label) }
+        fun nothing(page: Screen) = page.items.any { !it.field && NONE.containsMatchIn(it.text) }
 
         /** A field to search in. Google words it as a question to it, which [Guard.searches] takes for a message. */
         private fun asks(i: Screen.Item) = i.field && !WRITES.containsMatchIn(i.text)
@@ -83,7 +85,7 @@ class AppSearch(private val hands: Hands, private val app: String, private val n
         private val SEARCH = Regex("(?:search|tìm kiếm|tìm)(?: (?:(?:in|your) )?(?:(?:e-?)?mails?|photos?)| (?:trong )?(?:thư|email|ảnh))?|(?:ask|hỏi)(?: photos)?", RegexOption.IGNORE_CASE)
         private val WRITES = Regex("comment|message|caption|album|title|description|say something|compose|subject|bình luận|tin nhắn|chú thích|mô tả|tiêu đề|nói gì|soạn|chủ đề", RegexOption.IGNORE_CASE)
         private val THINKS = Regex("^(?:thinking|searching|looking|loading|finding|gathering|đang (?:tìm|nghĩ|tải|suy nghĩ))(?![\\p{L}])", RegexOption.IGNORE_CASE)
-        private val NONE = Regex("no (?:results|photos|matches|items|e?mails|messages)(?![\\p{L}])|(?:couldn['’]t|could not|didn['’]t|can['’]t) find|nothing (?:found|in )|không (?:có|tìm thấy) (?:kết quả|ảnh|mục|hình|thư|email)|không tìm thấy", RegexOption.IGNORE_CASE)
+        private val NONE = Regex("no (?:results|photos|matches|items|e?mails|messages)(?![\\p{L}])|(?:couldn['’]t|could not|didn['’]t|can['’]t) find|(?:doesn['’]t|does not|don['’]t|do not) (?:have|contain) any(?![\\p{L}])|nothing (?:found|in )|không (?:có|tìm thấy) (?:kết quả|ảnh|mục|hình|thư|email)|không tìm thấy", RegexOption.IGNORE_CASE)
 
         const val SETTLE_MS = 3_000L
         private const val STEPS = 10

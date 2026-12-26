@@ -24,21 +24,26 @@ class Mails(private val goal: String, private val today: LocalDate = LocalDate.n
         if (past == null) {
             if (about.isEmpty()) return "I need you: Which mails do you mean? Name a day, a sender or a word in them."
             val page = search.run(about) ?: return search.failed
-            return answer(if (AppSearch.nothing(page)) emptyList() else mails(page, today), about, "")
+            val found = mails(page, today)
+            // A mail can say "no results" too, so that only counts on a page without any.
+            return if (found.isEmpty() && !AppSearch.nothing(page)) UNREAD else answer(found, about, "")
         }
         val days = "from ${DAY.format(past.first)}" + if (past.first == past.last) "" else " to ${DAY.format(past.last)}"
-        // Gmail documents these words for its own accounts only. The days in the list show whether they worked.
-        val page = search.run("after:${QUERY.format(past.first)} before:${QUERY.format(past.last.plusDays(1))}") ?: return search.failed
         val first = past.first
+        // The last days are near the top of the inbox, which is open already.
+        val near = if (first >= today.minusDays(NEAR)) mails(search.look() ?: return search.failed, today) else emptyList()
+        // Gmail documents these words for its own accounts only. The days in the list show whether they worked.
+        val page = if (near.isNotEmpty()) null else search.run("after:${QUERY.format(past.first)} before:${QUERY.format(past.last.plusDays(1))}") ?: return search.failed
         var short = false
-        val found = mails(page, today).takeIf { all -> all.isNotEmpty() && all.all(::fits) }?.let { more(it, search, hands) { list -> list.isEmpty() } }
+        val found = page?.let { mails(it, today) }?.takeIf { all -> all.isNotEmpty() && all.all(::fits) }?.let { more(it, search, hands) { list -> list.isEmpty() } }
             ?: run {
-                say("Going through the inbox instead")
-                // Out of the results, and out of the search.
-                hands.back()
-                val inbox = search.look() ?: return search.failed
-                val start = mails(inbox, today).ifEmpty { hands.back(); mails(search.look() ?: return search.failed, today) }
-                if (start.isEmpty()) return "I need you: I can't read the list of mails in Gmail."
+                say("Going through the inbox")
+                val start = near.ifEmpty {
+                    // Out of the results, and out of the search.
+                    hands.back()
+                    mails(search.look() ?: return search.failed, today).ifEmpty { hands.back(); mails(search.look() ?: return search.failed, today) }
+                }
+                if (start.isEmpty()) return UNREAD
                 val all = more(start, search, hands) { list -> list.isNotEmpty() && list.last().day < first }
                 short = all.minOf { it.day } > first
                 all.filter(::fits)
@@ -57,13 +62,21 @@ class Mails(private val goal: String, private val today: LocalDate = LocalDate.n
         repeat(PAGES) {
             if (enough(last)) return all.toList()
             currentCoroutineContext().ensureActive()
-            val screen = search.look() ?: return all.toList()
-            hands.scroll(screen, 0.75, 0.3)
-            hands.settle(screen.outline(), settleMs)
-            last = mails(search.look() ?: return all.toList(), today)
+            last = page(search, hands, 0.8, 0.25) ?: return all.toList()
+            val jumped = last.isNotEmpty() && last.none { it in all }
             if (!all.addAll(last)) return all.toList()
+            // It rolled on past some mails, so back a little.
+            if (jumped) all.addAll(page(search, hands, 0.35, 0.7) ?: return all.toList())
         }
         return all.toList()
+    }
+
+    /** The mails after a slow swipe, which doesn't roll far. */
+    private suspend fun page(search: AppSearch, hands: Hands, from: Double, to: Double): List<Mail>? {
+        val s = search.look() ?: return null
+        hands.swipe(s.width / 2, (s.height * from).toInt(), s.width / 2, (s.height * to).toInt(), SWIPE_MS)
+        hands.settle(s.outline(), settleMs)
+        return mails(search.look() ?: return null, today)
     }
 
     private suspend fun Hands.back() { val before = read().outline(); key(KEY_BACK); settle(before, settleMs) }
@@ -109,9 +122,15 @@ Shape: {"ids": [<numbers>]}""", "Mails:\n${part.mapIndexed { i, m -> "[${i + 1}]
         fun mails(s: Screen, today: LocalDate): List<Mail> = s.rows().mapNotNull { row ->
             val parts = row.text.split(" | ", ", ").map { it.trim() }.filter { it.any(Char::isLetterOrDigit) }
             // The text of a mail can name a day too. Its own is the last one.
-            val at = parts.indexOfLast { day(it, today) != null }
-            if (at < 0 || parts.size < 3) null else Mail(parts.filterIndexed { i, p -> i != at && !STATE.matches(p) }.distinct().joinToString(", "), day(parts[at], today)!!)
+            val at = parts.indexOfLast { dated(it, today) != null }
+            if (at < 0 || parts.size < 3) return@mapNotNull null
+            val (before, day) = dated(parts[at], today)!!
+            Mail((parts.take(at).map { it.replace(PICTURE, "") } + before + parts.drop(at + 1)).filter { it.isNotEmpty() && !STATE.matches(it) }.distinct().joinToString(", "), day)
         }
+
+        /** What [part] says before its day, and that day. Gmail ends a mail with "at 15:44" or "on 25 Dec", and other lists only have the time or the day. */
+        private fun dated(part: String, today: LocalDate): Pair<String, LocalDate>? = day(part, today)?.let { "" to it }
+            ?: AT.findAll(part).firstNotNullOfOrNull { at -> day(part.substring(at.range.last + 1).trim(), today)?.let { part.substring(0, at.range.first).trim() to it } }
 
         /** The day that a list writes as "14:05", "2:05 PM", "Dec 22", "22 thg 12" or "22/12/2025". */
         fun day(s: String, today: LocalDate): LocalDate? {
@@ -134,12 +153,18 @@ Shape: {"ids": [<numbers>]}""", "Mails:\n${part.mapIndexed { i, m -> "[${i + 1}]
             "tìm|xem|cho|mở|đọc|kiếm|hãy|giúp|những|các|cái|tất cả|của|tôi|mình|đã|được|nhận|gửi|từ|về|ngày|vào|hôm|trong|có|nào|không|gì|là|đến|tới|bởi|ai")
         /** How a list marks a mail for a screen reader. */
         private val STATE = Regex("(?:un)?read|(?:not )?starred|important|chưa đọc|đã đọc|(?:chưa |đã )?gắn dấu sao|quan trọng", RegexOption.IGNORE_CASE)
+        /** The picture of the sender, which can stand before the name. */
+        private val PICTURE = Regex("^(?:(?:contact|profile|sender)(?:['’]s)? (?:image|photo|picture|icon)|ảnh (?:hồ sơ|liên hệ|đại diện))(?: (?:for|of|của)(?![\\p{L}]))?[ :]*", RegexOption.IGNORE_CASE)
+        private val AT = Regex("(?<![\\p{L}\\p{N}])(?:at|on|lúc|vào|ngày)\\s+", RegexOption.IGNORE_CASE)
         private val TIME = Regex("\\d{1,2}:\\d{2}(?:[  ]?(?:am|pm|sa|ch))?", RegexOption.IGNORE_CASE)
         private val DATE = Regex("\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|\\p{L}{3,9}\\.? \\d{1,2}(?:,? \\d{4})?|\\d{1,2} (?:\\p{L}{3,9}\\.?|(?:thg|tháng) \\d{1,2})(?:,? \\d{4})?|yesterday|hôm qua", RegexOption.IGNORE_CASE)
 
         private val DAY = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
         private val QUERY = DateTimeFormatter.ofPattern("yyyy/M/d")
+        private const val UNREAD = "I need you: I can't read the list of mails in Gmail. Open it to look yourself."
         private const val PAGES = 40
+        private const val NEAR = 2L
+        private const val SWIPE_MS = 700
         private const val MOST = 8
         private const val LINE = 180
         private const val ROOM = 4_000

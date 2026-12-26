@@ -9,7 +9,7 @@ import java.util.Locale
  * search the whole library, so Agent types the question there and leaves the results open. Code does all of it: no model sees a photo or
  * the page.
  */
-class Photos(goal: String, today: LocalDate = LocalDate.now(), private val settleMs: Long = AppSearch.SETTLE_MS) {
+class Photos(goal: String, private val today: LocalDate = LocalDate.now(), private val settleMs: Long = AppSearch.SETTLE_MS) {
     private val past = Past.of(goal, today)
     private val about = past?.rest ?: Past.plain(goal)
     private val me = ME.containsMatchIn(about)
@@ -35,11 +35,21 @@ class Photos(goal: String, today: LocalDate = LocalDate.now(), private val settl
 
     /** Searches in the app that is open on [hands], and stays on the page with the results. */
     suspend fun search(hands: Hands, app: String, say: (String) -> Unit): End {
-        val search = AppSearch(hands, app, "Google Photos", say, settleMs)
-        val page = search.run(query) ?: return End(search.failed, false)
+        val search = AppSearch(hands, app, "Google Photos", say, settleMs, settleMs * 3 / 2)
+        // Google Photos first shows something else for some seconds, so only a clear answer ends the waiting early.
+        val page = search.run(query) { AppSearch.nothing(it) || days(it).any(::fits) } ?: return End(search.failed, false)
+        val shown = days(page)
         return if (AppSearch.nothing(page)) End("Answer: Google Photos found no $said.", false)
+            // It shows its nearest photos when there are none of that day.
+            else if (past != null && shown.isNotEmpty() && shown.none(::fits)) End("Done. I searched Google Photos for $said, but the photos it shows first are from other days. Open it to see them.", true)
             else End("Done. I searched Google Photos for $said. Open it to see them.", true)
     }
+
+    private fun fits(day: LocalDate) = past != null && day in past.first..past.last
+
+    /** The days of the photos on [page], which Google Photos names for screen readers: "Photo taken on Dec 10, 2026, 3:04 PM". */
+    private fun days(page: Screen): List<LocalDate> = page.items.filter { !it.field && TAKEN.containsMatchIn(it.text) }
+        .mapNotNull { i -> Past.of(i.text.replace("thg", "tháng"), today)?.takeIf { it.first == it.last }?.first }
 
     companion object {
         const val APP = "com.google.android.apps.photos"
@@ -53,11 +63,10 @@ class Photos(goal: String, today: LocalDate = LocalDate.now(), private val settl
                 (listOf(ME, MY, IN_PHOTOS).any { it.containsMatchIn(said) } || Past.of(goal, LocalDate.now()) != null)
         }
 
-        /** A field to search in. Google words it as a question to it, which [Guard.searches] takes for a message. */
-
         private fun words(any: String) = Past.words(any)
         private const val NOUN = "photos?|pictures?|pics?|images?|selfies?|screenshots?|videos?|ảnh|hình(?: ảnh)?|tấm ảnh|bức ảnh|video"
         private val PHOTOS = words(NOUN)
+        private val TAKEN = Regex("(?<![\\p{L}])(?:taken|recorded|captured|chụp|quay)(?![\\p{L}])", RegexOption.IGNORE_CASE)
         private val IN_PHOTOS = words("(?:(?:on|in|from|using|with|trên|trong|ở|bằng|từ) )?(?:my |the )?google (?:photos|ảnh)(?: app)?|(?:on|in|trên|trong) (?:the )?photos(?: app)?")
         private val ME = words("(?:of|with|has|have|showing) (?:just |only )?(?:me|myself)|(?:i am|i'm|am i) in|(?:me|i) in (?:them|it)|có (?:mặt )?(?:tôi|mình|tui)|(?:chụp|của) (?:chính )?(?:mình tôi|bản thân)|(?:ảnh|hình) (?:chụp )?(?:tôi|mình)")
         private val MY = words("my|mine|i (?:took|take|shot|have)|(?:tôi|mình|tui|em|anh) (?:đã )?chụp|của (?:tôi|mình|tui|(?:em|anh)(?! (?:gái|trai|họ|ấy|em|chị)))")
