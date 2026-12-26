@@ -110,7 +110,8 @@ the phone; Google keeps what it got by its own rules. agy can search the web, bu
 To test Gemini's part without the screen: `adb shell setprop log.tag.AgentProbe DEBUG`, then `am start-foreground-service -n
 io.github.andrewhnn.agent/.AgyService -a ask --es question "..."` and read the log tag `AgentProbe`. `--es conversation <id>` asks on, and `-a stop` stops it.
 Such a test leaves nothing in the chat.
-On the Fold on 26 December the first words came after 5 s, or 10 s with a web search. The calendar from the chat and the rules above aren't tested there yet.
+On the Fold on 26 December the first words came after 5 s, or 10 s with a web search. The rules refused writing a file, running
+`ls` and reading a file there; opening an address wasn't tried, because Gemini said it has no tool for it. The calendar from the chat isn't tested there yet.
 Questions about the screen's memory come once that part is merged, and stay on the phone as well.
 
 ## Photos

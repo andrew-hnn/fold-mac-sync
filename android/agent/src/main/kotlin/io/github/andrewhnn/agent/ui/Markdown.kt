@@ -87,5 +87,6 @@ object Markdown {
     private const val ADDRESS = "https?://[^\\s)\\]>\"]+"
     private val LINK = Regex("\\[([^\\]]+)]\\(($ADDRESS)[^)]*\\)")
     private val BARE = Regex("$ADDRESS(?<![.,;:!?*])")
-    private val INLINE = Regex("\\*\\*(?=\\S)(.+?)(?<=\\S)\\*\\*|`([^`]+)`|\\[([^\\]]+)]\\($ADDRESS[^)]*\\)|(?<![\\p{L}\\p{N}*])\\*(?=[^\\s*])([^*]+?)(?<=\\S)\\*(?![\\p{L}\\p{N}*])", RegexOption.DOT_MATCHES_ALL)
+    // A link to a file of agy's own leads nowhere for the user, so only its name stays.
+    private val INLINE = Regex("\\*\\*(?=\\S)(.+?)(?<=\\S)\\*\\*|`([^`]+)`|\\[([^\\]]+)]\\([^)\\s]+[^)]*\\)|(?<![\\p{L}\\p{N}*])\\*(?=[^\\s*])([^*]+?)(?<=\\S)\\*(?![\\p{L}\\p{N}*])", RegexOption.DOT_MATCHES_ALL)
 }
