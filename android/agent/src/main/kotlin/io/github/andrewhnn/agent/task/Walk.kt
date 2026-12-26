@@ -294,6 +294,8 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
 
     private fun place(s: Screen): Move? {
         val to = want("destination").ifEmpty { return Move.End("I need you: Where do you want to go?") }
+        // The user chose it from the list of an earlier run.
+        if (picked != null) s.items.firstOrNull { !it.field && fresh(it) && head(it) == plain(picked.name) && address(it) == picked.shop }?.let { return go(it) }
         named(s)?.let {
             if (plain(to) !in PERSONAL) far(listOf(it))?.let { ask -> return ask }
             // A saved place in another city is probably an old one. Then a recent place can still fit.
@@ -309,11 +311,11 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             if (!typed && field != null) { typed = true; waits = 0; return Move.Type(field, to) }
             // What is shown before a search is the app's own idea of where to go.
             if (!typed) return if (waits++ < 3) Move.Wait else null
-            val fits = s.items.filter { !it.field && fresh(it) && named(it.label, to) }
+            // The address counts too, and [Screen.Item.label] can end before the district.
+            val fits = s.items.filter { !it.field && fresh(it) && named(it.text, to) }
             if (fits.isEmpty()) return if (waits++ < 3) Move.Wait else Move.End("I need you: I can't find \"$to\" in this app. What is the place called there, or what is its address?")
             far(fits)?.let { return it }
-            fits.singleOrNull()?.let { return go(it) }
-            return pick(fits, "Which line is the place \"$to\"? Take the one whose name matches best.", s)?.let(::go) ?: Move.End("I need you: Which one is \"$to\"? There is ${fits.take(4).joinToString("; ") { first(it) }}.")
+            return closest(s, fits, to)
         }
         // Only the user knows which place this is, so a search would find someone else's school.
         if (!saved) { saved = true; tap(s, "Which line opens the user's saved places?")?.let { return it } }
@@ -328,6 +330,28 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         note = "took a recent place for \"$to\"" + if (farAway.isEmpty()) "" else ", because $farAway"
         return go(guess)
     }
+
+    /** The one of [fits] with the most words of [to], first in all it says and then in its name. The user chooses between branches that are apart. */
+    private fun closest(s: Screen, fits: List<Screen.Item>, to: String): Move {
+        val asked = Wish.words(to).distinct()
+        fun has(text: String) = Wish.words(text).toSet().let { there -> asked.count { it in there } }
+        val near = fits.filter { (km(it.text) ?: 0.0) <= TOO_FAR_KM }
+        val most = near.maxOf { has(it.text) }
+        val best = near.filter { has(it.text) == most }.let { all -> val named = all.maxOf { has(first(it)) }; all.filter { has(first(it)) == named } }
+        if (most < asked.size) note = "check that this is \"$to\""
+        best.singleOrNull()?.let { return go(it) }
+        val away = best.mapNotNull { km(it.text) }
+        // All of them are called that, and they aren't doors of one building.
+        if (most == asked.size && away.isNotEmpty() && away.max() - away.min() > ONE_PLACE_KM) {
+            options = best.distinctBy { head(it) to address(it) }.take(CHOICES).map { Option(first(it), listOfNotNull(km(it.text)?.let { d -> "$d km" }, address(it).ifEmpty { null }).joinToString(", "), pick = Pick(first(it), address(it), null).toString()) }
+            return Move.End("I need you: Which \"$to\" do you mean?")
+        }
+        val line = pick(best.map { it.copy(label = it.text) }, "Which line is the place \"$to\"? Take the one whose name and address match best.", s)
+        return best.firstOrNull { it.id == line?.id }?.let(::go) ?: Move.End("I need you: Which one is \"$to\"? There is ${best.take(4).joinToString("; ") { first(it) }}.")
+    }
+
+    /** What stands under the name of a place, without how far it is. */
+    private fun address(i: Screen.Item) = i.text.substringAfter(first(i)).replace(AWAY, "").trim { !it.isLetterOrDigit() }.replace('"', '\'').take(80).trim()
 
     /** A place with the right name can be in another part of the country. */
     private fun far(places: List<Screen.Item>) = places.minOfOrNull { km(it.label) ?: 0.0 }?.takeIf { it > TOO_FAR_KM }?.let { Move.End("I need you: The nearest \"${want("destination")}\" is ${it.toInt()} km away. Is that where you want to go?") }
@@ -900,6 +924,9 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
         private const val FAR_KM = 30
         /** Nobody takes a ride this far without saying so. */
         private const val TOO_FAR_KM = 100
+        /** Results this close to each other are entrances of one place. */
+        private const val ONE_PLACE_KM = 1.0
+        private val AWAY = Regex("(?<![\\p{L}\\p{N}])\\d+(?:[.,]\\d+)? ?k?m(?![\\p{L}])", RegexOption.IGNORE_CASE)
         /** Pages that a look-up opens at most. */
         private const val FAR = 5
         /** "4.6 (92)". */

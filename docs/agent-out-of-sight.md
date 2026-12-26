@@ -54,6 +54,8 @@ screen, because another phone or a system update can refuse a hidden one.
 - In a ride, and on any page with a price, `Guard` never taps a button that shows no words, only a name from the app's code. A ride only goes forward: once the destination is asked for,
   only places can be chosen, and after the pickup point `Walk` waits for the list of rides. The result names the place that was tapped, and
   without one it is a question.
+- A place is chosen by the words of its name and address together (`Walk.closest`). Code takes the only one with the most words. Branches more than 1 km
+  apart are the user's choice, up to three with distance and address. Gemma only decides between places that are close to each other, or when some words are missing.
 - What a task does is only logged after `adb shell setprop log.tag.AgentProbe DEBUG`, because the lines can hold an address.
 - `TaskService.begin` gives every task to Gemma first, which needs no internet. When it loses its way, the app closes and Gemini starts over
   (`onward`), if the user is signed in and the app is one of `Actions.open`, known to show nothing private. Never in `Actions.personal` apps: calendar, mail, messages, contacts, pictures, files, social apps and

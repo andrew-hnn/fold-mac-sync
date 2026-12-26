@@ -490,6 +490,21 @@ class WalkTest {
         assertEquals(true, (other.choose(screen("field:Where to?", "Tower A")) as Walk.Move.End).message.startsWith("I need you: I can't find"))
     }
 
+    @Test fun readsTheAddressOfAPlace() {
+        // The district of the first one stands behind the 90 characters of a label.
+        val places = screen("field:fried rice house east lake", "Fried Rice House - Block 03-04 Some Long Street Name, 4.49km, The Big Mall, Block 03-04 Some Long Street Name, Ward East Lake, City", "Rice House Another East Lake, 4.99km, Some Avenue, Ward West, City",
+            "Fried Rice House - 89 First Street, 4.59km, 89 First Street, Ward West, City", "Fried Rice House - 20 Second Street, 6.01km, 20 Second Street, Ward North, City")
+        fun walk(to: String, goal: String = "") = Walk(plan(Plan.Kind.RIDE, goal, """{"destination":"$to","vehicle":"bike"}"""), { rules, _, _ -> if ("kind of page" in rules) "{\"page\":\"places\"}" else error("no question needed") }, {}).also { it.choose(screen("Where to?")); it.choose(screen("field:Where to?")) }
+        assertEquals(true, (walk("Fried Rice House East Lake").choose(places) as Walk.Move.Tap).item.label.startsWith("Fried Rice House - Block 03-04"))
+        // Branches that are apart: the user chooses, and the choice finds the same one again.
+        val asks = walk("fried rice house")
+        assertEquals(Walk.Move.End("I need you: Which \"fried rice house\" do you mean?"), asks.choose(places))
+        assertEquals(3, asks.options.size)
+        assertEquals("4.59 km, 89 First Street, Ward West, City", asks.options[1].detail)
+        val again = walk("fried rice house", "a bike to fried rice house. " + asks.options[1].pick)
+        assertEquals(true, (again.choose(places) as Walk.Move.Tap).item.label.startsWith("Fried Rice House - 89"))
+    }
+
     @Test fun leavesARideThatIsAlreadyOpen() {
         val walk = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"x","vehicle":"bike"}"""), model({ "home" }), {})
         assertEquals(listOf<Walk.Move>(Walk.Move.Back, Walk.Move.Back), listOf(walk.choose(list), walk.choose(screen("Gate 1", "Choose This Pickup"))))
