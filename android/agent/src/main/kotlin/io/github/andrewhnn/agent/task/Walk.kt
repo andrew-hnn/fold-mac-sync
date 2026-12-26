@@ -283,7 +283,7 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         // Only the list of rides comes after the pickup point. While it loads, the page can look like any other.
         if (started) return if (waits++ < 10) Move.Wait else stuckAt("the page after the pickup point")
         // A ride only goes forward, so earlier pages are no answer any more: suggested places can look like the start of the app.
-        val page = if (clear != null) "places" else page(s, if (entering || placed.isNotEmpty()) RIDE_PAGES.lines().filterNot { it.startsWith("- home") || it.startsWith("- start") }.joinToString("\n") else RIDE_PAGES)
+        val page = if (clear != null || s.items.any { it.field && TO.containsMatchIn(it.label) }) "places" else page(s, if (entering || placed.isNotEmpty()) RIDE_PAGES.lines().filterNot { it.startsWith("- home") || it.startsWith("- start") }.joinToString("\n") else RIDE_PAGES)
         // This page still loads.
         if (placed.isNotEmpty() && page == "other") return if (waits++ < 10) Move.Wait else stuckAt("the page after the destination")
         return when (page) {
@@ -339,10 +339,11 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
     /** The one of [fits] with the most words of [to], first in all it says and then in its name. The user chooses between branches that are apart. */
     private fun closest(s: Screen, fits: List<Screen.Item>, to: String): Move {
         val asked = Wish.words(to).distinct()
-        fun has(text: String) = Wish.words(text).toSet().let { there -> asked.count { it in there } }
+        fun has(text: String) = found(text, to)
         val near = fits.filter { (km(it.text) ?: 0.0) <= TOO_FAR_KM }
         val most = near.maxOf { has(it.text) }
         val best = near.filter { has(it.text) == most }.let { all -> val named = all.maxOf { has(first(it)) }; all.filter { has(first(it)) == named } }
+        say("Places: ${fits.joinToString("; ") { "${first(it)} (${has(it.text)} of ${asked.size}, ${km(it.text)} km)" }}")
         if (most < asked.size) note = "check that this is \"$to\""
         best.singleOrNull()?.let { return go(it) }
         val away = best.mapNotNull { km(it.text) }
@@ -905,9 +906,17 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
          */
         fun named(label: String, name: String): Boolean {
             val there = Wish.words(label).toSet()
-            val asked = Wish.words(name)
-            val found = asked.count { it in there }
+            val asked = Wish.words(name).distinct()
+            val found = found(label, name)
             return found > 0 && found * 2 >= asked.size && asked.filter { it[0].isDigit() }.all { it in there }
+        }
+        /** How many different words of [name] are in [label]. "Fung Ha" and "FungHa" are the same. */
+        fun found(label: String, name: String): Int {
+            fun pairs(words: List<String>) = words.zipWithNext { a, b -> a + b }
+            val there = Wish.words(label).let { (it + pairs(it)).toSet() }
+            val asked = Wish.words(name)
+            val split = asked.zipWithNext().filter { (a, b) -> a + b in Wish.words(label) }.flatMap { listOf(it.first, it.second) }
+            return asked.distinct().count { it in there || it in split }
         }
         /** The whole label of a button that opens the search, also as a resource name such as "action_search_layout". */
         internal val OPENS_SEARCH = Regex(

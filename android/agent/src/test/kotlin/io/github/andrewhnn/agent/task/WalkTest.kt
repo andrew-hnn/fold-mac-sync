@@ -479,6 +479,8 @@ class WalkTest {
     @Test fun takesOnlyAPlaceWithItsName() {
         val names = listOf("Vinhomes Landmark 81, 20 km" to "Landmark 81", "Noi Bai International Airport" to "sân bay Nội Bài", "Landmark 72" to "Landmark 81", "Tower A, 0.04 km" to "Landmark 81")
         assertEquals(listOf(true, true, false, false), names.map { (label, name) -> Walk.named(label, name) })
+        assertEquals(listOf(4, 4, 3), listOf("Rice House East Lake", "RiceHouse, Ward East Lake", "Another House East Lake").map { Walk.found(it, "rice house east lake") })
+        assertEquals(3, Walk.found("Rice House, East", "ricehouse east house"))
         fun walk() = Walk(plan(Plan.Kind.RIDE, "", """{"destination":"Landmark 81","vehicle":"bike"}"""), { rules, _, _ -> if ("kind of page" in rules) "{\"page\":\"places\"}" else "{\"id\":1}" }, {}).also { it.choose(screen("Where to?")) }
         // Before the search only the app's own suggestions are there.
         assertEquals(Walk.Move.Wait, walk().choose(screen("Tower A, 0.04 km", "Tower B")))
