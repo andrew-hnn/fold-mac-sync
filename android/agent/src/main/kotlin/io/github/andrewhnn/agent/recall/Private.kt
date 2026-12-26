@@ -42,10 +42,12 @@ object Private {
  */
 object Protected {
     private val WINDOW = Regex("^ {2}Window #\\d+ ", RegexOption.MULTILINE)
-    private val FLAGS = Regex("\\bfl=([^\\n]*)")
+    private val FLAGS = Regex("\\bfl=([^\\n}]*)")
     private val TYPE = Regex("\\bty=(\\S+)")
     private val DISPLAY = Regex("\\bmDisplayId=(\\d+)")
     private const val SECURE = 0x2000L
+    private val HEX = Regex("(?:#|0x)?[0-9a-fA-F]{1,8}")
+    private val NAMES = Regex("[A-Z][A-Z0-9_]*(?:[ |]+[A-Z][A-Z0-9_]*)*")
 
     /** [dump] is what `dumpsys window windows` says. True as well when it can't be told: then nothing is kept. */
     fun on(dump: String): Boolean {
@@ -54,8 +56,12 @@ object Protected {
         }
         return apps.isEmpty() || apps.any { w ->
             val flags = FLAGS.find(w)?.groupValues?.get(1)?.trim() ?: return@any true
-            if (flags.startsWith("#")) flags.drop(1).takeWhile { it.isLetterOrDigit() }.toLongOrNull(16)?.let { it and SECURE != 0L } ?: true
-            else "SECURE" in flags.split(' ', '|')
+            when {
+                // The Fold prints a bare hexadecimal number, others put # in front or write the names.
+                HEX.matches(flags) -> flags.removePrefix("#").removePrefix("0x").toLong(16) and SECURE != 0L
+                NAMES.matches(flags) -> "SECURE" in flags.split(' ', '|')
+                else -> true
+            }
         }
     }
 }

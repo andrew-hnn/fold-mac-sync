@@ -117,7 +117,14 @@ class RecallTest {
         assertFalse(Protected.on(head + window("LAYOUT_IN_SCREEN") + window("SECURE", display = 7)))
         assertFalse(Protected.on(head + window("#81810100")))
         assertTrue(Protected.on(head + window("#81812100")))
+        // As the Fold prints them, with other private flags on the next line.
+        assertFalse(Protected.on(head + window("81810180")))
+        assertTrue(Protected.on(head + window("81812180")))
+        assertFalse(Protected.on(head + window("81810180").replace("pfl=NO_MOVE_ANIMATION", "pfl=2000")))
+        assertFalse(Protected.on(head + window("40028", type = "NAVIGATION_BAR") + window("81840308", type = "2226") + window("81810180")))
         // Not readable counts as protected.
+        assertTrue(Protected.on(head + window("")))
+        assertTrue(Protected.on(head + window("flags unknown")))
         assertTrue(Protected.on(""))
         assertTrue(Protected.on(head))
     }
