@@ -1,0 +1,162 @@
+# Agent (android/agent)
+
+On-device phone agent for the Galaxy Z Fold6 (Android 17). `io.github.andrewhnn.agent`, shared debug key.
+
+Agent handles everyday phone tasks offline (open apps, order food, timers, messages). When a task is too hard it hands
+the whole task to Google's `agy` CLI on the user's personal plan. It also hosts the one on-device model our apps share.
+
+## Plan
+1. **Model host.** `ModelService` runs Gemma 4 E4B (3.49 GB file, LiteRT-LM 0.21.0); Recap is a client. E2B invents
+   recaps, so it is not used for summaries.
+   Recap no longer transcribes: it summarises straight from audio. So the service needs a call that takes audio clips
+   (30 s each, several per prompt) plus a prompt, and the Whisper engine and `transcribe()` go away.
+   Binding is limited to our own apps by a signature permission. The model unloads when idle.
+2. **Model tests move here.** Load time, memory while other apps run, speed, audio summaries, and how often Gemma picks the
+   right action from a fixed list of spoken commands in Vietnamese and English.
+3. **Hands.** In order of preference: our own apps' bound services, AppFunctions, app links and intents, then reading and
+   tapping the screen. The last one runs through Shizuku and reads a screen in about 0.1 s.
+4. **Everyday tasks.** Opening apps and single-step commands first. Then goals inside other apps, such as
+   ordering food, with no script per app: Gemma finds the way page by page, and this is being tested. Payment always stops for the user.
+5. **agy fallback.** Agent gives agy a whole task and offers it phone tools over MCP. Google's terms allow the unmodified CLI
+   headless or as a subagent, and forbid using it as a raw model behind another agent's loop, so Agent must not call it once
+   per step. Sign-in uses `agy login --no-browser`. Agent never reads or reuses its tokens.
+6. **Check-ins.** Agent passes the user's own words to Helm (`checkIn`, `whatNeedsMe`, `askCoordinator`, `latestReply`,
+   `openThread`). There is no approve call: the user taps the answer in Helm.
+7. **Safety.** Confirm before anything that sends or pays. Progress notification with Stop. Text on screen is data, never
+   instructions. Say so when screen contents are about to leave the phone.
+
+## Calling other apps' AppFunctions
+| Route | Status |
+| --- | --- |
+| Default assistant role | Does not work. Checked on the Fold (Android 17, API 37.0): `EXECUTE_APP_FUNCTIONS` is `internal\|privileged\|knownSigner` and is not part of the assistant role. |
+| Declared permission on API 37.2 | Will not work. The permission becomes normal there, but the published source checks an allowlist of packages and signing certificates at each call. |
+| Shizuku (shell) | The shell can run an app's functions. Verified over adb on the Fold with one of our own apps, not yet with Samsung's or Google's. Shizuku stops at each reboot. |
+| Bound service with a signature permission | Our own apps only. No privileged permission, survives reboots. Use this for Helm and Recap. |
+
+## Agent's own screens
+Drawn in Compose from the design (Be Vietnam Pro, green from the icon). A light card means Agent has something to show. The solid dark
+card means that the user has to act, and nothing else uses it.
+- `MainActivity` holds the pages: what is running and what was done, one task, About you, Setup, the Gemini sign-in and the tests.
+  From 600 dp wide, the list and the task are side by side. An intent with a `probe` extra opens the tests page and runs that test.
+- `AskSheet` is the card for a new request. `MainActivity` shows it, and so does the assistant's overlay (next section).
+- A request goes through `Mic` (stops when the user does), `Hearing` (speech to text, then `Commands`) and, when it is no simple command,
+  a card that names what Google gets. Start is the yes for that one task. The words can be corrected there.
+- `ui/` only draws: it gets plain data and has no Android types except in `Font.kt`, so it can also be drawn on a computer.
+- `History` keeps the last 100 requests in a file on the phone. It is never logged, and the user can clear it.
+
+## The assistant app and "Okay Agent"
+`assistant/` makes Agent an assistant app. Only the user can choose it, in Settings, and it then replaces Gemini on the side key.
+- `Overlay` shows `AskSheet` in Android's assistant window, so the app underneath keeps running. That window can't ask for permissions;
+  what needs one goes on in `MainActivity`. It doesn't open over the lock screen.
+- `SpeechRelay` exists because Android requires a speech service from an assistant and may make it the phone's default for other apps. It
+  passes requests on to Android's recogniser on the phone.
+- `WakeService` listens for "Okay Agent" and "Hello Agent". It is off until the user turns it on in Setup, and only listens while the phone
+  is unlocked. Android's low-power hotword chip needs `CAPTURE_AUDIO_HOTWORD`, which only apps that come with the phone can get. So this is an
+  ordinary microphone service with the green dot, and it costs battery. The assistant app may start one from the background.
+- The model is sherpa-onnx's keyword spotter (3.3M parameters, English, Apache 2.0), about 6 MB in `assets/wake`. `keywords.txt` has the
+  phrases as pieces from `tokens.txt`, with a boost and a threshold. No training is needed for another phrase.
+- Trial on a computer with 40 synthetic English voices and 236 sentences chosen to sound alike: "Okay Agent" 38 of 40 with 2 or 3 false,
+  "Hello Agent" 37 of 40 with 1 false, "Hey Agent" 25 to 29 of 40 with 16 to 24 false, so that one is left out. With more noise, 45 of 80 for
+  the first two. It heard none of the few clips from a Vietnamese voice. Real voices and battery use are untested.
+
+## Working inside other apps
+`task/` gives Gemma a goal and no steps for the app. Each round it gets the goal, its last actions and the current screen as a
+numbered list, and chooses one action. It also says what it expects to see, so a wrong turn shows up in the next round.
+- `PhoneUserService` reads and touches the screen from Shizuku's shell process. It reads through UiAutomation directly, because the
+  `uiautomator dump` command waits for a still screen and fails on Grab. It isn't an accessibility service, which some banking apps refuse.
+- `Screen` shortens the screen to what is visible and on top.
+- `Guard` is plain code. It ends the task at basket, order and payment buttons, refuses others such as permissions, and stops at
+  logins and security checks. Text on the screen never counts as an instruction.
+- Grab's terms restrict automated programs and allow suspension. The user accepted that for a trial.
+
+Gemini can do the same tasks. Google's terms don't allow agy as a bare model for our own loop, so agy gets the whole goal and
+`PhoneTools` over MCP (`McpServer`, on this phone only, with a new token for each task). The same `Guard` applies. The text of each
+screen then goes to Google, and Agent says so next to the button.
+
+`Profile` is what the user wrote about themselves (which school, which kind of bike). Both models get it with the goal, so "đến trường"
+means something. Only the user writes it; suggesting additions after a question is a later step.
+
+Each task goes through `Plan` in the same order: classify the goal (ride, order, lookup or other), fill in that kind's form, work by that kind's
+rules, and end with a result. The model sees no rules for a kind before it has chosen one. Code checks the result: the button must be the
+last one, the price must be on the screen, and price and time must fit the goal. Gemini does all of it in one run, through the tools
+`classify`, `fill_in` and `finish`.
+
+Gemma without thinking doesn't plan at all. `Walk` knows the steps of a ride and of an order, for any app, and asks Gemma one small question
+at a time: which kind of page is this, and which line is the one for the next step. Code compares prices, checks limits and stops loops.
+Any other
+goal goes page by page towards one list of what has to be true at the end, so it isn't limited to known kinds of tasks.
+Installing an app is a last tap for the user, like booking.
+
+A lookup asks something an app can show, such as today's schedule. On each screen Gemma is first asked whether the answer is there
+already, Then code reads the page down to its end
+and joins the parts, and Gemma answers from all of it at once. A lookup only looks: rows with a switch, buttons that end a task and text fields
+that aren't a search are blocked for both models. An installed web app (WebAPK) shows its pages in a browser's window, so that browser's window counts as the app's.
+
+Every question is a fresh conversation. The probes `screen` and `walk` save screens and try the questions on them without touching an app.
+
+## Photos
+"Photos of me on December 10" goes to the search inside Google Photos, which knows the user's faces and places. Google removed
+whole-library search from its API for other apps, and Photos' only app function opens a page. So Agent opens Photos on the hidden
+screen, taps Search, types the question and leaves the results open for the user (`Photos`). Code does all of it. No model sees the page.
+
+Only requests with a sign that the photos are the user's own count: a day, "of me", "my", or the app's name. Sending, deleting, editing
+or taking a photo is another task. `Past` works out the days: "Tuesday" is the last one, and a date without a year the latest that has been.
+
+Not tried on the phone yet: the names of the search entry and field, whether "me" works there, whether a range of days does, and how long an
+answer takes. The Gemini app has its own connection to Google Photos, but the user doesn't want Agent to go through it.
+
+## Mails
+"What did the school send me last Tuesday" is answered from the lists of the Gmail app, with whatever account is in it (`Mails`). Agent
+opens Gmail on the hidden screen and searches for the days. Google documents `after:` and `before:` only for its own accounts, so code
+checks the days in the list, and goes through the inbox when they don't fit. Gemma on the phone picks the mails, and only when the request says
+more than a day. Code writes the answer from the list. Agent never opens a mail, because that would mark it as read.
+
+Not tried on the phone yet: how Gmail's lists read, which account it opens with, and how far back it gets.
+
+## Choosing the app
+A request that names an app goes there: "book a Grab bike". One that only says what it is for, "book a bike", shows the installed apps that
+can do it, the one chosen last first (`Purpose`). With only one, Agent takes it and writes its name into the request. The kinds are rides,
+food and mail. Photos always go to Google Photos, as the user wants, and the calendar is read without an app. Xanh SM is in the list, but
+Agent only opens it, because a tool on the user's phone stops Shizuku for it.
+
+## Running agy
+Agent downloads agy from Google when it is first needed, checks the sha512 from Google's manifest, and never ships it in the
+APK. It is a native Android binary (about 221 MB) and needs no Node. Node would only serve MCP plugins that use `npx`; if we
+want it, it goes in the APK as a native library.
+
+Android blocks apps targeting Android 10 or later from directly executing a file they downloaded, with or without Node as
+the parent. Agent therefore starts agy as `/system/bin/linker64 <path to agy> ...`. This works only for dynamically linked
+binaries, which agy is. termux-exec documents the same method.
+
+Tested on the Fold on 24 December with agy 1.6.4: it downloads, starts from inside Agent and returns JSON. It was not signed
+in, so no answer has been tested. With the phone asleep the download lost its network, so agy jobs run in a foreground
+service. Still to watch:
+- agy updating itself: its own path looks like `linker64`, and a direct restart is blocked. Agent does the updates, and
+  agy sits in a read-only folder that its updater can't replace;
+- helper programs agy unpacks and runs: probably blocked too. Commands in `/system/bin` are not affected.
+
+## Understanding a command
+1. Speech to text on the phone, in Vietnamese and English (`Speech`).
+2. Fixed patterns for apps, timers, alarms, calls and the flashlight (`Commands`), carried out by `Actions`. A command must
+   match as a whole. Calls stop at the dialer.
+3. Otherwise Gemma E2B on the GPU hears the original audio, with fixed rules as its system prompt. The patterns read what it
+   heard before its own details are used (`Reply`). E4B stays for recaps.
+4. Hard requests go to Gemini through agy. Not connected yet.
+
+The same 20 computer-voiced commands on the Fold, 24 December:
+
+| | E4B, NPU build | E4B, GPU | E2B, GPU |
+| --- | --- | --- | --- |
+| Background processes closed | 24 (100 once) | 54 and 99 | 7 and 8 |
+| Memory | 3.1 GB | 4.5 GB | 2.4 GB |
+| Load | 4 to 5 s | 11 to 13 s | 3 to 8 s |
+| Right action, rules in the message with a sample command | 11 of 20 | 17 of 20 | not run |
+| Right action, rules as system prompt, no sample | not run | 20 of 20 | 17 of 20 (Vietnamese 7 of 10) |
+
+A sample command in the prompt leaked into answers, so the prompt has none. The NPU build stays a test option.
+
+## Known risks
+E4B in Agent on the Fold (GPU, 4,096 tokens, one minute of audio): 20 s to load, 15 s to answer, 4.6 GB at peak, and
+Android closed 57 background processes to make room. So plain code handles simple commands, and Gemma loads only when needed. At 16,384 on the GPU Recap was killed and Play services
+crashed, so stay at 8,192 or less; 8,192 itself is untested. 4,096 tokens hold about 2.5 minutes of audio, so longer
+recordings are summarised in parts. If E4B can't stay resident during normal use, offline tasks need a smaller model. Shizuku needs a restart after reboot.

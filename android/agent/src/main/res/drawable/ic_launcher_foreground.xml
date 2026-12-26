@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Drawn small so no launcher shape crowds it. -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.7"
+        android:scaleY="0.7">
+        <path
+            android:pathData="M68 47V35A6 6 0 0 0 62 29H42A6 6 0 0 0 36 35V73A6 6 0 0 0 42 79H52"
+            android:strokeColor="#074438"
+            android:strokeWidth="4.8"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M55 51.500Q54 48 57.500 49.200L79 57.500Q82 59 79 60.700L70.500 64.500L66.700 73Q65 76 63.500 73Z"
+            android:fillColor="#0B8A70" />
+    </group>
+</vector>

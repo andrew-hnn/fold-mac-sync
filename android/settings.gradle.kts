@@ -17,6 +17,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // Only for sherpa-onnx, whose own releases aren't on Maven Central.
+        maven("https://jitpack.io") { content { includeGroup("com.github.k2-fsa.sherpa-onnx") } }
     }
 }
 
@@ -25,5 +27,7 @@ include(":app")
 include(":airplay", ":capture")
 // Conversation recaps (docs/recap.md): :wear on the Galaxy Watch, :recap on the phone (same applicationId).
 include(":wear", ":recap")
+// On-device phone agent (docs/agent.md): standalone app.
+include(":agent", ":model-api")
 // FoldSync on the Galaxy Watch: unlocking the Mac (docs/watch-unlock.md). Recap's watch app is :wear.
 include(":watch")

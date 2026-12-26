@@ -83,6 +83,12 @@ jobs:
 
       - uses: actions/upload-artifact@v5
         with:
+          name: agent-debug-apk
+          path: android/agent/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v5
+        with:
           name: foldsync-watch-debug-apk
           path: android/watch/build/outputs/apk/debug/*.apk
           if-no-files-found: error
