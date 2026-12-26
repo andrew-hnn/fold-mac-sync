@@ -383,8 +383,11 @@ class TaskService : Service() {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun work(goal: String, small: Boolean, thinking: Int, npu: Boolean): String {
-        val (label, packageName) = Actions.appIn(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
+    private suspend fun work(asked: String, small: Boolean, thinking: Int, npu: Boolean): String {
+        // Agent's page lets the user choose the app first. A request from elsewhere can come without one.
+        val fitting = if (Actions.appIn(this, asked) == null) choices(this, asked)?.second.orEmpty() else emptyList()
+        val goal = fitting.singleOrNull()?.let { Purpose.on(asked, it) } ?: asked
+        val (label, packageName) = Actions.appIn(this, goal) ?: return if (fitting.isEmpty()) "Name the app in your request, for example \"trên Grab\"." else "I need you: In which app? ${fitting.joinToString(", ")} can do that. Name one in your request."
         Phone.problem()?.let { return it }
         Translate.prepare(this)
         val about = Profile.with(this, goal)
