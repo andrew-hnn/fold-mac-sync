@@ -484,6 +484,7 @@ Shape: {"id": <the number of the ride, or 0>}""",
     private val wanted = list("options").filter { said -> (plan.told + plan.goal).any { plain(it).contains(plain(said)) } }.toMutableList()
     private var found: Screen.Item? = null
     private var reads = 0
+    private var opened = 0
     /** Results that were compared with the item already. */
     private val compared = mutableSetOf<String>()
 
@@ -509,6 +510,8 @@ Shape: {"id": <the number of the ride, or 0>}""",
             // A suggestion or a shop with the item's name leads to the results. The title above them has the name too, but opens nothing.
             val marked = s.items.any { it.target && !it.field }
             s.items.firstOrNull { !it.field && (it.target || !marked) && (Plan.price(it.label) == null || shop(it)) && plain(it.label).contains(plain(item)) && fresh(it) && !Guard.never(it, s) }?.let { return Move.Tap(it) }
+            // The dish's own page is open. Its button can come later or stand further down, so there is nothing to ask.
+            if (s.items.any { !it.field && found != null && head(it) == found?.let(::head) } && opened < 4) return if (opened++ == 0) Move.Wait else Move.Scroll
             // The app may call it something else, in another language for example. The best results come first, so each part is asked about before going on.
             val other = pick(fit.filter { compared.add(it.label) }, "Which line is the same thing as \"$item\", perhaps in another language?", s) ?: return if (scrolls++ < 3) Move.Scroll else Move.End("I need you: I can't find \"$item\"${most?.let { " for at most $it" }.orEmpty()}. What else would you like?")
             found = other
