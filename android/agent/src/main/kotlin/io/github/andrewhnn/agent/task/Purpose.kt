@@ -12,6 +12,9 @@ enum class Purpose(private val apps: Regex) {
     /** What to ask when the user has to choose. */
     val question get() = when (this) { RIDE -> "Which app for the ride?"; FOOD -> "Which app for the order?"; MAIL -> "Which mail app?" }
 
+    /** Whether the app called [label] does this. */
+    fun has(label: String) = apps.matches(label.trim())
+
     private fun asked(goal: String) = when (this) {
         RIDE -> Plan.saysRide(goal) || BOOK.containsMatchIn(Past.plain(goal))
         FOOD -> ORDER.containsMatchIn(Past.plain(goal)) && !NO_ORDER.containsMatchIn(Past.plain(goal))
@@ -23,7 +26,7 @@ enum class Purpose(private val apps: Regex) {
         fun of(goal: String, installed: List<String>): Pair<Purpose, List<String>>? {
             val purpose = entries.firstOrNull { it.asked(goal) } ?: return null
             if (installed.any { named(it, goal) }) return null
-            return installed.filter { purpose.apps.matches(it.trim()) }.distinct().ifEmpty { null }?.let { purpose to it }
+            return installed.filter { purpose.has(it) }.distinct().ifEmpty { null }?.let { purpose to it }
         }
 
         /** Whether [goal] names the app [label]. "Email" and "be" are common words too, so those only count behind "in" or "on". */

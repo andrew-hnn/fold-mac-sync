@@ -66,6 +66,8 @@ screen, because another phone or a system update can refuse a hidden one.
   app's cards are cleared from recents before that, unless the user has the app in front. `leave`
   removes the task again. An app that allows only one task still moves the user's card over and back.
 - A line with the name of what is wanted is opened without the model (`Walk.direct`). When no line leads there, the app's own search is used. A field that only opens the page with the real one is tapped, and the text is typed again there (`Walk.again`).
+- `Said` reads a ride or an order by its words, without a model, when every word has a place in it. Otherwise, and for an order when "About you" says how
+  the user likes their food, Gemma fills in the form.
 - `Wish` is the list a task is checked against. `Wish.read` fills it in for simple requests in English and Vietnamese, without a model. Gemma
   reads the others. Its words come from the request, and code adds the numbers, limits, days and "don't" parts that the
   model left out. "Done" needs a line or a switch with the thing's own name in the wanted state. Otherwise the user gets the last tap, with what
