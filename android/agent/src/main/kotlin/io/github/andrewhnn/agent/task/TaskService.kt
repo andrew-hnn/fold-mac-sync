@@ -392,7 +392,7 @@ class TaskService : Service() {
         fun close() { model.getAndSet(null)?.engine?.close(); Translate.close() }
         val loading = CompletableDeferred<Unit>()
         return supervisorScope {
-            // It takes about 1 GB, so it only loads for a question. Most rides have none.
+            // It takes about 1 GB, so it only loads for a question. Most rides and orders have none.
             val load = launch(start = CoroutineStart.LAZY) {
                 runCatching { if (npu) Gemma.openNpu(this@TaskService, small) else Gemma.open(this@TaskService, file = if (small) Gemma.small(this@TaskService) else Gemma.model(this@TaskService)) }
                     .onSuccess { model.set(it); say("Loaded on ${it.backend} in ${it.loadMs} ms"); loading.complete(Unit) }.onFailure { loading.completeExceptionally(it) }
@@ -406,8 +406,8 @@ class TaskService : Service() {
             suspend fun loaded() { if (load.isActive) load.join() else load.cancel() }
             val planned = async {
                 val plan = Plan.make(goal, label, Profile.sorted(this@TaskService, ask), ask)
-                // All others have questions, so it loads while the app opens, which takes about as long.
-                if (plan.kind != Plan.Kind.RIDE) load.start()
+                // These always have questions, so it loads while the app opens, which takes about as long.
+                if (plan.kind != Plan.Kind.RIDE && plan.kind != Plan.Kind.ORDER) load.start()
                 toEvent(plan, ask)
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
                 // Without thinking, a small model loses its way when it has to plan and act at once.

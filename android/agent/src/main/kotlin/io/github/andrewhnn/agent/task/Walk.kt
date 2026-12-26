@@ -496,6 +496,11 @@ Shape: {"id": <the number of the ride, or 0>}""",
             val rows = s.items.filter { i -> !i.field && !shop(i) && !OFFER.containsMatchIn(i.text) && Plan.price(i.label).let { it != null && (most == null || it <= most) } }
             // The first dish with the name isn't always the one the user has in mind, so the best few are theirs to pick from.
             if (picked == null && found == null) best(s, rows, item)?.let { return it }
+            // Its shop can stand further down.
+            if (found == null && picked != null && picked.shop.isNotEmpty() && s.items.any(::shop) && rows.none { shopOf(it, s) == picked.shop }) {
+                if (scrolls++ < 3) return Move.Scroll
+                return Move.End("I need you: I can't find \"${picked.name}\" from ${picked.shop} any more. What else would you like?")
+            }
             // The same search finds the picked dish again. The shop's own page can have it in another language, but at the same price.
             val fit = rows.filter { picked?.price == null || Plan.price(it.label) == picked.price }.ifEmpty { rows }
             (picked?.let { p -> fit.filter { shopOf(it, s) == p.shop }.ifEmpty { fit }.let { named(it, p.name) } } ?: named(fit, item))?.let { found = it; return Move.Tap(it) }
@@ -523,6 +528,8 @@ Shape: {"id": <the number of the ride, or 0>}""",
     /** Asks the user which of the results it is, or null when there is only one. What has the name comes before what is only called alike. */
     private fun best(s: Screen, rows: List<Screen.Item>, item: String): Move? {
         val all = rows.filter { !AGAIN.containsMatchIn(it.label) && fresh(it) && first(it).any(Char::isLetter) }
+        // The second look, for other shops.
+        if (offered.isNotEmpty()) { offer(all.filter { shopOf(it, s).isNotEmpty() && (Wish.has(it.label, item) || meaning.alike(first(it), item)) }, s); return whichOne(item) }
         // Called exactly that, and only once.
         if (all.count { head(it) == plain(item) } == 1) return null
         val (same, others) = all.partition { Wish.has(it.label, item) }
@@ -530,14 +537,31 @@ Shape: {"id": <the number of the ride, or 0>}""",
         val translated = if (same.size >= CHOICES) emptyList() else others.filter { meaning.alike(first(it), item) }
         if (translated.isNotEmpty()) say("By translation: ${translated.map(::first)}")
         val alike = translated + if (same.size + translated.size >= CHOICES) emptyList() else pickAll((others - translated).filter { compared.add(it.label) }, "Which lines are a kind of \"$item\", perhaps in another language?")
-        val few = (same + alike).distinctBy { head(it) to shopOf(it, s) }.take(CHOICES)
+        val few = (same + alike).distinctBy { head(it) to shopOf(it, s) }
         // Asked already, so the search below doesn't have to ask again.
         if (few.size == 1 && alike.isNotEmpty()) { found = few[0]; note = "check that this is \"$item\""; return Move.Tap(few[0]) }
         if (few.size < 2) return null
-        options = few.map { i ->
+        offer(few, s)
+        // Results stand by shop, so one shop can fill the page. Unless the user named it, the next page has others.
+        if (want("shop").isEmpty() && few.map { shopOf(it, s) }.distinct().singleOrNull()?.isNotEmpty() == true) return Move.Scroll
+        return whichOne(item)
+    }
+
+    /** The dishes that fit so far, each with its shop. */
+    private val offered = mutableListOf<Pair<String, Option>>()
+
+    private fun offer(dishes: List<Screen.Item>, s: Screen) {
+        for (i in dishes) {
             val price = Plan.price(i.label)
-            Option(first(i), listOfNotNull(price?.let { "%,d₫".format(java.util.Locale.ROOT, it) }, shopOf(i, s).takeIf { it.isNotEmpty() }).joinToString(", "), pick = Pick(first(i), shopOf(i, s), price).toString())
+            val shop = shopOf(i, s)
+            val option = Option(first(i), listOfNotNull(price?.let { "%,d₫".format(java.util.Locale.ROOT, it) }, shop.takeIf { it.isNotEmpty() }).joinToString(", "), pick = Pick(first(i), shop, price).toString())
+            if (offered.none { it.first == shop && plain(it.second.name) == plain(option.name) }) offered += shop to option
         }
+    }
+
+    /** The first dish of every shop comes before the second of any. */
+    private fun whichOne(item: String): Move {
+        options = offered.groupBy({ it.first }, { it.second }).values.flatMap { it.withIndex() }.sortedBy { it.index }.map { it.value }.take(CHOICES)
         return Move.End("I need you: Which \"$item\" would you like?")
     }
 

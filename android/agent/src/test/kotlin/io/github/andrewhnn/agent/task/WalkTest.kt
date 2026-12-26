@@ -406,13 +406,24 @@ class WalkTest {
             "75.000, Seafood stir-fried noodles", "55.000, Stir-fried noodles with beef", "49.000", "Quán Hai, i 4.8 (427) · Soup · From 20 mins", "60.000, Seafood stir-fried noodles", "20.000, Noodles")
         val asks = walk("đặt mì xào trên grab")
         assertEquals(Walk.Move.End("I need you: Which \"mì xào\" would you like?"), asks.choose(results))
-        assertEquals(listOf("Seafood stir-fried noodles, 75,000₫, Quán Một", "Stir-fried noodles with beef, 55,000₫, Quán Một", "Seafood stir-fried noodles, 60,000₫, Quán Hai"), asks.options.map { "${it.name}, ${it.detail}" })
+        assertEquals(listOf("Seafood stir-fried noodles, 75,000₫, Quán Một", "Seafood stir-fried noodles, 60,000₫, Quán Hai", "Stir-fried noodles with beef, 55,000₫, Quán Một"), asks.options.map { "${it.name}, ${it.detail}" })
         // The pick stands in the next request, and finds the same dish.
         val goal = "đặt mì xào trên grab. " + asks.options[0].pick
         assertEquals("đặt mì xào trên grab. Take \"Seafood stir-fried noodles\" from \"Quán Một\" at 75000", goal)
         assertEquals("đặt mì xào trên grab", Pick.without(goal))
         val takes = walk(goal)
         assertEquals("tap \"75.000, Seafood stir-fried noodles\"", takes.name(takes.choose(results)))
+        // One shop fills the page, so it looks at the next one too, and finds the pick there again.
+        fun shop(name: String, vararg dishes: String) = arrayOf("$name, i 4.8 (427) · Soup · From 20 mins", *dishes)
+        val one = screen("field:mì xào", "All", *shop("Quán Một", "75.000, Seafood stir-fried noodles", "55.000, Stir-fried noodles with beef", "59.000, Mixed stir-fried noodles"))
+        val two = screen("field:mì xào", "All", *shop("Quán Hai", "60.000, Mì xào bò", "20.000, Porridge"), *shop("Quán Ba", "45.000, Mì xào"))
+        val far = Walk(plan(Plan.Kind.ORDER, "", """{"item":"mì xào"}"""), model({ "home" }, "a kind of" to "noodles"), {}).also { it.choose(screen("field:Search", "Food")) }
+        assertEquals(Walk.Move.Scroll, far.choose(one))
+        assertEquals(Walk.Move.End("I need you: Which \"mì xào\" would you like?"), far.choose(two))
+        assertEquals(listOf("75,000₫, Quán Một", "60,000₫, Quán Hai", "45,000₫, Quán Ba"), far.options.map { it.detail })
+        val again = walk("đặt mì xào trên grab. " + far.options[1].pick)
+        assertEquals(Walk.Move.Scroll, again.choose(one))
+        assertEquals("tap \"60.000, Mì xào bò\"", again.name(again.choose(two)))
         // The shop's page has its own names.
         assertEquals("tap \"Mỳ xào hải sản, 75.000\"", takes.name(takes.choose(screen("Quán Một", "Cháo, 30.000", "Mỳ xào hải sản, 75.000"))))
         val asked = mutableListOf<String>()
