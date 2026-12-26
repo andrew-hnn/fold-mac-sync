@@ -307,7 +307,10 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         val to = want("destination").ifEmpty { return Move.End("I need you: Where do you want to go?") }
         // The user chose it from the list of an earlier run.
         if (picked != null) s.items.firstOrNull { !it.field && fresh(it) && head(it) == plain(picked.name) && address(it) == picked.shop }?.let { return go(it) }
-        named(s)?.let {
+        // Branches of a chain all have exactly this name, so the first one is no answer.
+        val branches = s.items.filter { !it.field && fresh(it) && plain(it.label.substringBefore(',')) == plain(to) }.mapNotNull { km(it.text) }
+        val apart = plain(to) !in PERSONAL && branches.isNotEmpty() && branches.max() - branches.min() > ONE_PLACE_KM
+        named(s)?.takeIf { !apart }?.let {
             if (plain(to) !in PERSONAL) far(listOf(it))?.let { ask -> return ask }
             // A saved place in another city is probably an old one. Then a recent place can still fit.
             val far = Regex("(\\d+)(?:[.,]\\d+)? ?km").find(it.label)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { km -> km > FAR_KM && plain(to) in PERSONAL }
@@ -367,15 +370,18 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         val away = best.mapNotNull { km(it.text) }
         // All of them are called that, and they aren't doors of one building.
         if (most == asked.size && away.isNotEmpty() && away.max() - away.min() > ONE_PLACE_KM) {
-            offer(best)
-            return Move.End("I need you: Which \"$to\" do you mean?")
+            val left = offer(best)
+            return Move.End("I need you: Which \"$to\" do you mean?${if (left > 0) " These are the nearest of ${options.size + left}. For another one, add its street." else ""}")
         }
         val line = pick(best.map { it.copy(label = it.text) }, "Which line is the place \"$to\"? Take the one whose name and address match best.", s)
         return best.firstOrNull { it.id == line?.id }?.let(::go) ?: Move.End("I need you: Which one is \"$to\"? There is ${best.take(4).joinToString("; ") { first(it) }}.")
     }
 
-    private fun offer(places: List<Screen.Item>) {
-        options = places.distinctBy { head(it) to address(it) }.take(CHOICES).map { Option(first(it), listOfNotNull(km(it.text)?.let { d -> "$d km" }, address(it).ifEmpty { null }).joinToString(", "), pick = Pick(first(it), address(it), null).toString()) }
+    /** Lets the user choose between the nearest of [places]. Returns how many others there are. */
+    private fun offer(places: List<Screen.Item>): Int {
+        val all = places.distinctBy { head(it) to address(it) }.sortedBy { km(it.text) ?: Double.MAX_VALUE }
+        options = all.take(CHOICES).map { Option(first(it), listOfNotNull(km(it.text)?.let { d -> "$d km" }, address(it).ifEmpty { null }).joinToString(", "), pick = Pick(first(it), address(it), null).toString()) }
+        return all.size - options.size
     }
 
     /** What stands under the name of a place, without how far it is. */

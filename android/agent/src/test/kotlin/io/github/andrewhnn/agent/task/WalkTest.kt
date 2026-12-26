@@ -523,6 +523,11 @@ class WalkTest {
         assertEquals(Walk.Move.End("I need you: Which \"fried rice house\" do you mean?"), asks.choose(places))
         assertEquals(3, asks.options.size)
         assertEquals("4.59 km, 89 First Street, Ward West, City", asks.options[1].detail)
+        // More than fit: the nearest ones, wherever the app lists them.
+        val many = walk("rice house")
+        assertEquals(Walk.Move.End("I need you: Which \"rice house\" do you mean? These are the nearest of 4. For another one, add its street."),
+            many.choose(screen("field:rice house", "Rice House, 9.1km, A Street", "Rice House, 6km, B Street", "Rice House, 3km, C Street", "Rice House, 4.5km, D Street")))
+        assertEquals(listOf("3.0 km, C Street", "4.5 km, D Street", "6.0 km, B Street"), many.options.map { it.detail })
         val again = walk("fried rice house", "a bike to fried rice house. " + asks.options[1].pick)
         assertEquals(true, (again.choose(places) as Walk.Move.Tap).item.label.startsWith("Fried Rice House - 89"))
     }
