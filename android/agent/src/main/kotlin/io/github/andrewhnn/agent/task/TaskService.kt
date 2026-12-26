@@ -23,6 +23,7 @@ import io.github.andrewhnn.agent.Translate
 import io.github.andrewhnn.agent.pages
 import io.github.andrewhnn.agent.task.watch.Watch
 import io.github.andrewhnn.agent.task.watch.WatchService
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -384,14 +386,19 @@ class TaskService : Service() {
         val about = Profile.with(this, goal)
         val model = AtomicReference<Gemma.Loaded?>()
         fun close() { model.getAndSet(null)?.engine?.close(); Translate.close() }
-        fun engine() = checkNotNull(model.get()) { "Gemma was closed." }.engine
+        val loading = CompletableDeferred<Unit>()
+        // The first question waits until the model has loaded. A request that code can read alone doesn't.
+        fun engine() = runBlocking { loading.await() }.let { checkNotNull(model.get()) { "Gemma was closed." }.engine }
         val ask = Ask { rules, situation, shape -> Gemma.decide(engine(), rules, situation, shape) }
         return supervisorScope {
-            // The model loads and plans while the app opens, which takes about as long.
+            // The model loads while the app opens, which takes about as long.
+            val load = launch {
+                runCatching { if (npu) Gemma.openNpu(this@TaskService, small) else Gemma.open(this@TaskService, file = if (small) Gemma.small(this@TaskService) else Gemma.model(this@TaskService)) }
+                    .onSuccess { model.set(it); say("Loaded on ${it.backend} in ${it.loadMs} ms"); loading.complete(Unit) }.onFailure { loading.completeExceptionally(it) }
+            }
+            // Also when it was cancelled before it began, or a question would wait forever.
+            load.invokeOnCompletion { loading.completeExceptionally(it ?: IllegalStateException("Gemma didn't load.")) }
             val planned = async {
-                val loaded = if (npu) Gemma.openNpu(this@TaskService, small) else Gemma.open(this@TaskService, file = if (small) Gemma.small(this@TaskService) else Gemma.model(this@TaskService))
-                model.set(loaded)
-                say("Loaded on ${loaded.backend} in ${loaded.loadMs} ms")
                 val plan = Plan.make(goal, label, Profile.sorted(this@TaskService, ask), ask)
                 toEvent(plan, ask)
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
@@ -408,11 +415,11 @@ class TaskService : Service() {
                         if (walk != null) walk.run(packageName, hands).let { Done(it, walk.acts, walk.options, plan.kind, walk.lost) }
                         else Done(Task(about, packageName, hands, plan, { rules, situation -> Gemma.decide(engine(), rules, situation, thinking = thinking) }, ::say).run())
                         // Before the app waits for the user, which can take minutes. Never while the model still works.
-                    } finally { if (planned.isCompleted) close() }
+                    } finally { if (planned.isCompleted) { load.join(); close() } }
                 }
             } finally {
                 // It can't stop in the middle of a question or while it loads.
-                withContext(NonCancellable) { planned.cancelAndJoin() }
+                withContext(NonCancellable) { load.join(); planned.cancelAndJoin() }
                 close()
             }
         }
