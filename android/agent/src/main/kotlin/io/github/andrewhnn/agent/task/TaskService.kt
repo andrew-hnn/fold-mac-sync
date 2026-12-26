@@ -459,7 +459,7 @@ class TaskService : Service() {
             step("Gemini is working in $label")
             this.tools = tools
             val prompt = "${PhoneTools.RULES}\n\nGoal: $goal\n\nThe app is open."
-            val args = arrayOf("-p", prompt, "--output-format", "json", "--mode", "default") +
+            val args = arrayOf("-p", prompt, "--output-format", "json") +
                 if (model.isEmpty()) emptyArray() else arrayOf("--model", model)
             val r = McpServer(tools).use { server ->
                 Agy.withPhone(this, server.url, server.token) { check(!stopped); Agy.run(this, 300, *args) { agy = it } }
