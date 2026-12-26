@@ -119,12 +119,10 @@ Shape: {"ids": [<numbers>], "answer": <text>}""", "It is now ${Plan.now()}.\nReq
         if (proof.isEmpty()) return null
         val text = reply.optString("answer").trim()
         // A date or an amount that these lines lack was made up, or belongs to another line. Then the data speaks for itself.
-        val known = numbers(proof.joinToString("\n") + "\n$goal").toSet()
-        val invented = numbers(text).any { it !in known && !(it < 12 && it + 12 in known) }
+        val invented = Evidence.invented(text, proof.joinToString("\n") + "\n$goal")
         if (invented) say("The answer had numbers that its lines lack")
         return "Done: " + if (invented || text.isEmpty() || text == "null") proof.joinToString("\n").take(600) else text
     }
-    private fun numbers(text: String) = Regex("\\d{2,}").findAll(text).map { it.value.take(18).toLong() }
 
     /** "createAlarm" as "create alarm". */
     private fun words(name: String) = name.replace(Regex("(?<=[a-z])[A-Z]")) { " " + it.value.lowercase() }

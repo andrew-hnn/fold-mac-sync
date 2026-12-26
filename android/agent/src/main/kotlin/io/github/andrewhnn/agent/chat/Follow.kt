@@ -8,7 +8,7 @@ enum class Way { OWN, APP, GEMINI }
 
 object Follow {
     /**
-     * Gemini only gets what is left over: a question that is Agent's [own], about the calendar, photos or mails, is none of its business, and one that names an [app] first shows the card
+     * Gemini only gets what is left over: a question that is Agent's [own], about the calendar, photos, mails or a service, is none of its business, and one that names an [app] first shows the card
      * that says what Google gets. [task] is true for a ride or a watch, which need an app even when none is named.
      */
     fun way(text: String, app: String?, own: Boolean, task: Boolean): Way = when {

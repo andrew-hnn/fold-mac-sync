@@ -40,6 +40,8 @@ data class Setup(
     val assistant: Boolean = false,
     val wake: Boolean = false,
     val history: Boolean = false,
+    /** The names of the services that are connected. */
+    val services: List<String> = emptyList(),
 )
 
 interface SetupActions {
@@ -56,6 +58,7 @@ interface SetupActions {
     fun wake(on: Boolean)
     fun clearHistory()
     fun tests()
+    fun services()
 }
 
 @Composable
@@ -79,6 +82,9 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
                 }
                 Line("Work out of sight", "Shows the app when it’s ready for you") { Switch(setup.hidden, on::hidden) }
                 Line("Notifications", "Show the steps and a Stop button") { State(setup.notifications, "On", "Allow", on::notifications) }
+            }
+            Group("Services") {
+                Line("Services", setup.services.joinToString(", ").ifEmpty { "Ask Springboard, Notion and others directly, over MCP" }, onClick = on::services) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = LocalLook.current.soft) }
             }
             Group("Optional") {
                 Line("Assistant app", "Hold the side key to talk to Agent, over any app. It takes Gemini’s place there.") { State(setup.assistant, "On", "Choose", on::assistant) }

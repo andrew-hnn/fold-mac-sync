@@ -43,6 +43,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.andrewhnn.agent.assistant.WakeService
 import io.github.andrewhnn.agent.chat.Chat
+import io.github.andrewhnn.agent.mcp.ConnectService
+import io.github.andrewhnn.agent.mcp.Scopes
+import io.github.andrewhnn.agent.mcp.Services
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.task.Pick
@@ -59,6 +62,10 @@ import io.github.andrewhnn.agent.ui.Home
 import io.github.andrewhnn.agent.ui.HomeActions
 import io.github.andrewhnn.agent.ui.HomePage
 import io.github.andrewhnn.agent.ui.LocalLook
+import io.github.andrewhnn.agent.ui.ServiceActions
+import io.github.andrewhnn.agent.ui.ServiceCard
+import io.github.andrewhnn.agent.ui.ServicePage
+import io.github.andrewhnn.agent.ui.ServicesPage
 import io.github.andrewhnn.agent.ui.Setup
 import io.github.andrewhnn.agent.ui.SetupActions
 import io.github.andrewhnn.agent.ui.SetupPage
@@ -102,6 +109,7 @@ class MainActivity : ComponentActivity() {
         const val SETUP = "setup"
         const val SIGN_IN = "sign in"
         const val TESTS = "tests"
+        const val SERVICES = "services"
     }
 }
 
@@ -131,7 +139,7 @@ private fun Pages(intent: Intent) {
     }
     LaunchedEffect(Unit) {
         AgyService.refresh(ctx)
-        withContext(Dispatchers.IO) { History.load(ctx); Chat.load(ctx) }
+        withContext(Dispatchers.IO) { History.load(ctx); Chat.load(ctx); Services.load(ctx) }
     }
 
     val work by Work.now.collectAsState()
@@ -171,7 +179,7 @@ private fun Pages(intent: Intent) {
         override fun about() { page = MainActivity.ABOUT }
         override fun setup() { page = MainActivity.SETUP }
     }
-    val back = { page = if (page == MainActivity.SIGN_IN && request == null || page == MainActivity.TESTS) MainActivity.SETUP else MainActivity.HOME }
+    val back = { page = if (page == MainActivity.SIGN_IN && request == null || page == MainActivity.TESTS || page == MainActivity.SERVICES) MainActivity.SETUP else MainActivity.HOME }
     BackHandler(page != MainActivity.HOME) { back() }
 
     var then by remember { mutableStateOf({}) }
@@ -201,6 +209,7 @@ private fun Pages(intent: Intent) {
             MainActivity.SETUP -> SetUp({ page = it }, back, narrow)
             MainActivity.SIGN_IN -> GeminiSignIn(back, narrow)
             MainActivity.TESTS -> TestsPage(intent, full)
+            MainActivity.SERVICES -> ServicePages(back, narrow)
             else -> if (wide) Row(full) {
                 HomePage(home.copy(selected = chosen?.time ?: entries?.firstOrNull()?.time?.takeIf { current == null }), on, Modifier.width(396.dp))
                 Box(Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp).clip(RoundedCornerShape(28.dp)).background(LocalLook.current.pane)) {
@@ -226,6 +235,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
     val agy by AgyService.state.collectAsState()
     val entries by History.entries.collectAsState()
     val talk by Chat.talk.collectAsState()
+    val services by Services.all.collectAsState()
     var setup by remember { mutableStateOf(Setup(hidden = TaskService.hidden(ctx))) }
     var speechNews by remember { mutableStateOf("") }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) ctx.go(ctx.settings()) }
@@ -267,8 +277,9 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
         }
         override fun clearHistory() { History.clear(ctx); Chat.clear(ctx) }
         override fun tests() = open(MainActivity.TESTS)
+        override fun services() = open(MainActivity.SERVICES)
     }
-    SetupPage(setup.copy(gemini = agy.signedIn, geminiBusy = agy.signInUrl != null, speechNews = speechNews, history = !entries.isNullOrEmpty() || talk?.turns?.isNotEmpty() == true), on, onBack, modifier)
+    SetupPage(setup.copy(services = services.orEmpty().filter { it.connected }.map { it.name }, gemini = agy.signedIn, geminiBusy = agy.signInUrl != null, speechNews = speechNews, history = !entries.isNullOrEmpty() || talk?.turns?.isNotEmpty() == true), on, onBack, modifier)
 }
 
 @Composable
@@ -282,6 +293,40 @@ private fun GeminiSignIn(onBack: () -> Unit, modifier: Modifier) {
         onStart = { permission.launch(Manifest.permission.POST_NOTIFICATIONS) }, onStop = { AgyService.stop(ctx) },
         onPage = { agy.signInUrl?.let { ctx.go(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } }, onCode = AgyService::submitCode, onBack = onBack, modifier = modifier,
     )
+}
+
+/** The services, and the one that the user opened. */
+@Composable
+private fun ServicePages(onBack: () -> Unit, modifier: Modifier) {
+    val ctx = LocalContext.current
+    val services by Services.all.collectAsState()
+    val state by ConnectService.state.collectAsState()
+    // The notification of a sign-in leads here, and then to its service.
+    var shown by rememberSaveable { mutableStateOf(state.id.ifEmpty { null }) }
+    var next by remember { mutableStateOf({}) }
+    // Its notification keeps the sign-in alive while the user is in the browser.
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { next() }
+    val on = object : ServiceActions {
+        override fun add(address: String, name: String) = runCatching { Services.add(ctx, name, address) }.fold({ shown = it.id; if (!it.connected) connect(it.id); "" }, { it.message ?: "That address doesn’t work." })
+        override fun show(id: String) { shown = id }
+        override fun connect(id: String) = ConnectService.start(ctx, id)
+        override fun signIn(id: String, chosen: List<String>) { next = { ConnectService.start(ctx, id, chosen) }; permission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        override fun page() { state.page?.let { ctx.go(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } }
+        override fun stop() = ConnectService.stop(ctx)
+        override fun client(id: String, client: String) { Services.change(ctx, id) { it.copy(client = client.trim()) }; ConnectService.start(ctx, id) }
+        override fun on(id: String, on: Boolean) = Services.change(ctx, id) { it.copy(on = on) }
+        override fun gemini(id: String, on: Boolean) = Services.change(ctx, id) { it.copy(gemini = on) }
+        override fun words(id: String, words: String) = Services.change(ctx, id) { it.copy(words = words.trim()) }
+        override fun signOut(id: String) { Services.signOut(ctx, id); ConnectService.forget() }
+        override fun remove(id: String) { Services.remove(ctx, id); ConnectService.forget(); shown = null }
+    }
+    val cards = services.orEmpty().map { s ->
+        val now = state.takeIf { it.id == s.id } ?: ConnectService.State()
+        ServiceCard(s.id, s.name, s.url, s.words, s.on, s.gemini, s.connected, s.requests.map { it.title }, now.working, now.choices, Scopes.usual(now.choices), now.page != null, now.needsClient, now.error)
+    }
+    val open = cards.firstOrNull { it.id == shown }
+    BackHandler(open != null) { shown = null }
+    if (open != null) ServicePage(open, on, { shown = null }, modifier) else ServicesPage(cards, on, onBack, modifier)
 }
 
 private fun Context.settings() = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
