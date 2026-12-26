@@ -41,6 +41,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import io.github.andrewhnn.agent.recall.Clue
+import io.github.andrewhnn.agent.recall.RecallService
 import io.github.andrewhnn.agent.task.Ask
 import io.github.andrewhnn.agent.task.Functions
 import io.github.andrewhnn.agent.task.Node
@@ -145,6 +147,8 @@ fun TestsPage(intent: Intent, modifier: Modifier = Modifier) {
             "functions" -> start { say -> Phone.use(ctx) { p -> Functions(p.functions(), call = p::call).offer().forEach { say("${it.level} ${it.function.app} ${it.line}") } } }
             // hidden: opens --es app <package> on a hidden display, leaves it alone for --ei wait N seconds, and moves it to the real one. No taps.
             "hidden" -> start { say -> hidden(ctx, intent.getStringExtra("app").orEmpty(), intent.getIntExtra("wait", 10), say) }
+            // recall: for --ei wait N seconds, says for each new page whether the screen memory would keep it, and how long the reading took. Keeps nothing, and names no app and no text.
+            "recall" -> start { say -> recall(ctx, intent.getIntExtra("wait", 60), say) }
             "models" -> start { say -> say(Agy.run(ctx, 60, "models").run { "$out $err" }) }
             "speech" -> start { speech(ctx, it) }
             "commands" -> start { say -> gemma(ctx, open, say, "", COMMAND_RULES) { savedClips(ctx).map { listOf(it) } } }
@@ -394,4 +398,17 @@ private fun record(seconds: Int): ByteArray {
         }
     } finally { rec.release() }
     return Mic.wav(pcm)
+}
+
+private suspend fun recall(ctx: Context, seconds: Int, say: (String) -> Unit) = Phone.use(ctx) { phone ->
+    if (!phone.follow()) return@use say("Reading would pause the accessibility services.")
+    val end = System.currentTimeMillis() + seconds * 1_000L
+    while (System.currentTimeMillis() < end) {
+        if (phone.changed(0, 2_000) != IPhoneService.CHANGED) continue
+        val start = System.currentTimeMillis()
+        val got = runCatching { RecallService.read(ctx, phone) }.getOrElse { RecallService.Reading("not readable: ${it.javaClass.simpleName}") }
+        val page = got.page
+        say((if (page != null) "would keep ${page.lines.size} lines with ${page.lines.flatMap(Clue::of).size} details" else "skipped, ${got.why}") + ", ${System.currentTimeMillis() - start} ms")
+        delay(2_000)
+    }
 }

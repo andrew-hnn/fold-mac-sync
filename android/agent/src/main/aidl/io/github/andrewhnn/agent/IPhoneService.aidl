@@ -44,6 +44,11 @@ interface IPhoneService {
     /** Runs one with JSON arguments and returns its JSON result. */
     String call(String app, String id, String arguments) = 12;
 
+    /** Lets changed() hear the real screen too. False when that would pause the user's accessibility services. */
+    boolean follow() = 13;
+    /** The real screen as screen() gives it, or an empty text while an app in front protects its window, as banks and private tabs do. */
+    String unprotected() = 14;
+
     /** Shizuku calls this to end the process. */
     void destroy() = 16777114;
 }

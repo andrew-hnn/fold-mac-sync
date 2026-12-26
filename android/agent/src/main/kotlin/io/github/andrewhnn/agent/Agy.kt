@@ -71,9 +71,9 @@ object Agy {
 
     class Result(val code: Int, val out: String, val err: String, val ms: Long)
 
-    /** Runs agy to the end. [Result.code] is -1 when it was stopped after [timeoutSec]. */
-    fun run(ctx: Context, timeoutSec: Long, vararg args: String, onStart: (Process) -> Unit = {}): Result =
-        exec(ctx, command(ctx, args), timeoutSec, onStart)
+    /** Runs agy to the end. [Result.code] is -1 when it was stopped after [timeoutSec]. [onLine] gets each line as agy writes it, on another thread. */
+    fun run(ctx: Context, timeoutSec: Long, vararg args: String, onLine: (String) -> Unit = {}, onStart: (Process) -> Unit = {}): Result =
+        exec(ctx, command(ctx, args).also { deny(ctx) }, timeoutSec, onLine, onStart)
 
     /** Starts agy and leaves its input open, with errors merged into the output. The caller ends it. */
     fun start(ctx: Context, vararg args: String): Process = builder(ctx, command(ctx, args)).redirectErrorStream(true).start()
@@ -86,8 +86,7 @@ object Agy {
     }
 
     /**
-     * Offers agy the phone tools at [url] while [block] runs. They are the only thing it may use without asking, and in a
-     * run without a screen, asking means no.
+     * Offers agy the phone tools at [url] while [block] runs. Besides a web search they are all that it can use, see [DENIED].
      */
     fun <T> withPhone(ctx: Context, url: String, token: String, block: () -> T): T {
         check(turn.tryLock(60, TimeUnit.SECONDS)) { "Gemini is still answering a question. Try again when it's done." }
@@ -102,14 +101,32 @@ object Agy {
 
     private val turn = ReentrantLock()
 
+    /**
+     * What agy may never do, whatever its mode or a page it read tells it: run commands, touch files or open addresses. Its own mode isn't
+     * enough, because in "auto" it reads any file without asking, and its sign-in is one. A denial wins over every mode and every other rule.
+     */
+    private val DENIED = listOf("command(*)", "write_file(*)", "read_file(*)", "read_url(*)", "execute_url(*)")
+
+    private fun settings(ctx: Context) = File(home(ctx), ".gemini/antigravity-cli/settings.json").apply { parentFile?.mkdirs() }
+
+    /** Changes the rules in agy's settings. It asks before anything they don't name, and without a screen that means no. */
+    @Synchronized private fun rule(ctx: Context, change: JSONObject.() -> Unit) {
+        val file = settings(ctx)
+        val all = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+        // An empty mode is agy's "default". Without one it can choose "auto", which asks less.
+        all.put("agentMode", "").put("toolPermission", "request-review")
+        val text = all.put("permissions", (all.optJSONObject("permissions") ?: JSONObject()).apply(change)).toString()
+        if (!file.exists() || file.readText() != text) file.writeText(text)
+    }
+
+    private fun deny(ctx: Context) = rule(ctx) { put("deny", JSONArray(DENIED)) }
+
     private fun <T> offering(ctx: Context, url: String, token: String, block: () -> T): T {
         val gemini = File(home(ctx), ".gemini")
         val servers = File(gemini, "config/mcp_config.json").apply { parentFile?.mkdirs() }
         servers.writeText(JSONObject().put("mcpServers", JSONObject().put("phone", JSONObject().put("serverUrl", url)
             .put("headers", JSONObject().put("Authorization", "Bearer $token")).put("timeoutSeconds", 60))).toString())
-        val file = File(gemini, "antigravity-cli/settings.json").apply { parentFile?.mkdirs() }
-        val settings = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
-        file.writeText(settings.put("permissions", JSONObject().put("allow", JSONArray().put("mcp(phone/*)"))).toString())
+        rule(ctx) { put("allow", JSONArray().put("mcp(phone/*)")) }
         return try { block() } finally { servers.delete() }
     }
 
@@ -122,21 +139,21 @@ object Agy {
         }
     }
 
-    private fun exec(ctx: Context, command: List<String>, timeoutSec: Long, onStart: (Process) -> Unit = {}): Result {
+    private fun exec(ctx: Context, command: List<String>, timeoutSec: Long, onLine: (String) -> Unit = {}, onStart: (Process) -> Unit = {}): Result {
         val t0 = System.currentTimeMillis()
         val process = builder(ctx, command).start()
         onStart(process)
         process.outputStream.close()
-        var out = ""
+        val out = StringBuffer()
         var err = ""
         val readers = listOf(
-            thread { runCatching { out = process.inputStream.bufferedReader().readText() } },
+            thread { runCatching { process.inputStream.bufferedReader().forEachLine { out.append(it).append('\n'); onLine(it) } } },
             thread { runCatching { err = process.errorStream.bufferedReader().readText() } },
         )
         val finished = process.waitFor(timeoutSec, TimeUnit.SECONDS)
         if (!finished) process.destroyForcibly()
         readers.forEach { it.join(2_000) }
-        return Result(if (finished) process.exitValue() else -1, out.trim(), err.trim(), System.currentTimeMillis() - t0)
+        return Result(if (finished) process.exitValue() else -1, out.toString().trim(), err.trim(), System.currentTimeMillis() - t0)
     }
 
     private fun open(url: String) = (URL(url).openConnection() as HttpURLConnection).apply {
