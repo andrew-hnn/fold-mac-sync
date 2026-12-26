@@ -10,6 +10,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.google.ai.edge.litertlm.Engine
 import io.github.andrewhnn.agent.Actions
 import io.github.andrewhnn.agent.Calendar
 import io.github.andrewhnn.agent.Agy
@@ -25,6 +26,7 @@ import io.github.andrewhnn.agent.task.watch.Watch
 import io.github.andrewhnn.agent.task.watch.WatchService
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -388,19 +390,23 @@ class TaskService : Service() {
         val model = AtomicReference<Gemma.Loaded?>()
         fun close() { model.getAndSet(null)?.engine?.close(); Translate.close() }
         val loading = CompletableDeferred<Unit>()
-        // The first question waits until the model has loaded. A request that code can read alone doesn't.
-        fun engine() = runBlocking { loading.await() }.let { checkNotNull(model.get()) { "Gemma was closed." }.engine }
-        val ask = Ask { rules, situation, shape -> Gemma.decide(engine(), rules, situation, shape) }
         return supervisorScope {
-            // The model loads while the app opens, which takes about as long.
-            val load = launch {
+            // It takes about 1 GB, so it only loads for a question. Most rides have none.
+            val load = launch(start = CoroutineStart.LAZY) {
                 runCatching { if (npu) Gemma.openNpu(this@TaskService, small) else Gemma.open(this@TaskService, file = if (small) Gemma.small(this@TaskService) else Gemma.model(this@TaskService)) }
                     .onSuccess { model.set(it); say("Loaded on ${it.backend} in ${it.loadMs} ms"); loading.complete(Unit) }.onFailure { loading.completeExceptionally(it) }
             }
             // Also when it was cancelled before it began, or a question would wait forever.
             load.invokeOnCompletion { loading.completeExceptionally(it ?: IllegalStateException("Gemma didn't load.")) }
+            // The first question waits until the model has loaded.
+            fun engine(): Engine { load.start(); runBlocking { loading.await() }; return checkNotNull(model.get()) { "Gemma was closed." }.engine }
+            val ask = Ask { rules, situation, shape -> Gemma.decide(engine(), rules, situation, shape) }
+            // One that never began would keep this scope open.
+            suspend fun loaded() { if (load.isActive) load.join() else load.cancel() }
             val planned = async {
                 val plan = Plan.make(goal, label, Profile.sorted(this@TaskService, ask), ask)
+                // All others have questions, so it loads while the app opens, which takes about as long.
+                if (plan.kind != Plan.Kind.RIDE) load.start()
                 toEvent(plan, ask)
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
                 // Without thinking, a small model loses its way when it has to plan and act at once.
@@ -416,11 +422,11 @@ class TaskService : Service() {
                         if (walk != null) walk.run(packageName, hands).let { Done(it, walk.acts, walk.options, plan.kind, walk.lost) }
                         else Done(Task(about, packageName, hands, plan, { rules, situation -> Gemma.decide(engine(), rules, situation, thinking = thinking) }, ::say).run())
                         // Before the app waits for the user, which can take minutes. Never while the model still works.
-                    } finally { if (planned.isCompleted) { load.join(); close() } }
+                    } finally { if (planned.isCompleted) { loaded(); close() } }
                 }
             } finally {
                 // It can't stop in the middle of a question or while it loads.
-                withContext(NonCancellable) { load.join(); planned.cancelAndJoin() }
+                withContext(NonCancellable) { planned.cancelAndJoin(); loaded() }
                 close()
             }
         }
