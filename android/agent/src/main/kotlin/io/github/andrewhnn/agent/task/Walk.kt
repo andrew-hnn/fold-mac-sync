@@ -840,7 +840,7 @@ Form: {"wants": <text>, "ids": [<numbers>], "states": <text>, "match": "same" or
         return leave()
     }
 
-    private fun finish(answer: String): Move { plan.at = plan.steps.size; return Move.End("Answer: $answer") }
+    private fun finish(answer: String): Move { plan.at = plan.steps.size; return Move.End("Answer: ${left(plan.goal, answer)}") }
 
     /**
      * The answer and the last line that proves it, or null. A small model calls anything an answer, so it has to name the lines that
@@ -967,6 +967,19 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
     private fun minutes(label: String) = Regex("(\\d+) ?(?:mins?|minutes?|phút)", RegexOption.IGNORE_CASE).find(label)?.groupValues?.get(1)?.toIntOrNull()
 
     companion object {
+        /** [answer] with what is left first, when [goal] asks for that and the page only says how much of the whole is used. */
+        fun left(goal: String, answer: String): String {
+            if (!REST.containsMatchIn(goal) || !SPENT.containsMatchIn(answer) || REST.containsMatchIn(answer)) return answer
+            val (used, unit, all, same) = OF_ALL.find(answer)?.destructured ?: return answer
+            fun number(s: String) = s.replace(',', '.').toDoubleOrNull()
+            val rest = (number(all) ?: return answer) - (number(used) ?: return answer)
+            if (rest < 0 || !unit.equals(same, ignoreCase = true)) return answer
+            return "About ${String.format(java.util.Locale.ENGLISH, "%.1f", rest).removeSuffix(".0")} $unit left. $answer"
+        }
+        private val REST = Regex("(?iu)(?<!\\p{L})(?:left|free|remain(?:s|ing)?|available|còn|trống)(?!\\p{L})")
+        private val SPENT = Regex("(?iu)(?<!\\p{L})(?:used|đã (?:dùng|sử dụng))(?!\\p{L})")
+        private val OF_ALL = Regex("(?iu)(\\d+(?:[.,]\\d+)?) ?([KMGT]B)(?: (?:used|đã dùng|đã sử dụng))?,? ?(?:/|of|in|out of|trên|trong|trong tổng số) ?(\\d+(?:[.,]\\d+)?) ?([KMGT]B)")
+
         /**
          * Whether [label] is a thing called [name]: half of the words and every number of the name are in it. Written accents and the
          * order don't matter. A model says yes to anything when nothing fits, so what a task is about isn't left to it.
