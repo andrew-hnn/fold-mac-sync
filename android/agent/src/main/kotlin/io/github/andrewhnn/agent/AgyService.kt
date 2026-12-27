@@ -141,7 +141,7 @@ class AgyService : Service() {
         say("Answer: ${stream.text}")
         if (stopped) return
         Chat.ended(this, turn, stream.text.ifBlank { null }, stream.conversation, trouble)
-        if (trouble == null && turn != 0L) History.add(this, Work(question, outcome = Outcome.Answer(stream.text)))
+        if (trouble == null && turn != 0L) History.add(this, Work(question, outcome = Outcome.Answer(stream.text), markdown = true))
     }
 
     /** One run of agy, without the phone tools. Returns what it wrote, and what went wrong or null. */

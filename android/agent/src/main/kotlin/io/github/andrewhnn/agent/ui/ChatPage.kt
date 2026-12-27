@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -118,8 +119,7 @@ private fun Gemini(turn: Turn, on: ChatActions) {
         if (turn.text.isNotEmpty()) SelectionContainer { Answer(turn.text) }
         if (!turn.done) From(Icons.Cloud, if (turn.looking) "Gemini is looking it up" else if (turn.text.isEmpty()) "Gemini is thinking" else "Gemini is writing")
         else {
-            val links = remember(turn.text) { Markdown.links(turn.text) }
-            if (links.isNotEmpty()) Group { for (l in links) Line(l.name.ifEmpty { l.host }, if (l.name.isEmpty()) "" else l.host, onClick = { on.link(l.address) }) { Icon(Icons.Next, null, Modifier.size(18.dp), tint = look.soft) } }
+            Links(turn.text, onClick = on::link)
             turn.trouble?.let { why ->
                 Words(why, Type.strong, if (why == "Stopped.") look.soft else look.bad)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -142,8 +142,16 @@ private fun From(icon: ImageVector, who: String) = Row(horizontalArrangement = A
     Words(who, Type.small, look.soft)
 }
 
+/** The web pages that Gemini's [text] names, in rows of the colour [back]. */
 @Composable
-private fun Answer(text: String) {
+fun Links(text: String, back: Color = LocalLook.current.card, onClick: (String) -> Unit) {
+    val links = remember(text) { Markdown.links(text) }
+    if (links.isNotEmpty()) Group { for (l in links) Line(l.name.ifEmpty { l.host }, if (l.name.isEmpty()) "" else l.host, back = back, onClick = { onClick(l.address) }) { Icon(Icons.Next, null, Modifier.size(18.dp), tint = LocalLook.current.soft) } }
+}
+
+/** What Gemini wrote, with its headings, lists and bold words. Code stands on the colour [back]. */
+@Composable
+fun Answer(text: String, back: Color = LocalLook.current.card) {
     val look = LocalLook.current
     val blocks = remember(text) { Markdown.blocks(text) }
     val font = LocalTextStyle.current
@@ -155,7 +163,7 @@ private fun Answer(text: String) {
                 Words(b.mark, Type.body, look.soft, Modifier.widthIn(min = 12.dp))
                 Text(b.text, Modifier.weight(1f), style = font.merge(Type.body))
             }
-            Block.Kind.CODE -> Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(look.card).padding(14.dp)) {
+            Block.Kind.CODE -> Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(back).padding(14.dp)) {
                 Text(b.text, style = font.merge(Type.small).copy(fontFamily = FontFamily.Monospace))
             }
         }
