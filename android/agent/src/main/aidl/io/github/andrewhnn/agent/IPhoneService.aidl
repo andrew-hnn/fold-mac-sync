@@ -2,8 +2,8 @@ package io.github.andrewhnn.agent;
 
 /** Reads and touches the phone as the shell user. Only these actions, no free commands. A display is 0 for the real screen, or one from hide(). */
 interface IPhoneService {
-    /** All windows on the display as one JSON tree, see Node. Throws IllegalStateException when there is nothing to read. */
-    String screen(int display) = 1;
+    /** All windows on the display as one JSON tree, see Node, in the form of Packed. Throws IllegalStateException when there is nothing to read. */
+    byte[] screen(int display) = 1;
     void tap(int display, int x, int y) = 2;
     void swipe(int display, int x1, int y1, int x2, int y2, int ms) = 3;
     /** Replaces the text of the field at this point and presses its Enter when asked to, which can send it. False when there is no field. */
@@ -46,8 +46,8 @@ interface IPhoneService {
 
     /** Lets changed() hear the real screen too. False when that would pause the user's accessibility services. */
     boolean follow() = 13;
-    /** The real screen as screen() gives it, or an empty text while an app in front protects its window, as banks and private tabs do. */
-    String unprotected() = 14;
+    /** The real screen as screen() gives it, or nothing while an app in front protects its window, as banks and private tabs do. */
+    byte[] unprotected() = 14;
 
     /** Shizuku calls this to end the process. */
     void destroy() = 16777114;

@@ -123,7 +123,8 @@ private class Asker(
     }
 
     private fun about(text: String, first: Boolean) = Asking.Task(text, app(text), Watch.asked(text), first, here = TaskService.here(ctx, text), local = Gemma.npuReady(ctx),
-        calendar = TaskService.calendar(ctx, text), photos = TaskService.photos(ctx, text), choices = TaskService.choices(ctx, text))
+        calendar = TaskService.calendar(ctx, text), photos = TaskService.photos(ctx, text), choices = TaskService.choices(ctx, text),
+        service = TaskService.services(ctx, text).takeIf { it.isNotEmpty() }?.joinToString(" and ") { it.name }, finder = TaskService.services(ctx, text).any { it.gemini })
 
     /** The user chose [app] for a request that names none. */
     override fun choose(app: String) {
@@ -138,7 +139,7 @@ private class Asker(
     }
 
     /** Photos are looked for in Google Photos and mails in Gmail, also when the request doesn't say so. */
-    private fun app(text: String) = if (TaskService.photos(ctx, text)) "Google Photos" else if (TaskService.choices(ctx, text) != null) null else if (TaskService.mails(ctx, text)) "Gmail" else Actions.appIn(ctx, text)?.first
+    private fun app(text: String) = if (TaskService.photos(ctx, text)) "Google Photos" else if (TaskService.choices(ctx, text) != null) null else if (TaskService.mails(ctx, text)) "Gmail" else Actions.appFor(ctx, text)?.first
 
     override fun edit(text: String) {
         asking = when (val now = asking) {
@@ -155,6 +156,7 @@ private class Asker(
             val text = now.text.trim()
             // A correction can have made it a simple command.
             withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }?.let { return@run act(text, it) }
+            if (now.service != null) return@run if (Gemma.npuReady(ctx)) begin(text) else trouble(text, Missing.PERSON, "I can’t do this one yet", "Gemma reads what ${now.service} says, and it isn’t installed for this phone’s chip.", "Try again")
             if (now.calendar || Plan.saysRide(text) && Agenda.event(text)) {
                 val go = { if (now.calendar) begin(text) else start(text, now) }
                 return@run when {

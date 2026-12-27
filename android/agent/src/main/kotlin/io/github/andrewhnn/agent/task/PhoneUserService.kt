@@ -87,8 +87,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     }
 
     // Only a few exception types cross to the app's process, IllegalStateException is one.
-    override fun screen(display: Int): String = try {
-        if (display == HiddenScreen.REAL) root().also { listen() }.let { read(it).also { n -> aimed(display, listOf(it.window to n)) } }.json().toString() else readHidden(display).json().toString()
+    override fun screen(display: Int): ByteArray = try {
+        Packed.pack(if (display == HiddenScreen.REAL) root().also { listen() }.let { read(it).also { n -> aimed(display, listOf(it.window to n)) } }.json().toString() else readHidden(display).json().toString())
     } catch (e: Exception) { error("The screen can't be read: $e") }
 
     /**
@@ -378,11 +378,11 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         return true
     }
 
-    override fun unprotected(): String = try {
+    override fun unprotected(): ByteArray = try {
         changes.read(HiddenScreen.REAL)
         fun protects() = Protected.on(run(listOf("dumpsys", "window", "windows")))
         // Asked again afterwards, because another window can have come up during the reading.
-        if (protects()) "" else read(root()).json().toString().takeUnless { protects() }.orEmpty()
+        if (protects()) ByteArray(0) else Packed.pack(read(root()).json().toString()).takeUnless { protects() } ?: ByteArray(0)
     } catch (e: Exception) { error("The screen can't be read: $e") }
 
     private val shell = ShellFunctions()

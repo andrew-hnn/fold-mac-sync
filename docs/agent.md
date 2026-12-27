@@ -154,6 +154,27 @@ On the Fold (Dec 26) Gmail opens with the iCloud account. A row ends with "at 15
 there, so the inbox is the usual way. How far back that gets isn't known yet. When Agent can't read any row it says so, and doesn't say
 that there are no mails.
 
+## Services
+Agent is an MCP client for servers that the user adds in Setup, under Services (`mcp/`). It looks things up, changes something only after a yes, and has no code or
+wording for one service, because this repository is public. What a service can do is read from the service when it connects, and stays on the phone.
+- `McpClient` speaks Streamable HTTP, both with the `initialize` handshake and in the stateless form of 2026-07-28. `OAuth` signs in with PKCE in the
+  browser and comes back to 127.0.0.1:47119, and asks for no scope that writes, unless the server doesn't
+  name its scopes. `ConnectService` keeps Agent awake meanwhile. The tokens are encrypted with a key from Android's keystore.
+- Who Agent is, in the order of MCP's specification (`OAuth.client`): a client ID that the user typed in, Agent's own web address (CIMD, when the
+  server offers it and the page is online), registering (DCR), or asking the user for an ID. The page is `android/agent/web/client.json`, meant for
+  `https://andrew-hnn.github.io/fold-mac-sync/agent/client.json`. Its address is the ID, so moving it means changing both.
+- A question is for a service when it names it or has one of its words, which the user can edit. This comes before the calendar and apps.
+- `Requests` reads the ready-made calls from the service's own skill pages, or makes them from its read-only tools. Gemma chooses one and
+  copies the details out of the question, code makes the call (`Lookup`), and Gemma reads the result in parts that fit into its 4,096 tokens.
+- With "Let Gemini help" on (off by default), agy looks for a request when none fits (`Finder`). Gemma first swaps names for NAME1 and so on. agy gets the
+  service's manuals but not its data, and hands over a request that `Lookup` checks and runs. A name that Gemma misses would reach Google.
+- With "Let Agent change things" on (off by default, and only shown when the service has tools that write), `Change` lets Gemma choose an action
+  and the things it is for, from the service's own list (`Thing`). The user sees every call before it is sent, no answer in time is a no, and nothing is
+  sent twice. Each call names one thing instead of a room, at most 10 at once. Locks, alarms, valves and doors are refused. A tool that runs any
+  operation is never offered for changes.
+- `Looks` lets only GET operations and tools marked read-only through, whoever chose them, except for what `Change` does.
+- Tested with an invented server in `McpTest`. Not yet run against a real one, or on a phone.
+
 ## Choosing the app
 A request that names an app goes there: "book a Grab bike". One that only says what it is for, "book a bike", shows the installed apps that
 can do it, the one chosen last first (`Purpose`). With only one, Agent takes it and writes its name into the request. The kinds are rides,
