@@ -113,6 +113,17 @@ more than a day. Code writes the answer from the list. Agent never opens a mail,
 
 Not tried on the phone yet: how Gmail's lists read, which account it opens with, and how far back it gets.
 
+## The lock screen
+"Next event" is a widget for the row under the clock on Samsung's lock screen (`glance/`). It needs neither Good Lock nor Shizuku. Samsung doesn't
+document how its lock screen picks widgets. Its Weather app has category `0x2000` and a second description, `samsung.appwidget.monotone.info`, so ours
+does too. A test app marked this way was in the editor's list on the Fold6 (One UI 9, Android 17). An update of One UI can break it.
+
+It says "Class", "Meeting" or "Event" and when that starts. Names and places are off by default (Setup, Lock screen), because anyone can read a
+lock screen. Code reads the calendar, and no model sees it. The always-on display can keep an old picture for hours, so there is no countdown.
+Nothing wakes the phone: a change in the calendar starts a job, and the alarm for the next event waits until the phone is on.
+
+Not tried on the phone yet: how the three sizes look, whether the colour follows the clock, and the tap that opens the calendar.
+
 ## Services
 Agent is an MCP client for servers that the user adds in Setup, under Services (`mcp/`). It looks things up, changes something only after a yes, and has no code or
 wording for one service, because this repository is public. What a service can do is read from the service when it connects, and stays on the phone.

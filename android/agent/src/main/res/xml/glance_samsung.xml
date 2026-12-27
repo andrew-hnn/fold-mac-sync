@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<samsung-appwidget-info xmlns:app="http://schemas.android.com/apk/res-auto"
+    app:allowMultipleSizes="true"
+    app:initialLayoutMedium="@layout/glance"
+    app:initialLayoutSmall="@layout/glance"
+    app:initialLayoutTiny="@layout/glance"
+    app:previewLayoutMedium="@layout/glance"
+    app:previewLayoutSmall="@layout/glance"
+    app:previewLayoutTiny="@layout/glance"
+    app:targetHost="0x6"
+    app:widgetSize="0xb" />

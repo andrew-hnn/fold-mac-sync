@@ -59,6 +59,17 @@
         <service android:name=".task.watch.WatchService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Watches an app for a change the user asked about, with a Stop button" />
         </service>
+        <!-- The next event on Samsung's lock screen. The second description is Samsung's own. -->
+        <receiver android:name=".glance.GlanceWidget" android:exported="true" android:label="@string/glance_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/glance" />
+            <meta-data android:name="samsung.appwidget.monotone.info" android:resource="@xml/glance_samsung" />
+        </receiver>
+        <service android:name=".glance.GlanceJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- Shizuku hands its binder to Agent through this provider. -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
