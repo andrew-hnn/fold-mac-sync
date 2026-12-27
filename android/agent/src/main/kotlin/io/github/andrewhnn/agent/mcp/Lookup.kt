@@ -35,6 +35,8 @@ class Lookup(
     private val say: (String) -> Unit = {},
     private val now: LocalDateTime = LocalDateTime.now(),
     private val zone: ZoneId = ZoneId.systemDefault(),
+    /** The user's own key as the sign-in gives it, or empty. */
+    private val me: () -> String = { "" },
 ) {
     /** The answer to [goal], or null when none of the requests fits. */
     fun answer(goal: String): String? {
@@ -69,7 +71,7 @@ class Lookup(
                 when (val found = key(name, fields.optString(name))) {
                     is Found.One -> fields.put(name, found.key)
                     is Found.Many -> return "I need you: Which ${word(name)} do you mean? ${found.names.joinToString(", ")}"
-                    Found.None -> return "Answer: I found no ${word(name)} called \"${fields.optString(name)}\" in $service."
+                    Found.None -> return if (fields.optString(name) == ME) "Answer: $service doesn't tell Agent which ${word(name)} you are, so I can't look up what is yours." else "Answer: I found no ${word(name)} called \"${fields.optString(name)}\" in $service."
                 }
             }
         }
@@ -147,8 +149,9 @@ Shape: {<field>: <words from the question>}""", "Look-up: ${request.title}\nFiel
     private fun key(field: String, name: String): Found {
         val stem = field.replace(KEY, "").lowercase()
         if (name == ME) {
-            val account = requests.firstOrNull { it.path.endsWith("/me") } ?: return Found.None
-            return Data.things(Data.json(call(account.tool, account.arguments).text)).firstOrNull()?.let { keyOf(it, field) }?.let(Found::One) ?: Found.None
+            // Not every service lets an app read the account, and then the sign-in itself still says who it is.
+            val account = requests.firstOrNull { it.path.endsWith("/me") }?.let { call(it.tool, it.arguments) }?.takeIf { !it.failed }
+            return (account?.let { Data.things(Data.json(it.text)).firstOrNull() }?.let { keyOf(it, field) } ?: me().takeIf(ID::matches))?.let(Found::One) ?: Found.None
         }
         val list = lists(requests)
             .firstOrNull { r -> r.path.substringAfterLast('/').let { it.startsWith(stem) || it.startsWith(stem.dropLast(1)) && stem.endsWith('y') } } ?: return Found.None
