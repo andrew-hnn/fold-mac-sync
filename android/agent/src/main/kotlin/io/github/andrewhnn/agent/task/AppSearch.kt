@@ -8,13 +8,14 @@ import kotlinx.coroutines.ensureActive
  * Types something into the search of an [app] that the user knows as [name], and waits for the results. Code finds the way by the names
  * that a search has, and taps nothing but the search and what closes a notice.
  */
-class AppSearch(private val hands: Hands, private val app: String, private val name: String, private val say: (String) -> Unit, private val settleMs: Long = SETTLE_MS) {
+class AppSearch(private val hands: Hands, private val app: String, private val name: String, private val say: (String) -> Unit, private val settleMs: Long = SETTLE_MS,
+    /** How long the results have to stay the same before they count. */ private val quietMs: Long = settleMs / 2) {
     /** What to tell the user after [run] gave null. */
     var failed = ""
         private set
 
-    /** The page with the results of [query], or null when it didn't get there. */
-    suspend fun run(query: String): Screen? {
+    /** The page with the results of [query], or null when it didn't get there. It doesn't wait any longer for a page that is [sure]. */
+    suspend fun run(query: String, sure: (Screen) -> Boolean = { false }): Screen? {
         var tapped = false
         var backs = 0
         repeat(STEPS) {
@@ -29,7 +30,7 @@ class AppSearch(private val hands: Hands, private val app: String, private val n
                 field != null && (tapped || Guard.searches(field)) -> {
                     val now = hands.find(field, app) { i, _ -> asks(i) } ?: return@repeat
                     say("Typing the search")
-                    if (hands.type(now.x, now.y, query, true)) return results(before)
+                    if (hands.type(now.x, now.y, query, true)) return results(before, sure)
                     hands.tap(now.x, now.y)
                 }
                 notice != null -> hands.touch(notice, app) { i, s -> Guard.closes(i.label) && !Guard.rings(s) }
@@ -51,7 +52,7 @@ class AppSearch(private val hands: Hands, private val app: String, private val n
     }
 
     /** Waits for the answer. An app can think for some seconds, and shows its suggestions meanwhile. */
-    private suspend fun results(before: String): Screen? {
+    private suspend fun results(before: String, sure: (Screen) -> Boolean): Screen? {
         hands.settle(before, settleMs)
         val end = System.currentTimeMillis() + WAIT_MS
         var last = ""
@@ -64,7 +65,8 @@ class AppSearch(private val hands: Hands, private val app: String, private val n
             if (now != last) since = time
             last = now
             val busy = screen.spins || screen.loading || screen.items.any { THINKS.containsMatchIn(it.label) }
-            if (!busy && time - since >= settleMs / 2 || time >= end)
+            if (now != before && sure(screen)) return screen
+            if (!busy && time - since >= quietMs || time >= end)
                 return if (now == before) fail("I need you: $name didn't take the search. Open it and tap search on the keyboard.") else screen
             delay(CHECK_MS)
         }

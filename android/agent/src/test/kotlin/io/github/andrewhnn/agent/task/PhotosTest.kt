@@ -78,6 +78,12 @@ class PhotosTest {
         assertTrue(!search(other).found)
     }
 
+    @Test fun readsTheDaysOfThePhotos() {
+        fun first(taken: String) = search(Fake(node("Photo", tab = "Search"), node("field:Search your photos"), node("field:Search or follow up", taken))).text
+        for (taken in listOf("Photo taken on Dec 10, 2026, 3:04:05 PM", "Photo taken on 10 Dec 2026, 15:04", "Ảnh chụp vào 10 thg 12, 2026")) assertTrue(taken, "Open it to see them." in first(taken) && "other days" !in first(taken))
+        assertTrue("other days" in first("Photo taken on Mar 2, 2019, 3:04 PM"))
+    }
+
     @Test fun leavesOtherFieldsAndButtonsAlone() {
         val hands = Fake(node("field:Add a comment", "Delete", "Share"))
         assertTrue(search(hands).text.startsWith("I need you: "))
