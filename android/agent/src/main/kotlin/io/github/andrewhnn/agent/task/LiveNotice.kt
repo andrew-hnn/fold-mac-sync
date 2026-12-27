@@ -9,6 +9,7 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 import io.github.andrewhnn.agent.R
+import io.github.andrewhnn.agent.ui.Markdown
 
 /**
  * The notification for a [Work]: the newest step and the options while Agent works, the outcome at the end. While it runs it
@@ -22,7 +23,7 @@ object LiveNotice {
 
     fun words(work: Work): Words {
         val outcome = work.outcome
-        val line = outcome?.text ?: step(work) ?: work.steps.lastOrNull() ?: "Starting"
+        val line = outcome?.text?.let { if (work.formatted) Markdown.plain(it) else it } ?: step(work) ?: work.steps.lastOrNull() ?: "Starting"
         val title = when (outcome) {
             null -> if (work.app.isEmpty()) "Agent is working" else "Working in ${work.app}"
             else -> listOf(work.app, when (outcome) {

@@ -4,6 +4,7 @@ import io.github.andrewhnn.agent.task.Option
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Route
 import io.github.andrewhnn.agent.task.Work
+import io.github.andrewhnn.agent.ui.result
 import io.github.andrewhnn.agent.ui.said
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -15,6 +16,17 @@ class EntryTest {
             val entry = Entry(7, Work("xe máy \"thường\"", "Grab", Route.HIDDEN, listOf("Opened Grab"), listOf("Search", "Choose"), 1, listOf(Option("GrabBike", "18.000đ", true)), end))
             assertEquals(entry, Entry.of(JSONObject(entry.json().toString())))
         }
+    }
+
+    @Test fun showsGeminisSignsAsStyleOnly() {
+        val said = Outcome.Answer("**3,147.3 meters** high:\n* in [Vietnam](https://a.vn/x)\n* a *very* good climb")
+        val work = Work("how high is it", outcome = said, markdown = true)
+        assertEquals("3,147.3 meters high: in Vietnam · a very good climb", work.result())
+        assertEquals("**3,147.3 meters** high:", work.copy(markdown = false).result().substringBefore(" * in"))
+        assertEquals(Entry(7, work), Entry.of(JSONObject(Entry(7, work).json().toString())))
+        // Text from an app keeps its signs, also in the sentence that hands the task to the user.
+        assertEquals("2 *Large* Phở", Work("phở", outcome = Outcome.HandOff("Ready: 2 *Large* Phở"), markdown = true).result())
+        assertEquals("Net *_a_*", Work("wifi", outcome = Outcome.Answer("Net *_a_*")).result())
     }
 
     @Test fun showsOnlyWhatTheUserNeeds() {

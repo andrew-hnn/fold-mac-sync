@@ -70,7 +70,7 @@ fun PickCard(picked: Picked, on: PickActions, modifier: Modifier = Modifier) {
             }
             picked.asked?.let { Words(it, Type.strong, modifier = Modifier.padding(horizontal = 4.dp)) }
             if (picked.asked != null || picked.way != null) Column(Modifier.padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
-                if (picked.answer.isNotEmpty()) SelectionContainer { Words(picked.answer, Type.about) }
+                if (picked.answer.isNotEmpty()) SelectionContainer { if (picked.own) Words(picked.answer, Type.about) else Answer(picked.answer, look.pane) }
                 else if (picked.working) Words(if (picked.looking) "Looking it up…" else if (picked.way != null) "Writing…" else "Thinking…", color = look.soft)
                 picked.trouble?.let { Words(it, color = look.bad) }
             }

@@ -50,6 +50,8 @@ class Chips(private val ctx: Context, private val pause: () -> String?, private 
     private lateinit var phone: IPhoneService
     /** What the user took or refused, by its words, and when. */
     private val done = ConcurrentHashMap<String, Long>()
+    /** The field where the user has just taken a suggestion back. It gets no other one while the cursor stays there: a second tap would type it. */
+    @Volatile private var resting: Spot? = null
     /** The page or the memory has changed since a field was last looked at. */
     @Volatile private var stale = false
 
@@ -77,8 +79,9 @@ class Chips(private val ctx: Context, private val pause: () -> String?, private 
                 val fresh = now != before
                 before = now
                 val spot = Spot.of(now)
+                if (spot == null || resting?.same(spot) == false) resting = null
                 if (keeps(spot) || spot == null || spot.filled > 0) { misses = 0; continue }
-                if (!fresh && !stale) continue
+                if (resting != null || !fresh && !stale) continue
                 // The keyboard is still moving it.
                 if (phone.field(now, 250) != now) { stale = true; continue }
                 stale = false
@@ -167,6 +170,7 @@ class Chips(private val ctx: Context, private val pause: () -> String?, private 
     private fun undo(u: Up) {
         if (up !== u) return
         scope.launch(Dispatchers.Main) {
+            resting = u.spot
             // Not when the user has gone on typing.
             fill(u, u.cue.clue.text, "")
             if (up === u) drop()

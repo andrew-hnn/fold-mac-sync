@@ -27,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -57,7 +58,7 @@ fun Outcome.said() = text.removePrefix("I need you: ").removePrefix("Ready: ").r
 private val LAST_TAP = Regex("\\s*Tap \"[^\"]*\" yourself\\.")
 
 /** Run together for lists, because the first line of a long answer is often only its heading. */
-fun Work.result(): String = outcome?.said().orEmpty().lines().map { it.trim().removePrefix("- ").removePrefix("• ") }.filter { it.isNotEmpty() }.joinToString(" · ").replace(": · ", ": ")
+fun Work.result(): String = outcome?.said().orEmpty().let { if (formatted) Markdown.plain(it) else it }.lines().map { it.trim().removePrefix("- ").removePrefix("• ") }.filter { it.isNotEmpty() }.joinToString(" · ").replace(": · ", ": ")
 
 /** How a task stands. Without [live] it is an old one, and nothing waits for the user any more. */
 @Composable
@@ -117,7 +118,12 @@ fun WorkCard(work: Work, on: TaskActions, modifier: Modifier = Modifier, live: B
             }
         }
         else -> Card(spoken) {
-            SelectionContainer { Words(outcome.said()) }
+            if (work.formatted) {
+                val browser = LocalUriHandler.current
+                SelectionContainer { Answer(outcome.said(), look.pane) }
+                // Without a browser there is nothing to open it with.
+                Links(outcome.said(), look.pane) { runCatching { browser.openUri(it) } }
+            } else SelectionContainer { Words(outcome.said()) }
             if (outcome is Outcome.HandOff && work.app.isNotEmpty()) Buttons {
                 if (work.parked) Pill("Stop", on::stop, Modifier.weight(1f), Kind.PLAIN)
                 Pill("Open $app", { on.open(work) }, Modifier.weight(1f))
