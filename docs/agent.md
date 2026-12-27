@@ -92,6 +92,20 @@ already, Then code reads the page down to its end
 and joins the parts, and Gemma answers from all of it at once. A lookup only looks: rows with a switch, buttons that end a task and text fields
 that aren't a search are blocked for both models. An installed web app (WebAPK) shows its pages in a browser's window, so that browser's window counts as the app's.
 
+**Ways that worked.** When a task ends right, Agent remembers what it opened on the way (`Trail`, `Trails`), and next time code goes that way
+without asking Gemma. It isn't a replay of taps: `Walk` still runs, and the known line only stands in for the question "which line leads there?".
+- The line has to be there exactly once, by its name and, apart from numbers, its whole text. Otherwise the app has changed: `Walk` waits once,
+  scrolls as far down as the line stood before, and then asks Gemma. What Gemma chooses replaces that step. `Guard` checks every tap as before.
+- For a look-up, Gemma isn't asked for the answer before the last page of the way. The answer itself is always read anew.
+- A ride and an order remember the way into the service, never the place, the dish, a price or the last button. Any other goal goes by its words
+  without the day. A line with a date or a time ends what is remembered.
+- What Gemini finds after Gemma gave up is remembered too, so the next time it stays on the phone.
+- A way that no longer leads anywhere is forgotten. An answer can also be wrong without Agent noticing, so the page of a task has "Find another
+  way", which forgets it. Clearing the history forgets all of them.
+- Requests and lines are kept only as marks (SHA-256 with a secret made on the phone), because they can name people. At most 200 ways.
+
+Tested with invented pages in `TrailTest`, not on a phone yet.
+
 Every question is a fresh conversation. The probes `screen` and `walk` save screens and try the questions on them without touching an app.
 
 ## Photos

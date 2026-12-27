@@ -82,6 +82,8 @@ data class Work(
     val ask: String? = null,
     /** The finished app still waits on the hidden display, until the user opens it. */
     val parked: Boolean = false,
+    /** Under what [Trails] remembers the way that Agent took, or empty. */
+    val trail: String = "",
 ) {
     companion object {
         private val mutable = MutableStateFlow(Work())
