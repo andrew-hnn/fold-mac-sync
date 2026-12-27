@@ -106,11 +106,15 @@ Any app can open it with any text, so nothing happens before a tap.
   request in Agent, which the user starts.
 - A question, or another wording of the user's own text (politer, shorter, English), goes to Gemini with the selected text and nothing else
   of the page. No chat or history keeps it (`Aside`).
+- What replaces the user's text goes back to the app the way Android means it. A browser puts it only in the place of the last word, so there
+  `PhoneUserService.replace` writes it into the field, or Agent copies it and says so.
 
-Tested on the Fold (Dec 28, made-up pages in Chrome): the chip came 1.0 to 1.7 s after the tap, inside the field, and typing, Undo, the card
-with the source and going away all worked. Password and OTP fields got none. A page with a password field anywhere on it gets no
-suggestions at all, because the memory doesn't read such pages. "Ask Agent" stands last in the text menu and found the time and the address.
-Untested: fields of native apps, the calendar's form, a question, a rewrite handed back, battery use, and folding while a chip is there.
+Tested on the Fold (Dec 28, made-up pages in Chrome): the first chip came 1.0 to 2.0 s after the tap, inside the field, and typing, Undo, the
+card with the source and going away all worked. Password and OTP fields got none. A page with a password field anywhere on it gets no
+suggestions at all, because the memory doesn't read such pages. With the page still, Agent and its shell process used 1.6 % of a core each.
+"Ask Agent" stands last in the text menu. The calendar form was right, and a question took 7 s. Not tested since the fix: moving from one
+field to another (the next chip came after 4 to 5 s) and replacing text in a browser. Untested: fields of native apps, and folding while a
+chip is there.
 
 ## Working inside other apps
 `task/` gives Gemma a goal and no steps for the app. Each round it gets the goal, its last actions and the current screen as a

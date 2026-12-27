@@ -54,6 +54,9 @@ interface IPhoneService {
     /** Replaces what is in that field, when it still is the one of app and holds just what it was. Never presses Enter. */
     boolean fill(String app, String was, String text) = 16;
 
+    /** Puts text in the place of was, in the one field of app on the real screen that has it once. False when there is no such field, or it kept the old text. */
+    boolean replace(String app, String was, String text) = 17;
+
     /** Shizuku calls this to end the process. */
     void destroy() = 16777114;
 }

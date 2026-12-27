@@ -12,6 +12,7 @@ import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
@@ -25,6 +26,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import dalvik.system.PathClassLoader
 import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.recall.Protected
+import io.github.andrewhnn.agent.suggest.Picks
 import io.github.andrewhnn.agent.suggest.Spot
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CompletableFuture
@@ -411,7 +413,9 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     /** The field with the cursor, on the real screen and with the keyboard up. */
     private fun focused(): AccessibilityNodeInfo? {
         if (windows(HiddenScreen.REAL).none { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }) return null
-        val field = automation.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.refresh() && it.isVisibleToUser && writes(it) } ?: return null
+        fun find() = automation.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.refresh() && it.isFocused }
+        // Android remembers which field had the cursor until the app says that another one has it, and a browser can be seconds late with that.
+        val field = (find() ?: if (Build.VERSION.SDK_INT >= 34) { automation.clearCache(); find() } else null)?.takeIf { it.isVisibleToUser && writes(it) } ?: return null
         val window = field.window ?: return null
         // In an app that fills only the middle of a wide screen, fields can be somewhere else than they say.
         val inside = Rect().also(window::getBoundsInScreen).contains(bounds(field))
@@ -429,7 +433,19 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     override fun fill(app: String, was: String, text: String): Boolean = try {
         val field = focused()
         field != null && field.packageName?.toString() == app && !field.isPassword && content(field) == was.trim() &&
-            field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
+            set(field, text)
+    } catch (e: Exception) { error("Typing failed: $e") }
+
+    private fun set(field: AccessibilityNodeInfo, text: String) =
+        field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
+
+    override fun replace(app: String, was: String, text: String): Boolean = try {
+        fun fields(n: AccessibilityNodeInfo): List<AccessibilityNodeInfo> =
+            (if (writes(n) && !n.isPassword && n.isVisibleToUser) listOf(n) else emptyList()) + (0 until n.childCount).mapNotNull { n.getChild(it) }.flatMap(::fields)
+        val found = windows(HiddenScreen.REAL).mapNotNull { it.root }.filter { it.packageName?.toString() == app }.flatMap(::fields)
+            .mapNotNull { f -> f.refresh(); Picks.swap(f.text?.toString().orEmpty(), was, text)?.let { f to it } }
+        val (field, all) = found.singleOrNull() ?: (null to "")
+        field != null && set(field, all) && (1..10).any { Thread.sleep(100); field.refresh() && field.text?.toString()?.trim() == all.trim() }
     } catch (e: Exception) { error("Typing failed: $e") }
 
     private val shell = ShellFunctions()
