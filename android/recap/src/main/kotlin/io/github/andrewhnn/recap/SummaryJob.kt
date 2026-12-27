@@ -17,11 +17,13 @@ class SummaryJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         if (RecapStore.pending(this).isEmpty()) return false
         val i = Intent(this, ProcessingService::class.java).putExtra(ProcessingService.EXTRA_FORCE, false)
-        runCatching { startForegroundService(i) }.onFailure {
+        val started = runCatching { startForegroundService(i) }.onFailure {
             Log.w(TAG, "foreground service not allowed, summarising in the job", it)
-            RecapProcessor.run(this, force = false)
-        }
-        return false
+        }.isSuccess
+        if (started) return false
+        // Fall back to working inside the job; Android may stop it after a few minutes, and the next window retries.
+        RecapProcessor.run(this, force = false).invokeOnCompletion { jobFinished(params, false) }
+        return true
     }
 
     override fun onStopJob(params: JobParameters) = false

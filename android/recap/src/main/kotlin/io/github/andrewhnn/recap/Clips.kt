@@ -11,6 +11,7 @@ object Clips {
     private const val TAG = "RecapClips"
     const val CLIP_SEC = 30
 
+    /** Clips for these chunks only, so a long recording is never decoded all at once. */
     fun wavs(chunks: List<File>): List<ByteArray> {
         val pcm = ByteArrayOutputStream()
         for (f in chunks) runCatching { OpusDecoder.decodeTo(f, pcm) }.onFailure { Log.w(TAG, "decode ${f.name}", it) }

@@ -5,13 +5,16 @@ import android.util.Log
 import java.io.File
 
 /**
- * Writes a recap from a recording's audio with Agent's model. Up to [PART_CLIPS] clips (3 minutes) share one
- * request, which keeps each prompt inside the model's context. A longer recording is summarised in parts and
- * the parts' notes are merged into one recap.
+ * Writes a recap from a recording's audio with Agent's model. [PART_CHUNKS] watch chunks (3 minutes, six 30 s
+ * clips) share one request, which keeps each prompt inside the model's 8,192-token context. A longer recording is
+ * decoded and summarised part by part, and the parts' notes are merged into one recap.
  */
 object Summary {
     private const val TAG = "RecapSummary"
-    const val PART_CLIPS = 6
+    /** The watch sends 60 s chunks: 3 of them make six clips, about 4,700 audio tokens. */
+    const val PART_CHUNKS = 3
+    /** Notes merged per text request, so the merge prompt stays far inside the context. */
+    private const val MERGE_NOTES = 12
 
     private const val HEARD = "Only write what you can actually hear. If you can't make out what was said, say so instead of guessing."
 
@@ -34,16 +37,29 @@ object Summary {
         Write short plain notes (at most 80 words) on what is said, in the language mostly spoken.
     """.trimIndent()
 
+    private val NOTES_SYSTEM = "You combine notes on consecutive parts of one recording into shorter notes of at most 120 words, " +
+        "in the language mostly used. Keep names, numbers, decisions and to-dos. Don't add anything that isn't in the notes."
+
     suspend fun summarise(ctx: Context, chunks: List<File>): String {
-        val clips = Clips.wavs(chunks)
-        if (clips.isEmpty()) return NO_AUDIO
-        val parts = clips.chunked(PART_CLIPS)
+        if (chunks.isEmpty()) return NO_AUDIO
+        val parts = chunks.chunked(PART_CHUNKS)
         val client = ModelClient.connect(ctx)
         try {
-            Log.i(TAG, "${clips.size} clips in ${parts.size} part(s); ${client.status()}")
-            if (parts.size == 1) return client.audio(parts[0], AUDIO_PROMPT).trim()
-            val notes = parts.mapIndexed { i, part ->
-                "Part ${i + 1}:\n" + client.audio(part, NOTES_PROMPT).trim()
+            Log.i(TAG, "${chunks.size} chunks in ${parts.size} part(s); ${client.status()}")
+            if (parts.size == 1) {
+                val clips = Clips.wavs(parts[0])
+                return if (clips.isEmpty()) NO_AUDIO else client.audio(clips, AUDIO_PROMPT).trim()
+            }
+            var notes = parts.mapIndexedNotNull { i, part ->
+                val clips = Clips.wavs(part)
+                if (clips.isEmpty()) null else "Part ${i + 1}:\n" + client.audio(clips, NOTES_PROMPT).trim()
+            }
+            if (notes.isEmpty()) return NO_AUDIO
+            // Very long recordings: fold the notes together a dozen at a time until one request can hold them.
+            while (notes.size > MERGE_NOTES) {
+                notes = notes.chunked(MERGE_NOTES).mapIndexed { i, group ->
+                    "Part ${i + 1}:\n" + client.text(NOTES_SYSTEM, "Notes on consecutive parts:\n\n" + group.joinToString("\n\n")).trim()
+                }
             }
             return client.text(SYSTEM, "Notes on consecutive parts of one recording:\n\n" + notes.joinToString("\n\n")).trim()
         } finally {

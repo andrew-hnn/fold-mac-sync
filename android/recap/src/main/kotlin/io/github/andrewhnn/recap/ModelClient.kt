@@ -76,7 +76,12 @@ class ModelClient private constructor(private val ctx: Context, private val conn
                             override fun onBindingDied(name: ComponentName) { if (cont.isActive) cont.resumeWithException(IllegalStateException(NOT_AVAILABLE)) }
                         }
                         val intent = Intent(ACTION).setPackage(AGENT_PACKAGE)
-                        val bound = runCatching { app.bindService(intent, conn, Context.BIND_AUTO_CREATE) }.getOrDefault(false)
+                        val bound = try {
+                            app.bindService(intent, conn, Context.BIND_AUTO_CREATE)
+                        } catch (e: SecurityException) {
+                            cont.resumeWithException(IllegalStateException(REFUSED, e))
+                            return@suspendCancellableCoroutine
+                        }
                         if (!bound) cont.resumeWithException(IllegalStateException(NOT_AVAILABLE))
                         cont.invokeOnCancellation { runCatching { app.unbindService(conn) } }
                     }
@@ -88,5 +93,6 @@ class ModelClient private constructor(private val ctx: Context, private val conn
         }
 
         const val NOT_AVAILABLE = "Install Agent and download its model to summarise recordings"
+        const val REFUSED = "Agent refused the connection: it and Recap need the same signing key"
     }
 }

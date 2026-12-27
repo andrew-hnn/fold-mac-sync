@@ -76,7 +76,7 @@ object RecapProcessor {
                 val updated = try {
                     val summary = Summary.summarise(ctx, RecapStore.audio(ctx, r.id))
                     val note = r.error?.takeIf { it.contains(MISSING) }
-                    r.copy(summary = summary, error = note, pending = false)
+                    r.copy(summary = summary, error = note, pending = false, minutes = RecapStore.audio(ctx, r.id).size)
                 } catch (e: Exception) {
                     Log.w(TAG, "recap ${r.id} not summarised", e)
                     // Stays pending so the next charge, or a tap, tries again; the message says what to fix.
@@ -85,7 +85,7 @@ object RecapProcessor {
                 RecapStore.save(ctx, updated)
                 changes.value++
                 if (!updated.pending) notify(ctx, updated)
-                else if (!force && updated.error == ModelClient.NOT_AVAILABLE) break // every other one would fail the same way
+                else if (!force && (updated.error == ModelClient.NOT_AVAILABLE || updated.error == ModelClient.REFUSED)) break // every other one would fail the same way
             }
             if (RecapStore.pending(ctx).isNotEmpty()) SummaryJob.schedule(ctx, RETRY_MS)
         }
