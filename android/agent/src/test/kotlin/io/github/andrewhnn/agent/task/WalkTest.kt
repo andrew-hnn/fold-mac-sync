@@ -691,6 +691,13 @@ class WalkTest {
         for (goal in listOf("turn on dark mode and make the font large", "book a table for 4 at Quán Ngon", "đừng tắt Wi-Fi", "make it nicer")) assertEquals(goal, null, read(goal))
     }
 
+    @Test fun looksForWhatIsAskedAboutThePhone() {
+        fun thing(goal: String, form: String) = Plan.make(goal, "Settings", emptyList()) { rules, _, _ -> if ("what a request is about" in rules) """{"kind":"lookup"}""" else form }.filled.let { it.optString("thing") to it.optString("wanted") }
+        assertEquals("Android version" to "", thing("what Android version does my phone have", """{"thing":"phone","wanted":"Android version"}"""))
+        assertEquals("dung lượng còn trống" to "", thing("điện thoại của mình còn trống bao nhiêu", """{"thing":"điện thoại của mình","wanted":"dung lượng còn trống"}"""))
+        assertEquals("phone number" to "carrier", thing("which carrier has my phone number", """{"thing":"phone number","wanted":"carrier"}"""))
+    }
+
     @Test fun findsLimitsAndNamesInBothLanguages() {
         assertEquals(listOf("under 50k", "19:30"), wish("a table at 19:30 under 50k", """{"thing":"table"}""").details.sortedDescending())
         assertEquals(emptyList<String>(), wish("turn on không làm phiền", """{"thing":"không làm phiền"}""").details)
