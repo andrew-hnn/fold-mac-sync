@@ -81,6 +81,35 @@ does this on Pixels, is closed to other apps, so suggestions come as a quiet not
 - Untested on the phone: these questions, battery use, a real protected window on One UI (it prints the flags as a bare number, `0x2000` is the mark), and how often suggestions are useful.
   A `uiautomator` test over adb can't run at the same time.
 
+## Suggestions inside other apps
+Setup > In other apps (`suggest/`). Both parts work without an accessibility service, which banking apps refuse, and without being the
+autofill service, which stays with the user's password app.
+
+**A suggestion in an empty text field.** Off until the user turns it on. It needs the memory of the screen, Shizuku and Android's permission
+to show over other apps.
+- `PhoneUserService.field` waits in Shizuku's shell process for the field with the cursor (`Spot`): where it is, its name and hint, its type,
+  and how many letters are in it. What the user typed doesn't leave that process.
+- When the field is empty and stands still, `Chips` reads the page in the same way as the memory does, with the same private apps, pages and
+  protected windows. `Cues` then looks for an earlier page that belongs to it. No model runs, and nothing leaves the phone.
+- `Fit` decides what a field takes. Passwords, log-in codes, cards, accounts, user names and address bars take nothing, a booking code field
+  takes only codes, a phone field only phone numbers.
+- The chip lies inside the field, on the right. A tap types it through `PhoneUserService.fill`, which checks once more that the field is still
+  empty and in the same app, and never presses Enter. Undo stays for 5 seconds. Holding the chip shows where it is from, and can forget
+  that page or turn suggestions off in this app.
+- It goes away when the user types, when the field loses the cursor or the keyboard closes, and while Agent works on a task. What was
+  taken or refused isn't suggested again for a day. While a chip is there, the memory's own notification stays away.
+- Android draws such windows below the keyboard, so a chip can't lie over it.
+
+**"Ask Agent" on selected text.** `AskTextActivity` is in Android's text menu (`ACTION_PROCESS_TEXT`). Some apps don't show that menu.
+Any app can open it with any text, so nothing happens before a tap.
+- Code finds a day and time or a street address (`Picks`). The calendar opens with a filled-in event that the user saves. A ride becomes a
+  request in Agent, which the user starts.
+- A question, or another wording of the user's own text (politer, shorter, English), goes to Gemini with the selected text and nothing else
+  of the page. No chat or history keeps it (`Aside`).
+
+Untested on the phone: all of it. To look at first: whether the chip sits right on both screens, in Zalo, Messenger, Chrome and Samsung
+Notes, whether these take the typed text, how fast it shows, and battery use.
+
 ## Working inside other apps
 `task/` gives Gemma a goal and no steps for the app. Each round it gets the goal, its last actions and the current screen as a
 numbered list, and chooses one action. It also says what it expects to see, so a wrong turn shows up in the next round.

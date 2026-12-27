@@ -49,6 +49,11 @@ interface IPhoneService {
     /** The real screen as screen() gives it, or an empty text while an app in front protects its window, as banks and private tabs do. */
     String unprotected() = 14;
 
+    /** The text field with the cursor on the real screen while the keyboard is up, see Spot, or an empty text. Waits up to ms until that isn't before any more. Needs follow(). */
+    String field(String before, int ms) = 15;
+    /** Replaces what is in that field, when it still is the one of app and holds just what it was. Never presses Enter. */
+    boolean fill(String app, String was, String text) = 16;
+
     /** Shizuku calls this to end the process. */
     void destroy() = 16777114;
 }

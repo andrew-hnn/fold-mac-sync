@@ -27,6 +27,11 @@ object Private {
     /** The [lines] without card numbers, one-time codes and passwords. */
     fun clean(lines: List<String>): List<String> = lines.filter { line -> !secret(line) }
 
+    /** A text field for something that is never suggested, by what it is called: passwords, codes to log in, cards and accounts. */
+    fun field(words: String): Boolean = plain(words).let { SECRET.containsMatchIn(it) || MONEY.containsMatchIn(it) || BARE.matches(it) }
+    private val MONEY = Regex("(?<![a-z])(?:card (?:number|no|holder)|(?:credit|debit) card|expiry|expiration|valid thru|so the|chu the|ngay het han|(?:bank )?account (?:number|no)|so tai khoan|iban|pin|username|user name|ten dang nhap)(?![a-z])")
+    private val BARE = Regex("(?:(?:enter|nhap) )?(?:the |your )?(?:\\d digit |\\d so )?(?:code|ma)")
+
     private fun secret(line: String) = SECRET.containsMatchIn(plain(line)) || CARD.findAll(line).any { m -> luhn(m.value.filter(Char::isDigit)) }
     private val SECRET = Regex("(?<![a-z])(?:otp|cvv|cvc|one time (?:code|password|pin)|verification code|security code|login code|ma xac (?:minh|thuc|nhan)|mat khau|password|passcode|ma pin|pin code|recovery (?:code|phrase|key)|seed phrase)(?![a-z])" +
         "|(?<![a-z])(?:is your|la ma) .{0,30}code|\\bg \\d{6}\\b")

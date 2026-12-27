@@ -25,6 +25,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import dalvik.system.PathClassLoader
 import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.recall.Protected
+import io.github.andrewhnn.agent.suggest.Spot
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -232,10 +233,13 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         automation.serviceInfo = automation.serviceInfo.apply {
             flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
             eventTypes = eventTypes or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
-                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED or FIELD_EVENTS
         }
         val displayOf = AccessibilityEvent::class.java.getMethod("getDisplayId")
-        automation.setOnAccessibilityEventListener { changes.touched(displayOf.invoke(it) as Int) }
+        automation.setOnAccessibilityEventListener {
+            if (it.eventType and FIELD_EVENTS == 0) changes.touched(displayOf.invoke(it) as Int)
+            synchronized(events) { events.count++; (events as Object).notifyAll() }
+        }
         listening = true
     }
 
@@ -385,6 +389,49 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         if (protects()) "" else read(root()).json().toString().takeUnless { protects() }.orEmpty()
     } catch (e: Exception) { error("The screen can't be read: $e") }
 
+    /** Everything that happened on any display, for [field] to wait on. */
+    private class Events { var count = 0L }
+    private val events = Events()
+
+    override fun field(before: String, ms: Int): String {
+        try {
+            val end = SystemClock.uptimeMillis() + ms
+            while (true) {
+                val count = synchronized(events) { events.count }
+                val now = spot()?.json()?.toString().orEmpty()
+                val left = end - SystemClock.uptimeMillis()
+                if (now != before || left <= 0) return now
+                // A video changes the screen all the time. Without a field there is no hurry.
+                Thread.sleep(minOf(left, if (now.isEmpty()) 400L else 120L))
+                synchronized(events) { if (events.count == count) (events as Object).wait(maxOf(1, end - SystemClock.uptimeMillis())) }
+            }
+        } catch (e: Exception) { error("The field can't be read: $e") }
+    }
+
+    /** The field with the cursor, on the real screen and with the keyboard up. */
+    private fun focused(): AccessibilityNodeInfo? {
+        if (windows(HiddenScreen.REAL).none { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }) return null
+        val field = automation.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.refresh() && it.isVisibleToUser && writes(it) } ?: return null
+        val window = field.window ?: return null
+        // In an app that fills only the middle of a wide screen, fields can be somewhere else than they say.
+        val inside = Rect().also(window::getBoundsInScreen).contains(bounds(field))
+        return field.takeIf { inside && window.displayId == HiddenScreen.REAL && window.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+    }
+
+    private fun content(n: AccessibilityNodeInfo) = if (n.isShowingHintText) "" else n.text?.toString().orEmpty().trim()
+
+    private fun spot(): Spot? = focused()?.let { n ->
+        val b = bounds(n)
+        val said = listOfNotNull(n.hintText, n.contentDescription, n.labeledBy?.text, n.text.takeIf { n.isShowingHintText }).joinToString(" ")
+        Spot(n.packageName?.toString().orEmpty(), n.viewIdResourceName?.substringAfter('/').orEmpty(), said, b.left, b.top, b.right, b.bottom, if (n.isPassword) 0 else content(n).length, n.isPassword, n.inputType)
+    }
+
+    override fun fill(app: String, was: String, text: String): Boolean = try {
+        val field = focused()
+        field != null && field.packageName?.toString() == app && !field.isPassword && content(field) == was.trim() &&
+            field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
+    } catch (e: Exception) { error("Typing failed: $e") }
+
     private val shell = ShellFunctions()
     override fun functions() = shell.list()
     override fun call(app: String, id: String, arguments: String) = shell.call(app, id, arguments)
@@ -482,6 +529,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     private companion object {
         const val SHELL = "com.android.shell"
         const val IME_HIDE = 2
+        /** Only [field] waits for these. They don't mean that the page has changed. */
+        const val FIELD_EVENTS = AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED
         /** Makes the hidden screen about 411 dp wide, as on most phones. */
         const val DENSITY = 420
         /**
