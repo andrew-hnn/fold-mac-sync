@@ -23,7 +23,7 @@ class Wish(val thing: String, val wanted: String, val details: List<String>, pri
     fun missing(s: Screen, written: Boolean = true) = details.filter { d -> LIMIT.containsMatchIn(d) || NOT.containsMatchIn(d) || s.items.none { (!it.target || it.on || written && it.field && !Guard.searches(it)) && has(it.text, d.replace(AT, "")) } }
 
     /** The switch of [thing] on [s], by exactly its name. */
-    fun switch(s: Screen) = s.items.filter { it.switch && same(name(it), thing) }.singleOrNull()
+    fun switch(s: Screen) = s.items.filter { it.sets && same(name(it), thing) }.singleOrNull()
 
     /** The one of two choices, such as "Light" and "Dark", that switches [thing] to what is wanted. */
     fun choice(s: Screen): Screen.Item? {
@@ -110,6 +110,8 @@ Each text is a few words copied from the request. A field that the request says 
         /** The same name, however it is written: "Wi-Fi" is "wifi". */
         fun same(a: String, b: String) = words(a).joinToString("").let { it.isNotEmpty() && it == words(b).joinToString("") }
         /** The name in a row, without its state and what stands under it. */
+        /** Whether the switch in [line] is on. A switch that can be tapped by itself only shows in the text of its row. */
+        fun on(line: Screen.Item) = line.on || line.text.endsWith(" (on)")
         fun name(line: Screen.Item) = line.label.replace(STATE, "").substringBefore(", ").removeSuffix(" (on)").removeSuffix(" (off)")
 
         /** What Samsung's rows say before their name: "Off, Switch, Show on Apps screen". */

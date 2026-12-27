@@ -290,6 +290,11 @@ class WalkTest {
         val other = Ask { _, _, _ -> """{"kind":"other"}""" }
         for (goal in listOf("is Do not disturb on", "Is my Wi-Fi off?", "do I have any alarms", "Wi-Fi có bật không?")) assertEquals(goal, Plan.Kind.LOOKUP, Plan.make(goal, "Settings", emptyList(), other).kind)
         for (goal in listOf("turn on Wi-Fi", "do not disturb on", "bật Wi-Fi được không", "can you turn off Bluetooth")) assertEquals(goal, Plan.Kind.OTHER, Plan.make(goal, "Settings", emptyList(), other).kind)
+        // Its own row, with a switch that can be tapped by itself, is the last tap, or done already.
+        fun turn(goal: String, on: Boolean) = Walk(plan(Plan.Kind.OTHER, goal, """{"thing":"Wi-Fi"}"""), { _, _, _ -> error("no question needed") }, {}).choose(page(on))
+        assertEquals(Walk.Move.End("Ready: Wi-Fi. Tap \"Wi-Fi\" yourself."), turn("turn on Wi-Fi", false))
+        assertEquals(Walk.Move.End("Done: Wi-Fi is on."), turn("turn on Wi-Fi", true))
+        assertEquals(Walk.Move.End("Done: Wi-Fi is off."), turn("turn off Wi-Fi", false))
         assertEquals("Do not disturb", Plan.make("is Do not disturb on", "Settings", emptyList(), other).wish.what)
     }
 
