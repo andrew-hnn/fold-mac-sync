@@ -25,6 +25,12 @@ class LiveNoticeTest {
         assertEquals("Ready: Saver Bike.", ready.more)
     }
 
+    @Test fun showsGeminisAnswerWithoutItsSigns() {
+        val answer = work.copy(outcome = Outcome.Answer("**Two** rides:\n* `Bike`\n* Car"))
+        assertEquals("Two rides:\n• Bike\n• Car", LiveNotice.words(answer.copy(markdown = true)).line)
+        assertEquals("**Two** rides:\n* `Bike`\n* Car", LiveNotice.words(answer).line)
+    }
+
     @Test fun keepsALongListShort() {
         val more = LiveNotice.words(work.copy(options = (1..8).map { Option("Ride $it", chosen = it == 8) })).more.lines()
         assertEquals("✓ Ride 8", more[2])

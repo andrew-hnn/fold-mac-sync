@@ -150,7 +150,7 @@ class AgyService : Service() {
             else -> stream.error ?: "Gemini gave no whole answer (exit ${r.code})."
         }
         Chat.ended(this, turn, stream.text.ifBlank { null }, stream.conversation, trouble)
-        if (whole && turn != 0L) History.add(this, Work(question, outcome = Outcome.Answer(stream.text)))
+        if (whole && turn != 0L) History.add(this, Work(question, outcome = Outcome.Answer(stream.text), markdown = true))
     }
 
     /** Questions are private, so only a test shows them: adb shell setprop log.tag.AgentProbe DEBUG */

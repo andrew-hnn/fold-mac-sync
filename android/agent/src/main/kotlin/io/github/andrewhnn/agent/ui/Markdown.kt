@@ -53,6 +53,9 @@ object Markdown {
         close()
     }
 
+    /** The same without any style, for a list or a notification. */
+    fun plain(text: String): String = blocks(text).joinToString("\n") { if (it.mark.isEmpty()) it.text.text else "${it.mark} ${it.text.text}" }
+
     /** The web pages an answer names, each once. */
     fun links(text: String): List<Link> {
         val named = LINK.findAll(text).map { Link(it.groupValues[1], it.groupValues[2]) }

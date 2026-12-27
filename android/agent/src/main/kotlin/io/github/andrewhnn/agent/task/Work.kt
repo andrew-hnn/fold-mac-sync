@@ -82,7 +82,12 @@ data class Work(
     val ask: String? = null,
     /** The finished app still waits on the hidden display, until the user opens it. */
     val parked: Boolean = false,
+    /** The outcome is in Gemini's own words, which come with Markdown. Text from an app or from Agent itself keeps its signs. */
+    val markdown: Boolean = false,
 ) {
+    /** Whether the signs in the [outcome] are Markdown. What Agent leaves for the user to do is always its own sentence. */
+    val formatted get() = markdown && (outcome is Outcome.Answer || outcome is Outcome.Failed)
+
     companion object {
         private val mutable = MutableStateFlow(Work())
         /** Only `TaskService` changes it. */

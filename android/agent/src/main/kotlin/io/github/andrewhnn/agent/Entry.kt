@@ -12,7 +12,7 @@ data class Entry(val time: Long, val work: Work) {
     fun json(): JSONObject = JSONObject().put("time", time).put("goal", work.goal).put("app", work.app).put("route", work.route.name)
         .put("steps", JSONArray(work.steps)).put("plan", JSONArray(work.plan)).put("at", work.at)
         .put("options", JSONArray(work.options.map { JSONObject().put("name", it.name).put("detail", it.detail).put("chosen", it.chosen).put("pick", it.pick) }))
-        .put("text", work.outcome?.text.orEmpty())
+        .put("text", work.outcome?.text.orEmpty()).put("markdown", work.markdown)
         .put("button", (work.outcome as? Outcome.HandOff)?.button.orEmpty())
         .put("end", when (work.outcome) {
             is Outcome.Answer -> "answer"
@@ -36,6 +36,8 @@ data class Entry(val time: Long, val work: Work) {
                     "question" -> Outcome.Question(text)
                     else -> Outcome.Failed(text)
                 },
+                // Entries from before this was kept lack it.
+                markdown = o.optBoolean("markdown"),
             ))
         }
     }
