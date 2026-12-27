@@ -78,17 +78,27 @@ class Lookup(
         if (reply.failed) return "Answer: $service couldn't look that up. ${reply.text.lineSequence().first().take(200)}"
         val json = Data.json(reply.text)
         val things = if (Thing.lister(tools) == tool) Thing.sorted(Thing.read(reply.text), goal) else emptyList()
-        val rows = if (things.isNotEmpty()) things.map { it.row() } else if (json == null) reply.text.lines().filter { it.isNotBlank() }.map { Row(it.take(Data.LINE), it.take(120)) } else Data.rows(json, zone)
+        val found = if (things.isNotEmpty()) things.map { it.row() } else if (json == null) reply.text.lines().filter { it.isNotBlank() }.map { Row(it.take(Data.LINE), it.take(120)) } else Data.rows(json, zone)
+        val next = if (soon(goal)) found.filter { it.at != null && it.at > now }.sortedBy { it.at }.ifEmpty { null } else null
+        val rows = next ?: found
         if (rows.isEmpty()) return "Answer: $service has nothing for that${wanted.arguments.optJSONObject("query")?.let(::range).orEmpty()}."
         val more = json is JSONObject && Data.more(json)
         val shown = Evidence.fitting(rows.map { it.full })
         say("${rows.size} rows, ${shown.size} of them read")
+        // The next one is a matter of time, not of words. With nothing else in the question, it needs no model.
+        if (next != null && plain(goal).replace(plain(service), " ").split(' ').all { it.isEmpty() || it in EMPTY }) return "Answer: ${next.first().short}"
         val answer = Evidence.answer(goal, rows.take(shown.size).map { it.full to it.short }, now, ask, say) ?: return "Answer: I found nothing about that in what $service gave me."
         return "Answer: $answer" + if (more || shown.size < rows.size) "\n$service has more than I read, so this can be incomplete." else ""
     }
 
     private fun choose(goal: String): Request? {
         if (requests.isEmpty()) return null
+        // Only a look-up that takes days can keep to "today" or "next". A list of all classes would look like an answer too.
+        val timed = if (soon(goal) || Agenda.days(goal, now.toLocalDate()).named) requests.filter { it.times != null } else emptyList()
+        return timed.ifEmpty { null }?.let { among(it, goal) } ?: among(requests, goal)
+    }
+
+    private fun among(requests: List<Request>, goal: String): Request? {
         val shown = requests.take(MOST)
         val lines = shown.mapIndexed { i, r -> "[${i + 1}] ${r.title}" + (r.about.ifEmpty { null }?.let { ": ${it.take(130)}" }.orEmpty()) }
         val said = Plan.json(ask("""Choose the look-up that answers a user's question. The look-ups are those of the service $service.
@@ -171,8 +181,13 @@ Shape: {<field>: <words from the question>}""", "Look-up: ${request.title}\nFiel
         private val SEARCH = Regex("q|query|search|name|text", RegexOption.IGNORE_CASE)
         private val NUMBER = Regex("\\d+")
         private val MINE = Regex("(?<![\\p{L}])(?:i|i'm|i’m|my|me|mine|tôi|tui|mình|của em|em)(?![\\p{L}])")
+        private val SOON = Regex("(?<![\\p{L}])(?:next|upcoming|sắp tới|sắp|tiếp theo|kế tiếp)(?![\\p{L}])(?! (?:week|month|year|(?:mon|tues|wednes|thurs|fri|satur|sun)day))")
+        private fun soon(goal: String) = SOON.containsMatchIn(plain(goal))
         /** Words that name nothing by themselves. */
-        private val EMPTY = setOf("my", "the", "a", "all", "me", "i", "class", "classes", "session", "sessions", "student", "students", "test", "tests", "today", "tomorrow", "lớp", "học", "sinh", "viên", "buổi", "bài", "của", "tôi", "các", "hôm", "nay", "mai")
+        private val EMPTY = ("my the a an all any some me i we you he she it they this that these those there is are am was were be do does did have has had will can could would should what what's which who who's whose when when's where how many much " +
+            "in on at of for to from with and or not no show tell give find list check see get look up please next upcoming last latest first today tonight tomorrow yesterday now week month day days time morning afternoon evening schedule " +
+            "class classes session sessions lesson lessons student students test tests " +
+            "lớp học sinh viên buổi bài tiết lịch của tôi tui mình em anh chị các những một có không nào gì ai đâu mấy bao nhiêu khi lúc giờ là được trên trong ở vào và hay cho với hôm nay mai qua ngày tuần tháng sáng trưa chiều tối tiếp theo sắp tới kế sau trước xem kiểm tra").split(' ').toSet()
 
         /** The requests that search for a thing by its name. */
         fun lists(requests: List<Request>) = requests.filter { it.holes.isEmpty() && it.query.keys().asSequence().any(SEARCH::matches) }
@@ -183,7 +198,7 @@ Shape: {<field>: <words from the question>}""", "Look-up: ${request.title}\nFiel
 }
 
 /** One thing from a service: [full] for Gemma, [short] for the user. */
-data class Row(val full: String, val short: String)
+data class Row(val full: String, val short: String, /** When it starts. */ val at: LocalDateTime? = null)
 
 /** Makes the JSON of a service small and readable, without knowing the service. Keys, addresses and empty fields go. */
 object Data {
@@ -253,17 +268,17 @@ object Data {
         .reduce { a, b -> a intersect b }.singleOrNull().orEmpty()
 
     fun rows(json: Any, zone: ZoneId): List<Row> {
-        val all = things(json).map { parts(it, zone, 0) }.filter { it.isNotEmpty() }
+        val (starts, all) = things(json).map { start(it, zone) to parts(it, zone, 0) }.filter { it.second.isNotEmpty() }.unzip()
         // What is the same everywhere, such as the class whose students these are, tells the user nothing.
         val same = if (all.size < 2) emptySet() else all[0].filter { p -> !p.third && all.all { p in it } }.toSet()
-        return all.map { parts ->
+        return all.mapIndexed { i, parts ->
             val times = parts.filter { it.third }.map { it.second }.take(2)
             // The end only needs its time when it is on the day of the start.
             val time = if (times.size == 2 && times[0].dropLast(5) == times[1].dropLast(5)) "${times[0]} to ${times[1].takeLast(5)}" else times.joinToString(" to ")
             val told = parts.filter { !it.third && it !in same && it.second.length <= 60 }.sortedBy { if (named(it.first)) 0 else 1 }
             val name = told.firstOrNull { named(it.first) }
             val rest = told.filter { it != name }.take(2).joinToString(", ") { "${it.first}: ${it.second}" }
-            Row(parts.joinToString("; ") { "${it.first}: ${it.second}" }.take(LINE), listOf(time, name?.second.orEmpty(), rest).filter { it.isNotEmpty() }.joinToString(", "))
+            Row(parts.joinToString("; ") { "${it.first}: ${it.second}" }.take(LINE), listOf(time, name?.second.orEmpty(), rest).filter { it.isNotEmpty() }.joinToString(", "), starts[i])
         }
     }
 
@@ -290,10 +305,17 @@ object Data {
         return others.take(1) + times.sortedBy { t -> o.keys().asSequence().firstOrNull { it.replace('_', ' ') == t.first }?.let { o.optString(it) } ?: "~" } + others.drop(1)
     }
 
+    /** The first time of [o] itself, or of what is right inside it. */
+    private fun start(o: JSONObject, zone: ZoneId): LocalDateTime? {
+        fun times(o: JSONObject) = o.keys().asSequence().filter { !SKIP.matches(it) }.mapNotNull { at(o.optString(it), zone) }.minOrNull()
+        return times(o) ?: o.keys().asSequence().filter { !SKIP.matches(it) }.mapNotNull { o.optJSONObject(it)?.let(::times) }.minOrNull()
+    }
+
     /** A time in the phone's own zone, or null when [s] is none. */
-    private fun local(s: String, zone: ZoneId): String? {
+    private fun at(s: String, zone: ZoneId): LocalDateTime? {
         if (s.length < 16 || s[4] != '-' || 'T' !in s && s[10] != ' ') return null
         val iso = s.replaceFirst(' ', 'T')
-        return runCatching { AT.format(OffsetDateTime.parse(iso).atZoneSameInstant(zone)) }.getOrNull() ?: runCatching { AT.format(LocalDateTime.parse(iso)) }.getOrNull()
+        return runCatching { OffsetDateTime.parse(iso).atZoneSameInstant(zone).toLocalDateTime() }.getOrNull() ?: runCatching { LocalDateTime.parse(iso) }.getOrNull()
     }
+    private fun local(s: String, zone: ZoneId): String? = at(s, zone)?.let(AT::format)
 }
