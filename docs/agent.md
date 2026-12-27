@@ -123,7 +123,7 @@ Every question is a fresh conversation. The probes `screen` and `walk` save scre
   conversation. Only "Let Gemini help" hands a service's question, without its names, to a separate run of agy. "And on Friday?" after
   one of them is one too: it asks the same again with the other day (`Follow.again`). Those that lack a permission or Shizuku go to the card, which asks for it.
 - A request that several apps can do goes to the card as well, to choose one.
-- A ride, a watch or anything in a named app goes through the card for a new request, which says what Google gets. "What is Spotify?" asks about
+- A ride, a watch, a question about the phone itself (`Actions.appFor` takes Settings) or anything in a named app goes through the card for a new request, which says what Google gets. "What is Spotify?" asks about
   the app itself, so it isn't one of these.
 - Everything else goes to Gemini, one question at a time. agy keeps the conversation by its id, so follow-ups work. It only ever has
   Gemini's own turns: nothing that was answered on the phone, and not "About you".

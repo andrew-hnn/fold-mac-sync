@@ -64,7 +64,7 @@ object Chat {
         val way = withContext(Dispatchers.IO) {
             // Several apps can do it, and the card asks which.
             if (TaskService.choices(ctx, goal) != null) Way.APP
-            else Follow.way(goal, Actions.appIn(ctx, goal)?.first, TaskService.own(ctx, goal), Watch.asked(goal) || Plan.saysRide(goal))
+            else Follow.way(goal, Actions.appFor(ctx, goal)?.first, TaskService.own(ctx, goal), Watch.asked(goal) || Plan.saysRide(goal))
         }
         when (way) {
             Way.APP -> return false
