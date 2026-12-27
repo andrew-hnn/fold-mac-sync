@@ -43,8 +43,17 @@ enum class Purpose(private val apps: Regex) {
         /** [goal] without the words for the phone itself, because "my phone" doesn't mean the app called Phone. */
         fun bare(goal: String): String = DEVICE.replace(goal, " ")
 
-        /** Whether [goal] asks something about the phone itself, such as "how much storage does my phone have". Settings knows that. */
-        fun device(goal: String): Boolean = DEVICE.containsMatchIn(goal) && QUESTION.containsMatchIn(Past.plain(goal))
+        /** Whether [goal] is about the phone itself, such as "how much storage does my phone have" or "is Do not disturb on". Settings knows that. */
+        fun device(goal: String): Boolean = Past.plain(goal).trimEnd('?', '.', '!', ' ').let { DEVICE.containsMatchIn(goal) && QUESTION.containsMatchIn(it) || SETTING.matches(it) }
+
+        /** What every phone can set or show, by the names that people use. */
+        private const val SET = "do not disturb|dnd|wi-?fi|bluetooth|nfc|hotspot|tethering|air?plane mode|flight mode|mobile data|roaming|location|gps|vpn|dark (?:mode|theme)|night mode|eye comfort(?: shield)?|blue light filter|auto[- ]?rotate|power saving(?: mode)?|battery saver|" +
+            "screen timeout|brightness|font size|battery(?: level| health)?|storage|android version|one ui version|software version|ringtone|" +
+            "không làm phiền|dữ liệu di động|điểm phát sóng|chế độ (?:máy bay|tối|ban đêm|tiết kiệm pin)|vị trí|định vị|tự động xoay|tiết kiệm pin|độ sáng(?: màn hình)?|cỡ chữ|pin|dung lượng(?: pin)?|bộ nhớ|phiên bản android|nhạc chuông"
+        /** The whole request, so that a word such as "location" or "battery" in another one doesn't count. */
+        private val SETTING = Regex("(?:is|are) (?:my |the )?(?:$SET) (?:turned |switched |still )?(?:on|off|enabled|disabled|active)|(?:turn|switch) (?:on|off) (?:my |the )?(?:$SET)|(?:turn|switch) (?:my |the )?(?:$SET) (?:on|off)|" +
+            "(?:(?:what's|what is) (?:my|the)|(?:check|show|how much|how full is|which)(?: me)?(?: my| the)?) (?:$SET)(?: (?:left|do i have(?: left)?|is left|am i on|is it))?|" +
+            "(?:$SET) (?:đang |có đang |có )?(?:bật|tắt)(?: (?:không|chưa|hay tắt))?|(?:bật|tắt) (?:$SET)(?: (?:lên|đi))?|(?:xem |kiểm tra )?(?:$SET) (?:còn |là |đang là )?(?:bao nhiêu|mấy|gì)")
 
         private val DEVICE = Regex("(?i)(?<![\\p{L}\\p{N}])(?:(?:my|this|your|our) (?:own |new |old )?phone(?:['’]s)?(?! (?:app|number))|điện thoại (?:của (?:tôi|mình|tớ|em|anh|chị)|này|tôi|mình))(?![\\p{L}\\p{N}])")
         private val QUESTION = Regex("^(?:what|which|how (?:much|many|old|full|big|long)|is|are|does|do|has|when|check|show)\\b|(?<!\\p{L})(?:gì|nào|mấy|bao nhiêu|bao lâu)(?!\\p{L})|(?<!\\p{L})(?:không|chưa)\\s*\\??$")
