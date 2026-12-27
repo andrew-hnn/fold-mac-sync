@@ -7,7 +7,7 @@ enum class Way { OWN, APP, GEMINI }
 
 object Follow {
     /**
-     * Gemini only gets what is left over: a question that is Agent's [own], about the calendar, photos, mails, a service or what was on the screen, is none of its business, and one that names an [app] first shows the card
+     * Gemini only gets what is left over: a question that is Agent's [own], about the calendar, photos, mails, a service or what was on the screen, is none of its business, and one for an [app] first shows the card
      * that says what Google gets. [task] is true for a ride or a watch, which need an app even when none is named.
      */
     fun way(text: String, app: String?, own: Boolean, task: Boolean): Way = when {
@@ -31,10 +31,10 @@ object Follow {
 
     private fun said(text: String) = norm(text).replace(JOIN, " ").replace(SIGNS, " ").trim()
 
-    /** Whether [text] asks about the [app] itself, such as "what is Spotify", and not for something in it. */
+    /** Whether [text] asks about the [app] itself, such as "what is Spotify", and not for something in it. Settings is also the app for questions about the phone, which don't name it. */
     private fun about(text: String, app: String): Boolean {
         val said = norm(text)
-        return KNOW.containsMatchIn(said) && !OWN.containsMatchIn(said) && !words("(?:on|in|from|trên|ở|trong|từ) (?:the |app )?${Regex.escape(norm(app))}").containsMatchIn(said)
+        return norm(app) in said && KNOW.containsMatchIn(said) && !OWN.containsMatchIn(said) && !words("(?:on|in|from|trên|ở|trong|từ) (?:the |app )?${Regex.escape(norm(app))}").containsMatchIn(said)
     }
 
     private fun norm(s: String) = Normalizer.normalize(s, Normalizer.Form.NFC).lowercase().replace('’', '\'').trim()

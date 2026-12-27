@@ -2,6 +2,7 @@ package io.github.andrewhnn.agent.chat
 
 import io.github.andrewhnn.agent.task.Agenda
 import io.github.andrewhnn.agent.task.Outcome
+import io.github.andrewhnn.agent.task.Purpose
 import io.github.andrewhnn.agent.task.Work
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -29,6 +30,14 @@ class ChatTest {
 
     @Test fun `a question about an app itself goes to Gemini`() {
         for ((s, app) in listOf("what is Spotify" to "Spotify", "Grab là gì" to "Grab", "why does Chrome use so much memory?" to "Chrome")) assertEquals(s, Way.GEMINI, way(s, app))
+    }
+
+    @Test fun `a question about the phone goes to its Settings`() {
+        for (s in listOf("is Do not disturb on", "what Android version does my phone have", "what's this phone's Android version?", "điện thoại này còn bao nhiêu pin?")) {
+            assertTrue(s, Purpose.device(s))
+            assertEquals(s, Way.APP, way(s, "Settings"))
+        }
+        assertFalse(Purpose.device("why is the sky blue?"))
     }
 
     @Test fun `a ride or a watch needs the card even without an app`() = assertEquals(Way.APP, Follow.way("xe máy tới trường", null, own = false, task = true))
