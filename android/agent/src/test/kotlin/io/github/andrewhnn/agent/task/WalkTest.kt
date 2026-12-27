@@ -298,6 +298,19 @@ class WalkTest {
         assertEquals("Do not disturb", Plan.make("is Do not disturb on", "Settings", emptyList(), other).wish.what)
     }
 
+    @Test fun readsASwitchByItsName() {
+        fun row(name: String, top: Int, on: Boolean, inner: String = "") = Node("app", name, "", 0, top, 1000, top + 100, tappable = true, children = listOf(Node("app", inner, "", 800, top, 900, top + 100, tappable = true, on = on, switch = true, spoken = true)))
+        val page = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(row("Do not disturb", 0, false, "Do not disturb"), row("Sleeping", 100, true), row("Wi-Fi, Some Net", 200, true), row("Bluetooth", 300, false))))
+        fun asked(goal: String) = Plan.make(goal, "Settings", emptyList()) { _, _, _ -> """{"kind":"other"}""" }.let { Walk(it, { _, _, _ -> error("no question needed") }, {}).choose(page) }
+        assertEquals(Walk.Move.End("Answer: Do not disturb is off."), asked("is Do not disturb on"))
+        assertEquals(Walk.Move.End("Answer: Wi-Fi is on."), asked("is my Wi-Fi on?"))
+        assertEquals(Walk.Move.End("Answer: Bluetooth đang tắt."), asked("Bluetooth có bật không?"))
+        assertEquals("Bluetooth", Plan.make("Bluetooth có bật không?", "Settings", emptyList()) { _, _, _ -> """{"kind":"lookup"}""" }.wish.thing)
+        // A line with a state isn't only a way to another page.
+        assertEquals(listOf(false, false, false, false), page.rows().map { it.menu })
+        assertEquals(listOf(null, null, null, "hotspot"), listOf("what is on today", "which alarms are on", "is my 7:00 alarm on", "is the hotspot off?").map(Wish::state))
+    }
+
     @Test fun onlyLooks() {
         val rows = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(Node("app", "Wi-Fi", "", 0, 0, 1000, 100, tappable = true, children = listOf(Node("app", "", "", 800, 0, 900, 100, switch = true))),
             Node("app", "Battery", "", 0, 100, 1000, 200, tappable = true), Node("app", "Message", "", 0, 200, 1000, 300, field = true), Node("app", "Search", "", 0, 300, 1000, 400, field = true))))

@@ -801,7 +801,11 @@ Form: {"wants": <text>, "ids": [<numbers>], "states": <text>, "match": "same" or
     }
 
     /** Looks for the answer on every new screen. */
+    private val state = Wish.state(plan.goal)
+    private val VIETNAMESE = Regex("(?iu)bật|tắt")
     private fun lookup(s: Screen): Move {
+        // The switch with the name in the question says it all.
+        state?.let { wish.switch(s, it) }?.let { return finish(if (VIETNAMESE.containsMatchIn(plan.goal)) "${Wish.name(it)} đang ${if (Wish.on(it)) "bật" else "tắt"}." else "${Wish.name(it)} is ${if (Wish.on(it)) "on" else "off"}.") }
         if (pages.isNotEmpty()) return read(s)
         val rows = s.rows()
         val lines = rows.map { it.markdown }
@@ -862,8 +866,8 @@ Form: {"wants": <text>, "ids": [<numbers>], "states": <text>, "match": "same" or
     private fun evidence(lines: List<String>, menu: Set<String> = emptySet()): Pair<String, List<Int>>? {
         var room = 5_000
         val shown = lines.takeWhile { room -= it.length + 6; room > 0 }
-        // What is switched off isn't what counts, when something else in the list is on.
-        val off = if (WHOLE.containsMatchIn(plan.goal) || OFF.containsMatchIn(plan.goal) || shown.none { it.endsWith("(on)") }) emptySet() else shown.indices.filter { shown[it].endsWith("(off)") }.toSet()
+        // What is switched off isn't what counts, when something else in the list is on, unless it is what the question names.
+        val off = if (WHOLE.containsMatchIn(plan.goal) || OFF.containsMatchIn(plan.goal) || shown.none { it.endsWith("(on)") }) emptySet() else shown.indices.filter { shown[it].endsWith("(off)") && !Wish.has(shown[it], wish.thing) }.toSet()
         val proofs = shown.indices.filter { it !in off && shown[it] !in menu && !shown[it].startsWith("## ") && (shown[it].any(Char::isDigit) || shown[it].split(' ').size >= 3) }
             // A page can say it in one word, such as "Offline".
             .ifEmpty { shown.indices.filter { it !in off && shown[it] !in menu && !shown[it].startsWith("## ") } }

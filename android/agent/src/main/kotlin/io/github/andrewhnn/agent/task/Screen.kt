@@ -135,7 +135,8 @@ class Screen private constructor(val app: String, val width: Int, val height: In
             val text = row.sortedWith(compareBy({ it.y / (height / 100 + 1) }, { it.x })).joinToString(" | ") { if (it.field) "field: ${it.shown}" else it.shown + if (it.on && !it.shown.endsWith(')')) " (selected)" else "" }
             // Not the first one: while scrolling, that can be any line.
             val heading = if (marked) row.any { it.heading } else n in 1 until rows.lastIndex && gap(n - 1) > wide && gap(n) <= wide && row.size == 1 && !row[0].tappable && text.length < 60
-            Row(text, heading, row.all { it.tappable && it.shown.none(Char::isDigit) && it.shown.split(' ').size < 6 })
+            // A line that says on or off is more than the name of a page.
+            Row(text, heading, row.none { STATE.containsMatchIn(it.shown) } && row.all { it.tappable && it.shown.none(Char::isDigit) && it.shown.split(' ').size < 6 })
         }
     }
 
