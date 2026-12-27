@@ -670,9 +670,9 @@ Shape: {"id": <the number of the ride, or 0>}""",
     /** [line] is the last tap, or a switch that is as it should be already. */
     private fun end(line: Screen.Item, s: Screen): Move {
         plan.at = plan.steps.size
-        val check = wish.missing(s, written = !line.switch).let { if (it.isEmpty()) "" else " (check: ${it.joinToString(", ")})" }
-        if (line.switch && wish.on == line.on) {
-            val now = "${Wish.name(line)} is ${if (line.on) "on" else "off"}"
+        val check = wish.missing(s, written = !line.sets).let { if (it.isEmpty()) "" else " (check: ${it.joinToString(", ")})" }
+        if (line.sets && wish.on == Wish.on(line)) {
+            val now = "${Wish.name(line)} is ${if (Wish.on(line)) "on" else "off"}"
             // In another language the model can have found the right one, and only the user can tell.
             // Whose switch it is, only a heading or plain text says.
             return Move.End(if (check.isEmpty() && Wish.same(Wish.name(line), wish.thing)) "Done: $now." else "I need you: $now already$check. Is that what you want?")
