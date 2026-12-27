@@ -46,8 +46,8 @@ interface IPhoneService {
 
     /** Lets changed() hear the real screen too. False when that would pause the user's accessibility services. */
     boolean follow() = 13;
-    /** The real screen as screen() gives it, or an empty text while an app in front protects its window, as banks and private tabs do. */
-    String unprotected() = 14;
+    /** The real screen as screen() gives it, or nothing while an app in front protects its window, as banks and private tabs do. */
+    byte[] unprotected() = 14;
 
     /** The text field with the cursor on the real screen while the keyboard is up, see Spot, or an empty text. Waits up to ms until that isn't before any more. Needs follow(). */
     String field(String before, int ms) = 15;

@@ -30,6 +30,7 @@ import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.MainActivity
 import io.github.andrewhnn.agent.R
 import io.github.andrewhnn.agent.task.Node
+import io.github.andrewhnn.agent.task.Packed
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.task.Screen
 import io.github.andrewhnn.agent.suggest.Chips
@@ -214,7 +215,7 @@ class RecallService : Service() {
         fun read(ctx: Context, phone: IPhoneService): Reading {
             val read = phone.unprotected()
             if (read.isEmpty()) return Reading("protected window")
-            val screen = Screen.of(Node.parse(JSONObject(read)))
+            val screen = Screen.of(Node.parse(JSONObject(Packed.open(read))))
             if (screen.app.isEmpty() || screen.loading) return Reading("still loading")
             val label = label(ctx, screen.app)
             return when {

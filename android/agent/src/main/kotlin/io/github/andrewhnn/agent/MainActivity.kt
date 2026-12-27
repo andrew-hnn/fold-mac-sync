@@ -53,6 +53,7 @@ import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.task.Pick
 import io.github.andrewhnn.agent.task.TaskService
+import io.github.andrewhnn.agent.task.Trails
 import io.github.andrewhnn.agent.task.Work
 import io.github.andrewhnn.agent.suggest.SuggestScreen
 import io.github.andrewhnn.agent.task.watch.WatchService
@@ -161,6 +162,7 @@ private fun Pages(intent: Intent) {
         override fun ask(text: String) { typed = text; asking = true }
         override fun speak() { typed = null; asking = true }
         override fun again(goal: String) = ask(goal)
+        override fun afresh(work: Work) { Trails.forget(ctx, work.trail); ask(work.goal) }
         override fun stop() = TaskService.stop(ctx)
         override fun allow(yes: Boolean) = TaskService.answer(ctx, yes)
         override fun open(work: Work) { if (work.parked) TaskService.open(ctx) else Actions.run(ctx, Command.OpenApp(work.app)) }
@@ -285,7 +287,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
             WakeService.set(ctx, on)
             setup = setup.copy(wake = on)
         }
-        override fun clearHistory() { History.clear(ctx); Chat.clear(ctx) }
+        override fun clearHistory() { History.clear(ctx); Chat.clear(ctx); Trails.clear(ctx) }
         override fun tests() = open(MainActivity.TESTS)
         override fun services() = open(MainActivity.SERVICES)
         override fun suggest() = open(MainActivity.SUGGEST)

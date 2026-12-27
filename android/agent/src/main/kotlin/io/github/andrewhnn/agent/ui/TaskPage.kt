@@ -34,6 +34,7 @@ fun TaskPage(work: Work, on: TaskActions, onBack: (() -> Unit)?, onRemove: (() -
             if (work.options.isNotEmpty()) Options(work.options, if (onRemove == null && work.outcome is Outcome.Question) ({ on.answer(work, it.pick, false) }) else null)
             if (work.steps.isNotEmpty()) Steps(work)
         }
+        if (work.over && work.trail.isNotEmpty()) Line("Is this wrong?", "Agent remembers how it got here, and goes the same way next time") { Pill("Find another way", { on.afresh(work) }, kind = Kind.SOFT) }
         if (work.over) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
             onRemove?.let { Pill("Remove", it, Modifier.weight(1f), Kind.PAGE) }
             if (onRemove != null || work.outcome !is Outcome.Question) Pill("Do it again", { on.again(work.goal) }, Modifier.weight(1f), Kind.SOFT)

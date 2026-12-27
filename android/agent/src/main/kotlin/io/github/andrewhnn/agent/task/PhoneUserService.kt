@@ -382,11 +382,11 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         return true
     }
 
-    override fun unprotected(): String = try {
+    override fun unprotected(): ByteArray = try {
         changes.read(HiddenScreen.REAL)
         fun protects() = Protected.on(run(listOf("dumpsys", "window", "windows")))
         // Asked again afterwards, because another window can have come up during the reading.
-        if (protects()) "" else read(root()).json().toString().takeUnless { protects() }.orEmpty()
+        if (protects()) ByteArray(0) else Packed.pack(read(root()).json().toString()).takeUnless { protects() } ?: ByteArray(0)
     } catch (e: Exception) { error("The screen can't be read: $e") }
 
     /** Everything that happened on any display, for [field] to wait on. */
