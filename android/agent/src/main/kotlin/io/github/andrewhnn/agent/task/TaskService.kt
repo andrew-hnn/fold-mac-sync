@@ -29,6 +29,8 @@ import io.github.andrewhnn.agent.mcp.Services
 import io.github.andrewhnn.agent.mcp.SignInNeeded
 import io.github.andrewhnn.agent.mcp.Topics
 import io.github.andrewhnn.agent.pages
+import io.github.andrewhnn.agent.recall.Memory
+import io.github.andrewhnn.agent.recall.Recollect
 import io.github.andrewhnn.agent.task.watch.Watch
 import io.github.andrewhnn.agent.task.watch.WatchService
 import kotlinx.coroutines.CompletableDeferred
@@ -145,7 +147,7 @@ class TaskService : Service() {
         job = scope.launch {
             // It closes its app first.
             old?.join()
-            val result = try { if (words != null) "Done.".also { translate(words) } else if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else byService(goal, coroutineContext.job) ?: byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
+            val result = try { if (words != null) "Done.".also { translate(words) } else if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else byMemory(goal) ?: byService(goal, coroutineContext.job) ?: byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
             if (stopped) return@launch // Another task can be running by now.
             say(result)
             Work.update { it.copy(outcome = Outcome.of(result), ask = null) }
@@ -231,6 +233,19 @@ class TaskService : Service() {
             return "Answer: ${named.name} has nothing ready that fits." +
                 if (!named.changes && Change.offered(named.tools).isNotEmpty()) " For a change, turn on \"Let Agent change things\" for it in Setup, under Services." else ""
         } catch (e: SignInNeeded) { return "Sign in to ${fitting[0].name} again, in Setup under Services." } finally { close() }
+    }
+
+    /** Answers a question about what was on the screen, from what Agent remembers of it. That stays on the phone. Null for any other goal. */
+    private fun byMemory(goal: String): String? {
+        if (!memory(this, goal)) return null
+        val memory = Memory.of(this)
+        if (!Memory.wanted(this) && memory.size() == 0) return Recollect.OFF
+        Work.update { it.copy(route = Route.FUNCTION) }
+        step("Looking through what you saw")
+        val loaded = lazy { check(Gemma.npuReady(this)) { "Finding this in what you saw needs Gemma, which isn't on this phone. You can search under Memory." }; Gemma.openNpu(this, small = true) }
+        try {
+            return Recollect.answer(goal, LocalDateTime.now(), java.time.ZoneId.systemDefault(), { rules, situation, shape -> check(!stopped); Gemma.decide(loaded.value.engine, rules, situation, shape) }, memory::find, ::say)
+        } finally { if (loaded.isInitialized()) loaded.value.engine.close() }
     }
 
     /** Answers a question about the user's calendar, which stays on the phone. Null for any other goal. Gemma only loads when it has to choose. */
@@ -633,15 +648,18 @@ class TaskService : Service() {
         fun hidden(ctx: Context) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).getBoolean("hidden", true)
         fun setHidden(ctx: Context, on: Boolean) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).edit().putBoolean("hidden", on).apply()
 
-        /** Whether [goal] stays on the phone, whatever happens: it is about the calendar or the user's photos or mails, or names an app of [Actions.personal]. */
+        /** Whether [goal] stays on the phone, whatever happens: it is about the calendar, what was on the screen, or the user's photos or mails, or names an app of [Actions.personal]. */
         fun here(ctx: Context, goal: String): Boolean = own(ctx, goal) || Actions.appsIn(ctx, goal).any { Actions.personal(ctx, it.second) }
 
         /** The user's services that can have the answer to [goal]. A request to watch an app, or one that names an app, isn't for them. */
-        fun services(ctx: Context, goal: String) = if (Watch.asked(goal) || Plan.saysRide(goal)) emptyList() else Services.fitting(ctx, goal).let { all ->
+        fun services(ctx: Context, goal: String) = if (Watch.asked(goal) || Plan.saysRide(goal) || memory(ctx, goal)) emptyList() else Services.fitting(ctx, goal).let { all ->
             all.filter { s -> Topics.fit(goal, s.name, "") }.ifEmpty { all.takeIf { !photos(ctx, goal) && !mails(ctx, goal) && !Regex("\\bcalendar\\b", RegexOption.IGNORE_CASE).containsMatchIn(goal) && Actions.appsIn(ctx, goal).isEmpty() }.orEmpty() } }
 
         /** Whether Agent answers [goal] from the calendar itself: no app is named, or only the calendar app. */
-        fun calendar(ctx: Context, goal: String) = !photos(ctx, goal) && !mails(ctx, goal) && Agenda.asks(goal) && !Watch.asked(goal) && Actions.appIn(ctx, goal)?.let { Actions.calendar(ctx, it.second) } != false
+        fun calendar(ctx: Context, goal: String) = !photos(ctx, goal) && !mails(ctx, goal) && !memory(ctx, goal) && Agenda.asks(goal) && !Watch.asked(goal) && Actions.appIn(ctx, goal)?.let { Actions.calendar(ctx, it.second) } != false
+
+        /** Whether [goal] asks for something that the user saw on the screen before, also when it names the app that it was in. */
+        fun memory(ctx: Context, goal: String) = Recollect.asks(goal) && !photos(ctx, goal) && !mails(ctx, goal) && !Watch.asked(goal) && !Plan.saysRide(goal)
 
         /** Whether Agent searches Google Photos for [goal]: it asks for the user's own photos, and names no other app. */
         fun photos(ctx: Context, goal: String) = Photos.asks(goal) && !Watch.asked(goal) && ctx.packageManager.getLaunchIntentForPackage(Photos.APP) != null &&
@@ -652,13 +670,13 @@ class TaskService : Service() {
             Actions.appsIn(ctx, goal).none { (label, app) -> app != Mails.APP && Purpose.named(label, goal) }
 
         /** The apps that can do [goal] alike when it names none, the one chosen last first. Null when there is nothing to choose from. */
-        fun choices(ctx: Context, goal: String): Pair<Purpose, List<String>>? = if (photos(ctx, goal) || Watch.asked(goal)) null else
+        fun choices(ctx: Context, goal: String): Pair<Purpose, List<String>>? = if (photos(ctx, goal) || memory(ctx, goal) || Watch.asked(goal)) null else
             Purpose.of(goal, Actions.apps(ctx))?.let { (purpose, apps) -> purpose to apps.sorted().sortedByDescending { it == choice(ctx).getString(purpose.name, null) } }
         fun chose(ctx: Context, purpose: Purpose, app: String) = choice(ctx).edit().putString(purpose.name, app).apply()
         private fun choice(ctx: Context) = ctx.getSharedPreferences("choices", MODE_PRIVATE)
 
         /** Whether Agent answers [goal] in a way of its own, without a model working in an app. None of what it finds goes to Gemini. */
-        fun own(ctx: Context, goal: String) = photos(ctx, goal) || mails(ctx, goal) || calendar(ctx, goal) || services(ctx, goal).isNotEmpty()
+        fun own(ctx: Context, goal: String) = photos(ctx, goal) || mails(ctx, goal) || memory(ctx, goal) || calendar(ctx, goal) || services(ctx, goal).isNotEmpty()
 
         /** Starts the task with Gemma on the phone. Gemini only gets it when Gemma finds nothing, or isn't on this phone. */
         fun begin(ctx: Context, goal: String) {

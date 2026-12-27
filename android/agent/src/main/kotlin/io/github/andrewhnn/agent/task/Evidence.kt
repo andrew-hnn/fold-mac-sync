@@ -13,16 +13,18 @@ object Evidence {
 
     fun fitting(lines: List<String>): List<String> { var room = ROOM; return lines.takeWhile { room -= it.length + 6; room > 0 } }
 
-    /** The answer to [goal] from [lines], each with the words in which the user would get it. Null when they don't have it. */
-    fun answer(goal: String, lines: List<Pair<String, String>>, now: LocalDateTime, ask: Ask, say: (String) -> Unit = {}): String? {
+    /** The answer to [goal] from [lines], each with the words in which the user would get it. Null when they don't have it. [proven] gets the lines that it stands in. */
+    fun answer(goal: String, lines: List<Pair<String, String>>, now: LocalDateTime, ask: Ask, say: (String) -> Unit = {}, proven: (List<Int>) -> Unit = {}): String? {
         if (lines.isEmpty()) return null
         val reply = Plan.json(ask("""Answer a request from the data of a service. Each line starts with its number, such as L3.
 - `ids`: the numbers of all lines that the request asks for. Empty when the data is about something else.
 - `answer`: one or two sentences with the values from those lines. Name days and times the way the data does.
 Shape: {"ids": [<numbers>], "answer": <text>}""", "It is now ${Plan.now(now)}.\nRequest: ${Plan.dated(goal, now)}\n\nData:\n${lines.mapIndexed { i, l -> "L${i + 1}: ${l.first}" }.joinToString("\n")}",
             Shape.needs(listOf("ids"), "ids" to Shape.list(lines.indices.map { it + 1 }), "answer" to Shape.TEXT))) ?: return null
-        val proof = NUMBER.findAll(reply.optString("ids")).mapNotNull { it.value.toIntOrNull()?.let { n -> lines.getOrNull(n - 1) } }.distinct().toList()
-        if (proof.isEmpty()) return null
+        val at = NUMBER.findAll(reply.optString("ids")).mapNotNull { it.value.toIntOrNull()?.minus(1) }.filter { it in lines.indices }.distinctBy { lines[it] }.toList()
+        if (at.isEmpty()) return null
+        proven(at)
+        val proof = at.map { lines[it] }
         // A list is copied from the data, so nothing in it can be made up or left out.
         if (proof.size > 1) return (if (COUNT.containsMatchIn(goal)) "${if (proof.size == Shape.MOST && lines.size > proof.size) "At least ${proof.size}" else "${proof.size} in all"}:\n" else "") + proof.take(MOST).joinToString("\n") { it.second } + if (proof.size > MOST) "\nand ${proof.size - MOST} more" else ""
         val text = reply.optString("answer").trim()

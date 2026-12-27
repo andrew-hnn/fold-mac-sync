@@ -22,9 +22,6 @@ data class Turn(
     val done: Boolean = false,
     val work: Work? = null,
 ) {
-    /** It was answered from the user's calendar, so "and on Friday?" is about the calendar too. */
-    val calendar get() = work != null && work.app.isEmpty() && Follow.calendar(work.goal)
-
     fun json(): JSONObject = JSONObject().put("id", id).put("asked", asked).put("text", text).put("trouble", trouble).put("done", done)
         .put("work", work?.let { Entry(id, it).json() })
 

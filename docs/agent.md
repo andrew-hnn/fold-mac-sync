@@ -74,7 +74,11 @@ does this on Pixels, is closed to other apps, so suggestions come as a quiet not
   screen already. Each detail is suggested once a day, and at most one a minute.
 - `Screenshots` reads the user's own screenshots with ML Kit, whose model is in the app. The pictures stay on the phone; ML Kit may send
   Google usage and performance figures. These are kept as they are, also those of private apps, because the user took them. Card numbers and codes are still left out.
-- Untested on the phone: battery use, a real protected window on One UI (it prints the flags as a bare number, `0x2000` is the mark), and how often suggestions are useful.
+- `Recollect` answers questions such as "what was the address I saw yesterday?", in the chat and from the card. It needs a sign that the user saw it,
+  because "I read that coffee is bad" is for Gemini. Code works out the days (`Past`), finds the pages and takes the lines around the words. Gemma
+  picks those that answer, and the answer names the app and time. A question about a whole day gets a list, without a model. The answer
+  stays in the chat and the history when the page is forgotten.
+- Untested on the phone: these questions, battery use, a real protected window on One UI (it prints the flags as a bare number, `0x2000` is the mark), and how often suggestions are useful.
   A `uiautomator` test over adb can't run at the same time.
 
 ## Working inside other apps
@@ -115,24 +119,24 @@ Every question is a fresh conversation. The probes `screen` and `walk` save scre
 ## Chat
 `chat/` takes a message and finds out who answers it (`Follow.way`, plain code):
 - A simple command runs at once (`Commands`).
-- Questions about the user's calendar, photos, mails and services are Agent's own (`TaskService.own`), and none of them gets into Gemini's
-  conversation. Only "Let Gemini help" hands a service's question, without its names, to a separate run of agy. "And on Friday?" after a
-  calendar question is one too. Those that lack a permission or Shizuku go to the card, which asks for it.
+- Questions about the user's calendar, photos, mails, services and what was on the screen are Agent's own (`TaskService.own`), and none of them gets into Gemini's
+  conversation. Only "Let Gemini help" hands a service's question, without its names, to a separate run of agy. "And on Friday?" after
+  one of them is one too: it asks the same again with the other day (`Follow.again`). Those that lack a permission or Shizuku go to the card, which asks for it.
 - A request that several apps can do goes to the card as well, to choose one.
 - A ride, a watch or anything in a named app goes through the card for a new request, which says what Google gets. "What is Spotify?" asks about
   the app itself, so it isn't one of these.
 - Everything else goes to Gemini, one question at a time. agy keeps the conversation by its id, so follow-ups work. It only ever has
   Gemini's own turns: nothing that was answered on the phone, and not "About you".
 
-`Stream` shows the answer while agy writes it. Each answer says who gave it. A follow-up to an answer from a service has to name
-the service again. "New chat" and clearing the history in Setup delete the chat from
+`Stream` shows the answer while agy writes it. Each answer says who gave it. Any other follow-up to an answer from the phone, such as "and
+Minh?", has to be a whole question, or Gemini gets it. "New chat" and clearing the history in Setup delete the chat from
 the phone; Google keeps what it got by its own rules. agy can search the web, but Agent's rules in its settings (`Agy.DENIED`) keep it from running commands, touching files and opening addresses, in every mode.
 To test Gemini's part without the screen: `adb shell setprop log.tag.AgentProbe DEBUG`, then `am start-foreground-service -n
 io.github.andrewhnn.agent/.AgyService -a ask --es question "..."` and read the log tag `AgentProbe`. `--es conversation <id>` asks on, and `-a stop` stops it.
 Such a test leaves nothing in the chat.
 On the Fold on 26 December the first words came after 5 s, or 10 s with a web search. The rules refused writing a file, running
 `ls` and reading a file there; opening an address wasn't tried, because Gemini said it has no tool for it. The calendar from the chat isn't tested there yet.
-Questions about the screen's memory come once that part is merged, and stay on the phone as well.
+Neither are questions about the memory of the screen, see `Recollect` above.
 
 ## Photos
 "Photos of me on December 10" goes to the search inside Google Photos, which knows the user's faces and places. Google removed

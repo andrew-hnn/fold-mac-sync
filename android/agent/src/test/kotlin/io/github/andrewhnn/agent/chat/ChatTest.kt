@@ -43,6 +43,17 @@ class ChatTest {
         for (s in listOf("and the weather tomorrow?", "thanks", "why?", "and in Hanoi?", "")) assertNull(s, Follow.up(s))
     }
 
+    @Test fun `a day after another question of its own asks that again`() {
+        for ((text, before, goal) in listOf(
+            Triple("and on Friday?", "What do I teach today?", "What do I teach friday"),
+            Triple("còn thứ sáu thì sao?", "Hôm nay mình dạy lớp nào?", "mình dạy lớp nào thứ sáu"),
+            Triple("what about yesterday?", "what did I read on 12 December?", "what did I read yesterday"),
+            Triple("and last Friday?", "what did I look at in Chrome yesterday", "what did I look at in Chrome last friday"),
+            Triple("and tomorrow?", "Which classes does Minh have", "Which classes does Minh have tomorrow"),
+        )) assertEquals(goal, Follow.again(text, before))
+        for (s in listOf("thanks", "and the weather tomorrow?", "why?", "")) assertNull(s, Follow.again(s, "What do I teach today?"))
+    }
+
     @Test fun `the answer grows and the last event has all of it`() {
         val s = Stream()
         assertFalse(s.read("""{"event":"init","init":{"conversation_id":"c1","tools":[]}}"""))
