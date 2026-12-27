@@ -41,7 +41,7 @@ class Photos(goal: String, private val today: LocalDate = LocalDate.now(), priva
         val shown = days(page)
         return if (AppSearch.nothing(page)) End("Answer: Google Photos found no $said.", false)
             // It shows its nearest photos when there are none of that day.
-            else if (past != null && shown.isNotEmpty() && shown.none(::fits)) End("Done. I searched Google Photos for $said, but the photos it shows first are from other days. Open it to see them.", true)
+            else if (past != null && shown.isNotEmpty() && shown.none(::fits)) End("Answer: Google Photos probably has no $said. The first photos it shows are from other days.", false)
             else End("Done. I searched Google Photos for $said. Open it to see them.", true)
     }
 
