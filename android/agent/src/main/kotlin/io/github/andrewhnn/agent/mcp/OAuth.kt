@@ -81,6 +81,14 @@ object OAuth {
         return answer(http).optString("client_id").ifEmpty { throw IOException("The service didn't accept Agent.") }
     }
 
+    /**
+     * Who signed in, as the token itself says, or empty when it can't be read. Nobody checks the signature here, so this may only pick
+     * what the user asks to see: the service still decides what they may see.
+     */
+    fun subject(token: String): String = runCatching {
+        JSONObject(String(java.util.Base64.getUrlDecoder().decode(token.split('.').also { check(it.size == 3) }[1]))).optString("sub")
+    }.getOrDefault("")
+
     /** One try to sign in. [page] is what the browser opens. */
     class Try(private val door: Door, private val client: String, scope: String) {
         private val state = random()

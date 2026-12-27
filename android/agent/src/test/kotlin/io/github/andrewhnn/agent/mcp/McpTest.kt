@@ -146,6 +146,24 @@ Some text with `lib_call`.
         assertEquals("Answer: Sun 27 Dec 08:00 to 08:30, Early", answer("which branches are open today", """{"id": 0}""", """{"id": 2}""", "{}", """{"ids": [2], "answer": ""}""").first)
     }
 
+    @Test fun knowsTheUserFromTheSignIn() {
+        fun part(json: String) = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray())
+        val token = "${part("{}")}.${part("""{"sub": "$me", "scp": ["events:read"]}""")}.x"
+        assertEquals(listOf(me, "", "", ""), listOf(token, "opaque", "a.b.c", "").map(OAuth::subject))
+        // The service refuses to show the account.
+        fun ask(own: String): Pair<String?, List<JSONObject>> {
+            val calls = mutableListOf<JSONObject>()
+            val left = mutableListOf("""{"id": 1}""", "{}")
+            val said = Lookup("Library", tools, requests, "row_key", { _, a -> calls += JSONObject(a.toString()); if (a.getString("operation").endsWith("/me")) Reply("Not for this app", true) else Reply("""{"objects": []}""", false) },
+                Ask { _, _, _ -> left.removeAt(0) }, now = now, zone = zone, me = { own }).answer("do I have events tomorrow")
+            return said to calls
+        }
+        val (said, calls) = ask(OAuth.subject(token))
+        assertEquals("Answer: Library has nothing for that, Mon 28 Dec.", said)
+        assertEquals(me, calls.last().getJSONObject("query").getString("user_key"))
+        assertEquals("Answer: Library doesn't tell Agent which user you are, so I can't look up what is yours.", ask("").first)
+    }
+
     @Test fun findsAKeyByItsName() {
         val t = Try("""{"id": 3}""", """{"branch_key": "north"}""", """{"ids": [1, 2, 3], "answer": ""}""") { a ->
             if (a.getString("operation") == "GET /v1/branches") """{"objects": [{"row_key": "$north", "branch_name": "North", "group_key": "$me"}, {"row_key": "$south", "branch_name": "North East"}]}"""
