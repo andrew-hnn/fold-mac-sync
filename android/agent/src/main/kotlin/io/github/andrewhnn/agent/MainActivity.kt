@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.andrewhnn.agent.assistant.WakeService
+import io.github.andrewhnn.agent.glance.GlanceWidget
 import io.github.andrewhnn.agent.mcp.Change
 import io.github.andrewhnn.agent.mcp.ConnectService
 import io.github.andrewhnn.agent.mcp.Scopes
@@ -95,6 +96,12 @@ class MainActivity : ComponentActivity() {
         window.isNavigationBarContrastEnforced = false
         Translate.prepare(this)
         setContent { AgentTheme(BeVietnam) { Pages(latest.value) } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Also after the user has allowed the calendar.
+        GlanceWidget.refresh(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -248,7 +255,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
     val entries by History.entries.collectAsState()
     val services by Services.all.collectAsState()
     val talk by Chat.talk.collectAsState()
-    var setup by remember { mutableStateOf(Setup(hidden = TaskService.hidden(ctx))) }
+    var setup by remember { mutableStateOf(Setup(hidden = TaskService.hidden(ctx), names = GlanceWidget.names(ctx))) }
     var speechNews by remember { mutableStateOf("") }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) ctx.go(ctx.settings()) }
 
@@ -288,6 +295,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
             setup = setup.copy(wake = on)
         }
         override fun clearHistory() { History.clear(ctx); Chat.clear(ctx); Trails.clear(ctx) }
+        override fun names(on: Boolean) { GlanceWidget.setNames(ctx, on); setup = setup.copy(names = on) }
         override fun tests() = open(MainActivity.TESTS)
         override fun services() = open(MainActivity.SERVICES)
         override fun suggest() = open(MainActivity.SUGGEST)

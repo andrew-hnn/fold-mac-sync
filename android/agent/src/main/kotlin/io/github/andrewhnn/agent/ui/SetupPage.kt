@@ -40,6 +40,8 @@ data class Setup(
     val assistant: Boolean = false,
     val wake: Boolean = false,
     val history: Boolean = false,
+    /** Whether the lock screen may name events. */
+    val names: Boolean = false,
     /** The names of the services that are connected. */
     val services: List<String> = emptyList(),
 )
@@ -56,6 +58,7 @@ interface SetupActions {
     fun model()
     fun assistant()
     fun wake(on: Boolean)
+    fun names(on: Boolean)
     fun clearHistory()
     fun tests()
     fun services()
@@ -96,6 +99,11 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
                     if (setup.assistant) Switch(setup.wake, on::wake)
                 }
                 Line("Gemma on this phone", setup.modelNews.ifEmpty { "3.5 GB. For recaps, and for watching an app without Gemini." }) { State(setup.model.takeIf { setup.modelNews.isEmpty() }, "Ready", "Download", on::model) }
+            }
+            Group("Lock screen") {
+                Line("Show names and places", if (!setup.calendar) "For Agent’s “Next event” widget. Allow the calendar first." else if (setup.names) "Anyone who sees your lock screen can read them" else "“Next event” only says “Class”, “Meeting” or “Event”, and when") {
+                    if (setup.calendar) Switch(setup.names, on::names)
+                }
             }
             Group("This phone") {
                 var sure by remember { mutableStateOf(false) }
