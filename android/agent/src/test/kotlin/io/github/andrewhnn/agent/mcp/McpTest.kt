@@ -133,6 +133,15 @@ Some text with `lib_call`.
         assertTrue(t.asked.last(), "Early" !in t.asked.last())
         val over = Try("""{"id": 1}""", "{}") { a -> if (a.getString("operation").endsWith("/me")) """{"objects": [{"row_key": "$me", "full_name": "Someone"}]}""" else """{"objects": [${event("Early", "2026-12-27T01:00:00Z", "2026-12-27T01:30:00Z")}]}""" }
         assertEquals("Answer: Nothing is coming up in Library, Sun 27 Dec to Sat 9 Jan.", over.lookup.answer("When is my next class in Library?"))
+        // A look-up that needs a name is only offered when the question can have one, and the service's own name is none.
+        val some = requests + Request("A branch's events", "", "lib_call", JSONObject("""{"operation": "GET /v1/branches/{branch_key}/events", "query": {"begin": "2026-12-24T00:00:00+07:00", "end": "2026-12-24T23:59:59+07:00"}}"""))
+        for ((goal, offered) in listOf("what classes do I have tomorrow in Library" to false, "hôm nay tôi có lớp nào trên Library" to false, "what classes does North have tomorrow" to true)) {
+            val asked = mutableListOf<String>()
+            val calls = mutableListOf<JSONObject>()
+            Lookup("Library", tools, some, "row_key", { _, a -> calls += a; Reply("""{"objects": []}""", false) }, Ask { _, s, _ -> asked += s; if (asked.size == 1) """{"id": 1}""" else """{"branch_key": "Library"}""" }, now = now, zone = zone).answer(goal)
+            assertEquals(goal, offered, "A branch's events" in asked[0])
+            assertTrue(goal, calls.none { it.has("path_params") || it.optJSONObject("query")?.has("branch_key") == true })
+        }
         // When none of those fits, the others are still there.
         assertEquals("Answer: Sun 27 Dec 08:00 to 08:30, Early", answer("which branches are open today", """{"id": 0}""", """{"id": 2}""", "{}", """{"ids": [2], "answer": ""}""").first)
     }
