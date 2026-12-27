@@ -25,13 +25,18 @@ object Trails {
     /** The way for [id], see [Trail.key], which is marked already. */
     fun get(ctx: Context, id: String): Trail = Trail(prefs(ctx).getString(id, null)?.let { runCatching { JSONObject(it).getString("steps") }.getOrNull() }?.let(Step::all).orEmpty(), mark(ctx))
 
-    /** Remembers [steps] for [id], and forgets the way when there are none. Null changes nothing. Returns whether there is a way now. */
-    @Synchronized fun set(ctx: Context, id: String, steps: List<Step>?): Boolean {
+    /** How exactly [goal] was understood the last time it went the way [id], or null. */
+    fun plan(ctx: Context, id: String, goal: String): Plan? = prefs(ctx).getString(id, null)?.let { runCatching { JSONObject(it).getJSONObject("reading") }.getOrNull() }
+        ?.takeIf { it.optString("goal") == mark(ctx)(goal) }?.let { Reading.plan(goal, it) }
+
+    /** Remembers [steps] for [id], with the [plan] that they were for, and forgets the way when there are none. Null changes nothing. Returns whether there is a way now. */
+    @Synchronized fun set(ctx: Context, id: String, steps: List<Step>?, plan: Plan? = null): Boolean {
         val p = prefs(ctx)
         if (steps == null) return id in p
         val edit = p.edit()
         if (steps.isEmpty()) edit.remove(id) else {
-            edit.putString(id, JSONObject().put("time", System.currentTimeMillis()).put("steps", JSONArray(steps.map { it.json() }).toString()).toString())
+            val reading = plan?.let { Reading.of(it, it.goal)?.put("goal", mark(ctx)(it.goal)) }
+            edit.putString(id, JSONObject().putOpt("reading", reading).put("time", System.currentTimeMillis()).put("steps", JSONArray(steps.map { it.json() }).toString()).toString())
             fun time(value: Any?) = runCatching { JSONObject(value as String).getLong("time") }.getOrDefault(0)
             (p.all - id).entries.sortedByDescending { time(it.value) }.drop(MOST - 1).forEach { edit.remove(it.key) }
         }

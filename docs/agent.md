@@ -99,12 +99,16 @@ without asking Gemma. It isn't a replay of taps: `Walk` still runs, and the know
 - For a look-up, Gemma isn't asked for the answer before the last page of the way. The answer itself is always read anew.
 - A ride and an order remember the way into the service, never the place, the dish, a price or the last button. Any other goal goes by its words
   without the day. A line with a date or a time ends what is remembered.
+- The same request, word for word, isn't read again either (`Reading`), so Gemma can load while Agent is already on its way.
+- Of several searches in one field, only the one that found something is remembered.
 - What Gemini finds after Gemma gave up is remembered too, so the next time it stays on the phone.
 - A way that no longer leads anywhere is forgotten. An answer can also be wrong without Agent noticing, so the page of a task has "Find another
   way", which forgets it. Clearing the history forgets all of them.
-- Requests and lines are kept only as marks (SHA-256 with a secret made on the phone), because they can name people. At most 200 ways.
+- Requests and lines are kept only as marks (SHA-256 with a secret made on the phone), because they can name people. How a request was understood is kept as places in the
+  request, without its words. At most 200 ways.
 
-Tested with invented pages in `TrailTest`, not on a phone yet.
+On the Fold (Dec 28), "What Android version does my phone have" took 16.1 s and 7 questions the first time, and 13.6 s and 3 questions the second time. That was
+before the same request was kept, which isn't tested on the phone yet.
 
 Every question is a fresh conversation. The probes `screen` and `walk` save screens and try the questions on them without touching an app.
 
