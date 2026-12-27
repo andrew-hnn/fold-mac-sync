@@ -403,7 +403,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
                 if (now != before || left <= 0) return now
                 // A video changes the screen all the time. Without a field there is no hurry.
                 Thread.sleep(minOf(left, if (now.isEmpty()) 400L else 120L))
-                synchronized(events) { if (events.count == count) (events as Object).wait(maxOf(1, end - SystemClock.uptimeMillis())) }
+                synchronized(events) { if (events.count == count) (events as Object).wait((end - SystemClock.uptimeMillis()).coerceIn(1, if (now.isEmpty()) ms.toLong().coerceAtLeast(1) else CURSOR_MS)) }
             }
         } catch (e: Exception) { error("The field can't be read: $e") }
     }
@@ -529,6 +529,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     private companion object {
         const val SHELL = "com.android.shell"
         const val IME_HIDE = 2
+        /** An event can come before the page says so itself. So while there is a field, it is looked at this often anyway. */
+        const val CURSOR_MS = 250L
         /** Only [field] waits for these. They don't mean that the page has changed. */
         const val FIELD_EVENTS = AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED
         /** Makes the hidden screen about 411 dp wide, as on most phones. */
