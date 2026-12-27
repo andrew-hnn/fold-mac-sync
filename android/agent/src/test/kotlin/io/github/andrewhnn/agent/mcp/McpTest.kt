@@ -103,7 +103,7 @@ Some text with `lib_call`.
     }
 
     @Test fun answersAboutTheUsersOwnDay() {
-        val t = Try("""{"id": 4}""", """{}""", """{"ids": [1, 2], "answer": "Two events."}""") { a ->
+        val t = Try("""{"id": 1}""", """{}""", """{"ids": [1, 2], "answer": "Two events."}""") { a ->
             if (a.getString("operation").endsWith("/me")) """GET /v1/members/me -> 200
 {"attributes": {}, "objects": [{"row_key": "$me", "full_name": "Someone"}]}"""
             else """GET /v1/events {"begin": "x"}
@@ -115,6 +115,24 @@ Some text with `lib_call`.
         assertEquals("2026-12-27T00:00:00+07:00 2026-12-27T23:59:59+07:00 $me", "${query["begin"]} ${query["end"]} ${query["user_key"]}")
         // Neither keys nor empty fields use up the model's room.
         assertTrue(t.asked.last(), north !in t.asked.last() && "room" !in t.asked.last() && "updated" !in t.asked.last())
+    }
+
+    @Test fun keepsToTheDayAndTheNextOne() {
+        val events = """{"objects": [${event("South", "2026-12-28T13:00:00Z", "2026-12-28T14:00:00Z")}, ${event("Early", "2026-12-27T01:00:00Z", "2026-12-27T01:30:00Z")}, ${event("North", "2026-12-27T11:00:00Z", "2026-12-27T12:30:00Z")}]}"""
+        fun answer(goal: String, vararg answers: String) = Try(*answers) { a -> if (a.getString("operation").endsWith("/me")) """{"objects": [{"row_key": "$me", "full_name": "Someone"}]}""" else events }.let { it.lookup.answer(goal) to it }
+        // Words such as "next" and "nào" are no name, so nothing is searched for, and code finds the next one.
+        for ((goal, words) in listOf("When is my next class in Library?" to "next class", "lớp tiếp theo của tôi trên Library khi nào" to "lớp tiếp theo")) {
+            val (said, t) = answer(goal, """{"id": 1}""", """{"branch_key": "$words"}""")
+            assertEquals("Answer: Sun 27 Dec 18:00 to 19:30, North", said)
+            // The list of branches takes no day, so it isn't offered.
+            assertTrue(t.asked[0], "Events in a date range" in t.asked[0] && "List branches" !in t.asked[0])
+        }
+        // More words are for the model, which gets what is still to come, in order.
+        val (said, t) = answer("next class at the south branch", """{"id": 1}""", "{}", """{"ids": [2], "answer": ""}""")
+        assertEquals("Answer: Mon 28 Dec 20:00 to 21:00, South", said)
+        assertTrue(t.asked.last(), "Early" !in t.asked.last())
+        // When none of those fits, the others are still there.
+        assertEquals("Answer: Sun 27 Dec 08:00 to 08:30, Early", answer("which branches are open today", """{"id": 0}""", """{"id": 2}""", "{}", """{"ids": [2], "answer": ""}""").first)
     }
 
     @Test fun findsAKeyByItsName() {
@@ -138,7 +156,7 @@ Some text with `lib_call`.
         assertEquals("Answer: I found nothing about that in what Library gave me.", t.lookup.answer("Which branches are open?"))
         assertEquals("""{"page_size":20,"status":"Open"}""", t.calls[0].getJSONObject("query").let { q -> JSONObject().apply { q.keys().asSequence().sorted().forEach { put(it, q.get(it)) } } }.toString())
         assertEquals(null, Try("""{"id": 0}""") { error("no call") }.lookup.answer("Close the branch"))
-        assertEquals("Answer: Library has nothing for that, Mon 28 Dec.", Try("""{"id": 4}""", "{}") { """{"objects": []}""" }.lookup.answer("events tomorrow"))
+        assertEquals("Answer: Library has nothing for that, Mon 28 Dec.", Try("""{"id": 1}""", "{}") { """{"objects": []}""" }.lookup.answer("events tomorrow"))
     }
 
     @Test fun neverRunsAChange() {
