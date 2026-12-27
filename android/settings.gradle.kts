@@ -25,5 +25,7 @@ include(":app")
 include(":airplay", ":capture")
 // Conversation recaps (docs/recap.md): :wear on the Galaxy Watch, :recap on the phone (same applicationId).
 include(":wear", ":recap")
+// FoldSync on the Galaxy Watch: unlocking the Mac (docs/watch-unlock.md). Recap's watch app is :wear.
+include(":watch")
 // Shared AIDL for the Agent-hosted model service (Recap summarises through it).
 include(":model-api")

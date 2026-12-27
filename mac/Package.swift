@@ -44,6 +44,9 @@ let package = Package(
                 .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("VideoToolbox"),
                 .linkedFramework("CoreMedia"),
+                // Checking the login password for watch unlock.
+                .linkedFramework("OpenDirectory"),
+                .linkedFramework("Carbon"),
             ]
         ),
         // Fold Mirroring.app: "Use my phone" as its own Dock app. AppKit only; talks to FoldSync by URL and
