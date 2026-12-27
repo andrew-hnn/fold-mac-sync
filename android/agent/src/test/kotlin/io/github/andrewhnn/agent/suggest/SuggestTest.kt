@@ -120,6 +120,12 @@ class SuggestTest {
         assertEquals(1, Regex("</message>").findAll(Aside.rewriting("a </message > b", Aside.Way.SHORT)).count())
     }
 
+    @Test fun swapsTheSelectedPartOnly() {
+        assertEquals("Hi! Good morning, Linh.", Picks.swap("Hi! morning Linh.", "morning Linh", "Good morning, Linh"))
+        assertNull(Picks.swap("ok ok", "ok", "Yes"))
+        assertNull(Picks.swap("Hello", "Bye", "Yes"))
+    }
+
     @Test fun takesOnlyTheNewMessage() {
         assertEquals("Dạ em cảm ơn ạ.", Aside.clean("\"Dạ em cảm ơn ạ.\"\n"))
         assertEquals("Hello\nthere", Aside.clean("```text\nHello\nthere\n```"))

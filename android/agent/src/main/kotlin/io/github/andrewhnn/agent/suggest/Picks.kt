@@ -67,6 +67,12 @@ object Picks {
         ADDRESS.findAll(line).map { it.value.trim().trimEnd('.', ',') }.firstOrNull { a -> (',' in a || STREET.containsMatchIn(a)) && !MONTHLY.containsMatchIn(a) }
     }
 
+    /** [all] with [text] in the place of [was]. Null when [was] isn't in it, or more than once. */
+    fun swap(all: String, was: String, text: String): String? {
+        val at = all.indexOf(was)
+        return if (was.isBlank() || at < 0 || all.indexOf(was, at + 1) >= 0) null else all.replaceRange(at, at + was.length, text)
+    }
+
     /** The request that takes the user to [place], in words that Agent takes for a ride. */
     fun ride(place: String) = "Book a ride to $place"
 
