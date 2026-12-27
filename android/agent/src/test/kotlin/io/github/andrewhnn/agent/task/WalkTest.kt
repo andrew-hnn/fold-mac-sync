@@ -691,6 +691,14 @@ class WalkTest {
         for (goal in listOf("turn on dark mode and make the font large", "book a table for 4 at Quán Ngon", "đừng tắt Wi-Fi", "make it nicer")) assertEquals(goal, null, read(goal))
     }
 
+    @Test fun saysWhatIsLeft() {
+        val page = "Storage, 65% used, 166.8 GB, / 256 GB, (166.8 GB used in 256 GB)"
+        assertEquals("About 89.2 GB left. $page", Walk.left("how much storage does my phone have left", page))
+        assertEquals("About 6 GB left. Đã dùng 4 GB / 10 GB", Walk.left("còn bao nhiêu dữ liệu", "Đã dùng 4 GB / 10 GB"))
+        assertEquals(page, Walk.left("how much storage is used", page))
+        for (said in listOf("89 GB free of 256 GB", "Used 500 MB of 2 GB", "65% used")) assertEquals(said, Walk.left("how much is left", said))
+    }
+
     @Test fun looksForWhatIsAskedAboutThePhone() {
         fun thing(goal: String, form: String) = Plan.make(goal, "Settings", emptyList()) { rules, _, _ -> if ("what a request is about" in rules) """{"kind":"lookup"}""" else form }.filled.let { it.optString("thing") to it.optString("wanted") }
         assertEquals("Android version" to "", thing("what Android version does my phone have", """{"thing":"phone","wanted":"Android version"}"""))
