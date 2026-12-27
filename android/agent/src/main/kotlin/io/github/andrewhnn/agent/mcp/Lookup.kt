@@ -88,7 +88,7 @@ class Lookup(
         val shown = Evidence.fitting(rows.map { it.full })
         say("${rows.size} rows, ${shown.size} of them read")
         // The next one is a matter of time, not of words. With nothing else in the question, it needs no model.
-        if (next != null && plain(goal).replace(plain(service), " ").split(' ').all { it.isEmpty() || it in EMPTY }) return "Answer: ${next.first().short}"
+        if (next != null && !names(goal)) return "Answer: ${next.first().short}"
         val answer = Evidence.answer(goal, rows.take(shown.size).map { it.full to it.short }, now, ask, say) ?: return "Answer: I found nothing about that in what $service gave me."
         return "Answer: $answer" + if (more || shown.size < rows.size) "\n$service has more than I read, so this can be incomplete." else ""
     }
@@ -97,7 +97,9 @@ class Lookup(
         if (requests.isEmpty()) return null
         // Only a look-up that takes days can keep to "today" or "next". A list of all classes would look like an answer too.
         val timed = if (soon(goal) || Agenda.days(goal, now.toLocalDate()).named) requests.filter { it.times != null } else emptyList()
-        return timed.ifEmpty { null }?.let { among(it, goal) } ?: among(requests, goal)
+        // "A class's sessions" needs a class, and this question names none.
+        val open = if (names(goal)) timed else timed.filter { it.holes.isEmpty() }
+        return open.ifEmpty { timed }.ifEmpty { null }?.let { among(it, goal) } ?: among(requests, goal)
     }
 
     private fun among(requests: List<Request>, goal: String): Request? {
@@ -131,10 +133,13 @@ Shape: {<field>: <words from the question>}""", "Look-up: ${request.title}\nFiel
             val option = request.options[name]?.firstOrNull { it.equals(value, ignoreCase = true) }
             // Anything else was made up, or is about no one in particular.
             if (option != null) values[name] = option
-            else if (request.options[name] == null && plain(value) in said && plain(value).split(' ').any { it !in EMPTY }) values[name] = value
+            else if (request.options[name] == null && plain(value) in said && names(value)) values[name] = value
         }
         return values
     }
+
+    /** Whether [said] has a word that can name something. The service's own name doesn't. */
+    private fun names(said: String) = plain(said).split(' ').any { it.isNotEmpty() && it !in EMPTY && it !in plain(service).split(' ') }
 
     private sealed interface Found { data class One(val key: String) : Found; data class Many(val names: List<String>) : Found; data object None : Found }
 
