@@ -557,7 +557,7 @@ class TaskService : Service() {
 
     private fun say(line: String) {
         // It can hold an address, so only a test shows it: adb shell setprop log.tag.AgentProbe DEBUG
-        if (Log.isLoggable("AgentProbe", Log.DEBUG)) Log.i("AgentProbe", line)
+        if (Log.isLoggable("AgentProbe", Log.DEBUG)) Log.i("AgentProbe", if (line.startsWith("Answer:") && own(this, Work.now.value.goal)) "Answer:" + UNSEEN.replace(line.removePrefix("Answer:"), "x") else line)
         mutable.value = line
     }
 
@@ -632,6 +632,9 @@ class TaskService : Service() {
         /** Whether tasks run on a hidden display. */
         fun hidden(ctx: Context) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).getBoolean("hidden", true)
         fun setHidden(ctx: Context, on: Boolean) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).edit().putBoolean("hidden", on).apply()
+
+        /** The words of an answer from the calendar, mails, photos or a service. They stay out of the log, also in a test, while its numbers show whether it is right. */
+        private val UNSEEN = Regex("\\p{L}+")
 
         /** Whether [goal] stays on the phone, whatever happens: it is about the calendar or the user's photos or mails, or names an app of [Actions.personal]. */
         fun here(ctx: Context, goal: String): Boolean = own(ctx, goal) || Actions.appsIn(ctx, goal).any { Actions.personal(ctx, it.second) }
