@@ -45,6 +45,7 @@ import io.github.andrewhnn.agent.assistant.WakeService
 import io.github.andrewhnn.agent.recall.RecallScreen
 import io.github.andrewhnn.agent.recall.RecallService
 import io.github.andrewhnn.agent.chat.Chat
+import io.github.andrewhnn.agent.mcp.Change
 import io.github.andrewhnn.agent.mcp.ConnectService
 import io.github.andrewhnn.agent.mcp.Scopes
 import io.github.andrewhnn.agent.mcp.Services
@@ -322,13 +323,14 @@ private fun ServicePages(onBack: () -> Unit, modifier: Modifier) {
         override fun client(id: String, client: String) { Services.change(ctx, id) { it.copy(client = client.trim(), typed = true) }; ConnectService.start(ctx, id) }
         override fun on(id: String, on: Boolean) = Services.change(ctx, id) { it.copy(on = on) }
         override fun gemini(id: String, on: Boolean) = Services.change(ctx, id) { it.copy(gemini = on) }
+        override fun changes(id: String, on: Boolean) = Services.change(ctx, id) { it.copy(changes = on) }
         override fun words(id: String, words: String) = Services.change(ctx, id) { it.copy(words = words.trim()) }
         override fun signOut(id: String) { Services.signOut(ctx, id); ConnectService.forget() }
         override fun remove(id: String) { Services.remove(ctx, id); ConnectService.forget(); shown = null }
     }
     val cards = services.orEmpty().map { s ->
         val now = state.takeIf { it.id == s.id } ?: ConnectService.State()
-        ServiceCard(s.id, s.name, s.url, s.words, s.on, s.gemini, s.connected, s.requests.map { it.title }, now.working, now.choices, Scopes.usual(now.choices), now.page != null, now.needsClient, now.error)
+        ServiceCard(s.id, s.name, s.url, s.words, s.on, s.gemini, s.changes.takeIf { Change.offered(s.tools).isNotEmpty() }, s.connected, s.requests.map { it.title }, now.working, now.choices, Scopes.usual(now.choices), now.page != null, now.needsClient, now.error)
     }
     val open = cards.firstOrNull { it.id == shown }
     BackHandler(open != null) { shown = null }

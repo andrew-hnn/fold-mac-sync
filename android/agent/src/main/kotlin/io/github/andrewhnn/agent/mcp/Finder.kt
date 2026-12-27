@@ -17,7 +17,7 @@ class Finder(private val tools: List<Tool>, private val ask: (String, JSONObject
         private set
     private var calls = 0
     /** Tools that only tell what the service can do. */
-    private val manuals = tools.filter { MANUAL.containsMatchIn(it.name) }
+    private val manuals = tools.filter { manual(it) }
 
     override fun list(): JSONArray = JSONArray().apply {
         if (manuals.isEmpty()) put(tool("list_tools", "Lists what the service can look up.", JSONObject()))
@@ -48,6 +48,8 @@ class Finder(private val tools: List<Tool>, private val ask: (String, JSONObject
         private const val MOST = 15
         /** "find_operations", "describe_operation". Anything else could return what the service holds. */
         private val MANUAL = Regex("(?:find|search|list|describe|get)_(?:operations?|endpoints?|tools?|schemas?)$")
+
+        fun manual(tool: Tool) = MANUAL.containsMatchIn(tool.name)
 
         /** What Gemini is told. [goal] has no names in it any more. */
         fun prompt(service: String, goal: String, today: String) = """You find the one look-up in the service $service that answers a question. You don't answer the question, and you don't see the result.

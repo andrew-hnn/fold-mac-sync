@@ -10,8 +10,10 @@ import java.net.URI
 /** The server wants the user to sign in. [metadata] is where it says how, when it names that. */
 class SignInNeeded(val metadata: String? = null) : IOException("Sign in to this service again in Setup.")
 
-/** One thing a server can do. [reads] when the server says that it changes nothing. */
-data class Tool(val name: String, val about: String, val schema: JSONObject, val reads: Boolean)
+/** One thing a server can do. [reads] when the server says that it changes nothing, and [title] is what the user sees. */
+data class Tool(val name: String, val about: String, val schema: JSONObject, val reads: Boolean, val title: String = plain(name)) {
+    companion object { fun plain(name: String) = name.replace(Regex("[_-]+"), " ").trim() }
+}
 
 /** What a tool gave back. [failed] when the server says that it didn't work. */
 data class Reply(val text: String, val failed: Boolean)
@@ -45,7 +47,8 @@ class McpClient(private val url: String, private val token: () -> String? = { nu
     }
 
     fun tools(): List<Tool> = all("tools/list", "tools").map { t ->
-        Tool(t.getString("name"), t.optString("description"), t.optJSONObject("inputSchema") ?: JSONObject(), t.optJSONObject("annotations")?.optBoolean("readOnlyHint") == true)
+        Tool(t.getString("name"), t.optString("description"), t.optJSONObject("inputSchema") ?: JSONObject(), t.optJSONObject("annotations")?.optBoolean("readOnlyHint") == true,
+            t.optString("title").ifEmpty { t.optJSONObject("annotations")?.optString("title").orEmpty() }.ifEmpty { Tool.plain(t.getString("name")) })
     }
 
     /** The addresses of the server's own pages. Not every server has any. */
