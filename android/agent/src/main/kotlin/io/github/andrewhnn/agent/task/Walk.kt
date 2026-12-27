@@ -69,6 +69,8 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
                 continue
             }
             Guard.stop(screen)?.let { return it }
+            // The user can undo it at once, as long as they know.
+            (last as? Move.Tap)?.item?.takeIf { Guard.switched(it, screen) }?.let { return "I need you: my tap switched \"${Wish.name(it)}\" ${if (it.text.endsWith("(on)")) "off" else "on"}. I expected a page to open. Please check it." }
             if (screen.loading) return "The page didn't load."
             val now = screen.outline()
             if (now == before && (misses > 0 || last == Move.Wait)) {

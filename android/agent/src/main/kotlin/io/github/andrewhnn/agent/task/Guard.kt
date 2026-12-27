@@ -101,7 +101,10 @@ object Guard {
     private val COMPOSE = Regex("(?<![\\p{L}])(?:write|say|send|reply|type (?:a|your)|on your mind|(?:nhập|viết|soạn|gửi) (?:tin|bình|một|gì|nội)|trả lời|nhắn|(?:or|hoặc) (?:type|enter|nhập|message|ask|say|write|chat|viết|hỏi))(?![\\p{L}])|^aa$", RegexOption.IGNORE_CASE)
     private val WRITES = Regex("message|chat|comment|reply|e-?mail|subject|nhắn|bình luận|trả lời|thư", RegexOption.IGNORE_CASE)
     /** What could change something while the user only wants to know something. Typing presses Enter, which sends a message. */
-    fun changes(item: Screen.Item) = item.switch || says(DOES, item) || (if (item.field) !searches(item) else !navigates(item))
+    fun changes(item: Screen.Item) = item.switch || item.sets || says(DOES, item) || (if (item.field) !searches(item) else !navigates(item))
+
+    /** Whether the tap on [item] switched it, instead of opening the page behind it. [now] is the screen after it. */
+    fun switched(item: Screen.Item, now: Screen) = item.sets && now.items.any { it.sets && it.label == item.label && it.text != item.text && Wish.name(it.copy(label = it.text)) == Wish.name(item.copy(label = item.text)) }
 
     private fun says(what: Regex, item: Screen.Item) = what.containsMatchIn(item.label) || what.containsMatchIn(item.does)
     private val SETS = Regex("^(?:turn|enable|disable|restart|start|stop|connect|disconnect|download|update|optimi[sz]e|clean|clear|bật|tắt|khởi động|kết nối|ngắt|tải|cập nhật|tối ưu|dọn)(?![\\p{L}])", RegexOption.IGNORE_CASE)
