@@ -14,6 +14,7 @@ import android.provider.AlarmClock
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import io.github.andrewhnn.agent.task.HiddenScreen
 import io.github.andrewhnn.agent.task.Pick
+import io.github.andrewhnn.agent.task.Purpose
 import java.time.LocalTime
 
 /** Carries out a [Command]. Calls stop at the dialer, so the user makes the call. */
@@ -25,8 +26,12 @@ object Actions {
 
     /** The installed app named in [text], as label and package. The longest name wins. */
     fun appIn(ctx: Context, text: String): Pair<String, String>? = appsIn(ctx, text).maxByOrNull { it.first.length }
+    /** The app to work in: the one that is named, or Settings for a question about the phone itself. */
+    fun appFor(ctx: Context, text: String): Pair<String, String>? = appIn(ctx, text) ?: if (!Purpose.device(text)) null else
+        launchers(ctx).firstOrNull { it.activityInfo.packageName == SETTINGS }?.let { it.loadLabel(ctx.packageManager).toString() to SETTINGS }
+    private const val SETTINGS = "com.android.settings"
     // A shop that the user picked can be called like another app.
-    fun appsIn(ctx: Context, said: String): List<Pair<String, String>> = Pick.without(said).let { text -> launchers(ctx)
+    fun appsIn(ctx: Context, said: String): List<Pair<String, String>> = Purpose.bare(Pick.without(said)).let { text -> launchers(ctx)
         .map { it.loadLabel(ctx.packageManager).toString() to it.activityInfo.packageName }
         .filter { (label, _) -> Regex("(?i)(?<![\\p{L}\\p{N}])${Regex.escape(label)}(?![\\p{L}\\p{N}])").containsMatchIn("$text ${text.replace(JOINED, " ")}") } }
     /** "GrabBike" names Grab. */

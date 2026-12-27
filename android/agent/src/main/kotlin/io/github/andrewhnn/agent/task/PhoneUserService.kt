@@ -88,8 +88,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     }
 
     // Only a few exception types cross to the app's process, IllegalStateException is one.
-    override fun screen(display: Int): String = try {
-        if (display == HiddenScreen.REAL) root().also { listen() }.let { read(it).also { n -> aimed(display, listOf(it.window to n)) } }.json().toString() else readHidden(display).json().toString()
+    override fun screen(display: Int): ByteArray = try {
+        Packed.pack(if (display == HiddenScreen.REAL) root().also { listen() }.let { read(it).also { n -> aimed(display, listOf(it.window to n)) } }.json().toString() else readHidden(display).json().toString())
     } catch (e: Exception) { error("The screen can't be read: $e") }
 
     /**
