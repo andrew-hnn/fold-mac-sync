@@ -115,7 +115,8 @@ Every question is a fresh conversation. The probes `screen` and `walk` save scre
 ## Chat
 `chat/` takes a message and finds out who answers it (`Follow.way`, plain code):
 - A simple command runs at once (`Commands`).
-- Questions about the user's calendar, photos and mails are Agent's own (`TaskService.own`), and Gemini gets none of them. "And on Friday?" after a
+- Questions about the user's calendar, photos, mails and services are Agent's own (`TaskService.own`), and none of them gets into Gemini's
+  conversation. Only "Let Gemini help" hands a service's question, without its names, to a separate run of agy. "And on Friday?" after a
   calendar question is one too. Those that lack a permission or Shizuku go to the card, which asks for it.
 - A request that several apps can do goes to the card as well, to choose one.
 - A ride, a watch or anything in a named app goes through the card for a new request, which says what Google gets. "What is Spotify?" asks about
@@ -123,7 +124,8 @@ Every question is a fresh conversation. The probes `screen` and `walk` save scre
 - Everything else goes to Gemini, one question at a time. agy keeps the conversation by its id, so follow-ups work. It only ever has
   Gemini's own turns: nothing that was answered on the phone, and not "About you".
 
-`Stream` shows the answer while agy writes it. Each answer says who gave it. "New chat" and clearing the history in Setup delete the chat from
+`Stream` shows the answer while agy writes it. Each answer says who gave it. A follow-up to an answer from a service has to name
+the service again. "New chat" and clearing the history in Setup delete the chat from
 the phone; Google keeps what it got by its own rules. agy can search the web, but Agent's rules in its settings (`Agy.DENIED`) keep it from running commands, touching files and opening addresses, in every mode.
 To test Gemini's part without the screen: `adb shell setprop log.tag.AgentProbe DEBUG`, then `am start-foreground-service -n
 io.github.andrewhnn.agent/.AgyService -a ask --es question "..."` and read the log tag `AgentProbe`. `--es conversation <id>` asks on, and `-a stop` stops it.

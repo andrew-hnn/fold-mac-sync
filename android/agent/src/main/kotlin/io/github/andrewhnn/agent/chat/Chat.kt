@@ -32,7 +32,7 @@ import java.io.File
 import java.time.LocalDateTime
 
 /**
- * The chat. Simple commands and questions about the calendar, photos and mails are done by Agent itself, tasks inside apps go through the same card as everywhere
+ * The chat. Simple commands and questions about the calendar, photos, mails and the user's services are done by Agent itself, tasks inside apps go through the same card as everywhere
  * else, and any other message goes to Gemini. It is kept on the phone and never logged.
  */
 object Chat {
@@ -78,8 +78,9 @@ object Chat {
         return true
     }
 
-    /** Whether nothing is missing for a question of Agent's own. Photos and mails are looked for in their apps. */
-    private fun ready(ctx: Context, goal: String) = if (TaskService.calendar(ctx, goal)) Calendar.allowed(ctx)
+    /** Whether nothing is missing for a question of Agent's own. A service comes first and only needs Gemma. Photos and mails are looked for in their apps. */
+    private fun ready(ctx: Context, goal: String) = if (TaskService.services(ctx, goal).isNotEmpty()) Gemma.npuReady(ctx)
+        else if (TaskService.calendar(ctx, goal)) Calendar.allowed(ctx)
         else Phone.problem() == null && (TaskService.photos(ctx, goal) || Gemma.npuReady(ctx))
 
     /** Gives a question to Gemini, which knows its own earlier answers in this chat and nothing else of it. */
