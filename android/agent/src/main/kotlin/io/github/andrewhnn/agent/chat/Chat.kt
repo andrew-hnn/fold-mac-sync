@@ -32,7 +32,7 @@ import java.io.File
 import java.time.LocalDateTime
 
 /**
- * The chat. Simple commands and questions about the calendar, photos, mails and the user's services are done by Agent itself, tasks inside apps go through the same card as everywhere
+ * The chat. Simple commands and questions about the calendar, photos, mails, the user's services and what was on the screen are done by Agent itself, tasks inside apps go through the same card as everywhere
  * else, and any other message goes to Gemini. It is kept on the phone and never logged.
  */
 object Chat {
@@ -59,8 +59,8 @@ object Chat {
             }
             if (command is Command.Call) return false
         }
-        // The card and the calendar need the whole question, and "and on Friday?" isn't one.
-        val goal = (if (talk.turns.lastOrNull()?.calendar == true) Follow.up(text) else null) ?: text
+        // The card and Agent itself need the whole question, and "and on Friday?" isn't one.
+        val goal = withContext(Dispatchers.IO) { talk.turns.lastOrNull()?.work?.let { whole(ctx, text, it) } } ?: text
         val way = withContext(Dispatchers.IO) {
             // Several apps can do it, and the card asks which.
             if (TaskService.choices(ctx, goal) != null) Way.APP
@@ -78,8 +78,16 @@ object Chat {
         return true
     }
 
-    /** Whether nothing is missing for a question of Agent's own. A service comes first and only needs Gemma. Photos and mails are looked for in their apps. */
-    private fun ready(ctx: Context, goal: String) = if (TaskService.services(ctx, goal).isNotEmpty()) Gemma.npuReady(ctx)
+    /** The question that [text] means after [last], when it only names another day and Agent answered that one itself. */
+    private fun whole(ctx: Context, text: String, last: Work): String? = when {
+        !TaskService.own(ctx, last.goal) -> null
+        last.app.isEmpty() && TaskService.calendar(ctx, last.goal) -> Follow.up(text)
+        else -> Follow.again(text, last.goal)
+    }
+
+    /** Whether nothing is missing for a question of Agent's own. What is missing for the memory of the screen, the answer says. A service only needs Gemma. Photos and mails are looked for in their apps. */
+    private fun ready(ctx: Context, goal: String) = if (TaskService.memory(ctx, goal)) true
+        else if (TaskService.services(ctx, goal).isNotEmpty()) Gemma.npuReady(ctx)
         else if (TaskService.calendar(ctx, goal)) Calendar.allowed(ctx)
         else Phone.problem() == null && (TaskService.photos(ctx, goal) || Gemma.npuReady(ctx))
 
