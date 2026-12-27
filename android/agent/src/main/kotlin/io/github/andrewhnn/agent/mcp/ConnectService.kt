@@ -50,7 +50,7 @@ class ConnectService : Service() {
                     if (chosen != null) throw java.io.IOException("The service didn't accept the sign-in.")
                     ask(id, e)
                 }
-            } catch (e: Exception) { State(id, needsClient = e is NoClient, error = if (stopped) "Stopped." else e.message ?: e.toString()) }
+            } catch (e: Exception) { State(id, needsClient = e is NoClient || chosen != null && Services.get(this, id)?.typed == true, error = if (stopped) "Stopped." else e.message ?: e.toString()) }
             mutable.value = end
             busy = false
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -72,17 +72,16 @@ class ConnectService : Service() {
         val service = service(id)
         val door = doors[id] ?: OAuth.door(service.url, null)
         val scope = Scopes.ask(door.scopes, chosen - EVERYTHING)
-        if (service.issuer != door.issuer || door.register == null) {
-            // An ID that the user typed in is for the sign-in server that asked for it.
-            val typed = service.client.takeIf { door.register == null && service.issuer in listOf("", door.issuer) }.orEmpty()
-            Services.change(this, id) { it.copy(client = typed, issuer = door.issuer) }
-            if (typed.isEmpty() && door.register == null) throw NoClient("This service only knows apps that were set up by hand. Enter the client ID that it gave you for Agent.")
-        }
+        // An ID is only for the sign-in server that gave it, except for Agent's own address.
+        val known = service.client.takeIf { service.issuer == door.issuer }.orEmpty()
+        val typed = known.takeIf { service.typed }.orEmpty()
+        val registered = known.takeIf { !service.typed && it != OAuth.ME && service.scope == scope }.orEmpty()
+        val client = OAuth.client(door, typed, registered, scope)
+        Services.change(this, id) { it.copy(client = client.orEmpty(), typed = typed.isNotEmpty(), issuer = door.issuer, token = door.token, resource = door.resource, scope = scope) }
+        if (client == null) throw NoClient(if (door.documents) "Agent's own ID page isn't online or couldn't be reached. Try again, or enter a client ID from this service."
+            else "This service only knows apps that were set up by hand. Enter the client ID that it gave you for Agent.")
         OAuth.listen().use { listening ->
             socket = listening
-            val now = service(id)
-            val client = now.client.takeIf { it.isNotEmpty() && (now.scope == scope || door.register == null) } ?: OAuth.register(door, scope)
-            Services.change(this, id) { it.copy(client = client, issuer = door.issuer, token = door.token, resource = door.resource, scope = scope) }
             check(!stopped)
             val attempt = OAuth.Try(door, client, scope)
             mutable.value = State(id, working = true, page = attempt.page)

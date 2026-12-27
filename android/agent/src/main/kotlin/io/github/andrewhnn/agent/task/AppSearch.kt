@@ -74,7 +74,7 @@ class AppSearch(private val hands: Hands, private val app: String, private val n
 
     companion object {
         /** Whether [page] says that the search found nothing. */
-        fun nothing(page: Screen) = page.items.any { !it.field && NONE.containsMatchIn(it.label) }
+        fun nothing(page: Screen) = page.items.any { !it.field && NONE.containsMatchIn(it.text) }
 
         /** A field to search in. Google words it as a question to it, which [Guard.searches] takes for a message. */
         private fun asks(i: Screen.Item) = i.field && !WRITES.containsMatchIn(i.text)
@@ -83,7 +83,7 @@ class AppSearch(private val hands: Hands, private val app: String, private val n
         private val SEARCH = Regex("(?:search|tìm kiếm|tìm)(?: (?:(?:in|your) )?(?:(?:e-?)?mails?|photos?)| (?:trong )?(?:thư|email|ảnh))?|(?:ask|hỏi)(?: photos)?", RegexOption.IGNORE_CASE)
         private val WRITES = Regex("comment|message|caption|album|title|description|say something|compose|subject|bình luận|tin nhắn|chú thích|mô tả|tiêu đề|nói gì|soạn|chủ đề", RegexOption.IGNORE_CASE)
         private val THINKS = Regex("^(?:thinking|searching|looking|loading|finding|gathering|đang (?:tìm|nghĩ|tải|suy nghĩ))(?![\\p{L}])", RegexOption.IGNORE_CASE)
-        private val NONE = Regex("no (?:results|photos|matches|items|e?mails|messages)(?![\\p{L}])|(?:couldn['’]t|could not|didn['’]t|can['’]t) find|nothing (?:found|in )|không (?:có|tìm thấy) (?:kết quả|ảnh|mục|hình|thư|email)|không tìm thấy", RegexOption.IGNORE_CASE)
+        private val NONE = Regex("no (?:results|photos|matches|items|e?mails|messages)(?![\\p{L}])|(?:couldn['’]t|could not|didn['’]t|can['’]t) find|(?:doesn['’]t|does not|don['’]t|do not) (?:have|contain) any(?![\\p{L}])|nothing (?:found|in )|không (?:có|tìm thấy) (?:kết quả|ảnh|mục|hình|thư|email)|không tìm thấy", RegexOption.IGNORE_CASE)
 
         const val SETTLE_MS = 3_000L
         private const val STEPS = 10

@@ -59,6 +59,24 @@ card means that the user has to act, and nothing else uses it.
   "Hello Agent" 37 of 40 with 1 false, "Hey Agent" 25 to 29 of 40 with 16 to 24 false, so that one is left out. With more noise, 45 of 80 for
   the first two. It heard none of the few clips from a Vietnamese voice. Real voices and battery use are untested.
 
+## Memory of the screen
+`recall/` remembers what was on the screen and shows what fits it later. It is off until the user turns it on. Android System Intelligence, which
+does this on Pixels, is closed to other apps, so suggestions come as a quiet notification that asks for a chip in the status bar.
+- `RecallService` waits for the real screen to change and settle, then reads its text through Shizuku, at most once in 4 seconds. It
+  stops while the phone is locked, warm or under 20 % battery. Text and no pictures: it is smaller, and Gemma can't read pictures on the NPU.
+- `Private` and `Protected` decide what is never kept: banks, wallets, password apps, private tabs, login pages, card numbers and codes.
+  The shell can read a window that blocks screenshots, so `unprotected()` looks for that mark in `dumpsys window` before and after each reading.
+  When it can't tell, nothing is kept.
+- `Memory` is a SQLite database with full-text search in Agent's own folder. Pages go after 30 days. Nothing of it is logged or given to
+  Gemini. The user can leave an app out, forget a page, or forget everything.
+- `Cues` picks a suggestion with plain code, so no model runs in the background. The page in front and an earlier one from another app must share
+  a code, a number, an address or a full name that few pages have, and the earlier page must have a detail near it that isn't on the
+  screen already. Each detail is suggested once a day, and at most one a minute.
+- `Screenshots` reads the user's own screenshots with ML Kit, whose model is in the app. The pictures stay on the phone; ML Kit may send
+  Google usage and performance figures. These are kept as they are, also those of private apps, because the user took them. Card numbers and codes are still left out.
+- Untested on the phone: battery use, a real protected window on One UI (it prints the flags as a bare number, `0x2000` is the mark), and how often suggestions are useful.
+  A `uiautomator` test over adb can't run at the same time.
+
 ## Working inside other apps
 `task/` gives Gemma a goal and no steps for the app. Each round it gets the goal, its last actions and the current screen as a
 numbered list, and chooses one action. It also says what it expects to see, so a wrong turn shows up in the next round.
@@ -124,8 +142,9 @@ screen, taps Search, types the question and leaves the results open for the user
 Only requests with a sign that the photos are the user's own count: a day, "of me", "my", or the app's name. Sending, deleting, editing
 or taking a photo is another task. `Past` works out the days: "Tuesday" is the last one, and a date without a year the latest that has been.
 
-Not tried on the phone yet: the names of the search entry and field, whether "me" works there, whether a range of days does, and how long an
-answer takes. The Gemini app has its own connection to Google Photos, but the user doesn't want Agent to go through it.
+On the Fold (Dec 26) a search took 10 to 14 seconds. For a day without photos, Google Photos writes "Your photo library doesn't have any" and
+shows photos of other days, so that sentence means that nothing was found. Its links (`photos.google.com/search/...`) only open an empty
+search. Whether the photos shown are from the right days hasn't been checked. The Gemini app has its own connection to Google Photos, but the user doesn't want Agent to go through it.
 
 ## Mails
 "What did the school send me last Tuesday" is answered from the lists of the Gmail app, with whatever account is in it (`Mails`). Agent
@@ -133,14 +152,19 @@ opens Gmail on the hidden screen and searches for the days. Google documents `af
 checks the days in the list, and goes through the inbox when they don't fit. Gemma on the phone picks the mails, and only when the request says
 more than a day. Code writes the answer from the list. Agent never opens a mail, because that would mark it as read.
 
-Not tried on the phone yet: how Gmail's lists read, which account it opens with, and how far back it gets.
+On the Fold (Dec 26) Gmail opens with the iCloud account. A row ends with "at 15:44" or "on 25 Dec". Searching for days seems to be ignored
+there, so the inbox is the usual way. How far back that gets isn't known yet. When Agent can't read any row it says so, and doesn't say
+that there are no mails.
 
 ## Services
 Agent is an MCP client for servers that the user adds in Setup, under Services (`mcp/`). It only looks things up, and it has no code or
 wording for one service, because this repository is public. What a service can do is read from the service when it connects, and stays on the phone.
 - `McpClient` speaks Streamable HTTP, both with the `initialize` handshake and in the stateless form of 2026-07-28. `OAuth` signs in with PKCE in the
-  browser and comes back to 127.0.0.1:47119, registers itself where the server allows that, and asks for no scope that writes, unless the server doesn't
+  browser and comes back to 127.0.0.1:47119, and asks for no scope that writes, unless the server doesn't
   name its scopes. `ConnectService` keeps Agent awake meanwhile. The tokens are encrypted with a key from Android's keystore.
+- Who Agent is, in the order of MCP's specification (`OAuth.client`): a client ID that the user typed in, Agent's own web address (CIMD, when the
+  server offers it and the page is online), registering (DCR), or asking the user for an ID. The page is `android/agent/web/client.json`, meant for
+  `https://andrew-hnn.github.io/fold-mac-sync/agent/client.json`. Its address is the ID, so moving it means changing both.
 - A question is for a service when it names it or has one of its words, which the user can edit. This comes before the calendar and apps.
 - `Requests` reads the ready-made calls from the service's own skill pages, or makes them from its read-only tools. Gemma chooses one and
   copies the details out of the question, code makes the call (`Lookup`), and Gemma reads the result in parts that fit into its 4,096 tokens.

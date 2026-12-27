@@ -24,7 +24,9 @@ class Mails(private val goal: String, private val today: LocalDate = LocalDate.n
         if (past == null) {
             if (about.isEmpty()) return "I need you: Which mails do you mean? Name a day, a sender or a word in them."
             val page = search.run(about) ?: return search.failed
-            return answer(if (AppSearch.nothing(page)) emptyList() else mails(page, today), about, "")
+            val found = mails(page, today)
+            // A mail can say "no results" too, so that only counts on a page without any.
+            return if (found.isEmpty() && !AppSearch.nothing(page)) UNREAD else answer(found, about, "")
         }
         val days = "from ${DAY.format(past.first)}" + if (past.first == past.last) "" else " to ${DAY.format(past.last)}"
         // Gmail documents these words for its own accounts only. The days in the list show whether they worked.
@@ -38,7 +40,7 @@ class Mails(private val goal: String, private val today: LocalDate = LocalDate.n
                 hands.back()
                 val inbox = search.look() ?: return search.failed
                 val start = mails(inbox, today).ifEmpty { hands.back(); mails(search.look() ?: return search.failed, today) }
-                if (start.isEmpty()) return "I need you: I can't read the list of mails in Gmail."
+                if (start.isEmpty()) return UNREAD
                 val all = more(start, search, hands) { list -> list.isNotEmpty() && list.last().day < first }
                 short = all.minOf { it.day } > first
                 all.filter(::fits)
@@ -109,9 +111,15 @@ Shape: {"ids": [<numbers>]}""", "Mails:\n${part.mapIndexed { i, m -> "[${i + 1}]
         fun mails(s: Screen, today: LocalDate): List<Mail> = s.rows().mapNotNull { row ->
             val parts = row.text.split(" | ", ", ").map { it.trim() }.filter { it.any(Char::isLetterOrDigit) }
             // The text of a mail can name a day too. Its own is the last one.
-            val at = parts.indexOfLast { day(it, today) != null }
-            if (at < 0 || parts.size < 3) null else Mail(parts.filterIndexed { i, p -> i != at && !STATE.matches(p) }.distinct().joinToString(", "), day(parts[at], today)!!)
+            val at = parts.indexOfLast { dated(it, today) != null }
+            if (at < 0 || parts.size < 3) return@mapNotNull null
+            val (before, day) = dated(parts[at], today)!!
+            Mail((parts.take(at) + before + parts.drop(at + 1)).filter { it.isNotEmpty() && !STATE.matches(it) }.distinct().joinToString(", "), day)
         }
+
+        /** What [part] says before its day, and that day. Gmail ends a mail with "at 15:44" or "on 25 Dec", and other lists only have the time or the day. */
+        private fun dated(part: String, today: LocalDate): Pair<String, LocalDate>? = day(part, today)?.let { "" to it }
+            ?: AT.findAll(part).firstNotNullOfOrNull { at -> day(part.substring(at.range.last + 1).trim(), today)?.let { part.substring(0, at.range.first).trim() to it } }
 
         /** The day that a list writes as "14:05", "2:05 PM", "Dec 22", "22 thg 12" or "22/12/2025". */
         fun day(s: String, today: LocalDate): LocalDate? {
@@ -134,11 +142,13 @@ Shape: {"ids": [<numbers>]}""", "Mails:\n${part.mapIndexed { i, m -> "[${i + 1}]
             "tìm|xem|cho|mở|đọc|kiếm|hãy|giúp|những|các|cái|tất cả|của|tôi|mình|đã|được|nhận|gửi|từ|về|ngày|vào|hôm|trong|có|nào|không|gì|là|đến|tới|bởi|ai")
         /** How a list marks a mail for a screen reader. */
         private val STATE = Regex("(?:un)?read|(?:not )?starred|important|chưa đọc|đã đọc|(?:chưa |đã )?gắn dấu sao|quan trọng", RegexOption.IGNORE_CASE)
+        private val AT = Regex("(?<![\\p{L}\\p{N}])(?:at|on|lúc|vào|ngày)\\s+", RegexOption.IGNORE_CASE)
         private val TIME = Regex("\\d{1,2}:\\d{2}(?:[  ]?(?:am|pm|sa|ch))?", RegexOption.IGNORE_CASE)
         private val DATE = Regex("\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|\\p{L}{3,9}\\.? \\d{1,2}(?:,? \\d{4})?|\\d{1,2} (?:\\p{L}{3,9}\\.?|(?:thg|tháng) \\d{1,2})(?:,? \\d{4})?|yesterday|hôm qua", RegexOption.IGNORE_CASE)
 
         private val DAY = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
         private val QUERY = DateTimeFormatter.ofPattern("yyyy/M/d")
+        private const val UNREAD = "I need you: I can't read the list of mails in Gmail. Open it to look yourself."
         private const val PAGES = 40
         private const val MOST = 8
         private const val LINE = 180

@@ -42,6 +42,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.andrewhnn.agent.assistant.WakeService
+import io.github.andrewhnn.agent.recall.RecallScreen
+import io.github.andrewhnn.agent.recall.RecallService
 import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.mcp.ConnectService
 import io.github.andrewhnn.agent.mcp.Scopes
@@ -106,6 +108,7 @@ class MainActivity : ComponentActivity() {
         const val TASK = "task"
         const val CHAT = "chat"
         const val ABOUT = "about"
+        const val RECALL = "recall"
         const val SETUP = "setup"
         const val SIGN_IN = "sign in"
         const val TESTS = "tests"
@@ -139,6 +142,7 @@ private fun Pages(intent: Intent) {
     }
     LaunchedEffect(Unit) {
         AgyService.refresh(ctx)
+        RecallService.start(ctx)
         withContext(Dispatchers.IO) { History.load(ctx); Chat.load(ctx); Services.load(ctx) }
     }
 
@@ -170,6 +174,7 @@ private fun Pages(intent: Intent) {
         override fun openWatch(watch: Watching) { WatchService.open(ctx, watch.id) }
         override fun stopWatching() { WatchService.stop(ctx) }
         override fun stopAsking() = AgyService.stop(ctx)
+        override fun recall() { page = MainActivity.RECALL }
         override fun chat() { page = MainActivity.CHAT }
         override fun send(text: String) { scope.launch { if (!Chat.send(ctx, text)) ask(text) } }
         override fun gemini(text: String) = Chat.ask(ctx, text)
@@ -205,6 +210,7 @@ private fun Pages(intent: Intent) {
                 var saved by remember { mutableStateOf(Profile.get(ctx)) }
                 AboutPage(saved, Profile.MAX, { Profile.set(ctx, it); saved = Profile.get(ctx) }, back, narrow)
             }
+            MainActivity.RECALL -> RecallScreen(back, narrow)
             MainActivity.CHAT -> ChatPage(talk, work, on, back, narrow)
             MainActivity.SETUP -> SetUp({ page = it }, back, narrow)
             MainActivity.SIGN_IN -> GeminiSignIn(back, narrow)
@@ -313,7 +319,7 @@ private fun ServicePages(onBack: () -> Unit, modifier: Modifier) {
         override fun signIn(id: String, chosen: List<String>) { next = { ConnectService.start(ctx, id, chosen) }; permission.launch(Manifest.permission.POST_NOTIFICATIONS) }
         override fun page() { state.page?.let { ctx.go(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } }
         override fun stop() = ConnectService.stop(ctx)
-        override fun client(id: String, client: String) { Services.change(ctx, id) { it.copy(client = client.trim()) }; ConnectService.start(ctx, id) }
+        override fun client(id: String, client: String) { Services.change(ctx, id) { it.copy(client = client.trim(), typed = true) }; ConnectService.start(ctx, id) }
         override fun on(id: String, on: Boolean) = Services.change(ctx, id) { it.copy(on = on) }
         override fun gemini(id: String, on: Boolean) = Services.change(ctx, id) { it.copy(gemini = on) }
         override fun words(id: String, words: String) = Services.change(ctx, id) { it.copy(words = words.trim()) }

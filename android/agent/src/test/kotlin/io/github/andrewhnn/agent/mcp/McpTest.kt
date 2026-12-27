@@ -3,6 +3,7 @@ package io.github.andrewhnn.agent.mcp
 import io.github.andrewhnn.agent.task.Ask
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -226,6 +227,37 @@ Some text with `lib_call`.
                 Triple(200, json, """{"id": ${m.get("id")}, "result": {"resultType": "complete", "tools": [{"name": "c"}]}}""")
             }
         }.use { web -> assertEquals(listOf("c"), McpClient(web.at).apply { start() }.tools().map { it.name }) }
+    }
+
+    @Test fun saysWhoItIs() {
+        lateinit var at: String
+        var page = "{}"
+        var registered = 0
+        Web { first, _, _ ->
+            when (first.split(' ')[1]) {
+                "/me" -> Triple(200, json, page)
+                "/register" -> { registered++; Triple(201, json, """{"client_id": "agent-1"}""") }
+                else -> Triple(404, "", "")
+            }
+        }.use { web ->
+            at = web.at
+            val door = Door(at, "$at/auth", "$at/token", "$at/register", emptyList(), at, false, documents = true)
+            fun client(door: Door, typed: String = "", registered: String = "") = OAuth.client(door, typed, registered, "", "$at/me")
+            // The page isn't Agent's yet, so registering is what is left.
+            assertEquals("agent-1", client(door))
+            page = JSONObject().put("client_id", "$at/me").put("redirect_uris", JSONArray().put(OAuth.BACK)).toString()
+            assertEquals("$at/me", client(door, registered = "agent-0"))
+            assertEquals("mine", client(door, typed = "mine"))
+            assertEquals("agent-0", client(door.copy(documents = false), registered = "agent-0"))
+            assertEquals(null, client(door.copy(documents = false, register = null)))
+            assertEquals(1, registered)
+        }
+    }
+
+    @Test fun itsPageMatches() {
+        val page = JSONObject(listOf("web/client.json", "android/agent/web/client.json").map(::File).first { it.exists() }.readText())
+        assertEquals(OAuth.ME, page.getString("client_id"))
+        assertEquals(OAuth.BACK, page.getJSONArray("redirect_uris").getString(0))
     }
 
     @Test fun signsIn() {

@@ -24,17 +24,17 @@ import javax.crypto.spec.GCMParameterSpec
  */
 data class Service(
     val id: String, val name: String, val url: String, val words: String = "", val on: Boolean = true, val gemini: Boolean = false, val connected: Boolean = false,
-    /** Agent's ID at the sign-in server. Only there, so it belongs to [issuer]. */
-    val client: String = "", val issuer: String = "", val token: String = "", val resource: String = "", val scope: String = "",
+    /** Agent's ID at the sign-in server [issuer], and whether the user [typed] it. */
+    val client: String = "", val typed: Boolean = false, val issuer: String = "", val token: String = "", val resource: String = "", val scope: String = "",
     val own: String = "", val tools: List<Tool> = emptyList(), val requests: List<Request> = emptyList(),
 ) {
     fun json(): JSONObject = JSONObject().put("id", id).put("name", name).put("url", url).put("words", words).put("on", on).put("gemini", gemini).put("connected", connected)
-        .put("client", client).put("issuer", issuer).put("token", token).put("resource", resource).put("scope", scope).put("own", own)
+        .put("client", client).put("typed", typed).put("issuer", issuer).put("token", token).put("resource", resource).put("scope", scope).put("own", own)
         .put("tools", JSONArray(tools.map { JSONObject().put("name", it.name).put("about", it.about).put("schema", it.schema).put("reads", it.reads) })).put("requests", JSONArray(requests.map { it.json() }))
 
     companion object {
         fun of(o: JSONObject) = Service(o.getString("id"), o.getString("name"), o.getString("url"), o.optString("words"), o.optBoolean("on", true), o.optBoolean("gemini"), o.optBoolean("connected"),
-            o.optString("client"), o.optString("issuer"), o.optString("token"), o.optString("resource"), o.optString("scope"), o.optString("own"),
+            o.optString("client"), o.optBoolean("typed"), o.optString("issuer"), o.optString("token"), o.optString("resource"), o.optString("scope"), o.optString("own"),
             o.optJSONArray("tools").objects().map { Tool(it.getString("name"), it.optString("about"), it.optJSONObject("schema") ?: JSONObject(), it.optBoolean("reads")) }, o.optJSONArray("requests").objects().map(Request::of))
     }
 }

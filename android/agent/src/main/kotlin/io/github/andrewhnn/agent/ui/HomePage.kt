@@ -56,6 +56,7 @@ interface HomeActions : TaskActions {
     fun openWatch(watch: Watching)
     fun stopWatching()
     fun stopAsking()
+    fun recall()
     fun chat()
     fun about()
     fun setup()
@@ -68,6 +69,7 @@ fun HomePage(home: Home, on: HomeActions, modifier: Modifier = Modifier, today: 
     var text by rememberSaveable { mutableStateOf("") }
     Column(modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(16.dp)) {
         PageTitle("Today") {
+            RoundButton(Icons.Recall, "Memory", on::recall)
             RoundButton(Icons.Chat, "Chat", on::chat)
             RoundButton(Icons.Person, "About you", on::about)
             RoundButton(Icons.Setup, "Setup", on::setup)
