@@ -124,7 +124,12 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
 
     private fun bounds(n: AccessibilityNodeInfo) = Rect().also(n::getBoundsInScreen)
 
-    private fun read(n: AccessibilityNodeInfo): Node {
+    /**
+     * [near] leaves out the parts of a web page that aren't on the screen. A long article has thousands of them, and each is a question to the browser.
+     * Only inside a web page ([web]), because of the Compose holders below.
+     */
+    private fun read(n: AccessibilityNodeInfo, near: Boolean = false, web: Boolean = false): Node {
+        val page = web || near && n.className?.toString() == "android.webkit.WebView"
         val b = bounds(n)
         // Some Compose holders call themselves invisible while the button inside is visible, such as Grab's "Add to Basket".
         val seen = n.isVisibleToUser
@@ -141,7 +146,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             button = n.className?.let { it.endsWith("Button") && !it.endsWith("RadioButton") && !it.endsWith("ToggleButton") } == true,
             choice = n.className?.let { it.endsWith("RadioButton") || it.endsWith("CheckedTextView") } == true,
             // In the order they are drawn, so the last one is on top.
-            children = children(n).sortedBy { it.drawingOrder }.map(::read),
+            children = children(n).filter { !near || !page || it.isVisibleToUser }.sortedBy { it.drawingOrder }.map { read(it, near, page) },
         )
     }
 
@@ -382,7 +387,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         changes.read(HiddenScreen.REAL)
         fun protects() = Protected.on(run(listOf("dumpsys", "window", "windows")))
         // Asked again afterwards, because another window can have come up during the reading.
-        if (protects()) ByteArray(0) else Packed.pack(read(root()).json().toString()).takeUnless { protects() } ?: ByteArray(0)
+        if (protects()) ByteArray(0) else Packed.pack(read(root(), near = true).json().toString()).takeUnless { protects() } ?: ByteArray(0)
     } catch (e: Exception) { error("The screen can't be read: $e") }
 
     private val shell = ShellFunctions()

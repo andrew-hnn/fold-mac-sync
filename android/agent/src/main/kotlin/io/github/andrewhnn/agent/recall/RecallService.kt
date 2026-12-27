@@ -23,6 +23,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -114,11 +115,13 @@ class RecallService : Service() {
             mutable.value = State(why.orEmpty(), running = true)
             if (why != null) { delay(5_000); continue }
             if (phone.changed(0, WAIT_MS) != IPhoneService.CHANGED) continue
+            val start = SystemClock.elapsedRealtime()
             try { look(phone); misses = 0 } catch (e: IllegalStateException) {
                 // Between two pages there can be nothing to read.
                 if (e is CancellationException || ++misses >= 10) throw e
             }
-            delay(GAP_MS)
+            // A page that takes long to read is read less often.
+            delay(((SystemClock.elapsedRealtime() - start) * 10).coerceIn(GAP_MS, LONGEST_GAP_MS))
         }
     }
 
@@ -226,6 +229,7 @@ class RecallService : Service() {
         private const val WAIT_MS = 5_000
         /** At most one reading in this time, on a page that never stands still. */
         private const val GAP_MS = 4_000L
+        private const val LONGEST_GAP_MS = 30_000L
         private const val BETWEEN_MS = 60_000L
         private const val AGAIN_MS = 24 * 3_600_000L
         private const val SHOWN_MS = 90_000L

@@ -62,7 +62,8 @@ card means that the user has to act, and nothing else uses it.
 ## Memory of the screen
 `recall/` remembers what was on the screen and shows what fits it later. It is off until the user turns it on. Android System Intelligence, which
 does this on Pixels, is closed to other apps, so suggestions come as a quiet notification that asks for a chip in the status bar.
-- `RecallService` waits for the real screen to change and settle, then reads its text through Shizuku, at most once in 4 seconds. It
+- `RecallService` waits for the real screen to change and settle, then reads its text through Shizuku, at most once in 4 seconds, and up to 30 on a page
+  that takes long to read. Of a web page it only reads what is on the screen: a very long article took 0.4 to 5.7 s a reading before that. It
   stops while the phone is locked, warm or under 20 % battery. Text and no pictures: it is smaller, and Gemma can't read pictures on the NPU.
 - `Private` and `Protected` decide what is never kept: banks, wallets, password apps, private tabs, login pages, card numbers and codes.
   The shell can read a window that blocks screenshots, so `unprotected()` looks for that mark in `dumpsys window` before and after each reading.
@@ -74,7 +75,7 @@ does this on Pixels, is closed to other apps, so suggestions come as a quiet not
   screen already. Each detail is suggested once a day, and at most one a minute.
 - `Screenshots` reads the user's own screenshots with ML Kit, whose model is in the app. The pictures stay on the phone; ML Kit may send
   Google usage and performance figures. These are kept as they are, also those of private apps, because the user took them. Card numbers and codes are still left out.
-- Untested on the phone: battery use, a real protected window on One UI (it prints the flags as a bare number, `0x2000` is the mark), and how often suggestions are useful.
+- Private tabs were skipped on the phone (One UI prints the flags as a bare number, `0x2000` is the mark). Untested: battery use, and how often suggestions are useful.
   A `uiautomator` test over adb can't run at the same time.
 
 ## Working inside other apps
