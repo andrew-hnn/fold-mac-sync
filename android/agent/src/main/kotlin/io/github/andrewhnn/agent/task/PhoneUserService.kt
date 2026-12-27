@@ -24,6 +24,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dalvik.system.PathClassLoader
 import io.github.andrewhnn.agent.IPhoneService
+import io.github.andrewhnn.agent.recall.Protected
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -368,6 +369,21 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             h == null || h.app.isNotEmpty() && runCatching { tasks().none { it.display == display && HiddenScreen.shows(it, h.app) } }.getOrDefault(false)
         }
     }
+
+    @Synchronized
+    override fun follow(): Boolean {
+        automation
+        if (suppressesServices) return false
+        listen()
+        return true
+    }
+
+    override fun unprotected(): String = try {
+        changes.read(HiddenScreen.REAL)
+        fun protects() = Protected.on(run(listOf("dumpsys", "window", "windows")))
+        // Asked again afterwards, because another window can have come up during the reading.
+        if (protects()) "" else read(root()).json().toString().takeUnless { protects() }.orEmpty()
+    } catch (e: Exception) { error("The screen can't be read: $e") }
 
     private val shell = ShellFunctions()
     override fun functions() = shell.list()
