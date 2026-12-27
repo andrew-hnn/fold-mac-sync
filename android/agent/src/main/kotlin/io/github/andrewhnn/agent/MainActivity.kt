@@ -54,6 +54,7 @@ import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.task.Pick
 import io.github.andrewhnn.agent.task.TaskService
 import io.github.andrewhnn.agent.task.Work
+import io.github.andrewhnn.agent.suggest.SuggestScreen
 import io.github.andrewhnn.agent.task.watch.WatchService
 import io.github.andrewhnn.agent.task.watch.Watching
 import io.github.andrewhnn.agent.ui.AboutPage
@@ -114,6 +115,7 @@ class MainActivity : ComponentActivity() {
         const val SIGN_IN = "sign in"
         const val TESTS = "tests"
         const val SERVICES = "services"
+        const val SUGGEST = "suggest"
     }
 }
 
@@ -185,7 +187,7 @@ private fun Pages(intent: Intent) {
         override fun about() { page = MainActivity.ABOUT }
         override fun setup() { page = MainActivity.SETUP }
     }
-    val back = { page = if (page == MainActivity.SIGN_IN && request == null || page == MainActivity.TESTS || page == MainActivity.SERVICES) MainActivity.SETUP else MainActivity.HOME }
+    val back = { page = if (page == MainActivity.SIGN_IN && request == null || page == MainActivity.TESTS || page == MainActivity.SERVICES || page == MainActivity.SUGGEST) MainActivity.SETUP else MainActivity.HOME }
     BackHandler(page != MainActivity.HOME) { back() }
 
     var then by remember { mutableStateOf({}) }
@@ -217,6 +219,7 @@ private fun Pages(intent: Intent) {
             MainActivity.SIGN_IN -> GeminiSignIn(back, narrow)
             MainActivity.TESTS -> TestsPage(intent, full)
             MainActivity.SERVICES -> ServicePages(back, narrow)
+            MainActivity.SUGGEST -> SuggestScreen({ page = MainActivity.RECALL }, back, narrow)
             else -> if (wide) Row(full) {
                 HomePage(home.copy(selected = chosen?.time ?: entries?.firstOrNull()?.time?.takeIf { current == null }), on, Modifier.width(396.dp))
                 Box(Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp).clip(RoundedCornerShape(28.dp)).background(LocalLook.current.pane)) {
@@ -285,6 +288,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
         override fun clearHistory() { History.clear(ctx); Chat.clear(ctx) }
         override fun tests() = open(MainActivity.TESTS)
         override fun services() = open(MainActivity.SERVICES)
+        override fun suggest() = open(MainActivity.SUGGEST)
     }
     SetupPage(setup.copy(services = services.orEmpty().filter { it.connected }.map { it.name }, gemini = agy.signedIn, geminiBusy = agy.signInUrl != null, speechNews = speechNews, history = !entries.isNullOrEmpty() || talk?.turns?.isNotEmpty() == true), on, onBack, modifier)
 }

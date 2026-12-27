@@ -32,12 +32,14 @@ import io.github.andrewhnn.agent.R
 import io.github.andrewhnn.agent.task.Node
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.task.Screen
+import io.github.andrewhnn.agent.suggest.Chips
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -57,6 +59,7 @@ class RecallService : Service() {
     /** What was suggested, by its words, and when. */
     private val told = HashMap<String, Long>()
     private var lastCue = 0L
+    private val chips by lazy { Chips(this, ::pause) { getSystemService(NotificationManager::class.java).cancel(CUE) } }
     private val pictures = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(self: Boolean) { scope.launch { scan() } }
     }
@@ -106,6 +109,13 @@ class RecallService : Service() {
             delay(600_000)
             return
         }
+        coroutineScope {
+            launch { chips.follow(phone) }
+            pages(phone)
+        }
+    }
+
+    private suspend fun pages(phone: IPhoneService) {
         var misses = 0
         while (true) {
             currentCoroutineContext().ensureActive()
@@ -126,6 +136,9 @@ class RecallService : Service() {
         if (pause() != null) return
         val memory = Memory.of(this)
         val kept = memory.keep(page) ?: return
+        chips.turned()
+        // One suggestion at a time, and the one in the text field is nearer.
+        if (chips.showing) return
         // Only what is on the screen now counts, not all that was on the page before.
         suggest(page.copy(id = kept.id), memory)
     }
@@ -134,7 +147,7 @@ class RecallService : Service() {
         if (now.time - lastCue < BETWEEN_MS) return
         told.values.removeIf { now.time - it > AGAIN_MS }
         val out = Memory.leftOut(this)
-        val cue = Cues.find(now, memory) { page, clue -> page.app !in out && plain(clue.text) !in told } ?: return
+        val cue = Cues.find(now, memory) { page, clue -> page.app !in out && plain(clue.text) !in told && !chips.done(clue.text, now.time) } ?: return
         told[plain(cue.clue.text)] = now.time
         lastCue = now.time
         show(cue)

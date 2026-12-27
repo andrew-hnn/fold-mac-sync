@@ -15,6 +15,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.chat.Stream
+import io.github.andrewhnn.agent.suggest.Aside
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Work
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,12 +52,14 @@ class AgyService : Service() {
         val title = when (action) {
             SIGN_IN -> "Signing in to Gemini"
             ASK -> ASKING
+            ASIDE -> "Gemini is on your selected text"
             else -> "Getting agy ready"
         }
         startForeground(NOTIFICATION, notification(title), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         val turn = intent?.getLongExtra(TURN, 0) ?: 0
         if (job != null) {
             if (action == ASK) Chat.ended(this, turn, null, null, "Gemini is busy with something else. Ask again when it’s done.")
+            if (action == ASIDE) Aside.ended(turn, "Gemini is busy with something else. Try again when it’s done.")
             return START_NOT_STICKY
         }
         stopped = false
@@ -64,14 +67,16 @@ class AgyService : Service() {
         val conversation = intent?.getStringExtra(CONVERSATION)
         val question = intent?.getStringExtra(QUESTION).orEmpty()
         job = thread(name = "agy-job") {
+            var trouble: String? = null
             val failure = runCatching {
                 // A question without a sign-in shouldn't download agy first.
-                check(action != ASK || Agy.installed(this)) { SIGNED_OUT }
+                check(action != ASK && action != ASIDE || Agy.installed(this)) { SIGNED_OUT }
                 if (!Agy.installed(this)) Agy.install(this)
                 check(!stopped)
                 when (action) {
                     SIGN_IN -> signIn()
                     ASK -> ask(turn, question, conversation)
+                    ASIDE -> trouble = gemini(question, null) { Aside.wrote(turn, it.text, it.looking) }.second
                 }
             }.exceptionOrNull()
             process = null
@@ -87,6 +92,8 @@ class AgyService : Service() {
             job = null
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
+            // Last, because the user can ask for another wording as soon as this one is there.
+            if (action == ASIDE) Aside.ended(turn, if (stopped) "Stopped." else failure?.let { it.message ?: it.toString() } ?: trouble)
         }
         return START_NOT_STICKY
     }
@@ -124,24 +131,29 @@ class AgyService : Service() {
 
     /** Asks Gemini and shows the answer in the chat while it is being written. Without a [turn] it is a phone test, which leaves nothing in the chat. */
     private fun ask(turn: Long, question: String, conversation: String?) {
-        val stream = Stream()
-        val t0 = SystemClock.elapsedRealtime()
         var first = true
-        val prompt = Chat.prompt(question, conversation)
+        val t0 = SystemClock.elapsedRealtime()
+        val (stream, trouble) = gemini(Chat.prompt(question, conversation), conversation) {
+            if (it.looking) say("Looking something up after ${SystemClock.elapsedRealtime() - t0} ms")
+            else if (first && it.text.isNotEmpty()) { first = false; say("First words after ${SystemClock.elapsedRealtime() - t0} ms") }
+            Chat.wrote(turn, it.text, it.looking)
+        }
+        say("Answer: ${stream.text}")
+        if (stopped) return
+        Chat.ended(this, turn, stream.text.ifBlank { null }, stream.conversation, trouble)
+        if (trouble == null && turn != 0L) History.add(this, Work(question, outcome = Outcome.Answer(stream.text)))
+    }
+
+    /** One run of agy, without the phone tools. Returns what it wrote, and what went wrong or null. */
+    private fun gemini(prompt: String, conversation: String?, wrote: (Stream) -> Unit): Pair<Stream, String?> {
+        val stream = Stream()
         // No mode: what agy may not do is in its settings, see Agy.
         val args = arrayOf("-p", prompt, "--output-format", "stream-json", "--model", GEMINI) +
             if (conversation == null) emptyArray() else arrayOf("--conversation", conversation)
         val r = Agy.alone {
-            Agy.run(this, 300, *args, onLine = {
-                if (stream.read(it)) {
-                    if (stream.looking) say("Looking something up after ${SystemClock.elapsedRealtime() - t0} ms")
-                    else if (first && stream.text.isNotEmpty()) { first = false; say("First words after ${SystemClock.elapsedRealtime() - t0} ms") }
-                    Chat.wrote(turn, stream.text, stream.looking)
-                }
-            }) { process = it }
+            Agy.run(this, 300, *args, onLine = { if (stream.read(it)) wrote(stream) }) { process = it }
         }
-        say("Ended after ${r.ms} ms, exit ${r.code}, stopped $stopped, conversation ${stream.conversation}, error ${stream.error}. ${r.err.take(500)}\nAnswer: ${stream.text}")
-        if (stopped) return
+        say("Ended after ${r.ms} ms, exit ${r.code}, stopped $stopped, conversation ${stream.conversation}, error ${stream.error}. ${r.err.take(500)}")
         val whole = stream.text.isNotBlank() && stream.error == null && r.code == 0
         val trouble = when {
             whole -> null
@@ -149,8 +161,7 @@ class AgyService : Service() {
             r.code == -1 -> "Gemini took longer than 5 minutes."
             else -> stream.error ?: "Gemini gave no whole answer (exit ${r.code})."
         }
-        Chat.ended(this, turn, stream.text.ifBlank { null }, stream.conversation, trouble)
-        if (whole && turn != 0L) History.add(this, Work(question, outcome = Outcome.Answer(stream.text)))
+        return stream to trouble
     }
 
     /** Questions are private, so only a test shows them: adb shell setprop log.tag.AgentProbe DEBUG */
@@ -174,6 +185,7 @@ class AgyService : Service() {
         private const val INSTALL = "install"
         private const val SIGN_IN = "sign-in"
         private const val ASK = "ask"
+        private const val ASIDE = "aside"
         /** [State.working] while Gemini answers a question. */
         const val ASKING = "Asking Gemini"
         private const val STOP = "stop"
@@ -200,6 +212,8 @@ class AgyService : Service() {
         fun ask(ctx: Context, turn: Long, question: String, conversation: String?) = send(ctx, ASK) {
             putExtra(TURN, turn).putExtra(QUESTION, question).putExtra(CONVERSATION, conversation)
         }
+        /** Runs [prompt] outside the chat, for [Aside] number [id]. */
+        fun aside(ctx: Context, id: Long, prompt: String) = send(ctx, ASIDE) { putExtra(TURN, id).putExtra(QUESTION, prompt) }
         fun stop(ctx: Context) { ctx.startService(Intent(ctx, AgyService::class.java).setAction(STOP)) }
 
         /** Hands the code from Google's page to agy. */

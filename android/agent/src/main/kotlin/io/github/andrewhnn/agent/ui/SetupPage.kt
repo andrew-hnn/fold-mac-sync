@@ -59,6 +59,7 @@ interface SetupActions {
     fun clearHistory()
     fun tests()
     fun services()
+    fun suggest()
 }
 
 @Composable
@@ -82,6 +83,9 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
                 }
                 Line("Work out of sight", "Shows the app when it’s ready for you") { Switch(setup.hidden, on::hidden) }
                 Line("Notifications", "Show the steps and a Stop button") { State(setup.notifications, "On", "Allow", on::notifications) }
+            }
+            Group("While you use other apps") {
+                Line("In other apps", "Suggestions in text fields, and “Ask Agent” on selected text", onClick = on::suggest) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = LocalLook.current.soft) }
             }
             Group("Services") {
                 Line("Services", setup.services.joinToString(", ").ifEmpty { "Ask Springboard, Notion and others directly, over MCP" }, onClick = on::services) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = LocalLook.current.soft) }

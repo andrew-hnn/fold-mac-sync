@@ -17,6 +17,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Searching the user's own screenshots, when they allow it. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <!-- Suggestions inside another app's text field, when the user turns them on. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Our own apps (same signing key) may use the model service. -->
     <permission android:name="io.github.andrewhnn.agent.permission.USE_MODELS" android:protectionLevel="signature" />
     <queries>
@@ -38,6 +40,15 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- "Ask Agent" in the menu that other apps show on selected text. It stays in that app's task, because it can hand a new text back. -->
+        <activity android:name=".suggest.AskTextActivity" android:exported="true" android:label="Ask Agent" android:theme="@style/Agent.Over" android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
         <!-- Phone tests. Only the shell has this permission, so no other app can start a task. -->
