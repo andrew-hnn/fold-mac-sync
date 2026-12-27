@@ -81,7 +81,7 @@ object Requests {
     fun plain(tools: List<Tool>) = tools.filter { it.reads && !it.schema.has("\$ref") }.map { t ->
         val fields = t.schema.optJSONObject("properties") ?: JSONObject()
         val known = fields.keys().asSequence().toList()
-        Request(t.name.replace(Regex("[_-]+"), " "), t.about.lineSequence().first().take(220), t.name, JSONObject(),
+        Request(t.title, t.about.lineSequence().first().take(220), t.name, JSONObject(),
             known.associateWith { fields.optJSONObject(it)?.optJSONArray("enum").strings() }.filterValues { it.isNotEmpty() }, known)
     }
 }
@@ -105,7 +105,16 @@ object Looks {
 object Topics {
     /** What a service is likely asked about, from the names of what it lists. The user can change them. */
     fun of(requests: List<Request>): String = requests.filter { it.operation.isNotEmpty() }.map { r -> r.path.split('/').last { it.isNotEmpty() && !it.startsWith("{") } }.filter { it != "me" }.distinct()
-        .flatMap { listOf(it.replace('_', ' ').replace('-', ' ')) + ALSO[it.removeSuffix("s").removeSuffix("e")].orEmpty() }.distinct().joinToString(", ")
+        .flatMap { listOf(it.replace('_', ' ').replace('-', ' ')) + also(it) }.distinct().joinToString(", ")
+
+    /** The same from the [things] that a service lists: their kinds and rooms. */
+    fun things(things: List<Thing>): String = (things.flatMap { listOf(it.domain, it.fields["device_class"].orEmpty()) }.distinct().filter { it in KINDS }.flatMap { listOf(it.replace('_', ' ')) + KINDS.getValue(it) } + things.map { it.area })
+        .filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(60).joinToString(", ")
+
+    /** The kinds of things, as a service names them, that the plain words [said] are about. */
+    fun kinds(said: String): Set<String> = KINDS.filter { (kind, words) -> (words + kind.replace('_', ' ')).any { fit(said, it, "") } }.keys
+
+    private fun also(word: String) = ALSO[word] ?: ALSO[word.removeSuffix("s")] ?: ALSO[word.removeSuffix("es")] ?: emptyList()
 
     /** Whether [goal] names the service [name] or one of its [words], which stand between commas. */
     fun fit(goal: String, name: String, words: String): Boolean {
@@ -119,7 +128,12 @@ object Topics {
 
     /** How people ask for some common things without their name, also in Vietnamese. */
     private val ALSO = mapOf("class" to listOf("lớp"), "session" to listOf("teach", "teaching", "lesson", "dạy", "buổi học", "ca dạy"), "student" to listOf("học sinh", "học viên"), "registration" to listOf("students", "học sinh", "học viên"),
-        "test" to listOf("bài kiểm tra"), "coursework" to listOf("homework", "bài tập"), "task" to listOf("việc cần làm"), "device" to listOf("thiết bị"), "light" to listOf("đèn"))
+        "test" to listOf("bài kiểm tra"), "coursework" to listOf("homework", "bài tập"), "task" to listOf("việc cần làm"), "device" to listOf("thiết bị"))
+
+    /** What a home has, by the names that services for homes use, and what people call it. */
+    private val KINDS = mapOf("light" to listOf("lamp", "đèn"), "climate" to listOf("air conditioner", "aircon", "thermostat", "điều hòa", "điều hoà", "máy lạnh"), "fan" to listOf("quạt"), "cover" to listOf("curtain", "blind", "rèm"),
+        "media_player" to listOf("speaker", "tv", "loa", "tivi"), "vacuum" to listOf("robot", "hút bụi"), "switch" to listOf("plug", "socket", "công tắc", "ổ cắm"), "humidifier" to listOf("dehumidifier", "máy hút ẩm", "tạo ẩm"),
+        "water_heater" to listOf("bình nóng lạnh"), "lock" to listOf("khóa", "khoá"), "temperature" to listOf("nhiệt độ"), "humidity" to listOf("độ ẩm"))
 }
 
 /** What Agent may ask a service for. */

@@ -20,22 +20,22 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * An MCP server that the user added. [words] are what questions for it are about, and [gemini] whether Gemini may look for a request that
- * the service hasn't written down. The rest is what Agent learned from the server when it connected.
+ * the service hasn't written down. With [changes], Agent may change things there after the user's yes to each one. The rest is what Agent learned from the server when it connected.
  */
 data class Service(
-    val id: String, val name: String, val url: String, val words: String = "", val on: Boolean = true, val gemini: Boolean = false, val connected: Boolean = false,
+    val id: String, val name: String, val url: String, val words: String = "", val on: Boolean = true, val gemini: Boolean = false, val changes: Boolean = false, val connected: Boolean = false,
     /** Agent's ID at the sign-in server [issuer], and whether the user [typed] it. */
     val client: String = "", val typed: Boolean = false, val issuer: String = "", val token: String = "", val resource: String = "", val scope: String = "",
     val own: String = "", val tools: List<Tool> = emptyList(), val requests: List<Request> = emptyList(),
 ) {
-    fun json(): JSONObject = JSONObject().put("id", id).put("name", name).put("url", url).put("words", words).put("on", on).put("gemini", gemini).put("connected", connected)
+    fun json(): JSONObject = JSONObject().put("id", id).put("name", name).put("url", url).put("words", words).put("on", on).put("gemini", gemini).put("changes", changes).put("connected", connected)
         .put("client", client).put("typed", typed).put("issuer", issuer).put("token", token).put("resource", resource).put("scope", scope).put("own", own)
-        .put("tools", JSONArray(tools.map { JSONObject().put("name", it.name).put("about", it.about).put("schema", it.schema).put("reads", it.reads) })).put("requests", JSONArray(requests.map { it.json() }))
+        .put("tools", JSONArray(tools.map { JSONObject().put("name", it.name).put("about", it.about).put("schema", it.schema).put("reads", it.reads).put("title", it.title) })).put("requests", JSONArray(requests.map { it.json() }))
 
     companion object {
-        fun of(o: JSONObject) = Service(o.getString("id"), o.getString("name"), o.getString("url"), o.optString("words"), o.optBoolean("on", true), o.optBoolean("gemini"), o.optBoolean("connected"),
+        fun of(o: JSONObject) = Service(o.getString("id"), o.getString("name"), o.getString("url"), o.optString("words"), o.optBoolean("on", true), o.optBoolean("gemini"), o.optBoolean("changes"), o.optBoolean("connected"),
             o.optString("client"), o.optBoolean("typed"), o.optString("issuer"), o.optString("token"), o.optString("resource"), o.optString("scope"), o.optString("own"),
-            o.optJSONArray("tools").objects().map { Tool(it.getString("name"), it.optString("about"), it.optJSONObject("schema") ?: JSONObject(), it.optBoolean("reads")) }, o.optJSONArray("requests").objects().map(Request::of))
+            o.optJSONArray("tools").objects().map { Tool(it.getString("name"), it.optString("about"), it.optJSONObject("schema") ?: JSONObject(), it.optBoolean("reads"), it.optString("title").ifEmpty { Tool.plain(it.getString("name")) }) }, o.optJSONArray("requests").objects().map(Request::of))
     }
 }
 
@@ -106,7 +106,12 @@ object Services {
         return Lookup(service.name, service.tools, service.requests, service.own, { tool, arguments -> client.value.call(tool, arguments) }, ask, say)
     }
 
-    /** Reads what a service can do, and saves it. Tells whether there is anything Agent can use. */
+    fun change(ctx: Context, service: Service, ask: Ask, confirm: (String) -> Boolean, say: (String) -> Unit): Change {
+        val client = lazy { client(ctx, service).apply { start() } }
+        return Change(service.name, service.tools, { tool, arguments -> client.value.call(tool, arguments) }, ask, confirm, say)
+    }
+
+    /** Reads what a service can do, and saves it. Tells whether there is anything to look up. */
     fun learn(ctx: Context, id: String): Boolean {
         val service = checkNotNull(get(ctx, id)) { "The service was removed." }
         val (url, client) = open(ctx, service)
@@ -122,7 +127,8 @@ object Services {
         }
         val requests = pages.values.flatMap { Requests.read(it, tools) }.distinctBy { it.title }.ifEmpty { Requests.plain(tools) }
         val own = own(requests) { tool, arguments -> client.call(tool, arguments) }
-        change(ctx, id) { it.copy(url = url, connected = true, tools = tools, requests = requests, own = own, words = it.words.ifBlank { Topics.of(requests) }) }
+        val words = Topics.of(requests).ifEmpty { Thing.lister(tools)?.let { t -> runCatching { client.call(t.name, JSONObject()) }.getOrNull()?.takeIf { !it.failed }?.let { Topics.things(Thing.read(it.text)) } }.orEmpty() }
+        change(ctx, id) { it.copy(url = url, connected = true, tools = tools, requests = requests, own = own, words = it.words.ifBlank { words }) }
         return requests.isNotEmpty()
     }
 

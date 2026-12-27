@@ -40,6 +40,8 @@ class Lookup(
     fun answer(goal: String): String? {
         val request = choose(goal) ?: return null
         say("Request: ${request.title}")
+        // Its list of things is small enough to read whole, and its names can be in another language than the question.
+        if (request.tool == Thing.lister(tools)?.name) return run(goal, Wanted(request.tool, JSONObject()))
         val arguments = JSONObject(request.arguments.toString())
         val values = fill(goal, request)
         val query = if (request.operation.isEmpty()) arguments else arguments.optJSONObject("query") ?: JSONObject()
@@ -75,7 +77,8 @@ class Lookup(
         // What the service says can name people, so only the user gets it.
         if (reply.failed) return "Answer: $service couldn't look that up. ${reply.text.lineSequence().first().take(200)}"
         val json = Data.json(reply.text)
-        val rows = if (json == null) reply.text.lines().filter { it.isNotBlank() }.map { Row(it.take(Data.LINE), it.take(120)) } else Data.rows(json, zone)
+        val things = if (Thing.lister(tools) == tool) Thing.sorted(Thing.read(reply.text), goal) else emptyList()
+        val rows = if (things.isNotEmpty()) things.map { it.row() } else if (json == null) reply.text.lines().filter { it.isNotBlank() }.map { Row(it.take(Data.LINE), it.take(120)) } else Data.rows(json, zone)
         if (rows.isEmpty()) return "Answer: $service has nothing for that${wanted.arguments.optJSONObject("query")?.let(::range).orEmpty()}."
         val more = json is JSONObject && Data.more(json)
         val shown = Evidence.fitting(rows.map { it.full })

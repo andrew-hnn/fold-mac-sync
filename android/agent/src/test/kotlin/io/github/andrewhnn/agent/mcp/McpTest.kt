@@ -167,6 +167,94 @@ Some text with `lib_call`.
         assertEquals("events:read offline_access", Scopes.ask(all, listOf("events:read")))
     }
 
+    // A home, with its list the way such services write it.
+    private fun action(name: String, title: String, fields: String, required: String = "[]") = Tool(name, "$title something.", JSONObject("""{"properties": $fields, "required": $required}"""), reads = false, title)
+    private val state = Tool("home__GetState", "Tells what is on.", JSONObject("""{"properties": {"name": {"type": "string"}, "area": {"type": "string"}, "domain": {"anyOf": [{"type": "string"}, {"type": "array"}]}}}"""), reads = true, "Get state")
+    private val place = """"name": {"type": "string"}, "area": {"type": "string"}, "domain": {"type": "array", "items": {"type": "string"}}"""
+    private val home = listOf(state, action("off", "Turn off", "{$place}"), action("dim", "Set light", """{$place, "brightness": {"type": "integer", "description": "0 to 100"}, "color": {"type": "string"}}"""),
+        action("note", "Add to list", """{"item": {"type": "string"}, "list": {"type": "string", "enum": ["Shopping", "Work"]}}""", """["item", "list"]"""), action("any", "Call action", """{"action": {"type": "string"}, "data": {"type": "object"}}"""))
+    private val list = JSONObject().put("result", """Live: the things
+- names: Đèn bếp, kitchen lamp
+  domain: light
+  state: 'on'
+  areas: Bếp
+  attributes:
+    brightness_pct: '80'
+- names: Cửa chính
+  domain: lock
+  state: locked
+- names: Lamp
+  domain: light
+  state: 'off'
+  areas: A bedroom with a name so long that the list puts the rest of it
+    on another line
+- names: Bedroom
+  domain: sensor
+  state: '27.5'
+  unit_of_measurement: °C
+  device_class: temperature
+""").toString()
+    private inner class AtHome(vararg answers: String, yes: Boolean = true, private val reply: (Int) -> Reply = { Reply("""{"response_type": "action_done"}""", false) }) {
+        val sent = mutableListOf<String>()
+        val shown = mutableListOf<String>()
+        private val left = answers.toMutableList()
+        private val call = { tool: String, a: JSONObject -> if (tool == state.name) Reply(list, false) else { sent += "$tool ${a.keys().asSequence().sorted().joinToString { "$it=${a.get(it)}" }}"; reply(sent.size) } }
+        private val ask = Ask { _, s, _ -> asked += s; left.removeAt(0) }
+        val asked = mutableListOf<String>()
+        val change = Change("Home", home, call, ask, { shown += it; yes })
+        val lookup = Lookup("Home", home, Requests.plain(home), "", call, ask, now = now, zone = zone)
+    }
+
+    @Test fun changesOnlyWhatTheUserSaw() {
+        val t = AtHome("""{"id": 1}""", """{"ids": [1, 2]}""")
+        assertEquals("Answer: Done. Turn off: Đèn bếp, Lamp", t.change.make("tắt đèn"))
+        assertEquals(listOf("Home: Turn off\nĐèn bếp, Bếp (now on)\nLamp, A bedroom with a name so long that the list puts the rest of it on another line (now off)"), t.shown)
+        // Every call names one thing, and never a whole room.
+        assertEquals("off area=Bếp, domain=[\"light\"], name=Đèn bếp", t.sent[0])
+        assertEquals(2, t.sent.size)
+        val no = AtHome("""{"id": 1}""", """{"ids": [1]}""", yes = false)
+        assertEquals("Answer: I changed nothing.", no.change.make("tắt đèn bếp"))
+        assertEquals(emptyList<String>(), no.sent)
+        val dim = AtHome("""{"id": 2}""", """{"ids": [1]}""", """{"brightness": "40%", "color": null}""")
+        dim.change.make("dim the kitchen lamp to 40%")
+        assertEquals(listOf("dim area=Bếp, brightness=40, domain=[\"light\"], name=Đèn bếp"), dim.sent)
+        assertTrue("brightness: 40" in dim.shown[0])
+    }
+
+    @Test fun leavesLocksAndUnclearChanges() {
+        val lock = AtHome("""{"id": 1}""", """{"ids": [1]}""")
+        assertTrue(lock.change.make("mở khóa cửa chính")!!.startsWith("Answer: Agent leaves locks"))
+        for (t in listOf(AtHome("""{"id": 0}"""), AtHome("""{"id": 1}""", """{"ids": []}"""), AtHome("""{"id": 2}""", """{"ids": [1]}""", "{}"), AtHome("""{"id": 3}""", """{"item": "milk", "list": "Home"}"""), lock)) {
+            if (t !== lock) t.change.make("lamp")
+            assertEquals("${t.shown}", 0, t.shown.size + t.sent.size)
+        }
+        assertEquals(listOf("off", "dim", "note"), Change.offered(home).map { it.name })
+        assertEquals(emptyList<Tool>(), Change.offered(tools))
+        for (door in listOf("""names: Cổng
+  domain: cover""", """names: Main
+  domain: cover
+  device_class: garage""")) assertEquals(door, true, Thing.read("- $door").single().guarded)
+        assertEquals(false, Thing.read("- names: Rèm cửa sổ\n  domain: cover").single().guarded)
+    }
+
+    @Test fun neverSendsAChangeTwice() {
+        val lost = AtHome("""{"id": 1}""", """{"ids": [1, 2]}""") { if (it == 1) Reply("ok", false) else throw IOException("timeout") }
+        assertEquals("Only these worked: Đèn bếp. I don't know whether \"Lamp\" worked: timeout", lost.change.make("turn off the lamps"))
+        assertEquals(2, lost.sent.size)
+        val refused = AtHome("""{"id": 1}""", """{"ids": [1]}""") { Reply("""{"response_type": "error", "speech": {"plain": {"speech": "No."}}}""", false) }
+        assertEquals("Home refused \"Đèn bếp\". No.", refused.change.make("turn off the kitchen lamp"))
+    }
+
+    @Test fun readsAHome() {
+        val t = AtHome("""{"id": 1}""", """{"ids": [1], "answer": "It is 27.5 °C in the bedroom."}""")
+        assertEquals("Answer: It is 27.5 °C in the bedroom.", t.lookup.answer("nhiệt độ phòng ngủ"))
+        // What the question is about comes first.
+        assertTrue(t.asked.last(), "L1: names: Bedroom" in t.asked.last())
+        val words = Topics.things(Thing.read(list))
+        assertTrue(words, listOf("light", "đèn", "temperature", "nhiệt độ", "Bếp").all { it in words.split(", ") })
+        for ((goal, question) in listOf("Is the lamp on?" to true, "đèn bếp đang bật không" to true, "Turn off the lamp" to false, "tắt đèn bếp" to false)) assertEquals(goal, question, Change.question(goal))
+    }
+
     @Test fun geminiGetsNoNamesAndNoResults() {
         val names = Names("Which events does Lan Anh have at bến xe with 0912 345 678 on Monday?") { _, _, _ -> """{"names": ["bến xe"]}""" }
         assertTrue(names.sure)

@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.dp
 
 /** One service as the page shows it. [lookups] are the names of what it can look up. */
 data class ServiceCard(
-    val id: String, val name: String, val address: String, val words: String = "", val on: Boolean = true, val gemini: Boolean = false, val connected: Boolean = false, val lookups: List<String> = emptyList(),
+    val id: String, val name: String, val address: String, val words: String = "", val on: Boolean = true, val gemini: Boolean = false, /** Null when the service has nothing that Agent can change. */ val changes: Boolean? = null, val connected: Boolean = false, val lookups: List<String> = emptyList(),
     val working: Boolean = false,
     /** What the user can let Agent read, as the service calls it, and which of it is chosen at first. Empty when there is nothing to choose now. */
     val choices: List<String> = emptyList(), val chosen: List<String> = emptyList(),
@@ -40,6 +40,7 @@ interface ServiceActions {
     fun client(id: String, client: String)
     fun on(id: String, on: Boolean)
     fun gemini(id: String, on: Boolean)
+    fun changes(id: String, on: Boolean)
     fun words(id: String, words: String)
     fun signOut(id: String)
     fun remove(id: String)
@@ -55,7 +56,7 @@ fun ServicesPage(services: List<ServiceCard>, on: ServiceActions, onBack: () -> 
     Column(modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(16.dp)) {
         PageTitle("Services", onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp), Arrangement.spacedBy(18.dp)) {
-            Words("Agent can ask these services directly, without opening an app. It only looks things up. Gemma reads the answers on this phone.", color = look.soft, modifier = Modifier.padding(horizontal = 8.dp))
+            Words("Agent can ask these services directly, without opening an app. It looks things up, and changes something only after your yes. Gemma reads the answers on this phone.", color = look.soft, modifier = Modifier.padding(horizontal = 8.dp))
             if (services.isNotEmpty()) Group("Your services") {
                 for (s in services) Line(s.name, if (s.working) "Connecting…" else if (!s.connected) "Not connected" else if (!s.on) "Off" else "Connected", onClick = { on.show(s.id) }) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = look.soft) }
             }
@@ -118,7 +119,7 @@ private fun Choices(service: ServiceCard, on: ServiceActions) {
     if (!single) Group("What may Agent read?") {
         for (c in service.choices) Line(readable(c)) { Switch(c in chosen, { yes -> chosen = if (yes) chosen + c else chosen - c }) }
     }
-    Words(if (single) "This service doesn’t let you choose what Agent may do. Agent still only looks things up." else "Agent doesn’t ask for permission to change anything.", color = LocalLook.current.soft, modifier = Modifier.padding(horizontal = 16.dp))
+    Words(if (single) "This service doesn’t let you choose what Agent may do. Agent still only looks things up, unless you turn on changes later." else "Agent doesn’t ask for permission to change anything.", color = LocalLook.current.soft, modifier = Modifier.padding(horizontal = 16.dp))
     Pill("Sign in", { on.signIn(service.id, if (single) service.choices else chosen) }, Modifier.fillMaxWidth(), enabled = single || chosen.isNotEmpty())
 }
 
@@ -129,6 +130,7 @@ private fun Used(service: ServiceCard, on: ServiceActions) {
     Group("How Agent uses it") {
         Line("Use ${service.name}", "For questions that name it or one of the words below") { Switch(service.on, { on.on(service.id, it) }) }
         Line("Let Gemini help", "Only for questions that ${service.name} has no ready look-up for. Google then gets your question with the names taken out, never the answer. A name can slip through.") { Switch(service.gemini, { on.gemini(service.id, it) }) }
+        if (service.changes != null) Line("Let Agent change things", "Agent shows you each change and waits for your yes. Locks, alarms, valves and doors stay yours.") { Switch(service.changes, { on.changes(service.id, it) }) }
     }
     Card {
         Words("Questions with these words", Type.strong)

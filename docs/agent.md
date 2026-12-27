@@ -114,7 +114,7 @@ more than a day. Code writes the answer from the list. Agent never opens a mail,
 Not tried on the phone yet: how Gmail's lists read, which account it opens with, and how far back it gets.
 
 ## Services
-Agent is an MCP client for servers that the user adds in Setup, under Services (`mcp/`). It only looks things up, and it has no code or
+Agent is an MCP client for servers that the user adds in Setup, under Services (`mcp/`). It looks things up, changes something only after a yes, and has no code or
 wording for one service, because this repository is public. What a service can do is read from the service when it connects, and stays on the phone.
 - `McpClient` speaks Streamable HTTP, both with the `initialize` handshake and in the stateless form of 2026-07-28. `OAuth` signs in with PKCE in the
   browser and comes back to 127.0.0.1:47119, and asks for no scope that writes, unless the server doesn't
@@ -127,7 +127,11 @@ wording for one service, because this repository is public. What a service can d
   copies the details out of the question, code makes the call (`Lookup`), and Gemma reads the result in parts that fit into its 4,096 tokens.
 - With "Let Gemini help" on (off by default), agy looks for a request when none fits (`Finder`). Gemma first swaps names for NAME1 and so on. agy gets the
   service's manuals but not its data, and hands over a request that `Lookup` checks and runs. A name that Gemma misses would reach Google.
-- `Looks` lets only GET operations and tools marked read-only through, whoever chose them.
+- With "Let Agent change things" on (off by default, and only shown when the service has tools that write), `Change` lets Gemma choose an action
+  and the things it is for, from the service's own list (`Thing`). The user sees every call before it is sent, no answer in time is a no, and nothing is
+  sent twice. Each call names one thing instead of a room, at most 10 at once. Locks, alarms, valves and doors are refused. A tool that runs any
+  operation is never offered for changes.
+- `Looks` lets only GET operations and tools marked read-only through, whoever chose them, except for what `Change` does.
 - Tested with an invented server in `McpTest`. Not yet run against a real one, or on a phone.
 
 ## Choosing the app

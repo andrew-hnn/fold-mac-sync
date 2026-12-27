@@ -22,6 +22,7 @@ import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.MainActivity
 import io.github.andrewhnn.agent.Profile
 import io.github.andrewhnn.agent.Translate
+import io.github.andrewhnn.agent.mcp.Change
 import io.github.andrewhnn.agent.mcp.Finder
 import io.github.andrewhnn.agent.mcp.Names
 import io.github.andrewhnn.agent.mcp.Services
@@ -50,6 +51,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
@@ -143,7 +145,7 @@ class TaskService : Service() {
         job = scope.launch {
             // It closes its app first.
             old?.join()
-            val result = try { if (words != null) "Done.".also { translate(words) } else if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else byService(goal) ?: byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
+            val result = try { if (words != null) "Done.".also { translate(words) } else if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else byService(goal, coroutineContext.job) ?: byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
             if (stopped) return@launch // Another task can be running by now.
             say(result)
             Work.update { it.copy(outcome = Outcome.of(result), ask = null) }
@@ -189,8 +191,9 @@ class TaskService : Service() {
     /**
      * Answers a question from one of the user's services. Gemma, on the phone, chooses the look-up and reads the result. Where the service has
      * none ready and the user allowed it, Gemini looks for one, and it gets neither the names in the question nor the result. Null when no service fits.
+     * A change waits for the user's yes.
      */
-    private fun byService(goal: String): String? {
+    private fun byService(goal: String, task: Job): String? {
         val fitting = services(this, goal)
         if (fitting.isEmpty()) return null
         Work.update { it.copy(route = Route.FUNCTION, app = fitting[0].name) }
@@ -202,7 +205,10 @@ class TaskService : Service() {
             for (service in fitting) {
                 step("Asking ${service.name}")
                 val lookup = Services.lookup(this, service, ask, ::say)
-                lookup.answer(goal)?.let { return it }
+                // Gemma isn't needed any more after the user's yes, which can take a while.
+                val change = if (service.changes) Services.change(this, service, ask, { text -> close(); loaded = lazy { Gemma.openNpu(this, small = true) }; runBlocking(task) { confirm(text) } }, ::say) else null
+                val ways = listOf(lookup::answer) + listOfNotNull(change).map { it::make }
+                for (way in if (Change.question(goal)) ways else ways.reversed()) way(goal)?.let { return it }
                 if (!service.gemini || !Agy.signedIn(this) || stopped) continue
                 val names = Names(goal, ask)
                 if (!names.sure) continue
@@ -222,7 +228,8 @@ class TaskService : Service() {
             }
             // Another way can still fit, such as the calendar. A question for the service by name is only for it.
             val named = fitting.firstOrNull { Topics.fit(goal, it.name, "") } ?: return null.also { Work.update { it.copy(app = "") } }
-            return "Answer: ${named.name} has no look-up that fits. Agent can't change anything there."
+            return "Answer: ${named.name} has nothing ready that fits." +
+                if (!named.changes && Change.offered(named.tools).isNotEmpty()) " For a change, turn on \"Let Agent change things\" for it in Setup, under Services." else ""
         } catch (e: SignInNeeded) { return "Sign in to ${fitting[0].name} again, in Setup under Services." } finally { close() }
     }
 
@@ -309,9 +316,11 @@ class TaskService : Service() {
     private fun label(app: String) = runCatching { packageManager.getApplicationInfo(app, 0).loadLabel(packageManager).toString() }.getOrDefault(app)
 
     /** Shows the exact call on Agent's own screen. No answer in time is a no. */
-    private suspend fun confirm(call: Confirmation): Boolean {
+    private suspend fun confirm(call: Confirmation) = confirm("${label(call.function.app)}: ${call.function.name}\n${call.arguments}")
+
+    private suspend fun confirm(what: String): Boolean {
         while (answers.tryReceive().isSuccess) { /* An old tap must not count for this call. */ }
-        Work.update { it.copy(ask = "${label(call.function.app)}: ${call.function.name}\n${call.arguments}", outcome = Outcome.Question("I need you: May I do this? Open Agent to see it.")) }
+        Work.update { it.copy(ask = what, outcome = Outcome.Question("I need you: May I do this? Open Agent to see it.")) }
         show()
         val yes = withTimeoutOrNull(KEEP_MS) { answers.receive() } ?: false
         check(!stopped)
