@@ -177,6 +177,9 @@ class Plan(val kind: Kind, val goal: String) {
     companion object {
         const val KINDS = "- ride: a person is taken somewhere.\n- order: food, drinks or goods are bought.\n- lookup: the user wants to know something that an app shows, such as a schedule, a balance or the weather.\n- other: everything else, such as changing a setting, and unclear requests."
         private val NOUN = Regex("^(?:my |the )?(?:latest|last|newest|most recent|recent|current|upcoming|today['’]s|tomorrow['’]s)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+        /** Whether [goal] is a question, by its words. "Can you ..." is a polite request. */
+        fun asks(goal: String) = QUESTION.containsMatchIn(goal.trim())
+        private val QUESTION = Regex("^(?:is|are|am|was|were|does|did|has|what|which|who|whose|why|where|how|(?:do|have|when|will) (?:i|we|you|they|my|the|is|are|was|were|does|do|did|will))(?:['’]s|['’]re)?(?![\\p{L}])|(?<![\\p{L}])(?<!được )(?:không|chưa|gì|nào|mấy|bao nhiêu|bao lâu|ở đâu|khi nào)\\s*\\??$", RegexOption.IGNORE_CASE)
         const val HOW_TO_FILL = "Take every value from the goal, or from what the user told you about themselves. Include the fields that they mention."
 
         /** What a small model does before it sees the screen, in two calls, where code can't read the goal. A goal it can't classify is treated with the most care. */
@@ -190,19 +193,21 @@ class Plan(val kind: Kind, val goal: String) {
             }
             val answer = json(ask("Decide what a request is about.\n$KINDS\nShape: {\"kind\": \"ride\", \"order\", \"lookup\" or \"other\"}", "Request: ${Pick.without(goal)}",
                 Shape.all("kind" to Shape.names(Kind.entries.map { it.name.lowercase() }))))
-            // "Latest conversation in ..." asks for nothing to be done, so it is only looked at.
-            val plan = Plan((kind(answer?.optString("kind").orEmpty()) ?: Kind.OTHER).let { if (it == Kind.OTHER && NOUN.containsMatchIn(goal)) Kind.LOOKUP else it }, goal)
+            // "Latest conversation in ..." and "is Do not disturb on" ask for nothing to be done, so nothing may be changed.
+            val plan = Plan((kind(answer?.optString("kind").orEmpty()) ?: Kind.OTHER).let { if (it == Kind.OTHER && (NOUN.containsMatchIn(goal) || asks(goal))) Kind.LOOKUP else it }, goal)
             // A line about the user can explain a word in the request, which only the model can put together.
             val simple = if (plan.kind != Kind.LOOKUP && plan.kind != Kind.OTHER || about.any { plan.kind in it.type.kinds && About.needed(it.line, goal) }) null else Wish.read(goal, app, plan.kind == Kind.LOOKUP)
             if (simple != null) plan.filled = simple else plan.fill(ask, about)
             about.forEach { it.fill(plan) }
             // A small model takes the app for the shop.
             if (plan.filled.optString("shop").trim().equals(app, ignoreCase = true)) plan.filled.put("shop", "")
-            // Or for the thing: "storage used, in Settings".
+            // Or for the thing: "storage used, in Settings". The phone itself is no name to look for either.
             val wanted = text(plan.filled, "wanted")
-            if (wanted.isNotEmpty() && Wish.same(text(plan.filled, "thing"), app)) plan.filled.put("thing", wanted).put("wanted", "")
+            if (wanted.isNotEmpty() && text(plan.filled, "thing").let { Wish.same(it, app) || PHONE.matches(it) }) plan.filled.put("thing", wanted).put("wanted", "")
             return plan
         }
+
+        private val PHONE = Regex("(?i)(?:(?:my|this|the|your) )?(?:(?:smart|cell|mobile )?phone|device)|(?:chiếc |cái )?(?:điện thoại|máy)(?: (?:này|của .+))?")
 
         /** A model doesn't know the date. */
         fun now(at: LocalDateTime = LocalDateTime.now()): String = at.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH)) +

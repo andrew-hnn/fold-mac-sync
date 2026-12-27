@@ -69,6 +69,8 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
                 continue
             }
             Guard.stop(screen)?.let { return it }
+            // The user can undo it at once, as long as they know.
+            (last as? Move.Tap)?.item?.takeIf { Guard.switched(it, screen) }?.let { return "I need you: my tap switched \"${Wish.name(it)}\" ${if (it.text.endsWith("(on)")) "off" else "on"}. I expected a page to open. Please check it." }
             if (screen.loading) return "The page didn't load."
             val now = screen.outline()
             if (now == before && (misses > 0 || last == Move.Wait)) {
@@ -642,9 +644,9 @@ Shape: {"id": <the number of the ride, or 0>}""",
     /** [line] is the last tap, or a switch that is as it should be already. */
     private fun end(line: Screen.Item, s: Screen): Move {
         plan.at = plan.steps.size
-        val check = wish.missing(s, written = !line.switch).let { if (it.isEmpty()) "" else " (check: ${it.joinToString(", ")})" }
-        if (line.switch && wish.on == line.on) {
-            val now = "${Wish.name(line)} is ${if (line.on) "on" else "off"}"
+        val check = wish.missing(s, written = !line.sets).let { if (it.isEmpty()) "" else " (check: ${it.joinToString(", ")})" }
+        if (line.sets && wish.on == Wish.on(line)) {
+            val now = "${Wish.name(line)} is ${if (Wish.on(line)) "on" else "off"}"
             // In another language the model can have found the right one, and only the user can tell.
             // Whose switch it is, only a heading or plain text says.
             return Move.End(if (check.isEmpty() && Wish.same(Wish.name(line), wish.thing)) "Done: $now." else "I need you: $now already$check. Is that what you want?")
@@ -840,7 +842,7 @@ Form: {"wants": <text>, "ids": [<numbers>], "states": <text>, "match": "same" or
         return leave()
     }
 
-    private fun finish(answer: String): Move { plan.at = plan.steps.size; return Move.End("Answer: $answer") }
+    private fun finish(answer: String): Move { plan.at = plan.steps.size; return Move.End("Answer: ${left(plan.goal, answer)}") }
 
     /**
      * The answer and the last line that proves it, or null. A small model calls anything an answer, so it has to name the lines that
@@ -967,6 +969,19 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
     private fun minutes(label: String) = Regex("(\\d+) ?(?:mins?|minutes?|phút)", RegexOption.IGNORE_CASE).find(label)?.groupValues?.get(1)?.toIntOrNull()
 
     companion object {
+        /** [answer] with what is left first, when [goal] asks for that and the page only says how much of the whole is used. */
+        fun left(goal: String, answer: String): String {
+            if (!REST.containsMatchIn(goal) || !SPENT.containsMatchIn(answer) || REST.containsMatchIn(answer)) return answer
+            val (used, unit, all, same) = OF_ALL.find(answer)?.destructured ?: return answer
+            fun number(s: String) = s.replace(',', '.').toDoubleOrNull()
+            val rest = (number(all) ?: return answer) - (number(used) ?: return answer)
+            if (rest < 0 || !unit.equals(same, ignoreCase = true)) return answer
+            return "About ${String.format(java.util.Locale.ENGLISH, "%.1f", rest).removeSuffix(".0")} $unit left. $answer"
+        }
+        private val REST = Regex("(?iu)(?<!\\p{L})(?:left|free|remain(?:s|ing)?|available|còn|trống)(?!\\p{L})")
+        private val SPENT = Regex("(?iu)(?<!\\p{L})(?:used|đã (?:dùng|sử dụng))(?!\\p{L})")
+        private val OF_ALL = Regex("(?iu)(\\d+(?:[.,]\\d+)?) ?([KMGT]B)(?: (?:used|đã dùng|đã sử dụng))?,? ?(?:/|of|in|out of|trên|trong|trong tổng số) ?(\\d+(?:[.,]\\d+)?) ?([KMGT]B)")
+
         /**
          * Whether [label] is a thing called [name]: half of the words and every number of the name are in it. Written accents and the
          * order don't matter. A model says yes to anything when nothing fits, so what a task is about isn't left to it.
