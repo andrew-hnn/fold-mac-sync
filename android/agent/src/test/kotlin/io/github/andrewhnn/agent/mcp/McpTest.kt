@@ -131,6 +131,8 @@ Some text with `lib_call`.
         val (said, t) = answer("next class at the south branch", """{"id": 1}""", "{}", """{"ids": [2], "answer": ""}""")
         assertEquals("Answer: Mon 28 Dec 20:00 to 21:00, South", said)
         assertTrue(t.asked.last(), "Early" !in t.asked.last())
+        val over = Try("""{"id": 1}""", "{}") { a -> if (a.getString("operation").endsWith("/me")) """{"objects": [{"row_key": "$me", "full_name": "Someone"}]}""" else """{"objects": [${event("Early", "2026-12-27T01:00:00Z", "2026-12-27T01:30:00Z")}]}""" }
+        assertEquals("Answer: Nothing is coming up in Library, Sun 27 Dec to Sat 9 Jan.", over.lookup.answer("When is my next class in Library?"))
         // When none of those fits, the others are still there.
         assertEquals("Answer: Sun 27 Dec 08:00 to 08:30, Early", answer("which branches are open today", """{"id": 0}""", """{"id": 2}""", "{}", """{"ids": [2], "answer": ""}""").first)
     }

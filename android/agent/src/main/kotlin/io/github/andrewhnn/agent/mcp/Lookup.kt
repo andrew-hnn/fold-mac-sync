@@ -80,6 +80,8 @@ class Lookup(
         val things = if (Thing.lister(tools) == tool) Thing.sorted(Thing.read(reply.text), goal) else emptyList()
         val found = if (things.isNotEmpty()) things.map { it.row() } else if (json == null) reply.text.lines().filter { it.isNotBlank() }.map { Row(it.take(Data.LINE), it.take(120)) } else Data.rows(json, zone)
         val next = if (soon(goal)) found.filter { it.at != null && it.at > now }.sortedBy { it.at }.ifEmpty { null } else null
+        // What is over isn't the next one.
+        if (next == null && soon(goal) && found.isNotEmpty() && found.all { it.at != null }) return "Answer: Nothing is coming up in $service${wanted.arguments.optJSONObject("query")?.let(::range).orEmpty()}."
         val rows = next ?: found
         if (rows.isEmpty()) return "Answer: $service has nothing for that${wanted.arguments.optJSONObject("query")?.let(::range).orEmpty()}."
         val more = json is JSONObject && Data.more(json)
