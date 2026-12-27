@@ -146,6 +146,21 @@ Some text with `lib_call`.
         assertEquals("Answer: Sun 27 Dec 08:00 to 08:30, Early", answer("which branches are open today", """{"id": 0}""", """{"id": 2}""", "{}", """{"ids": [2], "answer": ""}""").first)
     }
 
+    @Test fun readsOnWhenAPageIsShort() {
+        fun ask(pages: List<String>, vararg answers: String): Pair<String?, List<String>> {
+            val marks = mutableListOf<String>()
+            val left = answers.toMutableList()
+            return Lookup("Library", tools, requests, "row_key", { _, a -> marks += a.getJSONObject("query").optString("cursor"); Reply(pages[(marks.size - 1).coerceAtMost(pages.lastIndex)], false) },
+                Ask { _, _, _ -> left.removeAt(0) }, now = now, zone = zone).answer("which classes are there today") to marks
+        }
+        fun page(mark: String?, vararg events: String) = """{"attributes": {"next_cursor": ${mark?.let { "\"$it\"" }}}, "objects": [${events.joinToString()}]}"""
+        val north = event("North", "2026-12-27T11:00:00Z", "2026-12-27T12:30:00Z")
+        assertEquals("Answer: Sun 27 Dec 18:00 to 19:30, North" to listOf("", "a", "b"), ask(listOf(page("a"), page("b"), page(null, north)), """{"id": 1}""", "{}", """{"ids": [1], "answer": ""}"""))
+        assertEquals("Answer: Library has nothing for that, Sun 27 Dec." to listOf("", "a"), ask(listOf(page("a"), page(null)), """{"id": 1}""", "{}"))
+        // Nothing yet isn't nothing.
+        assertTrue(ask(listOf(page("a")), """{"id": 1}""", "{}").let { (said, marks) -> "There is more" in said!! && marks.size == 6 })
+    }
+
     @Test fun knowsTheUserFromTheSignIn() {
         fun part(json: String) = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray())
         val token = "${part("{}")}.${part("""{"sub": "$me", "scp": ["events:read"]}""")}.x"

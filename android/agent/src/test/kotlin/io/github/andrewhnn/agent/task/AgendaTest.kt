@@ -30,6 +30,16 @@ class AgendaTest {
         assertEquals(LocalDate.of(2027, 1, 3), Agenda.days("lịch 3/1", now.toLocalDate()).first)
     }
 
+    @Test fun findsDaysThatHaveBeen() {
+        for (goal in listOf("which classes were there last Friday", "thứ sáu tuần trước", "thứ sáu vừa rồi có gì", "what did I have on Friday")) assertEquals(goal, listOf("12-18", "12-18"), days(goal))
+        assertEquals(listOf("12-21", "12-21"), days("last Monday"))
+        assertEquals(listOf("12-23", "12-23"), days("what was on my calendar on Wednesday"))
+        assertEquals(listOf("11-01", "11-30"), days("classes last month"))
+        // What is still to come stays there.
+        assertEquals(listOf("12-28", "12-28"), days("what do I have on Monday"))
+        assertEquals(listOf("12-30", "12-30"), days("wednesday next week"))
+    }
+
     @Test fun listsADayWithoutAModel() {
         val events = listOf(event("Lunch", 25, 11), event("Review", 25, 15, "Room 4"))
         fun answer(goal: String, all: List<Event>, ask: Ask = never) = Agenda.answer(goal, all, Agenda.days(goal, now.toLocalDate()), now, ask)

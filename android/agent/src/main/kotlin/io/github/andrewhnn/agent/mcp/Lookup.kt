@@ -75,16 +75,30 @@ class Lookup(
                 }
             }
         }
-        val reply = call(wanted.tool, wanted.arguments)
+        var reply = call(wanted.tool, wanted.arguments)
+        // A page can be short or empty while there is more, because some services only leave out what the user may not see afterwards.
+        val pages = mutableListOf<Row>()
+        val field = tool.arguments("cursor", wanted.arguments)
+        for (i in 1..PAGES) {
+            val page = Data.json(reply.text) as? JSONObject ?: break
+            val next = Data.cursor(page)?.takeIf { field != null && !reply.failed } ?: break
+            val rows = Data.rows(page, zone)
+            if (pages.size + rows.size >= ENOUGH) break
+            val more = call(wanted.tool, field!!(next))
+            if (more.failed) break
+            pages += rows
+            reply = more
+        }
         // What the service says can name people, so only the user gets it.
         if (reply.failed) return "Answer: $service couldn't look that up. ${reply.text.lineSequence().first().take(200)}"
         val json = Data.json(reply.text)
         val things = if (Thing.lister(tools) == tool) Thing.sorted(Thing.read(reply.text), goal) else emptyList()
-        val found = if (things.isNotEmpty()) things.map { it.row() } else if (json == null) reply.text.lines().filter { it.isNotBlank() }.map { Row(it.take(Data.LINE), it.take(120)) } else Data.rows(json, zone)
+        val found = if (things.isNotEmpty()) things.map { it.row() } else if (json == null) reply.text.lines().filter { it.isNotBlank() }.map { Row(it.take(Data.LINE), it.take(120)) } else pages + Data.rows(json, zone)
         val next = if (soon(goal)) found.filter { it.at != null && it.at > now }.sortedBy { it.at }.ifEmpty { null } else null
         // What is over isn't the next one.
         if (next == null && soon(goal) && found.isNotEmpty() && found.all { it.at != null }) return "Answer: Nothing is coming up in $service${wanted.arguments.optJSONObject("query")?.let(::range).orEmpty()}."
         val rows = next ?: found
+        if (rows.isEmpty() && json is JSONObject && Data.more(json)) return "Answer: I found nothing for that in the part of $service that I read${wanted.arguments.optJSONObject("query")?.let(::range).orEmpty()}. There is more, so ask for a class or a person by name."
         if (rows.isEmpty()) return "Answer: $service has nothing for that${wanted.arguments.optJSONObject("query")?.let(::range).orEmpty()}."
         val more = json is JSONObject && Data.more(json)
         val shown = Evidence.fitting(rows.map { it.full })
@@ -93,6 +107,13 @@ class Lookup(
         if (next != null && !names(goal)) return "Answer: ${next.first().short}"
         val answer = Evidence.answer(goal, rows.take(shown.size).map { it.full to it.short }, now, ask, say) ?: return "Answer: I found nothing about that in what $service gave me."
         return "Answer: $answer" + if (more || shown.size < rows.size) "\n$service has more than I read, so this can be incomplete." else ""
+    }
+
+    /** Puts the mark of the next page where this tool takes it, or null when nothing says that it takes one. */
+    private fun Tool.arguments(name: String, sent: JSONObject): ((String) -> JSONObject)? = when {
+        sent.has("operation") -> { mark -> JSONObject(sent.toString()).apply { put("query", (optJSONObject("query") ?: JSONObject()).put(name, mark)) } }
+        schema.optJSONObject("properties")?.has(name) == true -> { mark -> JSONObject(sent.toString()).put(name, mark) }
+        else -> null
     }
 
     private fun choose(goal: String): Request? {
@@ -183,6 +204,9 @@ Shape: {<field>: <words from the question>}""", "Look-up: ${request.title}\nFiel
         const val ME = "me"
         /** How far ahead a question without a day looks. */
         private const val AHEAD = 13L
+        /** How many more pages a question reads, and how many things are enough for one answer. */
+        private const val PAGES = 5
+        private const val ENOUGH = 20
         /** More look-ups than this would fill Gemma's context. */
         private const val MOST = 30
         val KEY = Regex("_(?:key|id)$")
@@ -195,7 +219,8 @@ Shape: {<field>: <words from the question>}""", "Look-up: ${request.title}\nFiel
         private fun soon(goal: String) = SOON.containsMatchIn(plain(goal))
         /** Words that name nothing by themselves. */
         private val EMPTY = ("my the a an all any some me i we you he she it they this that these those there is are am was were be do does did have has had will can could would should what what's which who who's whose when when's where how many much " +
-            "in on at of for to from with and or not no show tell give find list check see get look up please next upcoming last latest first today tonight tomorrow yesterday now week month day days time morning afternoon evening schedule " +
+            "in on at of for to from with and or not no show tell give find list check see get look up please next upcoming last latest first today tonight tomorrow yesterday now week month day days time morning afternoon evening schedule past " +
+            "monday tuesday wednesday thursday friday saturday sunday " +
             "class classes session sessions lesson lessons student students test tests " +
             "lớp học sinh viên buổi bài tiết lịch của tôi tui mình em anh chị các những một có không nào gì ai đâu mấy bao nhiêu khi lúc giờ là được trên trong ở vào và hay cho với hôm nay mai qua ngày tuần tháng sáng trưa chiều tối tiếp theo sắp tới kế sau trước xem kiểm tra").split(' ').toSet()
 
@@ -264,6 +289,9 @@ object Data {
         if (name(o).isNotEmpty()) return null
         return o.keys().asSequence().mapNotNull { k -> o.optJSONArray(k)?.takeIf { a -> a.length() == 0 || a.optJSONObject(0) != null } }.maxByOrNull { it.length() }
     }
+
+    /** The mark of the next page, wherever [o] has it. */
+    fun cursor(o: JSONObject): String? = o.keys().asSequence().firstOrNull { it.replace("_", "").equals("nextcursor", ignoreCase = true) && !o.isNull(it) }?.let { o.optString(it).ifEmpty { null } } ?: o.optJSONObject("attributes")?.let(::cursor)
 
     fun more(o: JSONObject): Boolean = o.keys().asSequence().any { k ->
         k.replace("_", "").equals("nextcursor", ignoreCase = true) && !o.isNull(k) && o.optString(k).isNotEmpty() || k.equals("has_more", ignoreCase = true) && o.optBoolean(k)
