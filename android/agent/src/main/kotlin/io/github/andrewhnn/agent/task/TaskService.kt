@@ -446,7 +446,7 @@ class TaskService : Service() {
         // Agent's page lets the user choose the app first. A request from elsewhere can come without one.
         val fitting = if (Actions.appIn(this, asked) == null) choices(this, asked)?.second.orEmpty() else emptyList()
         val goal = fitting.singleOrNull()?.let { Purpose.on(asked, it) } ?: asked
-        val (label, packageName) = Actions.appIn(this, goal) ?: return if (fitting.isEmpty()) "Name the app in your request, for example \"trên Grab\"." else "I need you: In which app? ${fitting.joinToString(", ")} can do that. Name one in your request."
+        val (label, packageName) = Actions.appFor(this, goal) ?: return if (fitting.isEmpty()) "Name the app in your request, for example \"trên Grab\"." else "I need you: In which app? ${fitting.joinToString(", ")} can do that. Name one in your request."
         Phone.problem()?.let { return it }
         Translate.prepare(this)
         val about = Profile.with(this, goal)
@@ -497,7 +497,7 @@ class TaskService : Service() {
 
     /** agy gets the whole task and the phone tools. Google's terms don't allow using it as a bare model for our own loop. */
     private suspend fun askGemini(goal: String, model: String): String {
-        val (label, packageName) = Actions.appIn(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
+        val (label, packageName) = Actions.appFor(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
         Phone.problem()?.let { return it }
         // Whoever started it.
         if (Actions.personal(this, packageName) || here(this, goal)) return "What $label shows stays on this phone, so Gemini doesn't work in it."

@@ -40,6 +40,15 @@ enum class Purpose(private val apps: Regex) {
         /** [goal] with the app that the user chose, as they could have said it. */
         fun on(goal: String, app: String): String = goal.trim().trimEnd('.', '?', '!') + (if (VIETNAMESE.containsMatchIn(Past.plain(goal))) " trên " else " on ") + app
 
+        /** [goal] without the words for the phone itself, because "my phone" doesn't mean the app called Phone. */
+        fun bare(goal: String): String = DEVICE.replace(goal, " ")
+
+        /** Whether [goal] asks something about the phone itself, such as "how much storage does my phone have". Settings knows that. */
+        fun device(goal: String): Boolean = DEVICE.containsMatchIn(goal) && QUESTION.containsMatchIn(Past.plain(goal))
+
+        private val DEVICE = Regex("(?i)(?<![\\p{L}\\p{N}])(?:(?:my|this|your|our) (?:own |new |old )?phone(?:['’]s)?(?! (?:app|number))|điện thoại (?:của (?:tôi|mình|tớ|em|anh|chị)|này|tôi|mình))(?![\\p{L}\\p{N}])")
+        private val QUESTION = Regex("^(?:what|which|how (?:much|many|old|full|big|long)|is|are|does|do|has|when|check|show)\\b|(?<!\\p{L})(?:gì|nào|mấy|bao nhiêu|bao lâu)(?!\\p{L})|(?<!\\p{L})(?:không|chưa)\\s*\\??$")
+
         private val COMMON = names("e-?mail|mail|be|spark|bolt|maxim|messages?|photos?|calendar|camera|phone|contacts?|clock|maps?|notes?|music|video|internet|store|home|settings|files|gallery|search|weather|health|wallet|tasks?")
         /** "GrabBike" names Grab. */
         private val JOINED = Regex("(?<=\\p{Ll})(?=\\p{Lu})")

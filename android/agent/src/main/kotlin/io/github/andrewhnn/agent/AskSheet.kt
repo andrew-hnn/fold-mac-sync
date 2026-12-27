@@ -138,7 +138,7 @@ private class Asker(
     }
 
     /** Photos are looked for in Google Photos and mails in Gmail, also when the request doesn't say so. */
-    private fun app(text: String) = if (TaskService.photos(ctx, text)) "Google Photos" else if (TaskService.choices(ctx, text) != null) null else if (TaskService.mails(ctx, text)) "Gmail" else Actions.appIn(ctx, text)?.first
+    private fun app(text: String) = if (TaskService.photos(ctx, text)) "Google Photos" else if (TaskService.choices(ctx, text) != null) null else if (TaskService.mails(ctx, text)) "Gmail" else Actions.appFor(ctx, text)?.first
 
     override fun edit(text: String) {
         asking = when (val now = asking) {
