@@ -49,12 +49,12 @@ import io.github.andrewhnn.agent.mcp.Change
 import io.github.andrewhnn.agent.mcp.ConnectService
 import io.github.andrewhnn.agent.mcp.Scopes
 import io.github.andrewhnn.agent.mcp.Services
-import io.github.andrewhnn.agent.suggest.SuggestScreen
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.task.Pick
 import io.github.andrewhnn.agent.task.TaskService
 import io.github.andrewhnn.agent.task.Work
+import io.github.andrewhnn.agent.suggest.SuggestScreen
 import io.github.andrewhnn.agent.task.watch.WatchService
 import io.github.andrewhnn.agent.task.watch.Watching
 import io.github.andrewhnn.agent.ui.AboutPage
