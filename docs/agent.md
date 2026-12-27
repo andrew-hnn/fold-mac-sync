@@ -136,7 +136,7 @@ io.github.andrewhnn.agent/.AgyService -a ask --es question "..."` and read the l
 Such a test leaves nothing in the chat.
 On the Fold on 26 December the first words came after 5 s, or 10 s with a web search. The rules refused writing a file, running
 `ls` and reading a file there; opening an address wasn't tried, because Gemini said it has no tool for it. The calendar from the chat isn't tested there yet.
-Neither are questions about the memory of the screen, see `Recollect` below.
+Neither are questions about the memory of the screen, see `Recollect` above.
 
 ## Photos
 "Photos of me on December 10" goes to the search inside Google Photos, which knows the user's faces and places. Google removed
