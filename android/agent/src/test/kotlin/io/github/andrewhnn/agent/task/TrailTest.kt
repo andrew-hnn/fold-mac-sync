@@ -201,4 +201,49 @@ class TrailTest {
         assertEquals(steps, Step.all(JSONArray(steps.map { it.json() }).toString()))
         assertEquals(emptyList<Step>(), Step.all("broken"))
     }
+
+    @Test fun skipsTheSearchThatFoundNothing() {
+        val nothing = page("field:big spend", "text:No results", "text:Try other words", "Help", "Back to home")
+        val found = page("field:spend", "Statements, 3 new", "Help", "Feedback", "Tips")
+        /** Finds something only for the short search. */
+        class Searching : Hands by App(emptyMap(), emptyMap()) {
+            val typed = mutableListOf<String>()
+            var now = page("field:Search", "Offers", "Help", "Inbox", "About")
+            override val hidden = true
+            override fun screen() = now.json().toString()
+            override fun tap(x: Int, y: Int) { if (now.children.first { y in it.top until it.bottom }.text.startsWith("Statements")) now = statements }
+            override fun type(x: Int, y: Int, text: String, enter: Boolean): Boolean { typed += text; now = if (text == "spend") found else nothing; return true }
+        }
+        fun go(before: List<Step>, ask: Ask): Triple<String, List<String>, List<Step>?> {
+            val hands = Searching()
+            val plan = Plan(Plan.Kind.LOOKUP, "how big spend").also { it.filled = JSONObject("""{"thing":"big spend"}""") }
+            val walk = Walk(plan, ask, {}, trail = Trail(before, mark), settleMs = 320)
+            val end = runBlocking { walk.run("app", hands) }
+            return Triple(end, hands.typed, walk.trail.after(end, walk.lost))
+        }
+        val (end, typed, steps) = go(emptyList(), Model("Statements"))
+        assertEquals("Answer: Total 120 paid", end)
+        assertEquals(listOf("big spend", "spend"), typed)
+        assertEquals(listOf(mark("search") to 1, mark("statements") to -1), steps!!.map { it.name to it.query })
+        val model = Model()
+        assertEquals(Triple("Answer: Total 120 paid", listOf("spend"), steps), go(steps, model))
+        assertEquals(0, model.led)
+    }
+
+    @Test fun understandsTheSameRequestWithoutReadingItAgain() {
+        val goal = "What Android version does my phone have, today"
+        fun plan(form: String, kind: Plan.Kind = Plan.Kind.LOOKUP) = Plan(kind, goal).also { it.filled = JSONObject(form) }
+        val first = plan("""{"thing":"android version","wanted":"","day":"today","details":["my phone","made up"]}""")
+        val saved = Reading.of(first, goal)!!
+        // No word of the request is kept.
+        assertFalse(saved.toString(), listOf("android", "phone", "today").any { saved.toString().contains(it, ignoreCase = true) })
+        val again = Reading.plan(goal, JSONObject(saved.toString()))!!
+        assertEquals(Plan.Kind.LOOKUP, again.kind)
+        assertEquals(first.wish.thing.lowercase(), again.wish.thing.lowercase())
+        assertEquals(first.wish.details, again.wish.details)
+        // Words in another order can't be found again, and a ride has its own reading.
+        assertEquals(null, Reading.of(plan("""{"thing":"version android"}"""), goal))
+        assertEquals(null, Reading.of(plan("""{"destination":"phone"}""", Plan.Kind.RIDE), goal))
+        assertEquals(null, Reading.plan("short", saved))
+    }
 }

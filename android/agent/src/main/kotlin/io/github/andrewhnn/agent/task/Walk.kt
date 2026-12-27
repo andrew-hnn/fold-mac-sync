@@ -731,14 +731,16 @@ Shape: {"id": <the number of the ride, or 0>}""",
     /** Opens [line], which leads to what is wanted. */
     private fun onward(line: Screen.Item, s: Screen): Move {
         plan.at = if (s.items.any { named(it.label, wish.thing) }) 2.coerceAtMost(plan.steps.size - 1) else 1
-        trail.took(line.label, downs = scrolls)
+        val search = Guard.searches(line)
+        if (search) repeat(trail.query(line.label) - (searches - queries.size)) { if (queries.size > 1) queries.removeAt(0) }
+        trail.took(line.label, downs = scrolls, query = if (search) searches - queries.size else -1)
         tried += line.label
         if (results.isEmpty() && !Guard.searches(line) && queries.size < searches && s.items.any(Guard::searches)) results = s.items.map { it.label }.toSet()
         depth++
         scrolls = 0
         awaited = false
         searching = !line.field && OPENS_SEARCH.matches(Guard.split(line.label))
-        return if (Guard.searches(line)) Move.Type(line, queries.removeFirstOrNull() ?: wish.thing) else use(line, wish.what)
+        return if (search) Move.Type(line, queries.removeFirstOrNull() ?: wish.thing) else use(line, wish.what)
     }
 
     /** Taps [line], or types the few words that [purpose] needs into it. */

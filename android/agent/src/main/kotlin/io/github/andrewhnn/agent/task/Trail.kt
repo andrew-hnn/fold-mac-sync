@@ -6,13 +6,13 @@ import org.json.JSONObject
 /**
  * One line that was opened on the way to a goal. It is known by marks of its words, not by the words, because a line can name people:
  * [name] is the mark of what it is called, [line] that of the whole line, without numbers. [role] says which step of a ride or an order it
- * was, and [downs] how far down the page it stood.
+ * was, and [downs] how far down the page it stood. For a search field, [query] is which of the searches found something, or -1.
  */
-data class Step(val name: String, val line: String, val role: String = "", val downs: Int = 0) {
-    fun json(): JSONObject = JSONObject().put("name", name).put("line", line).put("role", role).put("downs", downs)
+data class Step(val name: String, val line: String, val role: String = "", val downs: Int = 0, val query: Int = -1) {
+    fun json(): JSONObject = JSONObject().put("name", name).put("line", line).put("role", role).put("downs", downs).put("query", query)
 
     companion object {
-        fun of(o: JSONObject) = Step(o.getString("name"), o.getString("line"), o.optString("role"), o.optInt("downs"))
+        fun of(o: JSONObject) = Step(o.getString("name"), o.getString("line"), o.optString("role"), o.optInt("downs"), o.optInt("query", -1))
         fun all(json: String): List<Step> = runCatching { JSONArray(json).let { a -> List(a.length()) { of(a.getJSONObject(it)) } } }.getOrDefault(emptyList())
     }
 }
@@ -50,11 +50,18 @@ class Trail(private val before: List<Step> = emptyList(), private val mark: (Str
         return null
     }
 
-    fun took(label: String, role: String = "", downs: Int = 0) {
-        val n = (at..(if (missed) at + 1 else at)).firstOrNull { n -> before.getOrNull(n)?.let { same(label, it) } == true }
+    private fun place(label: String) = (at..(if (missed) at + 1 else at)).firstOrNull { n -> before.getOrNull(n)?.let { same(label, it) } == true }
+
+    /** Which search worked before in the field [label], from 0. */
+    fun query(label: String) = place(label)?.let { before[it].query }?.coerceAtLeast(0) ?: 0
+
+    fun took(label: String, role: String = "", downs: Int = 0, query: Int = -1) {
+        val n = place(label)
         if (n != null) { at = n + 1; used = true; missed = false } else missed = true
         waited = false
-        taken = taken + step(label, role, downs, mark)
+        // A second search in the same field means that the first one found nothing. The field now has that search as its words, so the old marks stay.
+        val last = taken.lastOrNull()
+        taken = if (query >= 0 && last != null && last.query >= 0) taken.dropLast(1) + last.copy(query = query) else taken + step(label, role, downs, mark)?.copy(query = query)
     }
 
     /** The last line led nowhere. From here on the old way is no help. */
@@ -133,4 +140,38 @@ class Trail(private val before: List<Step> = emptyList(), private val mark: (Str
         private val DATED = Regex("(?<![\\p{L}\\p{N}])(?:(?:mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)(?![\\p{L}])|(?:january|february|march|april|june|july|august|september|october|november|december)(?![\\p{L}])" +
             "|(?:thứ|tháng|ngày) \\d|t[2-7](?![\\p{L}\\p{N}])|cn(?![\\p{L}\\p{N}])|\\d{1,2}[/:]\\d{1,2}|\\d{1,2} ?(?:am|pm)(?![\\p{L}]))", RegexOption.IGNORE_CASE)
     }
+}
+
+/**
+ * How a request was understood, so that the same words needn't be read by the model again. It holds no words, only where in the request
+ * each value of the form stands, and it only counts for exactly that request.
+ */
+object Reading {
+    /** Null when a value can't be found in [goal] as it is, for example because it comes from "About you". */
+    fun of(plan: Plan, goal: String): JSONObject? {
+        if (plan.kind != Plan.Kind.LOOKUP && plan.kind != Plan.Kind.OTHER) return null
+        fun spot(value: String): JSONArray? = goal.indexOf(value, ignoreCase = true).takeIf { it >= 0 }?.let { JSONArray().put(it).put(it + value.length) }
+        val form = JSONObject()
+        for (name in plan.filled.keys()) {
+            val value = plan.filled.opt(name)
+            if (value is JSONArray) {
+                val spots = JSONArray()
+                for (i in 0 until value.length()) value.optString(i).trim().takeIf { Wish.has(goal, it) }?.let { spots.put(spot(it) ?: return null) }
+                form.put(name, JSONObject().put("all", spots))
+            } else if (value is String) {
+                // What isn't in the request doesn't count in a [Wish] either.
+                value.trim().takeIf { it != "null" && Wish.has(goal, it) }?.let { form.put(name, spot(it) ?: return null) }
+            } else return null
+        }
+        return JSONObject().put("kind", plan.kind.name).put("form", form)
+    }
+
+    /** The plan for [goal] from what [of] kept, or null. */
+    fun plan(goal: String, saved: JSONObject): Plan? = runCatching {
+        fun words(a: JSONArray) = goal.substring(a.getInt(0), a.getInt(1))
+        val form = saved.getJSONObject("form")
+        Plan(Plan.Kind.valueOf(saved.getString("kind")), goal).also { plan ->
+            for (name in form.keys()) plan.filled.put(name, form.optJSONArray(name)?.let(::words) ?: form.getJSONObject(name).getJSONArray("all").let { all -> JSONArray(List(all.length()) { words(all.getJSONArray(it)) }) })
+        }
+    }.getOrNull()
 }
