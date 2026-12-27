@@ -62,7 +62,9 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         /** See [Node.does] and [Node.guarded]. */
         val does: String = "", val guarded: Boolean = false, val button: Boolean = false, val choice: Boolean = false,
         /** A field that the app itself calls a search. Its hint can be anything, such as "What are you looking for?". */
-        val search: Boolean = false) {
+        val search: Boolean = false,
+        /** There is a switch anywhere in it, also one that can be tapped by itself. Some of these rows open a page and some are switched by any tap, and only a few say which. */
+        val sets: Boolean = switch) {
         val target get() = tappable || field
         private val type get() = if (field) "field" else if (switch) "switch" else if (icon) "icon" else if (tappable) "button" else if (heading) "heading" else "text"
 
@@ -182,13 +184,15 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         if (n.spins || row && spinning(n)) spins = true
         val said = if (row) once(words(n)).joinToString(", ") else clean(n.text).takeIf { it !in above }.orEmpty()
         val icon = row && !n.field && said.isEmpty()
+        // Samsung's "Off, Switch, Show on Apps screen": any tap on such a row switches it, though its switch can be tapped by itself too.
+        val called = row && state(n).isNotEmpty() && said.split(", ").any(SWITCH::matches)
         val label = if (icon) Guard.split(n.name) else said
         val inside = if (row) buttons(n) else emptyList()
         // The middle of a row can lie on a button of its own, which the row's words don't name.
         val at = if (inside.none { x in it.left..it.right && y in it.top..it.bottom }) x
             else listOf(1, 7, 2, 6, 3, 5).map { n.left + (n.right - n.left) * it / 8 }.firstOrNull { p -> p in 0 until width && inside.none { p in it.left..it.right && y in it.top..it.bottom } }
-        if (at != null && label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), at ?: x, y, n.field, if (row) on(n) else n.on, icon, switch(n), label.take(TEXT) + if (row) state(n) else "", row,
-            shown = if (quiet) "" else (if (icon) label else if (row) once(seen(n)).joinToString(", ") else said(n, said)).take(TEXT) + if (row) state(n) else "", entry = entry, heading = n.heading, draft = n.field && n.filled && !TARGET.containsMatchIn(n.name), does = n.does, guarded = n.guarded, button = n.button, choice = choice(n), search = n.field && SEARCH.containsMatchIn(n.name))
+        if (at != null && label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), at ?: x, y, n.field, if (row) on(n) || called && state(n) == " (on)" else n.on, icon, called || switch(n), label.take(TEXT) + if (row) state(n) else "", row,
+            shown = if (quiet) "" else (if (icon) label else if (row) once(seen(n)).joinToString(", ") else said(n, said)).take(TEXT) + if (row) state(n) else "", entry = entry, heading = n.heading, draft = n.field && n.filled && !TARGET.containsMatchIn(n.name), does = n.does, guarded = n.guarded, button = n.button, choice = choice(n), search = n.field && SEARCH.containsMatchIn(n.name), sets = n.switch || row && holds(n))
         // The switch of a row that says its state already has nothing to add.
         if (row) inside.forEach { walk(it, inEntry = entry, quiet = it.switch && state(n).isNotEmpty() && seen(it.copy(spoken = false, text = if (it.spoken) "" else it.text)).isEmpty()) } else shown(n).forEach { walk(it, said.ifEmpty { above }, entry) }
     }
@@ -237,6 +241,8 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     /** A row with a switch or a tick box in it: tapping it can change a setting. */
     private fun switch(n: Node): Boolean = n.switch || n.children.any { !it.tappable && !it.field && switch(it) }
 
+    private fun holds(n: Node): Boolean = n.switch || n.children.any(::holds)
+
     private fun choice(n: Node): Boolean = n.choice || n.children.any { !it.tappable && !it.field && choice(it) }
 
     /** " (on)" or " (off)" for a row with one switch in it. Many apps only draw that. */
@@ -253,6 +259,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
     companion object {
         /** What the brackets in [Item.line] mean. */
         const val LEGEND = "[n] is the number of a line that can be tapped. {...} says what the line is. (...) is extra information, such as (selected) or (on)."
+        private val SWITCH = Regex("switch|toggle|công tắc|nút (?:chuyển|gạt|bật[ /]?tắt)", RegexOption.IGNORE_CASE)
         private val STATE = Regex(" \\((?:on|off)\\)$")
         private const val LABEL = 90
         /** Names in the code for the field of a search or of a place, whose old text may go. */

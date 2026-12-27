@@ -142,8 +142,8 @@ Installing an app is a last tap for the user, like booking.
 
 A lookup asks something an app can show, such as today's schedule. On each screen Gemma is first asked whether the answer is there
 already, Then code reads the page down to its end
-and joins the parts, and Gemma answers from all of it at once. A lookup only looks: rows with a switch, buttons that end a task and text fields
-that aren't a search are blocked for both models. An installed web app (WebAPK) shows its pages in a browser's window, so that browser's window counts as the app's.
+and joins the parts, and Gemma answers from all of it at once. A question ("is Do not disturb on") is always a lookup, whatever the model calls it. A lookup only looks: rows with a switch anywhere in them, buttons that end a task and text fields
+that aren't a search are blocked for both models. In other tasks such a row may open a page, unless it calls itself a switch, and if the tap switched it after all, Agent stops and says so. An installed web app (WebAPK) shows its pages in a browser's window, so that browser's window counts as the app's.
 
 **Ways that worked.** When a task ends right, Agent remembers what it opened on the way (`Trail`, `Trails`), and next time code goes that way
 without asking Gemma. It isn't a replay of taps: `Walk` still runs, and the known line only stands in for the question "which line leads there?".
