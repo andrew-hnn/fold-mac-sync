@@ -37,9 +37,9 @@ object Actions {
     /** "GrabBike" names Grab. */
     private val JOINED = Regex("(?<=\\p{Ll})(?=\\p{Lu})")
 
-    /** The [app] with another one that shows some of its pages: a browser for an installed web app, Samsung's Device care and the search for Settings. */
+    /** The [app] with another one that shows some of its pages: a browser for an installed web app, Samsung's Device care, its Modes (with Do not disturb) and the search for Settings. */
     fun web(ctx: Context, app: String): Pair<String, Set<String>>? = when {
-        app == "com.android.settings" -> app to setOf("com.samsung.android.lool", "com.android.settings.intelligence")
+        app == "com.android.settings" -> app to setOf("com.samsung.android.lool", "com.android.settings.intelligence", "com.samsung.android.app.routines")
         app.startsWith("org.chromium.webapk.") -> runCatching {
             ctx.packageManager.getApplicationInfo(app, PackageManager.GET_META_DATA).metaData?.getString("org.chromium.webapk.shell_apk.runtimeHost")
         }.getOrNull()?.let { app to setOf(it) }
