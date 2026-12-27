@@ -69,14 +69,17 @@ class Chips(private val ctx: Context, private val pause: () -> String?, private 
     private suspend fun watch() {
         var before = ""
         var misses = 0
+        /** How often the page in front couldn't be read since the cursor came here. */
+        var blank = 0
         while (true) {
             currentCoroutineContext().ensureActive()
             // Agent types too while it works, and then a suggestion would only be in its way.
             val work = Work.now.value
             if (!Suggest.wanted(ctx) || !Suggest.allowed(ctx) || pause() != null || work.goal.isNotEmpty() && work.outcome == null) { drop(); before = ""; delay(3_000); continue }
             try {
-                val now = phone.field(before, if (before.isEmpty()) 5_000 else 1_000)
+                val now = phone.field(before, if (before.isEmpty()) 5_000 else if (stale && resting == null && up == null) SOON_MS else 1_000)
                 val fresh = now != before
+                if (fresh) blank = 0
                 before = now
                 val spot = Spot.of(now)
                 if (spot == null || resting?.same(spot) == false) resting = null
@@ -85,7 +88,8 @@ class Chips(private val ctx: Context, private val pause: () -> String?, private 
                 // The keyboard is still moving it.
                 if (phone.field(now, 250) != now) { stale = true; continue }
                 stale = false
-                look(spot, now)
+                // Right after a move, the page can still be loading.
+                if (!look(spot, now) && ++blank < 4) stale = true
                 misses = 0
             } catch (e: IllegalStateException) {
                 // Between two pages there can be nothing to read.
@@ -113,15 +117,16 @@ class Chips(private val ctx: Context, private val pause: () -> String?, private 
         true
     }
 
-    private suspend fun look(spot: Spot, now: String) {
-        if (spot.app in Suggest.quiet(ctx) || spot.app in Memory.leftOut(ctx)) return
+    /** Looks for a suggestion and shows it. False when the page in front couldn't be read. */
+    private suspend fun look(spot: Spot, now: String): Boolean {
+        if (spot.app in Suggest.quiet(ctx) || spot.app in Memory.leftOut(ctx)) return true
         // The same reading as for the memory, so a private page or window gets no suggestion either.
-        val page = RecallService.read(ctx, phone).page?.takeIf { it.app == spot.app } ?: return
-        if (Fit.kinds(spot, page.label).isEmpty()) return
+        val page = RecallService.read(ctx, phone).page?.takeIf { it.app == spot.app } ?: return false
+        if (Fit.kinds(spot, page.label).isEmpty()) return true
         val out = Memory.leftOut(ctx)
-        val cue = Cues.find(page, Memory.of(ctx)) { from, clue -> from.app !in out && !done(clue.text, page.time) && Fit.takes(spot, page.label, clue) } ?: return
+        val cue = Cues.find(page, Memory.of(ctx)) { from, clue -> from.app !in out && !done(clue.text, page.time) && Fit.takes(spot, page.label, clue) } ?: return true
         // That took a moment.
-        if (phone.field(now, 0) != now) { stale = true; return }
+        if (phone.field(now, 0) != now) { stale = true; return true }
         withContext(Dispatchers.Main) {
             val u = Up(spot, page.label, cue)
             // Too small to hold it.
@@ -135,6 +140,7 @@ class Chips(private val ctx: Context, private val pause: () -> String?, private 
             }
             shown()
         }
+        return true
     }
 
     private fun place(u: Up) {
@@ -205,6 +211,8 @@ class Chips(private val ctx: Context, private val pause: () -> String?, private 
     private companion object {
         const val TAG = "AgentSuggest"
         const val AGAIN_MS = 24 * 3_600_000L
+        /** The wait before another look, when the last one came too early. */
+        const val SOON_MS = 300
         const val UNDO_MS = 5_000L
     }
 }
