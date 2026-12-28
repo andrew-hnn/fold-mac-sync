@@ -1,0 +1,60 @@
+# How people say it in Vietnamese. The signs are explained in en.txt. Words also count without their accents.
+[on]
+bật|mở _
+kích hoạt _
+chuyển sang _
+[off]
+tắt|ngắt _
+[ask]
+[có] [đang] [được] bật|tắt|mở|on|off _ không|chưa
+_ [có] [đang] [được] bật|tắt|mở|on|off không|chưa
+_ [có] [đang] bật|mở hay tắt
+[state on]
+_ ổn|ôn
+[skip]
+giúp tôi|mình
+giùm
+chế độ
+lên
+trên|của máy [này|tôi|mình|của tôi|của mình]
+trên|của điện thoại [này|tôi|mình|của tôi|của mình]
+hiện tại
+bây giờ
+vậy|nhỉ|thế
+[more]
+và|rồi|khi|nếu|lúc|giờ|phút|sau|trước|đến|tới|trong|mỗi|vì|đừng
+tại sao
+cài đặt
+trang
+[BATTERY]
+[siêu] tiết kiệm pin|điện
+[siêu] tiết kiệm năng lượng
+[WIFI]
+wi fi
+wifi
+[BLUETOOTH]
+bluetooth
+[DISTURB]
+không|đừng làm phiền
+[DARK]
+chế độ tối
+giao diện tối
+nền tối
+[not DARK]
+chế độ sáng
+giao diện sáng
+nền sáng
+[PLANE]
+máy bay
+[DATA]
+dữ liệu di động
+dữ liệu mạng
+4g
+[LOCATION]
+[dịch vụ] vị trí
+[dịch vụ] định vị
+gps
+[ROTATE]
+[tự động|tự] xoay [màn hình] [tự động]
+[NFC]
+nfc

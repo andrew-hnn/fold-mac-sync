@@ -61,6 +61,24 @@ class EarsTest {
         assertNull(gemma("order me a coffee", "none", "none"))
     }
 
+    @Test fun oneLanguageAndOwnWords() {
+        val english = Dictionary(listOf("en"))
+        assertEquals(Set(Switch.WIFI, true), english.command("turn on wi fi"))
+        assertNull(english.command("bật wifi"))
+        val mine = Dictionary(listOf("vi", "en"), mapOf(Switch.BATTERY to listOf("Eco-mode", "chế độ đi học")))
+        assertEquals(Set(Switch.BATTERY, true), mine.command("turn on eco mode"))
+        assertEquals(Set(Switch.BATTERY, false), mine.command("tat che do di hoc"))
+        assertEquals(Set(Switch.DARK, false), mine.command("bật chế độ sáng"))
+        assertTrue("bật battery saver" in mine.hints && "turn on Eco-mode" in mine.hints)
+    }
+
+    /** "Có" and "không" make a question, and neither may get lost. */
+    @Test fun vietnameseQuestions() {
+        for (s in listOf("có đang bật wifi không", "wifi có bật không", "wifi đang bật hay tắt")) assertEquals(s, Set(Switch.WIFI, null), Commands.setting(s))
+        assertNull(Commands.setting("có bật wifi"))
+        assertNull(Commands.setting("bật wifi và bluetooth"))
+    }
+
     @Test fun nothingHeard() {
         assertNull(Ears.read("""{"heard": "", "setting": "Wi-Fi", "state": "on"}""", emptyList()))
         assertNull(Ears.read("""{"heard": "the request as it was spoken", "setting": "Wi-Fi", "state": "on"}""", emptyList()))

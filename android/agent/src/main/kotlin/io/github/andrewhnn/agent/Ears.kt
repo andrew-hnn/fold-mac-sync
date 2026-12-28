@@ -15,21 +15,22 @@ object Ears {
     /** The setting that was meant, from the texts of each listener, the likeliest first. Null when it is none, or nobody can tell. */
     fun together(heard: List<List<String>>): Heard? {
         val best = heard.mapNotNull { it.firstOrNull() }
-        val full = heard.flatten().firstNotNullOfOrNull { t -> Commands.setting(t)?.takeUnless { Commands.bare(t) }?.let { Heard(t, it) } }
+        val full = heard.flatten().firstNotNullOfOrNull { t -> Commands.setting(t)?.takeUnless { bare(t) }?.let { Heard(t, it) } }
         if (full != null) {
             val meant = full.command as Command.Set
-            val more = best.filter { more(it) || Commands.setting(it).let { other -> other != null && !Commands.bare(it) && other != meant } }
+            val more = best.filter { more(it) || Commands.setting(it).let { other -> other != null && !bare(it) && other != meant } }
             // The one who heard more is right, and then it isn't a simple command.
             return if (meant.on == null || more.isEmpty()) full else Heard(more.maxBy { it.length }, null, whole = true)
         }
         if (best.any(::more)) return null
-        for (a in best) for (b in best) if (a !== b) Commands.halves(a, b)?.let { return Heard("$a $b", it) }
+        for (a in best) for (b in best) if (a !== b) Words.now.halves(Commands.normalize(a), Commands.normalize(b))?.let { return Heard("$a $b", it) }
         return null
     }
 
     /** Whether [text] has a time, a condition or a second wish next to the name of a setting. */
-    private fun more(text: String) = MORE.containsMatchIn(Commands.unnamed(text))
-    private val MORE = Regex("\\d|(?<![\\p{L}])(?:and|then|when|if|unless|until|after|before|at|in|for|my|every|because|why|how|don t|và|rồi|khi|nếu|lúc|giờ|phút|sau|trước|đến|tới|trong|mỗi|tại sao|vì|not|never|đừng|settings?|cài đặt|page|trang|app)(?![\\p{L}])")
+    private fun more(text: String) = Words.now.more(Commands.normalize(text))
+    /** "Bluetooth off" typed is a wish. Spoken, it can be all that is left of a question. */
+    private fun bare(text: String) = Words.now.bare(Commands.normalize(text))
 
     private const val NONE = "none"
     private const val ASK = "ask"
@@ -55,9 +56,9 @@ Reply with one JSON object that has these three fields."""
         val switch = Switch.entries.firstOrNull { it.label.equals(said.optString("setting").trim(), ignoreCase = true) }
         val state = said.optString("state").trim().lowercase()
         val fits = switch != null && (heard.mapNotNull { it.firstOrNull() } + text).none(::more) && text.split(' ').size <= WORDS && when (state) {
-            "on" -> Commands.wish(text) == true
-            "off" -> Commands.wish(text) == false
-            ASK -> Commands.asks(text)
+            "on" -> Words.now.wish(Commands.normalize(text)) == true
+            "off" -> Words.now.wish(Commands.normalize(text)) == false
+            ASK -> Words.now.asks(Commands.normalize(text))
             else -> false
         }
         return Heard(text, if (fits) Command.Set(switch!!, when (state) { "on" -> true; "off" -> false; else -> null }) else null)

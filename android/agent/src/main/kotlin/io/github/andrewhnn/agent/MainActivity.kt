@@ -73,7 +73,9 @@ import io.github.andrewhnn.agent.ui.ServicePage
 import io.github.andrewhnn.agent.ui.ServicesPage
 import io.github.andrewhnn.agent.ui.Setup
 import io.github.andrewhnn.agent.ui.SetupActions
+import io.github.andrewhnn.agent.ui.OwnWords
 import io.github.andrewhnn.agent.ui.SetupPage
+import io.github.andrewhnn.agent.ui.WordsPage
 import io.github.andrewhnn.agent.ui.SignIn
 import io.github.andrewhnn.agent.ui.SignInPage
 import io.github.andrewhnn.agent.ui.Swap
@@ -124,6 +126,7 @@ class MainActivity : ComponentActivity() {
         const val TESTS = "tests"
         const val SERVICES = "services"
         const val SUGGEST = "suggest"
+        const val WORDS = "words"
     }
 }
 
@@ -131,7 +134,7 @@ class MainActivity : ComponentActivity() {
 private data class Place(val page: String, val shown: Long? = null) {
     val depth get() = when (page) {
         MainActivity.HOME -> 0
-        MainActivity.SIGN_IN, MainActivity.TESTS, MainActivity.SERVICES, MainActivity.SUGGEST -> 2
+        MainActivity.SIGN_IN, MainActivity.TESTS, MainActivity.SERVICES, MainActivity.SUGGEST, MainActivity.WORDS -> 2
         else -> 1
     }
 }
@@ -205,7 +208,7 @@ private fun Pages(intent: Intent) {
         override fun about() { page = MainActivity.ABOUT }
         override fun setup() { page = MainActivity.SETUP }
     }
-    val before = if (page == MainActivity.SIGN_IN && request == null || page == MainActivity.TESTS || page == MainActivity.SERVICES || page == MainActivity.SUGGEST) MainActivity.SETUP else MainActivity.HOME
+    val before = if (page == MainActivity.SIGN_IN && request == null || page == MainActivity.TESTS || page == MainActivity.SERVICES || page == MainActivity.SUGGEST || page == MainActivity.WORDS) MainActivity.SETUP else MainActivity.HOME
     val back = { page = before }
     // On the big screen a task is beside the list, on the first page, and going back leaves Agent there.
     val place = if (page != MainActivity.TASK) Place(page) else if (wide) Place(MainActivity.HOME) else Place(page, shown)
@@ -248,6 +251,7 @@ private fun Pages(intent: Intent) {
                 MainActivity.SIGN_IN -> GeminiSignIn(back, narrow)
                 MainActivity.TESTS -> TestsPage(intent, full)
                 MainActivity.SERVICES -> ServicePages(back, narrow)
+                MainActivity.WORDS -> OwnNames(back, narrow)
                 MainActivity.SUGGEST -> SuggestScreen({ page = MainActivity.RECALL }, back, narrow)
                 MainActivity.TASK -> Task(at.shown, full, back)
                 else -> kept.SaveableStateProvider(MainActivity.HOME) { if (wide) Row(full) {
@@ -290,7 +294,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
             assistant = ctx.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT),
         )
     }
-    var setup by remember { mutableStateOf(lastSetup.copy(hidden = TaskService.hidden(ctx), names = GlanceWidget.names(ctx)).now()) }
+    var setup by remember { mutableStateOf(lastSetup.copy(hidden = TaskService.hidden(ctx), names = GlanceWidget.names(ctx), speaks = Speaking.languages(ctx)).now()) }
     lastSetup = setup
     var speechNews by remember { mutableStateOf("") }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) ctx.go(ctx.settings()) }
@@ -312,6 +316,8 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
         override fun contacts() = permission.launch(Manifest.permission.READ_CONTACTS)
         override fun calendar() = permission.launch(Manifest.permission.READ_CALENDAR)
         override fun notifications() = permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        override fun speaks(language: String, on: Boolean) { Speaking.use(ctx, language, on); setup = setup.copy(speaks = Speaking.languages(ctx)) }
+        override fun words() = open(MainActivity.WORDS)
         override fun vietnamese() = Speech.download(ctx, Speech.VIETNAMESE) { speechNews = it }
         override fun screenControl() { if (Phone.running()) Phone.askPermission() else ctx.packageManager.getLaunchIntentForPackage(Phone.SHIZUKU)?.let(ctx::go) }
         override fun hidden(on: Boolean) { TaskService.setHidden(ctx, on); setup = setup.copy(hidden = on) }
@@ -346,6 +352,13 @@ private fun GeminiSignIn(onBack: () -> Unit, modifier: Modifier) {
 }
 
 /** The services, and the one that the user opened. */
+@Composable
+private fun OwnNames(onBack: () -> Unit, modifier: Modifier) {
+    val ctx = LocalContext.current
+    var names by remember { mutableStateOf(Speaking.words(ctx)) }
+    WordsPage(Switch.entries.map { OwnWords(it.name, it.label, names[it].orEmpty()) }, { id, all -> Speaking.name(ctx, Switch.valueOf(id), all); names = Speaking.words(ctx) }, onBack, modifier)
+}
+
 @Composable
 private fun ServicePages(onBack: () -> Unit, modifier: Modifier) {
     val ctx = LocalContext.current

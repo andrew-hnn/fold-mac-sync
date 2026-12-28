@@ -97,7 +97,7 @@ fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit, size: Dp 
 }
 
 @Composable
-fun Toggle(on: Boolean, onChange: (Boolean) -> Unit) = Switch(on, onChange, thumbContent = if (on) ({ Icon(Icons.Check, null, Modifier.size(SwitchDefaults.IconSize)) }) else null)
+fun Toggle(on: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) = Switch(on, onChange, enabled = enabled, thumbContent = if (on) ({ Icon(Icons.Check, null, Modifier.size(SwitchDefaults.IconSize)) }) else null)
 
 /** The title row of a page. */
 @Composable

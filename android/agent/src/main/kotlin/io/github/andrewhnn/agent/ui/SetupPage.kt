@@ -28,6 +28,8 @@ data class Setup(
     val notifications: Boolean = false,
     val vietnamese: Boolean? = null,
     val english: Boolean? = null,
+    /** The languages that the user speaks to Agent, such as "vi". */
+    val speaks: Set<String> = emptySet(),
     /** What the download of Vietnamese says, empty when there is none. */
     val speechNews: String = "",
     val shizukuRuns: Boolean = false,
@@ -52,6 +54,8 @@ interface SetupActions {
     fun calendar()
     fun notifications()
     fun vietnamese()
+    fun speaks(language: String, on: Boolean)
+    fun words()
     fun screenControl()
     fun hidden(on: Boolean)
     fun gemini()
@@ -72,8 +76,9 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp), Arrangement.spacedBy(18.dp)) {
             Group("Apps, timers and calls") {
                 Line("Microphone", if (setup.wake) "Listens for “Okay Agent” while the phone is unlocked" else "Listens only when you ask") { State(setup.mic, "On", "Allow", on::mic) }
-                Line("Vietnamese", setup.speechNews.ifEmpty { "Speech to text on this phone" }) { State(setup.vietnamese, "Ready", "Download", on::vietnamese) }
-                Line("English", if (setup.english == false) "Download it in Android’s speech settings" else "Speech to text on this phone") { if (setup.english != false) Ready("Ready", known = setup.english == true) }
+                Line("Vietnamese", setup.speechNews.ifEmpty { "Speech to text on this phone" }) { if (setup.vietnamese != false) Speaks("vi", setup, on) else State(false, "Ready", "Download", on::vietnamese) }
+                Line("English", if (setup.english == false) "Download it in Android’s speech settings" else "Speech to text on this phone") { if (setup.english != false) Speaks("en", setup, on) }
+                Line("Your words", "Your own names for the phone’s settings", onClick = on::words) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = LocalLook.current.soft) }
                 Line("Contacts", "So it knows who you mean. Names stay on this phone.") { State(setup.contacts, "On", "Allow", on::contacts) }
                 Line("Calendar", "Answers questions about your day, and finds the place of an event. It’s only read, on this phone.") { State(setup.calendar, "On", "Allow", on::calendar) }
             }
@@ -116,6 +121,10 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
         }
     }
 }
+
+/** The last language can't be turned off, or Agent would hear nothing. */
+@Composable
+private fun Speaks(language: String, setup: Setup, on: SetupActions) = Toggle(language in setup.speaks, enabled = setup.speaks != setOf(language)) { on.speaks(language, it) }
 
 /** Shows that something is [done], or the button that does it. */
 @Composable
