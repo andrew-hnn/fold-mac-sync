@@ -57,6 +57,11 @@ interface IPhoneService {
     /** Puts text in the place of was, in the one field of app on the real screen that has it once. False when there is no such field, or it kept the old text. */
     boolean replace(String app, String was, String text) = 17;
 
+    /** Turns a setting, the name of a Switch, on or off. */
+    void turn(String setting, boolean on) = 20;
+    /** 1 when that setting is on, 0 when it is off, -1 when the phone doesn't say. */
+    int state(String setting) = 21;
+
     /** Shizuku calls this to end the process. */
     void destroy() = 16777114;
 }
