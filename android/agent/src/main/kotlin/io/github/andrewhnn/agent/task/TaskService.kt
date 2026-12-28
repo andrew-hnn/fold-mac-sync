@@ -490,6 +490,7 @@ class TaskService : Service() {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun work(asked: String, small: Boolean, thinking: Int, npu: Boolean): String {
+        val clears = Trails.clears
         // Agent's page lets the user choose the app first. A request from elsewhere can come without one.
         val fitting = if (Actions.appIn(this, asked) == null) choices(this, asked)?.second.orEmpty() else emptyList()
         val goal = fitting.singleOrNull()?.let { Purpose.on(asked, it) } ?: asked
@@ -517,7 +518,7 @@ class TaskService : Service() {
                 // The same words again needn't be read again. This way has no kind, see [Trail.key].
                 val plan = Trails.plan(this@TaskService, trailId(Plan.Kind.OTHER, goal, packageName, label), goal)?.also { say("The same request as before") }
                     ?: Plan.make(goal, label, Profile.sorted(this@TaskService, ask), ask)
-                val trail = Trails.get(this@TaskService, trailId(plan.kind, goal, packageName, label, plan.filled.optString("vehicle")))
+                val trail = Trails.get(this@TaskService, trailId(plan.kind, goal, packageName, label, plan.filled.optString("vehicle")), goal)
                 // These always have questions, so it loads while the app opens, which takes about as long. Only a way that is known can do without.
                 if (plan.kind == Plan.Kind.LOOKUP || plan.kind == Plan.Kind.OTHER && !trail.known) load.start()
                 toEvent(plan, ask)
@@ -531,9 +532,12 @@ class TaskService : Service() {
                     try {
                         val (plan, walk) = planned.await()
                         plan.onStep = ::progress
+                        val id = trailId(plan.kind, goal, packageName, label, plan.filled.optString("vehicle"))
+                        // Also for a task that the user stops because it goes the wrong way.
+                        if (walk?.trail?.known == true) Work.update { it.copy(trail = id) }
                         step(if (walk?.trail?.known == true) "Working in $label, the way I know" else "Working in $label")
                         if (walk != null) walk.run(packageName, hands).let {
-                            learn(trailId(plan.kind, goal, packageName, label, plan.filled.optString("vehicle")), walk.trail.after(it, walk.lost), plan)
+                            learn(id, clears, walk.trail.after(it, walk.lost), plan, walk.trail.whole)
                             Done(it, walk.acts, walk.options, plan.kind, walk.lost)
                         }
                         else Done(Task(about, packageName, hands, plan, { rules, situation -> Gemma.decide(engine(), rules, situation, thinking = thinking) }, ::say).run())
@@ -551,15 +555,16 @@ class TaskService : Service() {
     private fun trailId(kind: Plan.Kind, goal: String, app: String, label: String, vehicle: String = "") = Trails.mark(this)(Trail.key(kind, goal, app, label, vehicle))
 
     /** Remembers the [steps] of a task that ended right, see [Trail.after]. */
-    private fun learn(id: String, steps: List<Step>?, plan: Plan? = null) {
+    private fun learn(id: String, clears: Int, steps: List<Step>?, plan: Plan? = null, whole: Boolean = false) {
         if (stopped) return
-        val known = Trails.set(this, id, steps, plan)
+        val known = clears == Trails.clears && Trails.set(this, id, steps, plan, whole)
         if (steps != null) say(if (known) "Remembered a way of ${steps.size} steps" else "No way to remember")
         Work.update { it.copy(trail = if (known) id else "") }
     }
 
     /** agy gets the whole task and the phone tools. Google's terms don't allow using it as a bare model for our own loop. */
     private suspend fun askGemini(goal: String, model: String): String {
+        val clears = Trails.clears
         val (label, packageName) = Actions.appFor(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
         Phone.problem()?.let { return it }
         // Whoever started it.
@@ -586,7 +591,7 @@ class TaskService : Service() {
             // A task that ended in another way ended with a sentence of Agent's.
             Work.update { it.copy(markdown = tools.ended?.startsWith("Answer: ") ?: true) }
             // Next time Gemma goes the way that Gemini found. Rides and orders have steps of their own, which Gemini's taps don't tell.
-            if (tools.kind == Plan.Kind.LOOKUP || tools.kind == Plan.Kind.OTHER) tools.ended?.takeIf(Trail::right)?.let { learn(trailId(tools.kind, goal, packageName, label), Trail.of(tools.acts, Trails.mark(this))) }
+            if (tools.kind == Plan.Kind.LOOKUP || tools.kind == Plan.Kind.OTHER) tools.ended?.takeIf(Trail::right)?.let { learn(trailId(tools.kind, goal, packageName, label), clears, Trail.of(tools.way, Trails.mark(this), goal).ifEmpty { null }) }
             Done(tools.ended ?: reply?.optString("response")?.ifBlank { null } ?: "Gemini gave no answer. ${reply?.optString("error").orEmpty()}", tools.acts, tools.options, tools.kind)
         }
     }

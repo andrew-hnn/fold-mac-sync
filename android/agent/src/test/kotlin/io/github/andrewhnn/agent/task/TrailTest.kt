@@ -246,4 +246,103 @@ class TrailTest {
         assertEquals(null, Reading.of(plan("""{"destination":"phone"}""", Plan.Kind.RIDE), goal))
         assertEquals(null, Reading.plan("short", saved))
     }
+
+    /** What is kept after opening [labels] for [goal]. */
+    private fun keeps(vararg labels: String, goal: String = "", role: String = "") = Trail(mark = mark, goal = goal).let { t -> labels.forEach { t.took(it, role) }; t.after("Answer: x", false)?.size ?: 0 }
+    private fun follows(kept: String, shown: String): Boolean {
+        val steps = Trail(mark = mark).let { it.took(kept); it.after("Answer: x", false)!! }
+        return Trail(steps, mark).next(listOf(Screen.Item(1, shown, 1, 1, field = false, on = false, icon = false))) != null
+    }
+
+    @Test fun keepsOnlyLinesThatStayTheSame() {
+        // A day, a price, a number alone, and words that belong to whatever stands above them.
+        for (line in listOf("12", "May 12", "12 May", "Bún chả, 45.000đ", "See all", "Xem tất cả", "Next", "Edit")) assertEquals(line, 1, keeps("Account", line, "Terms"))
+        assertEquals(2, keeps("Account", "Maybe later list"))
+        assertEquals(0, keeps("12 Main Street, District 1", role = "home"))
+    }
+
+    @Test fun looksUpTheNewestEachTime() {
+        assertEquals(1, keeps("Orders", "Shoes from the market", goal = "what is my latest order"))
+        assertEquals(1, keeps("Orders", "Order 12, shoes", "Receipt", goal = "đơn hàng mới nhất của tôi"))
+        assertEquals(2, keeps("Orders", "Shoes from the market", goal = "what is in my shoes order"))
+        assertEquals(1, Trail.of(listOf(Act.Tap("Orders"), Act.Tap("Shoes")), mark, "my last order").size)
+    }
+
+    @Test fun takesNoLineWithAnotherNumberInItsName() {
+        assertFalse(follows("Phone 128GB, black", "Phone 256GB, black"))
+        assertFalse(follows("Lan, 0901234567", "Lan, 0907654321"))
+        assertTrue(follows("Battery 76%", "Battery 12%"))
+        assertTrue(follows("Statements, 3 new", "Statements, 7 new"))
+    }
+
+    @Test fun keepsTheWholeWayAfterAShortcut() {
+        val steps = Trail(mark = mark).let { it.took("Account"); it.took("Statements"); it.after("Answer: x", false)!! }
+        // The app was on the page already, or halfway there.
+        assertEquals(null, Trail(steps, mark).after("Answer: x", false))
+        assertEquals(null, Trail(steps, mark).also { it.took("Statements") }.after("Answer: x", false))
+        // A line that led nowhere is really gone.
+        assertEquals(1, Trail(steps, mark).also { it.took("Account"); it.dead("Account"); it.took("Statements") }.after("Answer: x", false)!!.size)
+    }
+
+    @Test fun forgetsAWayThatDidNotEndWell() {
+        val steps = Trail(mark = mark).let { it.took("Account"); it.after("Answer: x", false)!! }
+        assertEquals(emptyList<Step>(), Trail(steps, mark).after("Answer: The page doesn't say.", true))
+        assertEquals(emptyList<Step>(), Trail(steps, mark).also { it.out() }.after("Stopped, because another app came to the front.", false))
+        // Not a find, but no proof against the old way either.
+        assertEquals(null, Trail(steps, mark).also { it.took("Help") }.after("Answer: The page doesn't say.", false))
+        assertEquals(null, Trail(mark = mark).after("Answer: The page doesn't say.", true))
+    }
+
+    @Test fun doesNotOfferTheRefusedLineAgain() {
+        val steps = run(App(pages, links), Model("Account", "Statements")).third!!
+        val other = pages + ("account" to page("Profile picture", "Statements, 3 new", "Spending", "Terms")) + ("spending" to statements)
+        val app = App(other, links + ("Spending" to "spending"))
+        val walk = Walk(lookup(), Model("Account", "Statements", "Spending"), {}, trail = Trail(emptyList(), mark, listOf(steps.last())), settleMs = 320)
+        assertEquals("Answer: Total 120 paid", runBlocking { walk.run("app", app) })
+        assertEquals(listOf("Account", "Spending"), app.taps)
+    }
+
+    @Test fun leavesTheLastButtonToTheUser() {
+        val steps = Trail(mark = mark).let { it.took("Account"); it.took("Pay now"); it.after("Answer: x", false)!! }
+        val app = App(pages + ("account" to page("Pay now", "Profile picture", "Language", "Terms")), links)
+        val (end, _, _) = run(app, Model(), steps, Plan(Plan.Kind.OTHER, "open my statements").also { it.filled = JSONObject("""{"thing":"statements"}""") })
+        assertFalse(app.taps.toString(), "Pay now" in app.taps)
+        assertFalse(end, "Pay now" in end)
+    }
+
+    @Test fun passesAPopUpThatIsGoneWithoutAsking() {
+        val steps = Trail(mark = mark).let { it.took("Close the tour"); it.took("Account"); it.took("Statements, 3 new"); it.after("Answer: x", false)!! }
+        val model = Model()
+        val app = App(pages, links)
+        val (end, _, _) = run(app, model, steps)
+        assertEquals("Answer: Total 120 paid", end)
+        assertEquals(listOf("Account", "Statements, 3 new"), app.taps)
+        assertEquals(0, model.led)
+    }
+
+    @Test fun tellsWordsApartByTheirAccents() {
+        fun key(goal: String) = Trail.key(Plan.Kind.LOOKUP, goal, "app", "X")
+        assertTrue(key("danh sách bạn") != key("danh sách bán"))
+        // The same letters, written in two ways.
+        assertEquals(key("danh sách bạn"), key(java.text.Normalizer.normalize("danh sách bạn", java.text.Normalizer.Form.NFD)))
+    }
+
+    @Test fun readsDamagedSteps() {
+        assertEquals(10, Step.all("""[{"name":"a","line":"b","downs":99999}]""").single().downs)
+        assertEquals(0, Step.all("""[{"name":"a","line":"b","downs":-5}]""").single().downs)
+    }
+
+    @Test fun remembersOnlyWhatGeminiGotSomewhereWith() {
+        val tools = PhoneTools("app", App(pages, links), "how much did I spend") {}
+        tools.call("classify", JSONObject("""{"kind":"lookup"}"""))
+        val first = tools.call("fill_in", JSONObject().put("form", """{"thing":"spend"}"""))
+        fun id(page: String, label: String) = page.lines().first { label in it }.substringAfter("[").substringBefore("]").toInt()
+        fun tap(page: String, label: String) = tools.call("tap", JSONObject().put("id", id(page, label)))
+        // Neither does anything.
+        val same = tap(first, "Help")
+        tools.call("back", JSONObject())
+        val account = tap(same, "Account")
+        tap(account, "Statements")
+        assertEquals(listOf(Act.Tap("Account"), Act.Tap("Statements, 3 new")), tools.way)
+    }
 }
