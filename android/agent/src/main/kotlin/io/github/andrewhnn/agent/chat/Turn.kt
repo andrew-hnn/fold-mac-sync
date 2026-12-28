@@ -38,7 +38,8 @@ data class Turn(
             return Turn(
                 o.getLong("id"), o.getString("asked"), o.getString("text"), done = true,
                 trouble = if (done) o.optString("trouble").ifEmpty { null } else if (work == null) CLOSED else null,
-                work = if (done) work else work?.copy(outcome = Outcome.Failed(CLOSED)),
+                // A finished task whose app still waited for the user has its answer already.
+                work = if (done || !work?.outcome?.text.isNullOrEmpty()) work else work?.copy(outcome = Outcome.Failed(CLOSED)),
             )
         }
 

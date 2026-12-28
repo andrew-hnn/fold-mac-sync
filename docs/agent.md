@@ -245,7 +245,8 @@ A new request is first looked at alone, so simple commands take no longer than b
 Only the whole request goes on, never the chat. What repeats an action or comes from Gemma waits for a tap on the card, also when it is a simple command; only questions that Agent answers itself run at once.
 Gemini never gets what was only on the phone: code compares the words (`Refer.read`). Those that come from an answer of the phone, or from a private question, make the request `local`, and then Gemma works alone
 (`Work.local`, kept in the history too). A name that is a common word too, such as An, Long or Mai, only counts as known where it stands with a capital. A general question that goes back to the phone's own turns isn't sent; Agent says so and asks for a whole question. The same goes
-for a follow-up to one of the phone's turns that Gemma can't read, because it is busy, missing or fails. Turns that were stopped or failed before an answer don't count as the last one. In a chat where the last answer is Gemini's, a general follow-up
+for a follow-up to one of the phone's turns that Gemma can't read, because it is busy, missing or fails. Right after a
+private answer code alone decides (`Refer.guarded`): a question with "it" or "that", one that names nothing ("who's coming?") and one with a word of that answer never go to Gemini, whatever Gemma wrote. Turns that were stopped or failed before an answer don't count as the last one. In a chat where the last answer is Gemini's, a general follow-up
 goes to Gemini, which doesn't know what the phone answered before. None of this has run on a phone yet.
 
 ## Photos

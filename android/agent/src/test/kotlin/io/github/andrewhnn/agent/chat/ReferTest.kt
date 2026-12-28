@@ -245,6 +245,20 @@ class ReferTest {
         assertFalse(Refer.near("why is the day after Thursday called Friday?", calendar))
     }
 
+    @Test fun `what goes back to a private answer never reaches Gemini, whatever Gemma makes of it`() {
+        val calendar = did("when is my next event", "Fri 1 Jan, 14:00: Interview, Vincom")
+        for (s in listOf("how long does it last?", "how long will that take to finish", "who's coming?", "and what should I bring?", "when does the interview end?", "nó kéo dài bao lâu", "cái đó mất bao lâu", "where?"))
+            for (reply in listOf(s, "How long is it?", ""))
+                assertTrue("$s, $reply", Refer.guarded(Refer.read(JSONObject().put("request", reply).toString(), s, listOf(calendar)) { true }, s, calendar.work!!).phone)
+        for (s in listOf("why is the sky blue?", "what's the weather?", "who won the world cup?")) assertFalse(s, Refer.guarded(Request(s), s, calendar.work!!).phone)
+    }
+
+    @Test fun `a finished task keeps its answer when Agent is closed before its app`() {
+        fun closed(outcome: Outcome?) = Turn.of(JSONObject(Turn(1, "mails", work = Work("mails", outcome = outcome)).json().toString()))
+        assertEquals(Outcome.Answer("Two mails."), closed(Outcome.Answer("Two mails.")).work!!.outcome)
+        assertTrue(closed(null).work!!.outcome is Outcome.Failed && closed(null).done)
+    }
+
     @Test fun `a turn that nothing came of counts for nothing`() {
         assertFalse(Turn(1, "who is it with?", trouble = "Stopped.", done = true).answered)
         assertFalse(Turn(1, "who is it with?", reading = true).answered)
