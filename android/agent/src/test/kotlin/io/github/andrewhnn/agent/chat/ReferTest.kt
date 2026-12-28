@@ -325,6 +325,15 @@ class ReferTest {
         assertEquals(listOf(7 * day), Talks.of(file).all.map { it.id })
     }
 
+    @Test fun `a watch that ended with Agent says so, and only there`() {
+        fun watch(id: Long, outcome: Outcome) = Turn(id, "tell me", done = true, work = Work("watch", outcome = outcome))
+        val talks = Talks().add(watch(1, Outcome.Answer("Watching Grab for you.")), 1, 1).add(watch(5, Outcome.Answer("Watching Grab for you.")), 5, 5)
+        val after = talks.unwatched(listOf("watch", "another"))
+        assertTrue(after.get(5)!!.turns[0].work!!.outcome is Outcome.Failed)
+        assertEquals(talks.get(1), after.get(1))
+        assertEquals(after, after.unwatched(listOf("watch")))
+    }
+
     @Test fun `the oldest chats go first`() {
         var talks = Talks()
         for (i in 1..450L) talks = talks.add(Turn(i, "q$i", done = true), i, i)

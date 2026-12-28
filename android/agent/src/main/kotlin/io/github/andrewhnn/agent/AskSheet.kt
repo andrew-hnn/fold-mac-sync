@@ -244,11 +244,14 @@ private class Asker(
         }
     }
 
-    private fun begin(text: String) = withNotifications {
+    private fun begin(text: String) = if (Chat.busy()) busy(text) else withNotifications {
         Chat.follow(ctx, talk, asked(text), text, request.local)
         TaskService.begin(ctx, text, request.local)
         started()
     }
+
+    /** The request stays on the card, so that nothing is lost while another one runs. */
+    private fun busy(text: String) = trouble(text, Missing.BUSY, "I’m still working", "I do one thing at a time, and I’m on ${Chat.current()}. Stop that to start this one, or wait until it’s done.", "Stop it")
 
     private fun start(text: String, now: Asking.Task) {
         run {
@@ -289,6 +292,7 @@ private class Asker(
                 open(MainActivity.CHAT, now(text))
                 ctx.packageManager.getLaunchIntentForPackage(Phone.SHIZUKU)?.let(ctx::startActivity)
             }
+            Missing.BUSY -> { if (Chat.busy()) TaskService.stop(ctx); read(now(text).copy(ready = true)) }
             Missing.PERMISSION -> { task(text); Phone.askPermission() }
         }
     }

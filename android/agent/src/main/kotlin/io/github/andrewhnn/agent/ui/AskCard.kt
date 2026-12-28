@@ -64,7 +64,7 @@ sealed interface Asking {
 }
 
 /** What [Asking.Trouble] is about. */
-enum class Missing { WORDS, SPEECH, MIC, PERSON, SHIZUKU, PERMISSION, SIGN_IN }
+enum class Missing { WORDS, SPEECH, MIC, PERSON, SHIZUKU, PERMISSION, SIGN_IN, BUSY }
 
 interface AskActions {
     /** Takes back what is being asked, and closes the card when nothing else is on it. */

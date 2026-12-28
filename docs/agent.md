@@ -218,6 +218,8 @@ Everything the user asks is a turn of a chat (`Talk`, kept by `Talks`), by voice
 - A request from the first page begins a new chat too. A chat opened from the list goes on, with Gemini's conversation. The newest 400 turns are kept.
 - A spoken question can be misheard, so it goes to Gemini after a tap, unless Gemini gave the last answer less than 30 minutes ago. Typed ones go at once.
 - What was stopped, or cut off because the user left, stays in its chat as "Stopped." and can be asked again. It takes the same way as a new message then, so a private one stays private.
+- Agent does one task at a time. A second one stays on the card, which names the running one and can stop it. A task or a watch that was cut off because Android closed Agent
+  or the phone restarted says so in its chat the next time Agent opens (`Turn.of`, `WatchService.lost`).
 
 ### Follow-ups
 A new request is first looked at alone, so simple commands take no longer than before. Only one that isn't a command is read as a follow-up (`Refer`):

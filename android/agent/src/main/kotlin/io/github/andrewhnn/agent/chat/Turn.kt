@@ -74,6 +74,11 @@ data class Talks(val all: List<Talk> = emptyList()) {
 
     /** Changes the turn [id], in whichever chat it is. */
     fun change(id: Long, how: (Turn) -> Turn) = each { t -> if (t.turns.none { it.id == id }) t else t.copy(turns = t.turns.map { if (it.id == id) how(it) else it }) }
+    /** Says so where Agent's watching for one of the [goals] ended with Agent itself. Only the newest turn for a goal can be the one that still watched. */
+    fun unwatched(goals: Collection<String>): Talks = goals.fold(this) { talks, goal ->
+        val turn = talks.all.flatMap { it.turns }.filter { it.work?.goal == goal }.maxByOrNull { it.id }
+        if (turn?.work?.outcome !is Outcome.Answer) talks else talks.change(turn.id) { it.copy(work = it.work?.copy(outcome = Outcome.Failed("Agent was closed, so it stopped watching. Ask again to go on."))) }
+    }
     fun each(how: (Talk) -> Talk) = Talks(all.map(how))
 
     /** Adds [turn] to the chat [talk], which begins with it when it is new, or puts it in the place of the one with its id. */

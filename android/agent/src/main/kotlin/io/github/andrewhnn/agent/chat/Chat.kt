@@ -20,6 +20,7 @@ import io.github.andrewhnn.agent.task.Plan
 import io.github.andrewhnn.agent.task.TaskService
 import io.github.andrewhnn.agent.task.Work
 import io.github.andrewhnn.agent.task.watch.Watch
+import io.github.andrewhnn.agent.task.watch.WatchService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +71,7 @@ object Chat {
                 if (save(ctx)) old.delete()
             }
         }
+        WatchService.lost(ctx).takeIf { it.isNotEmpty() }?.let { set(talks!!.unwatched(it)); save(ctx) }
         return talks!!
     }
 
@@ -256,7 +258,7 @@ This conversation started on ${Plan.now(LocalDateTime.now())}."""
         val busy = busy()
         scope.launch {
             withContext(Dispatchers.IO) {
-                add(app, talk, Turn(id, asked, done = busy, work = Work(goal, local = local, outcome = if (busy) Outcome.Failed("I’m still working on the last task. Ask again when it’s done, or stop it.") else null)))
+                add(app, talk, Turn(id, asked, done = busy, work = Work(goal, local = local, outcome = if (busy) Outcome.Failed("I’m still working on ${current()}. Ask again when it’s done, or stop it.") else null)))
             }
             if (busy) return@launch
             fun show(work: Work) = change(id) { it.copy(work = work) }
@@ -284,7 +286,10 @@ This conversation started on ${Plan.now(LocalDateTime.now())}."""
     }
 
     /** The task service does one thing at a time, and ignores what comes meanwhile. */
-    private fun busy() = Work.now.value.run { goal.isNotEmpty() && outcome == null || ask != null }
+    fun busy() = Work.now.value.run { goal.isNotEmpty() && outcome == null || ask != null }
+
+    /** What Agent works on now, in the user's words. */
+    fun current() = "“${Work.now.value.goal.replace('\n', ' ').let { if (it.length > 60) it.take(60).trimEnd() + "…" else it }}”"
 
     private suspend fun end(ctx: Context, id: Long, work: (Work) -> Work) {
         withContext(Dispatchers.IO) {
