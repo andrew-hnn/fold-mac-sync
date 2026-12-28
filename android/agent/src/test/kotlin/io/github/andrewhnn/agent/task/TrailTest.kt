@@ -245,6 +245,8 @@ class TrailTest {
         assertEquals(null, Reading.of(plan("""{"thing":"version android"}"""), goal))
         assertEquals(null, Reading.of(plan("""{"destination":"phone"}""", Plan.Kind.RIDE), goal))
         assertEquals(null, Reading.plan("short", saved))
+        // One that names nothing is read again.
+        assertEquals(null, Reading.of(plan("""{"details":[]}"""), goal)?.let { Reading.plan(goal, it) })
     }
 
     /** What is kept after opening [labels] for [goal]. */
