@@ -52,12 +52,14 @@ object Chat {
         val command = withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }
         if (command != null) {
             if (command is Command.Call && ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return false
-            Actions.run(ctx, command)?.let { did ->
+            // The card asks for Shizuku.
+            if (command is Command.Set && Phone.problem() != null) return false
+            (if (command is Command.Set) Actions.set(ctx, command) else Actions.run(ctx, command))?.let { did ->
                 val work = Work(text, outcome = Outcome.Answer(did))
                 withContext(Dispatchers.IO) { History.add(ctx, work); add(ctx, Turn(fresh(), text, done = true, work = work)) }
                 return true
             }
-            if (command is Command.Call) return false
+            if (command is Command.Call || command is Command.Set) return false
         }
         // The card and Agent itself need the whole question, and "and on Friday?" isn't one.
         val goal = withContext(Dispatchers.IO) { talk.turns.lastOrNull()?.work?.let { whole(ctx, text, it) } } ?: text

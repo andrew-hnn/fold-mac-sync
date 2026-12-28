@@ -122,6 +122,12 @@ suggestions at all, because the memory doesn't read such pages. With the page st
 field to another (the next chip came after 4 to 5 s) and replacing text in a browser. Untested: fields of native apps, and folding while a
 chip is there.
 
+## Settings that can be on or off
+Battery saver, Wi-Fi, Bluetooth, Do not disturb, dark mode, airplane mode, mobile data, location, auto-rotate and NFC are set and read
+directly (`Switch`), without a model and without opening Settings. `Commands` knows their names in English and Vietnamese, and the whole
+request has to fit: "turn off Wi-Fi at 10 pm" still goes to the model. The shell user runs a fixed command for each, through Shizuku. Code
+reads the setting again before it says that it is on or off. When the phone didn't take it, the request goes through Settings as before.
+
 ## Working inside other apps
 `task/` gives Gemma a goal and no steps for the app. Each round it gets the goal, its last actions and the current screen as a
 numbered list, and chooses one action. It also says what it expects to see, so a wrong turn shows up in the next round.
@@ -278,8 +284,11 @@ service. Still to watch:
 1. Speech to text on the phone, in Vietnamese and English (`Speech`).
 2. Fixed patterns for apps, timers, alarms, calls and the flashlight (`Commands`), carried out by `Actions`. A command must
    match as a whole. Calls stop at the dialer.
-3. Otherwise Gemma E2B on the GPU hears the original audio, with fixed rules as its system prompt. The patterns read what it
-   heard before its own details are used (`Reply`). E4B stays for recaps.
+3. Otherwise, unless the words name an app or are a question that Agent answers itself, Gemma E2B hears the original recording (`Ears`).
+   Each recogniser knows one language, so it garbles half of "turn on tiết kiệm pin". Gemma writes down the words, which go through the
+   patterns again, and names the setting in case a word is a little off. Its choice counts only for a short request without a time, a
+   condition or a second wish. The model loads on the NPU for this and closes again. The part that listens runs on the CPU.
+   To test: `--ez clips true` for `TaskService` hears the WAV files in the app's `files/test` folder and carries out nothing.
 4. Hard requests go to Gemini through agy. Not connected yet.
 
 The same 20 computer-voiced commands on the Fold, 24 December:

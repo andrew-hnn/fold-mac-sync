@@ -25,6 +25,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dalvik.system.PathClassLoader
 import io.github.andrewhnn.agent.IPhoneService
+import io.github.andrewhnn.agent.Switch
 import io.github.andrewhnn.agent.recall.Protected
 import io.github.andrewhnn.agent.suggest.Picks
 import io.github.andrewhnn.agent.suggest.Spot
@@ -454,6 +455,24 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     } catch (e: Exception) { error("Typing failed: $e") }
 
     private val shell = ShellFunctions()
+    // Only the commands that Switch has, whatever the caller sends.
+    override fun turn(setting: String, on: Boolean) {
+        val switch = Switch.valueOf(setting)
+        if (switch == Switch.DARK) dark(on) else run(switch.turn(on))
+    }
+
+    override fun state(setting: String): Int = Switch.valueOf(setting).let { s ->
+        val said = run(s.read)
+        if (s.yes.containsMatchIn(said)) 1 else if (s.no.containsMatchIn(said)) 0 else -1
+    }
+
+    /** Like the button in the quick settings. `cmd uimode` would also end the user's schedule for it. */
+    private fun dark(on: Boolean) {
+        val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "uimode")
+        val modes = Class.forName("android.app.IUiModeManager\$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+        Class.forName("android.app.IUiModeManager").getMethod("setNightModeActivated", Boolean::class.javaPrimitiveType).invoke(modes, on)
+    }
+
     override fun functions() = shell.list()
     override fun call(app: String, id: String, arguments: String) = shell.call(app, id, arguments)
 
