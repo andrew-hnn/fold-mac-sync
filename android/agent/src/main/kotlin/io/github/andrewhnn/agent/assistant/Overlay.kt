@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
+import android.os.SystemClock
 import android.service.voice.VoiceInteractionSession
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -70,8 +71,21 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
                 PhoneTheme { AskSheet(remember { Chat.begin() }, null, ::hide, ::hide, askPermission = null) }
             }
             setContentView(it)
-            // On the Fold nothing was drawn any more after a display went away with one of Agent's pages on it. An empty window would only be in the way.
-            window.window?.decorView?.postDelayed({ if (card === it && !seen) hide() }, DRAWN_MS)
+            wake(it, SystemClock.uptimeMillis() + DRAWN_MS) { seen }
+        }
+    }
+
+    /**
+     * Asks Android to draw [view] until it is [seen]. On the Fold no frame comes by itself when the card opens again after one of Agent's own
+     * pages was open, and the window stays empty. A card that isn't there after all [until] then would only be in the way.
+     */
+    private fun wake(view: ComposeView, until: Long, seen: () -> Boolean) {
+        if (card !== view || seen()) return
+        if (SystemClock.uptimeMillis() > until) return hide()
+        window.window?.decorView?.run {
+            requestLayout()
+            invalidate()
+            postDelayed({ wake(view, until, seen) }, AGAIN_MS)
         }
     }
 
@@ -136,5 +150,6 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
     private companion object {
         /** Far more than the first frame takes. */
         const val DRAWN_MS = 3_000L
+        const val AGAIN_MS = 50L
     }
 }
