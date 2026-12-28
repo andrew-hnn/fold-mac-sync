@@ -27,8 +27,10 @@ import android.view.accessibility.AccessibilityWindowInfo
 import dalvik.system.PathClassLoader
 import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.recall.Nearby
-import io.github.andrewhnn.agent.recall.Protected
 import io.github.andrewhnn.agent.Switch
+import io.github.andrewhnn.agent.recall.Protected
+import io.github.andrewhnn.agent.suggest.Picks
+import io.github.andrewhnn.agent.suggest.Spot
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -262,10 +264,13 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         automation.serviceInfo = automation.serviceInfo.apply {
             flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
             eventTypes = eventTypes or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
-                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED or FIELD_EVENTS
         }
         val displayOf = AccessibilityEvent::class.java.getMethod("getDisplayId")
-        automation.setOnAccessibilityEventListener { changes.touched(displayOf.invoke(it) as Int) }
+        automation.setOnAccessibilityEventListener {
+            if (it.eventType and FIELD_EVENTS == 0) changes.touched(displayOf.invoke(it) as Int)
+            synchronized(events) { events.count++; (events as Object).notifyAll() }
+        }
         listening = true
     }
 
@@ -415,6 +420,84 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         if (protects()) ByteArray(0) else Packed.pack(near().json().toString()).takeUnless { protects() } ?: ByteArray(0)
     } catch (e: Exception) { error("The screen can't be read: $e") }
 
+    /** Everything that happened on any display, for [field] to wait on. */
+    private class Events { var count = 0L }
+    private val events = Events()
+
+    override fun field(before: String, ms: Int): String {
+        try {
+            val end = SystemClock.uptimeMillis() + ms
+            while (true) {
+                val count = synchronized(events) { events.count }
+                val now = focused()?.let(::spot)?.json()?.toString().orEmpty()
+                val left = end - SystemClock.uptimeMillis()
+                if (now != before || left <= 0) return now
+                // A video changes the screen all the time. Without a field there is no hurry.
+                Thread.sleep(minOf(left, if (now.isEmpty()) 400L else 120L))
+                synchronized(events) { if (events.count == count) (events as Object).wait((end - SystemClock.uptimeMillis()).coerceIn(1, if (now.isEmpty()) ms.toLong().coerceAtLeast(1) else CURSOR_MS)) }
+            }
+        } catch (e: Exception) { error("The field can't be read: $e") }
+    }
+
+    /** The field with the cursor, on the real screen and with the keyboard up. */
+    private fun focused(): AccessibilityNodeInfo? {
+        if (windows(HiddenScreen.REAL).none { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }) return null
+        fun find() = automation.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.refresh() && it.isFocused }
+        // Android remembers which field had the cursor until the app says that another one has it, and a browser can be seconds late with that.
+        val field = (find() ?: if (Build.VERSION.SDK_INT >= 34) { automation.clearCache(); find() } else null)?.takeIf { it.isVisibleToUser && writes(it) } ?: return null
+        val window = field.window ?: return null
+        // In an app that fills only the middle of a wide screen, fields can be somewhere else than they say.
+        val inside = Rect().also(window::getBoundsInScreen).contains(bounds(field))
+        return field.takeIf { inside && window.displayId == HiddenScreen.REAL && window.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+    }
+
+    private fun content(n: AccessibilityNodeInfo) = if (n.isShowingHintText) "" else n.text?.toString().orEmpty().trim()
+
+    private fun spot(n: AccessibilityNodeInfo): Spot {
+        val b = bounds(n)
+        val said = listOfNotNull(n.hintText, n.contentDescription, n.labeledBy?.text, n.text.takeIf { n.isShowingHintText }).joinToString(" ")
+        val keys = windows(HiddenScreen.REAL).firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }?.let { w -> Rect().also(w::getBoundsInScreen).top } ?: 0
+        // Its hash code is made of the window and the place in the app that it stands for.
+        return Spot(n.packageName?.toString().orEmpty(), n.viewIdResourceName?.substringAfter('/').orEmpty(), said, b.left, b.top, b.right, b.bottom, if (n.isPassword) 0 else content(n).length, n.isPassword, n.inputType, n.hashCode(), keys)
+    }
+
+    /** What the app made of the text that [fill] put in last. */
+    private var made = ""
+
+    override fun fill(spot: String, was: String, text: String): Boolean = try {
+        val field = focused()
+        val now = field?.let(::content).orEmpty()
+        val free = if (was.isEmpty()) now.isEmpty() else now.isNotEmpty() && (now == made || Picks.alike(now, was))
+        // An app can say yes and keep nothing.
+        field != null && !field.isPassword && Spot.of(spot)?.let { spot(field).same(it) } == true && free && set(field, text) &&
+            (1..20).any { Thread.sleep(100); field.refresh() && content(field).isEmpty() == text.isEmpty() }.also { made = content(field) }
+    } catch (e: Exception) { error("Typing failed: $e") }
+
+    private fun set(field: AccessibilityNodeInfo, text: String) =
+        field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
+
+    override fun replace(app: String, was: String, text: String): Int = try {
+        var pages = false
+        /** All fields that hold [was], and whether they are part of a web page. */
+        fun fields(n: AccessibilityNodeInfo, web: Boolean): List<Pair<AccessibilityNodeInfo, Boolean>> {
+            val page = web || n.className?.toString() == "android.webkit.WebView"
+            if (page) pages = true
+            val own = writes(n) && !n.isPassword && n.isVisibleToUser && n.refresh() && was in n.text?.toString().orEmpty()
+            return (if (own) listOf(n to page) else emptyList()) + (0 until n.childCount).mapNotNull { n.getChild(it) }.flatMap { fields(it, page) }
+        }
+        val found = windows(HiddenScreen.REAL).mapNotNull { it.root }.filter { it.packageName?.toString() == app }.flatMap { fields(it, false) }
+        val (field, web) = found.singleOrNull() ?: (null to found.any { it.second })
+        val all = field?.let { Picks.swap(it.text.toString(), was, text) }
+        fun same(a: String, b: String) = a.replace(SPACES, " ").trim() == b.replace(SPACES, " ").trim()
+        when {
+            if (found.isEmpty()) !pages else !web -> 2
+            // A field with parts holds links, pictures or bold words, and those would be lost.
+            field == null || all == null || field.childCount > 0 -> 0
+            set(field, all) && (1..10).any { Thread.sleep(100); field.refresh() && same(field.text?.toString().orEmpty(), all) } -> 1
+            else -> 0
+        }
+    } catch (e: Exception) { error("Typing failed: $e") }
+
     /** [letters] is how much visible text the web page has, or null without one. [view] is where it is on the screen. */
     private class Near { var letters: Int? = null; var view = Rect() }
 
@@ -560,6 +643,11 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     private companion object {
         const val SHELL = "com.android.shell"
         const val IME_HIDE = 2
+        /** An event can come before the page says so itself. So while there is a field, it is looked at this often anyway. */
+        const val CURSOR_MS = 250L
+        val SPACES = Regex("[\\s\u00a0]+")
+        /** Only [field] waits for these. They don't mean that the page has changed. */
+        const val FIELD_EVENTS = AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED
         const val FEW_LETTERS = 20
         /** Makes the hidden screen about 411 dp wide, as on most phones. */
         const val DENSITY = 420

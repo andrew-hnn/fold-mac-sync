@@ -37,9 +37,11 @@ object Commands {
     // "họ cho" is how the Fold hears "gọi cho". Calls stop at the dialer, so a wrong guess does no harm.
     private val CALL = Regex("(?:gọi điện cho|gọi điện|gọi cho|họ cho|gọi|call|phone|ring) (.+)")
 
+    /** Who that is was said before, see [io.github.andrewhnn.agent.chat.Refer]. */
+    private val SOMEONE = Regex("(?:her|him|them|it|that|this|nó|họ|(?:anh|chị|cô|em|ông|bà|người|số) (?:ấy|đó|này)|back|lại)(?: (?:back|again|lại))?")
     /** "Gọi xe" and "gọi trà sữa" order something, and an app can't be called. Names such as "Ba" and "Năm" are numbers too, so only a row of numbers is one. */
     private fun call(name: String, s: String, apps: Collection<String>): Command.Call? {
-        if (THING.containsMatchIn(name) || Plan.saysRide(s) || Purpose.of(s, listOf("Grab")) != null || apps.any { key(it) == key(name) }) return null
+        if (SOMEONE.matches(normalize(name)) || THING.containsMatchIn(name) || Plan.saysRide(s) || Purpose.of(s, listOf("Grab")) != null || apps.any { key(it) == key(name) }) return null
         val digits = digits(name)
         return Command.Call(if (NUMBER.matches(digits)) digits else name)
     }

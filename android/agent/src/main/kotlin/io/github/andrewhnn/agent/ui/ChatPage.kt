@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -44,55 +46,80 @@ import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Work
 import kotlinx.coroutines.delay
 
-interface ChatActions : TaskActions {
-    /** A new message. Agent finds out who answers it. */
+/** What the user can do with a turn of a chat. */
+interface TurnActions : TaskActions {
+    /** A message for this chat. Agent finds out who answers it, also when it is asked again: only then does a private one stay on the phone. */
     fun send(text: String)
-    /** A message that Gemini gets again. */
-    fun gemini(text: String)
-    fun speak()
-    fun stopAsking()
     fun signIn()
     fun link(address: String)
-    /** Begins an empty chat. */
-    fun new()
 }
 
-/** The chat. Under each answer it says whether Google had the question. [now] is the task that runs or ran last. */
+interface ChatActions : TurnActions {
+    fun speak()
+    fun stopAsking()
+    /** Shows the steps of a task. */
+    fun steps(turn: Turn)
+    /** Begins an empty chat. The one before stays on the first page. */
+    fun new()
+    /** Forgets this chat. */
+    fun drop()
+}
+
+/** One chat, or an empty one without a [talk]. Under each answer it says whether Google had the question. [now] is the task that runs or ran last. [onBack] is null beside the list on the big screen. [text] is what the user has typed so far. */
 @Composable
-fun ChatPage(talk: Talk?, now: Work, on: ChatActions, onBack: () -> Unit, modifier: Modifier = Modifier) {
-    val look = LocalLook.current
-    var text by rememberSaveable { mutableStateOf("") }
+fun ChatPage(talk: Talk?, now: Work, on: ChatActions, onBack: (() -> Unit)?, text: String, onText: (String) -> Unit, modifier: Modifier = Modifier) {
     val turns = talk?.turns.orEmpty()
     val list = rememberLazyListState()
     // The newest is at the bottom. Someone who scrolled up to read stays there while Gemini writes.
-    LaunchedEffect(turns.lastOrNull()?.id) { list.scrollToItem(0) }
+    var newest by remember { mutableStateOf(turns.lastOrNull()?.id) }
+    LaunchedEffect(turns.lastOrNull()?.id) { if (newest == null) list.scrollToItem(0) else list.animateScrollToItem(0); newest = turns.lastOrNull()?.id }
+    var sure by rememberSaveable(talk?.id) { mutableStateOf(false) }
     Column(modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(16.dp)) {
-        PageTitle("Chat", onBack) { if (turns.isNotEmpty()) RoundButton(Icons.New, "New chat", on::new) }
-        if (talk != null && turns.isEmpty()) Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) { Hello { text = it } }
-        else LazyColumn(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)), list, PaddingValues(vertical = 8.dp), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.Bottom)) {
-            items(turns.asReversed(), key = { it.id }) { TurnRow(it, now, on) }
+        PageTitle(if (sure) "Remove it?" else if (turns.isEmpty()) "New chat" else "Chat", onBack) {
+            if (sure) {
+                Pill("Keep", { sure = false }, kind = Kind.PAGE)
+                Pill("Remove", on::drop, kind = Kind.SOFT)
+            } else if (turns.isNotEmpty()) {
+                RoundButton(Icons.Bin, "Remove this chat", { sure = true })
+                // The list beside it has this button too.
+                if (onBack != null) RoundButton(Icons.New, "New chat", on::new)
+            }
         }
-        val waiting = talk?.waiting == true
-        // A tap on Stop that comes just too late must not start the microphone, which takes its place.
-        var ending by remember { mutableStateOf(false) }
-        LaunchedEffect(waiting) { if (waiting) ending = true else { delay(1_000); ending = false } }
-        val send = { if (text.isNotBlank() && !waiting) { on.send(text.trim()); text = "" } }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-            Field(text, { text = it }, "Ask or tell Agent", Modifier.weight(1f).heightIn(min = 64.dp), look.card, onDone = send)
-            if (waiting || ending && text.isBlank()) RoundButton(Icons.Stop, "Stop Gemini", { if (waiting) on.stopAsking() }, 64.dp, main = true)
-            else if (text.isBlank()) RoundButton(Icons.Mic, "Speak", on::speak, 64.dp, main = true)
-            else RoundButton(Icons.Send, "Send", send, 64.dp, main = true)
-        }
+        Swap(turns.isEmpty(), Modifier.weight(1f)) { empty -> if (empty) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) { Hello(onText) }
+        else LazyColumn(Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)), list, PaddingValues(vertical = 8.dp), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.Bottom)) {
+            // An answer that grows pushes the others up at once, without a movement of its own.
+            items(turns.asReversed(), key = { it.id }) { TurnRow(it, now, on, Modifier.animateItem(placementSpec = null), on::steps) }
+        } }
+        Composer(text, onText, "Ask or tell Agent", talk?.waiting == true, on::send, on::speak, on::stopAsking)
     }
 }
 
+/** Where the user types, with one button beside it: to speak, to send, or to stop what they are [waiting] for. */
 @Composable
-private fun TurnRow(turn: Turn, now: Work, on: ChatActions) {
+fun Composer(text: String, onText: (String) -> Unit, hint: String, waiting: Boolean, onSend: (String) -> Unit, onSpeak: () -> Unit, onStop: () -> Unit, modifier: Modifier = Modifier) {
+    // A tap on Stop that comes just too late must not start the microphone, which takes its place.
+    var ending by remember { mutableStateOf(false) }
+    LaunchedEffect(waiting) { if (waiting) ending = true else { delay(1_000); ending = false } }
+    val send = { if (text.isNotBlank() && !waiting) { onSend(text.trim()); onText("") } }
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+        Field(text, onText, hint, Modifier.weight(1f).heightIn(min = 64.dp), LocalLook.current.card, onDone = send)
+        val (icon, label, act) = when {
+            waiting || ending && text.isBlank() -> Triple(Icons.Stop, "Stop", { if (waiting) onStop() })
+            text.isBlank() -> Triple(Icons.Mic, "Speak", onSpeak)
+            else -> Triple(Icons.Send, "Send", send)
+        }
+        RoundButton(icon, label, act, 64.dp, main = true)
+    }
+}
+
+/** What the user asked, and what came of it. With [onSteps] a task shows the way to its steps. */
+@Composable
+fun TurnRow(turn: Turn, now: Work, on: TurnActions, modifier: Modifier = Modifier, onSteps: ((Turn) -> Unit)? = null) {
     val look = LocalLook.current
-    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+    Column(modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
         Box(Modifier.fillMaxWidth().padding(start = 48.dp), Alignment.CenterEnd) {
-            Box(Modifier.clip(RoundedCornerShape(24.dp, 24.dp, 6.dp, 24.dp)).background(look.mint).padding(horizontal = 18.dp, vertical = 12.dp)) {
-                SelectionContainer { Words(turn.asked, color = look.onMint) }
+            Box(Modifier.clip(RoundedCornerShape(24.dp, 24.dp, 6.dp, 24.dp)).background(look.tone).padding(horizontal = 18.dp, vertical = 12.dp)) {
+                SelectionContainer { Words(turn.asked, color = look.onTone) }
             }
         }
         val work = turn.work
@@ -100,31 +127,34 @@ private fun TurnRow(turn: Turn, now: Work, on: ChatActions) {
             work == null -> Gemini(turn, on)
             // Something in an app has its own card, with the buttons that fit how it stands.
             work.app.isNotEmpty() || work.outcome == null || work.outcome is Outcome.Question -> {
-                WorkCard(work, on, live = work == now)
+                val steps = onSteps?.takeIf { work.steps.isNotEmpty() }?.let { { it(turn) } }
+                WorkCard(work, on, live = work == now, onClick = steps)
                 if (work.options.isNotEmpty()) Options(work.options, if (work == now && work.outcome is Outcome.Question) ({ on.answer(work, it.pick, false) }) else null)
+                if (steps != null && work.over) Group { Line("How I did it", icon = Icons.Pointer, onClick = steps) { Icon(Icons.Next, null, Modifier.size(18.dp), tint = look.soft) } }
             }
             else -> Column(Modifier.padding(horizontal = 8.dp), Arrangement.spacedBy(10.dp)) {
                 SelectionContainer { Words(work.outcome.said(), color = if (work.outcome is Outcome.Failed && work.outcome != Outcome.STOPPED) look.bad else look.ink) }
                 From(Icons.Phone, "On this phone")
+                // What Agent made of a follow-up, so that a wrong guess shows.
+                if (work.goal != turn.asked) Words("I took it as “${work.goal}”", Type.small, look.soft)
             }
         }
     }
 }
 
 @Composable
-private fun Gemini(turn: Turn, on: ChatActions) {
+private fun Gemini(turn: Turn, on: TurnActions) {
     val look = LocalLook.current
     Column(Modifier.padding(horizontal = 8.dp).semantics { if (turn.done) liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(10.dp)) {
         if (turn.text.isNotEmpty()) SelectionContainer { Answer(turn.text) }
-        if (!turn.done) From(Icons.Cloud, if (turn.looking) "Gemini is looking it up" else if (turn.text.isEmpty()) "Gemini is thinking" else "Gemini is writing")
+        if (!turn.done) From(null, if (turn.reading) "Reading what you said before, on this phone" else if (turn.looking) "Gemini is looking it up" else if (turn.text.isEmpty()) "Gemini is thinking" else "Gemini is writing")
         else {
-            val links = remember(turn.text) { Markdown.links(turn.text) }
-            if (links.isNotEmpty()) Group { for (l in links) Line(l.name.ifEmpty { l.host }, if (l.name.isEmpty()) "" else l.host, onClick = { on.link(l.address) }) { Icon(Icons.Next, null, Modifier.size(18.dp), tint = look.soft) } }
+            Links(turn.text, onClick = on::link)
             turn.trouble?.let { why ->
                 Words(why, Type.strong, if (why == "Stopped.") look.soft else look.bad)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (why.startsWith("Sign in")) Pill("Sign in", on::signIn)
-                    Pill("Ask again", { on.gemini(turn.asked) }, kind = Kind.SOFT)
+                    Pill("Ask again", { on.send(turn.asked) }, kind = Kind.SOFT)
                 }
             }
             if (turn.text.isNotEmpty()) From(Icons.Cloud, "Gemini")
@@ -134,16 +164,24 @@ private fun Gemini(turn: Turn, on: ChatActions) {
 
 private val Markdown.Link.host get() = address.substringAfter("://").substringBefore('/').removePrefix("www.")
 
-/** Who answered, or is about to. */
+/** Who answered, or is about to, without an [icon]. */
 @Composable
-private fun From(icon: ImageVector, who: String) = Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun From(icon: ImageVector?, who: String) = Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
     val look = LocalLook.current
-    Icon(icon, null, Modifier.size(16.dp), tint = look.soft)
-    Words(who, Type.small, look.soft)
+    if (icon != null) Icon(icon, null, Modifier.size(16.dp), tint = look.soft) else Busy(24.dp)
+    Swap(who) { Words(it, Type.small, look.soft) }
 }
 
+/** The web pages that Gemini's [text] names, in rows of the colour [back]. */
 @Composable
-private fun Answer(text: String) {
+fun Links(text: String, back: Color = LocalLook.current.card, onClick: (String) -> Unit) {
+    val links = remember(text) { Markdown.links(text) }
+    if (links.isNotEmpty()) Group { for (l in links) Line(l.name.ifEmpty { l.host }, if (l.name.isEmpty()) "" else l.host, back = back, onClick = { onClick(l.address) }) { Icon(Icons.Next, null, Modifier.size(18.dp), tint = LocalLook.current.soft) } }
+}
+
+/** What Gemini wrote, with its headings, lists and bold words. Code stands on the colour [back]. */
+@Composable
+fun Answer(text: String, back: Color = LocalLook.current.card) {
     val look = LocalLook.current
     val blocks = remember(text) { Markdown.blocks(text) }
     val font = LocalTextStyle.current
@@ -155,7 +193,7 @@ private fun Answer(text: String) {
                 Words(b.mark, Type.body, look.soft, Modifier.widthIn(min = 12.dp))
                 Text(b.text, Modifier.weight(1f), style = font.merge(Type.body))
             }
-            Block.Kind.CODE -> Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(look.card).padding(14.dp)) {
+            Block.Kind.CODE -> Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(back).padding(14.dp)) {
                 Text(b.text, style = font.merge(Type.small).copy(fontFamily = FontFamily.Monospace))
             }
         }
@@ -169,6 +207,7 @@ private fun Hello(use: (String) -> Unit) {
         for ((icon, what) in listOf(
             Icons.Cloud to "Gemini answers general questions, so Google gets those messages.",
             Icons.Phone to "Agent itself does timers and calls, and looks in your calendar, photos and mails. Gemini doesn’t get those.",
+            Icons.Chat to "Ask on with “and tomorrow?” or “turn it off again”. Each time you call Agent up, a new chat begins, and it lasts until you close it.",
         )) Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(icon, null, Modifier.size(22.dp), tint = LocalLook.current.main)
             Words(what, modifier = Modifier.weight(1f))

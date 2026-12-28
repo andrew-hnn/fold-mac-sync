@@ -3,6 +3,12 @@
     <style name="Agent" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/ground</item>
     </style>
-    <!-- LightLook.ground and DarkLook.ground, for the moment before the first page is drawn. -->
-    <color name="ground">#E9EFEC</color>
+    <!-- A card over another app. -->
+    <style name="Agent.Over">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+    </style>
+    <!-- Look.ground, for the moment before the first page is drawn. Android makes it from the wallpaper. -->
+    <color name="ground">@android:color/system_neutral1_50</color>
 </resources>

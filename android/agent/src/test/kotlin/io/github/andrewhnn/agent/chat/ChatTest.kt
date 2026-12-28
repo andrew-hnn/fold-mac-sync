@@ -2,6 +2,7 @@ package io.github.andrewhnn.agent.chat
 
 import io.github.andrewhnn.agent.task.Agenda
 import io.github.andrewhnn.agent.task.Outcome
+import io.github.andrewhnn.agent.task.Purpose
 import io.github.andrewhnn.agent.task.Work
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -31,6 +32,14 @@ class ChatTest {
         for ((s, app) in listOf("what is Spotify" to "Spotify", "Grab là gì" to "Grab", "why does Chrome use so much memory?" to "Chrome")) assertEquals(s, Way.GEMINI, way(s, app))
     }
 
+    @Test fun `a question about the phone goes to its Settings`() {
+        for (s in listOf("is Do not disturb on", "what Android version does my phone have", "what's this phone's Android version?", "điện thoại này còn bao nhiêu pin?")) {
+            assertTrue(s, Purpose.device(s))
+            assertEquals(s, Way.APP, way(s, "Settings"))
+        }
+        assertFalse(Purpose.device("why is the sky blue?"))
+    }
+
     @Test fun `a ride or a watch needs the card even without an app`() = assertEquals(Way.APP, Follow.way("xe máy tới trường", null, own = false, task = true))
 
     @Test fun `a day after a calendar question is one too`() {
@@ -41,6 +50,17 @@ class ChatTest {
             assertEquals(s, LocalDate.of(2026, 12, day), Agenda.days(goal, today).first)
         }
         for (s in listOf("and the weather tomorrow?", "thanks", "why?", "and in Hanoi?", "")) assertNull(s, Follow.up(s))
+    }
+
+    @Test fun `a day after another question of its own asks that again`() {
+        for ((text, before, goal) in listOf(
+            Triple("and on Friday?", "What do I teach today?", "What do I teach friday"),
+            Triple("còn thứ sáu thì sao?", "Hôm nay mình dạy lớp nào?", "mình dạy lớp nào thứ sáu"),
+            Triple("what about yesterday?", "what did I read on 12 December?", "what did I read yesterday"),
+            Triple("and last Friday?", "what did I look at in Chrome yesterday", "what did I look at in Chrome last friday"),
+            Triple("and tomorrow?", "Which classes does Minh have", "Which classes does Minh have tomorrow"),
+        )) assertEquals(goal, Follow.again(text, before))
+        for (s in listOf("thanks", "and the weather tomorrow?", "why?", "")) assertNull(s, Follow.again(s, "What do I teach today?"))
     }
 
     @Test fun `the answer grows and the last event has all of it`() {
@@ -69,7 +89,7 @@ class ChatTest {
     }
 
     @Test fun `the chat is the same after a restart`() {
-        val talk = Talk(listOf(
+        val talk = Talk(1, listOf(
             Turn(1, "why?", "Because.", done = true),
             Turn(2, "and now?", trouble = "Stopped.", done = true),
             Turn(3, "timer", done = true, work = Work("timer", outcome = Outcome.Answer("Timer set"))),
@@ -78,7 +98,7 @@ class ChatTest {
     }
 
     @Test fun `what was still going on has ended after a restart`() {
-        val talk = Talk.of(JSONObject(Talk(listOf(Turn(1, "why?", "Bec"), Turn(2, "bike", work = Work("bike", "Grab")))).json().toString()))
+        val talk = Talk.of(JSONObject(Talk(1, listOf(Turn(1, "why?", "Bec"), Turn(2, "bike", work = Work("bike", "Grab")))).json().toString()))
         assertFalse(talk.waiting)
         assertNull(talk.conversation)
         assertEquals("Bec", talk.turns[0].text)

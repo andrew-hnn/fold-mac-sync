@@ -123,6 +123,7 @@ class WatchService : Service() {
             Log.w(TAG, "Watching failed", e)
             watches.values.forEach { tell(it.id, "Stopped watching ${it.label}", e.message ?: e.toString(), it.watch.app) }
             watches.clear()
+            refresh()
         } finally {
             phone = null
             unload(0)
@@ -254,6 +255,7 @@ class WatchService : Service() {
 
     private fun refresh() {
         mutable.value = watches.values.sortedBy { it.id }.map { Watching(it.id, it.label, it.watch.goal, it.watch.endsAt, it.found) }
+        kept(this).edit().putStringSet(GOALS, watches.values.filter { !it.found }.map { it.watch.goal }.toSet()).apply()
         if (watches.isNotEmpty()) notices().notify(NOTIFICATION, ongoing())
     }
 
@@ -295,6 +297,7 @@ class WatchService : Service() {
 
     companion object {
         private const val TAG = "AgentWatch"
+        private const val GOALS = "goals"
         private const val START = "start"
         private const val OPEN = "open"
         private const val STOP = "stop"
@@ -317,6 +320,10 @@ class WatchService : Service() {
 
         private val mutable = MutableStateFlow<List<Watching>>(emptyList())
         val now: StateFlow<List<Watching>> = mutable.asStateFlow()
+
+        private fun kept(ctx: Context) = ctx.getSharedPreferences("watching", Context.MODE_PRIVATE)
+        /** What was still watched for when Android closed Agent or the phone restarted. */
+        fun lost(ctx: Context): Set<String> = kept(ctx).getStringSet(GOALS, null).orEmpty() - now.value.map { it.goal }.toSet()
 
         /** Watches the app named in [goal] for what it says. [display] is a hidden one where a task has opened the right page already. */
         fun start(ctx: Context, goal: String, display: Int = -1, minutes: Int = DEFAULT_MINUTES) = ContextCompat.startForegroundService(ctx,

@@ -4,93 +4,225 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.util.AtomicFile
+import android.util.Log
 import io.github.andrewhnn.agent.Actions
 import io.github.andrewhnn.agent.AgyService
 import io.github.andrewhnn.agent.Calendar
 import io.github.andrewhnn.agent.Command
 import io.github.andrewhnn.agent.Commands
+import io.github.andrewhnn.agent.Entry
 import io.github.andrewhnn.agent.Gemma
-import io.github.andrewhnn.agent.History
+import io.github.andrewhnn.agent.Profile
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Phone
+import io.github.andrewhnn.agent.task.Pick
 import io.github.andrewhnn.agent.task.Plan
 import io.github.andrewhnn.agent.task.TaskService
 import io.github.andrewhnn.agent.task.Work
 import io.github.andrewhnn.agent.task.watch.Watch
+import io.github.andrewhnn.agent.task.watch.WatchService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.time.LocalDateTime
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The chat. Simple commands and questions about the calendar, photos and mails are done by Agent itself, tasks inside apps go through the same card as everywhere
- * else, and any other message goes to Gemini. It is kept on the phone and never logged.
+ * The chats. Each time the user calls Agent up a new one begins, and everything they ask until they close it is a turn of it. Simple commands and questions about the calendar, photos, mails, the user's
+ * services and what was on the screen are done by Agent itself, tasks inside apps go through a card that says what Google gets, and any other message goes to Gemini. The chats are Agent's whole
+ * history. They are kept on the phone and never logged.
  */
 object Chat {
-    private const val MOST = 200
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val mutable = MutableStateFlow<Talk?>(null)
+    private var talks: Talks? = null
+    private val mutable = MutableStateFlow<Talks?>(null)
     /** Null until [load]. */
-    val talk: StateFlow<Talk?> = mutable.asStateFlow()
+    val all: StateFlow<Talks?> = mutable.asStateFlow()
 
     /** A file that can't be read counts as empty. */
-    @Synchronized fun load(ctx: Context): Talk =
-        mutable.value ?: runCatching { Talk.of(JSONObject(file(ctx).readFully().decodeToString())) }.getOrDefault(Talk()).also { mutable.value = it }
-
-    /** Takes a message. False when it needs the card for a new request, which asks for what is missing and says what Google gets. */
-    suspend fun send(ctx: Context, text: String): Boolean {
-        val talk = withContext(Dispatchers.IO) { load(ctx) }
-        val command = withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }
-        if (command != null) {
-            if (command is Command.Call && ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return false
-            Actions.run(ctx, command)?.let { did ->
-                val work = Work(text, outcome = Outcome.Answer(did))
-                withContext(Dispatchers.IO) { History.add(ctx, work); add(ctx, Turn(fresh(), text, done = true, work = work)) }
-                return true
+    @Synchronized fun load(ctx: Context): Talks {
+        talks?.let { return it }
+        set(runCatching { Talks.of(JSONObject(file(ctx).readFully().decodeToString())) }.getOrDefault(Talks()))
+        // Before there were chats, the first page listed single requests, in a file of their own.
+        val old = AtomicFile(File(ctx.filesDir, "history.json"))
+        if (old.baseFile.exists()) {
+            // One that can't be read doesn't take the others with it. A file that can't be read at all stays.
+            runCatching { JSONArray(old.readFully().decodeToString()) }.getOrNull()?.let { all ->
+                set(talks!!.join(List(all.length()) { runCatching { Entry.of(all.getJSONObject(it)) }.getOrNull() }.filterNotNull()))
+                if (save(ctx)) old.delete()
             }
-            if (command is Command.Call) return false
         }
-        // The card and the calendar need the whole question, and "and on Friday?" isn't one.
-        val goal = (if (talk.turns.lastOrNull()?.calendar == true) Follow.up(text) else null) ?: text
-        val way = withContext(Dispatchers.IO) {
-            // Several apps can do it, and the card asks which.
-            if (TaskService.choices(ctx, goal) != null) Way.APP
-            else Follow.way(goal, Actions.appIn(ctx, goal)?.first, TaskService.own(ctx, goal), Watch.asked(goal) || Plan.saysRide(goal))
-        }
-        when (way) {
-            Way.APP -> return false
-            Way.OWN -> {
-                if (!withContext(Dispatchers.IO) { ready(ctx, goal) }) return false
-                if (!busy()) TaskService.begin(ctx, goal)
-                follow(ctx, text, goal)
-            }
-            Way.GEMINI -> ask(ctx, text)
-        }
-        return true
+        WatchService.lost(ctx).takeIf { it.isNotEmpty() }?.let { set(talks!!.unwatched(it)); save(ctx) }
+        return talks!!
     }
 
-    /** Whether nothing is missing for a question of Agent's own. Photos and mails are looked for in their apps. */
-    private fun ready(ctx: Context, goal: String) = if (TaskService.calendar(ctx, goal)) Calendar.allowed(ctx)
+    @Synchronized private fun set(next: Talks) { talks = next; mutable.value = next }
+
+    /** The id for a new chat. It begins with the first turn that gets it. */
+    fun begin() = fresh()
+
+    /** What was asked in the chat [talk]. */
+    fun turns(ctx: Context, talk: Long) = load(ctx).get(talk)?.turns.orEmpty()
+
+    /** Forgets the chat [talk]. */
+    fun drop(ctx: Context, talk: Long) { stop(ctx, talk); alter(ctx) { it.drop(talk) } }
+    /** Forgets the one turn [turn]. */
+    fun remove(ctx: Context, turn: Long) = alter(ctx) { it.remove(turn) }
+    /** Forgets every chat, so that Gemini starts from nothing too. */
+    fun clear(ctx: Context) { all.value?.all?.forEach { stop(ctx, it.id) }; alter(ctx) { Talks() } }
+
+    @Synchronized private fun alter(ctx: Context, how: (Talks) -> Talks) { load(ctx); set(how(talks!!)); val app = ctx.applicationContext; scope.launch(Dispatchers.IO) { save(app) } }
+
+    /** Ends what the chat [talk] waits for: Gemma, which reads a follow-up, or Gemini's answer. */
+    fun stop(ctx: Context, talk: Long) {
+        val waiting = mutable.value?.get(talk)?.turns.orEmpty().filter { !it.done && it.work == null }
+        for (turn in waiting) if (turn.reading) reading[turn.id]?.cancel() else AgyService.stop(ctx)
+    }
+    /** The turns that Gemma reads, and their jobs. */
+    private val reading = ConcurrentHashMap<Long, Job>()
+    /** Two Gemmas don't fit in memory, so one follow-up waits for the other. */
+    private val gemma = Mutex()
+
+    /**
+     * What a follow-up means after [all] that was asked before, for the card and the chat. Gemma only reads them when [text] seems to need it, and [onRead] is called before that,
+     * because it takes some seconds. When Gemma can't read them, what follows an answer from the phone is marked as such, so that it doesn't go to Gemini.
+     */
+    suspend fun understand(ctx: Context, text: String, all: List<Turn>, onRead: () -> Unit = {}): Request = withContext(Dispatchers.IO) {
+        val alone = Request(text, ready = true)
+        val turns = all.filter { it.answered }
+        if (turns.isEmpty()) return@withContext Refer.nothing(text) ?: alone
+        fun whole(goal: String) = way(ctx, goal) != Way.GEMINI
+        Refer.code(text, turns, { TaskService.own(ctx, it) }, { TaskService.calendar(ctx, it) }, ::whole)?.let { return@withContext it }
+        // Gemini knows its own turns, so what follows them there needs no reading.
+        val last = turns.last().work
+        val leans = Refer.leans(text)
+        val private = last != null && (last.local || TaskService.own(ctx, last.goal))
+        val near = private && !whole(text) && (Refer.near(text, last!!) || Refer.back(text))
+        if (!leans && !near || last == null && !whole(text)) return@withContext alone
+        val unread = if (last == null) alone else alone.copy(phone = true)
+        if (busy() || !Gemma.npuReady(ctx)) return@withContext unread
+        onRead()
+        val answer = try { gemma.withLock { Gemma.openNpu(ctx, small = true).engine.use { engine -> ensureActive(); Gemma.decide(engine, Refer.RULES, Refer.situation(text, turns, Plan.now()), Refer.SHAPE) } } }
+            catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("AgentProbe", "The follow-up couldn't be read", e); return@withContext unread }
+        ensureActive()
+        if (Plan.json(answer)?.optString("request").isNullOrBlank()) return@withContext unread
+        Refer.read(answer, text, turns) { TaskService.here(ctx, it) }.let { if (private) Refer.guarded(it, text, last!!) else it }.also {
+            if (Log.isLoggable("AgentProbe", Log.DEBUG)) Log.i("AgentProbe", "A follow-up of ${text.length} characters became ${it.text.length}, local ${it.local}, phone ${it.phone}")
+        }
+    }
+
+    private fun way(ctx: Context, goal: String) =
+        // Several apps can do it, and the card asks which.
+        if (TaskService.choices(ctx, goal) != null) Way.APP
+        else Follow.way(goal, Actions.appFor(ctx, goal)?.first, TaskService.own(ctx, goal), Watch.asked(goal) || Plan.saysRide(goal))
+
+    /**
+     * Takes a message for the chat [talk]. Returns what needs the card for a new request, which asks for what is missing and says what Google gets, or null when there is nothing left to ask.
+     * One that was [spoken] can be misheard. So a command in it only runs where [io.github.andrewhnn.agent.Hearing] found it, and Google only gets it without a tap when it follows an answer of Gemini's.
+     */
+    suspend fun send(ctx: Context, talk: Long, text: String, spoken: Boolean = false): Request? {
+        val id = fresh()
+        var shown = false
+        return try { route(ctx, talk, text, spoken, id) { shown = true } } catch (e: CancellationException) {
+            // The user stopped it, or left. What they asked stays, unless it was done already, or the user removed it from the chat.
+            withContext(NonCancellable + Dispatchers.IO) { if (!shown || load(ctx).with(id) != null) keep(ctx, talk, text, "Stopped.", id) }
+            currentCoroutineContext().ensureActive()
+            null
+        }
+    }
+
+    /** Keeps a message that nothing came of, and [why]. The user can ask it again from there. */
+    @Synchronized fun keep(ctx: Context, talk: Long, text: String, why: String, id: Long = fresh()) {
+        load(ctx)
+        if (talks!!.with(id)?.turns?.first { it.id == id }?.reading == false) return
+        add(ctx, talk, Turn(id, text, trouble = why, done = true))
+    }
+
+    private suspend fun route(ctx: Context, talk: Long, text: String, spoken: Boolean, id: Long, onShown: () -> Unit): Request? {
+        val turns = withContext(Dispatchers.IO) { turns(ctx, talk) }
+        val command = withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }
+        if (command != null) return if (!spoken && simple(ctx, talk, text, text, command, id)) null else Request(text)
+        val request = try { coroutineScope {
+            reading[id] = coroutineContext.job
+            understand(ctx, text, turns) { add(ctx, talk, Turn(id, text, reading = true)); onShown() }.let { if (spoken) it.aloud() else it }
+        } } finally { reading.remove(id) }
+        request.answer?.let { said -> withContext(Dispatchers.IO) { add(ctx, talk, Turn(id, text, done = true, work = Work(request.text, outcome = Outcome.Failed(said)))) }; return null }
+        fun card() = request.also { undo(ctx, id) }
+        request.command?.let { return if (request.sure && simple(ctx, talk, text, request.text, it, id)) null else card() }
+        val goal = request.text
+        // Gemma worked it out, so the user says yes first.
+        if (withContext(Dispatchers.IO) { Commands.match(goal, Actions.apps(ctx)) } != null) return card()
+        when (withContext(Dispatchers.IO) { way(ctx, goal) }) {
+            Way.APP -> return card()
+            Way.OWN -> {
+                if (!withContext(Dispatchers.IO) { ready(ctx, goal) }) return card()
+                // Repeating an answer of its own does no harm.
+                follow(ctx, talk, text, goal, request.local, id)
+                if (!busy()) TaskService.begin(ctx, goal, request.local)
+            }
+            // Gemini gets the user's own words, and knows its own turns. What is missing in them can only come from the phone, and stays there.
+            Way.GEMINI -> if (request.phone) withContext(Dispatchers.IO) { add(ctx, talk, Turn(id, text, done = true, work = Work(goal, outcome = Outcome.Failed(KEPT), local = true))) }
+                else if (spoken && turns.lastOrNull { it.answered }.let { it == null || it.work != null || System.currentTimeMillis() - it.id > Refer.JUST_MS }) return card()
+                else ask(ctx, talk, text, id)
+        }
+        return null
+    }
+
+    /** Does a simple [command]. False when something is missing for it, or the phone didn't take it. */
+    private suspend fun simple(ctx: Context, talk: Long, asked: String, goal: String, command: Command, id: Long = fresh()): Boolean {
+        if (command is Command.Call && ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return false
+        // The card asks for Shizuku.
+        if (command is Command.Set && Phone.problem() != null) return false
+        // To its end, so that the chat never says "Stopped." about something that was done.
+        return withContext(NonCancellable) {
+            val answer = (if (command is Command.Set) Actions.set(ctx, command) else Actions.run(ctx, command)) ?: return@withContext false
+            did(ctx, talk, asked, Work(goal, outcome = Outcome.Answer(answer)), id)
+            true
+        }
+    }
+
+    /** Keeps something that was done at once. */
+    suspend fun did(ctx: Context, talk: Long, asked: String, work: Work, id: Long = fresh()) = withContext(NonCancellable + Dispatchers.IO) { add(ctx, talk, Turn(id, asked, done = true, work = work)) }
+
+    /** Whether nothing is missing for a question of Agent's own. What is missing for the memory of the screen, the answer says. A service only needs Gemma. Photos and mails are looked for in their apps. */
+    private fun ready(ctx: Context, goal: String) = if (TaskService.memory(ctx, goal)) true
+        else if (TaskService.services(ctx, goal).isNotEmpty()) Gemma.npuReady(ctx)
+        else if (TaskService.calendar(ctx, goal)) Calendar.allowed(ctx)
         else Phone.problem() == null && (TaskService.photos(ctx, goal) || Gemma.npuReady(ctx))
 
     /** Gives a question to Gemini, which knows its own earlier answers in this chat and nothing else of it. */
-    fun ask(ctx: Context, text: String) {
+    fun ask(ctx: Context, talk: Long, text: String, id: Long = fresh()) {
         val app = ctx.applicationContext
         scope.launch {
-            val id = fresh()
-            val talk = withContext(Dispatchers.IO) {
-                load(app).also { add(app, Turn(id, text, trouble = if (it.waiting) "Gemini is still answering. Ask again when it’s done." else null, done = it.waiting)) }
-            }
-            if (!talk.waiting) AgyService.ask(app, id, text, talk.conversation)
+            val talks = withContext(Dispatchers.IO) { load(app) }
+            // It answers one question at a time, also when they are in two chats. Its own turn can be there already, from when the follow-up was read.
+            val waiting = talks.all.any { t -> t.turns.any { !it.done && it.work == null && !it.reading && it.id != id } }
+            withContext(Dispatchers.IO) { add(app, talk, Turn(id, text, trouble = if (waiting) "Gemini is still answering. Ask again when it’s done." else null, done = waiting)) }
+            if (waiting) return@launch
+            // It still tidies up after its last answer.
+            withTimeoutOrNull(START_MS) { AgyService.state.first { it.working != AgyService.ASKING } }
+            // The user can have stopped or removed it meanwhile.
+            if (all.value?.with(id)?.turns?.none { it.id == id && !it.done } != false) return@launch
+            AgyService.ask(app, id, text, all.value?.get(talk)?.conversation)
         }
     }
 
@@ -108,79 +240,100 @@ This conversation started on ${Plan.now(LocalDateTime.now())}."""
     /** Gemini's turn is over. */
     fun ended(ctx: Context, id: Long, text: String?, conversation: String?, trouble: String?) {
         synchronized(this) {
-            val talk = load(ctx)
-            // The user may have begun a new chat meanwhile.
-            if (talk.turns.none { it.id == id }) return
-            // One that agy no longer has can't be gone on with, so the next question begins a new one.
-            val next = if (text == null && trouble.orEmpty().contains("conversation", ignoreCase = true)) null else conversation ?: talk.conversation
-            mutable.value = talk.copy(conversation = next, turns = talk.turns.map {
-                if (it.id == id) it.copy(text = text ?: it.text, looking = false, trouble = trouble, done = true) else it
-            })
+            load(ctx)
+            // The user may have removed it meanwhile.
+            val ours = talks!!.with(id) ?: return
+            set(talks!!.each { talk -> if (talk !== ours) talk else talk.copy(
+                // One that agy no longer has can't be gone on with, so the next question begins a new one.
+                conversation = if (text == null && trouble.orEmpty().contains("conversation", ignoreCase = true)) null else conversation ?: talk.conversation,
+                turns = talk.turns.map { if (it.id == id) it.copy(text = text ?: it.text, looking = false, trouble = trouble, done = true) else it },
+            ) })
             save(ctx)
         }
     }
 
-    /** Shows the task that was just started for [goal], until nothing of it is left to do. Call it before the service has begun. */
-    fun follow(ctx: Context, asked: String, goal: String) {
+    /** Keeps the task that is about to start for [goal] in the chat [talk], and shows how it stands until nothing of it is left to do. Call it before [TaskService.begin]. */
+    fun follow(ctx: Context, talk: Long, asked: String, goal: String, local: Boolean = false, id: Long = fresh()) {
         val app = ctx.applicationContext
-        val before = Work.now.value
+        val before = Work.now.value.began
         val busy = busy()
         scope.launch {
-            val id = fresh()
             withContext(Dispatchers.IO) {
-                load(app)
-                add(app, Turn(id, asked, done = busy, work = Work(goal, outcome = if (busy) Outcome.Failed("I’m still working on the last task. Ask again when it’s done, or stop it.") else null)))
+                add(app, talk, Turn(id, asked, done = busy, work = Work(goal, local = local, outcome = if (busy) Outcome.Failed("I’m still working on ${current()}. Ask again when it’s done, or stop it.") else null)))
             }
             if (busy) return@launch
             fun show(work: Work) = change(id) { it.copy(work = work) }
-            withTimeoutOrNull(START_MS) { Work.now.first { it !== before && it.goal == goal } }
-                ?: return@launch end(app, id) { it.copy(outcome = Outcome.Failed("The task didn’t start.")) }
+            // The same request can run again while this one waits for the user.
+            var began = 0L
+            withTimeoutOrNull(START_MS) { Work.now.first { it.began != before && it.goal == goal } }
+                ?.let { ran -> began = ran.began } ?: return@launch end(app, id) { it.copy(outcome = Outcome.Failed("The task didn’t start.")) }
+            var outcome: Outcome? = null
             Work.now.first { work ->
-                val ours = work.goal == goal
+                val ours = work.began == began
                 if (ours) show(work)
+                // The app of a finished task can stay open for hours, and Android can close Agent before the turn ends.
+                if (ours && work.outcome != null && work.outcome != outcome) { outcome = work.outcome; withContext(Dispatchers.IO) { store(app) } }
                 !ours || work.outcome != null && work.ask == null && !work.parked
             }
             end(app, id) { it.copy(outcome = it.outcome ?: Outcome.STOPPED, ask = null, parked = false) }
         }
     }
 
-    /** The task service does one thing at a time, and ignores what comes meanwhile. */
-    private fun busy() = Work.now.value.run { goal.isNotEmpty() && outcome == null || ask != null }
-
-    private suspend fun end(ctx: Context, id: Long, work: (Work) -> Work) = withContext(Dispatchers.IO) {
-        change(id) { it.copy(done = true, work = it.work?.let(work)) }
-        save(ctx)
+    /** Goes on with [work], which asked the user something, in the chat [talk]. With [remember] the answer goes into About you too. Returns the whole request, or null when nothing was asked. */
+    fun answer(ctx: Context, talk: Long, work: Work, answer: String, remember: Boolean): String? {
+        val question = work.outcome as? Outcome.Question ?: return null
+        if (remember) Profile.set(ctx, (Profile.get(ctx) + "\n" + question.remembered(answer)).trim())
+        val goal = question.answered(work.goal, answer)
+        follow(ctx, talk, Pick.of(answer)?.name ?: answer, goal, work.local)
+        TaskService.begin(ctx, goal, work.local)
+        return goal
     }
 
-    /** Forgets the whole chat, so that Gemini starts from nothing too. */
-    fun clear(ctx: Context) {
-        val app = ctx.applicationContext
-        if (mutable.value?.waiting == true) AgyService.stop(app)
-        scope.launch(Dispatchers.IO) { synchronized(this@Chat) { mutable.value = Talk(); save(app) } }
+    /** The task service does one thing at a time, and ignores what comes meanwhile. */
+    fun busy() = Work.now.value.run { goal.isNotEmpty() && outcome == null || ask != null }
+
+    /** What Agent works on now, in the user's words. */
+    fun current() = "“${Work.now.value.goal.replace('\n', ' ').let { if (it.length > 60) it.take(60).trimEnd() + "…" else it }}”"
+
+    private suspend fun end(ctx: Context, id: Long, work: (Work) -> Work) {
+        withContext(Dispatchers.IO) {
+            change(id) { it.copy(done = true, work = it.work?.let(work)) }
+            save(ctx)
+        }
     }
 
     @Synchronized private fun fresh() = maxOf(System.currentTimeMillis(), last + 1).also { last = it }
     private var last = 0L
 
-    @Synchronized private fun add(ctx: Context, turn: Turn) {
-        val talk = load(ctx)
-        mutable.value = talk.copy(turns = (talk.turns + turn).takeLast(MOST))
+    @Synchronized private fun add(ctx: Context, talk: Long, turn: Turn) {
+        load(ctx)
+        set(talks!!.add(turn, talk, System.currentTimeMillis()))
         save(ctx)
     }
 
-    @Synchronized private fun change(id: Long, how: (Turn) -> Turn) {
-        mutable.value = mutable.value?.let { talk -> talk.copy(turns = talk.turns.map { if (it.id == id) how(it) else it }) }
+    /** Takes back the turn that showed that a follow-up was being read. */
+    @Synchronized private fun undo(ctx: Context, id: Long) {
+        load(ctx)
+        if (talks!!.with(id) != null) { set(talks!!.remove(id)); save(ctx) }
     }
 
-    @Synchronized private fun save(ctx: Context) {
+    @Synchronized private fun change(id: Long, how: (Turn) -> Turn) { talks?.let { set(it.change(id, how)) } }
+
+    @Synchronized private fun store(ctx: Context) { load(ctx); save(ctx) }
+
+    /** Whether it worked. */
+    @Synchronized private fun save(ctx: Context): Boolean {
         val file = file(ctx)
         val out = file.startWrite()
-        try {
-            out.write(mutable.value!!.json().toString().toByteArray())
+        return try {
+            out.write(talks!!.json().toString().toByteArray())
             file.finishWrite(out)
-        } catch (e: java.io.IOException) { file.failWrite(out) }
+            true
+        } catch (e: java.io.IOException) { file.failWrite(out); false }
     }
 
     private fun file(ctx: Context) = AtomicFile(File(ctx.filesDir, "chat.json"))
     private const val START_MS = 10_000L
+    /** Instead of Gemini's answer to what goes back to the phone's own answers. */
+    private const val KEPT = "This goes back to something I answered on your phone, and Gemini doesn’t get that. Ask it as a whole question if Google may see it."
 }

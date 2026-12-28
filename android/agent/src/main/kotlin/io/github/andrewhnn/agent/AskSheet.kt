@@ -6,57 +6,68 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
-import androidx.activity.ComponentActivity
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.andrewhnn.agent.chat.Chat
+import io.github.andrewhnn.agent.chat.Refer
+import io.github.andrewhnn.agent.chat.Request
+import io.github.andrewhnn.agent.chat.Turn
 import io.github.andrewhnn.agent.task.Agenda
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.task.Plan
 import io.github.andrewhnn.agent.task.Purpose
+import io.github.andrewhnn.agent.task.Route
 import io.github.andrewhnn.agent.task.TaskService
+import io.github.andrewhnn.agent.task.Trails
 import io.github.andrewhnn.agent.task.Work
 import io.github.andrewhnn.agent.task.watch.Watch
 import io.github.andrewhnn.agent.ui.AskActions
 import io.github.andrewhnn.agent.ui.AskCard
 import io.github.andrewhnn.agent.ui.Asking
+import io.github.andrewhnn.agent.ui.ChatCard
+import io.github.andrewhnn.agent.ui.LEAVE_MS
 import io.github.andrewhnn.agent.ui.Missing
+import io.github.andrewhnn.agent.ui.Rising
+import io.github.andrewhnn.agent.ui.TurnActions
+import io.github.andrewhnn.agent.ui.running
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Leads one request from the words to a done command or a started task. */
+/** Leads the requests of the chat [talk] from the words to a done command, a started task or a question for Gemini. */
 private class Asker(
-    private val ctx: Context, private val scope: CoroutineScope, private val onClose: () -> Unit, private val onStarted: (String) -> Unit,
-    private val askPermission: ((String, () -> Unit) -> Unit)?,
-) : AskActions {
-    var asking by mutableStateOf<Asking>(Asking.Thinking)
+    private val ctx: Context, private val scope: CoroutineScope, private val talk: Long, private val onClose: () -> Unit, private val onStarted: () -> Unit,
+    private val askPermission: ((String, () -> Unit) -> Unit)?, listens: Boolean,
+) : AskActions, TurnActions {
+    /** The assistant's card stays open as the chat. On Agent's own page the chat is behind this card, which goes away after each request. */
+    private val stays = askPermission == null
+    /** What the card is about, with what the chat said about it. */
+    private var request = Request("")
+    /** One that listens says so from its first moment. */
+    var asking by mutableStateOf<Asking>(if (listens && granted(Manifest.permission.RECORD_AUDIO)) Asking.Listening() else Asking.Thinking)
         private set
     private var job: Job? = null
     @Volatile private var enough = false
@@ -73,6 +84,7 @@ private class Asker(
         enough = false
         asking = Asking.Listening()
         run {
+            val turns = withContext(Dispatchers.IO) { Chat.turns(ctx, talk) }
             val wav = Mic.listen({ level -> scope.launch { if (asking is Asking.Listening) asking = Asking.Listening(level) } }, { enough })
                 ?: return@run unheard()
             asking = Asking.Thinking
@@ -81,10 +93,11 @@ private class Asker(
             val apps = withContext(Dispatchers.IO) { Actions.apps(ctx) }
             val texts = mutableListOf<List<String>>()
             val quick = withContext(Dispatchers.IO) { Hearing.understand(ctx, wav, apps, Hearing.hints(ctx, apps), voices, texts = texts) }
+            if (quick?.command == null) Refer.spoken(texts, turns)?.let { return@run go(it) }
             // Gemma takes seconds, so it only listens when these words lead nowhere.
-            val clear = quick != null && (quick.whole || withContext(Dispatchers.IO) { clear(quick.text) })
+            val clear = quick != null && (quick.whole || withContext(Dispatchers.IO) { clear(quick.text, turns) })
             val heard = (if (clear) quick else runCatching { Hearing.byGemma(ctx, wav, apps, texts) }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: quick) ?: return@run unheard()
-            heard.command?.let { act(heard.text, it) } ?: task(heard.text)
+            heard.command?.let { request = Request(heard.text); act(heard.text, it) } ?: Chat.send(ctx, talk, heard.text, spoken = true)?.let { go(it) } ?: rest()
         }
     }
 
@@ -92,13 +105,37 @@ private class Asker(
      * Whether Agent knows what to do with [text]: it names an app, or is a question that Agent answers itself. "Turn on TikTok pin" doesn't
      * count, because that is how a recogniser hears a setting in the other language.
      */
-    private fun clear(text: String) = !SWITCHES.containsMatchIn(text) && (Actions.appIn(ctx, text) != null || TaskService.own(ctx, text) || TaskService.choices(ctx, text) != null || Plan.saysRide(text) || Watch.asked(text))
+    private fun clear(text: String, turns: List<Turn>) = !SWITCHES.containsMatchIn(text) && (turns.isNotEmpty() && Refer.leans(text) || Actions.appIn(ctx, text) != null || TaskService.own(ctx, text) || TaskService.choices(ctx, text) != null || Plan.saysRide(text) || Watch.asked(text))
 
-    /** A request that was typed or corrected. */
-    fun read(text: String) = run {
-        val command = withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }
-        if (command == null) task(text) else act(text, command)
+    override fun send(text: String) {
+        asking = Asking.Thinking
+        run { Chat.send(ctx, talk, text)?.let { take(it) } ?: rest() }
     }
+
+    /** A request that was typed or corrected, or comes from the chat. */
+    fun read(asked: Request) = run { take(asked) }
+
+    private suspend fun take(asked: Request) {
+        val command = if (asked.sure) asked.command ?: withContext(Dispatchers.IO) { Commands.match(asked.text, Actions.apps(ctx)) } else null
+        if (command != null) { request = asked; act(asked.text, command) }
+        else go(if (asked.ready) asked else Chat.understand(ctx, asked.text, withContext(Dispatchers.IO) { Chat.turns(ctx, talk) }))
+    }
+
+    /** Goes on with a request that is whole. */
+    private suspend fun go(next: Request) {
+        request = next
+        next.answer?.let { return trouble(next.text, Missing.WORDS, "I can’t do that one", it, "Speak") }
+        next.command?.takeIf { next.sure }?.let { act(next.text, it) } ?: task(next.text)
+    }
+
+    /** Nothing is left to ask, and the chat shows what comes of it. */
+    private fun rest() { if (stays) asking = Asking.Ready else onStarted() }
+
+    /** A task runs now. Out of sight it leaves the screen to this card. */
+    private fun started() { if (TaskService.hidden(ctx)) rest() else onStarted() }
+
+    /** Gets out of the way when the task needs the user's own screen, because Agent would tap on this card instead. */
+    fun makeWay(work: Work) { if (stays && work.running && work.app.isNotEmpty() && work.route == Route.REAL && Chat.all.value?.get(talk)?.turns.orEmpty().any { !it.done && it.work?.goal == work.goal }) quit() }
 
     private suspend fun act(text: String, command: Command) {
         if (command is Command.Set) {
@@ -106,44 +143,54 @@ private class Asker(
             when {
                 !Phone.running() -> trouble(text, Missing.SHIZUKU, "Start Shizuku first", "I need it to change the phone’s settings, and it stops when the phone restarts.", "Open Shizuku")
                 Phone.problem() != null -> trouble(text, Missing.PERMISSION, "Allow screen control", "I need it to change the phone’s settings.", "Allow")
-                else -> Actions.set(ctx, command)?.let { done(text, it, stay = true) } ?: also { refused = text; task(text) }
+                else -> Actions.set(ctx, command)?.let { done(text, it) } ?: also { refused = text; task(text) }
             }
             return
         }
         if (command is Command.Call && !granted(Manifest.permission.READ_CONTACTS)) {
             // The overlay can't ask, so Agent's own page goes on with it.
-            askPermission?.invoke(Manifest.permission.READ_CONTACTS) { call(text, command) } ?: open(MainActivity.HOME, text)
+            askPermission?.invoke(Manifest.permission.READ_CONTACTS) { run { call(text, command) } } ?: open(MainActivity.CHAT, now(text))
             return
         }
         val did = Actions.run(ctx, command)
         when {
-            did != null -> done(text, did, stay = command !is Command.OpenApp)
+            did != null -> done(text, did, opened = command is Command.OpenApp)
             command is Command.Call -> call(text, command)
             else -> task(text)
         }
     }
 
-    private fun call(text: String, command: Command.Call) {
-        Actions.run(ctx, command)?.let { return done(text, it, stay = false) }
+    private suspend fun call(text: String, command: Command.Call) {
+        Actions.run(ctx, command)?.let { return done(text, it, opened = true) }
         if (granted(Manifest.permission.READ_CONTACTS)) trouble(text, Missing.PERSON, "Who is ${command.name}?", "I found nobody by that name, or more than one. Correct the name above.", "Try again")
         else trouble(text, Missing.PERSON, "I can’t see your contacts", "Allow contacts for Agent in Setup, so it knows who to call.", "Try again")
     }
 
-    private fun done(text: String, did: String, stay: Boolean) {
-        History.add(ctx, Work(text, outcome = Outcome.Answer(did)))
+    private suspend fun done(text: String, did: String, opened: Boolean = false) {
+        val own = asked(text)
+        Chat.did(ctx.applicationContext, talk, own, Work(text, outcome = Outcome.Answer(did), local = request.local))
         // What was opened is behind this card.
-        if (stay) asking = Asking.Done(text, did) else onClose()
+        if (opened) onClose() else rest()
     }
+
+    /** The user's own words for [text]. One that they corrected is their own. */
+    private fun asked(text: String) = if (text == request.text) request.asked else text
+    /** What the chat says that [text] is, as long as nobody changed it. */
+    private fun command(text: String) = request.command?.takeIf { text == request.text }
+    /** The request with the [text] that the card shows now. */
+    private fun now(text: String) = if (text == request.text) request else request.copy(text = text, asked = text, command = null)
 
     private fun task(said: String) {
         // With one app for it there is nothing to choose, and the user still sees which one it is.
         val text = TaskService.choices(ctx, said)?.second?.singleOrNull()?.let { Purpose.on(said, it) } ?: said
+        request = request.copy(text = text)
         asking = about(text, first = !prefs.getBoolean("explained", false))
     }
 
-    private fun about(text: String, first: Boolean) = Asking.Task(text, app(text), Watch.asked(text), first, here = TaskService.here(ctx, text), local = Gemma.npuReady(ctx),
-        calendar = TaskService.calendar(ctx, text), photos = TaskService.photos(ctx, text), choices = TaskService.choices(ctx, text),
-        service = TaskService.services(ctx, text).takeIf { it.isNotEmpty() }?.joinToString(" and ") { it.name }, finder = TaskService.services(ctx, text).any { it.gemini })
+    private fun about(text: String, first: Boolean) = Asking.Task(text, app(text), Watch.asked(text), first, here = request.local || TaskService.here(ctx, text), local = Gemma.npuReady(ctx),
+        calendar = TaskService.calendar(ctx, text), photos = TaskService.photos(ctx, text), memory = TaskService.memory(ctx, text), choices = TaskService.choices(ctx, text),
+        service = TaskService.services(ctx, text).takeIf { it.isNotEmpty() }?.joinToString(" and ") { it.name }, finder = !request.local && TaskService.services(ctx, text).any { it.gemini },
+        simple = text != refused && (command(text) ?: Commands.match(text, Actions.apps(ctx))) != null, kept = request.phone)
 
     /** The user chose [app] for a request that names none. */
     override fun choose(app: String) {
@@ -152,13 +199,15 @@ private class Asker(
         TaskService.chose(ctx, purpose, app)
         // It stops Shizuku when it opens, so Agent can't work in it.
         if (CLOSED.containsMatchIn(app)) { Actions.run(ctx, Command.OpenApp(app)); return onClose() }
-        asking = about(Purpose.on(now.text, app), now.first)
+        val text = Purpose.on(now.text, app)
+        request = request.copy(text = text, asked = asked(now.text))
+        asking = about(text, now.first)
         // The first time, the user still has to read what Google gets.
         if (!now.first || (asking as Asking.Task).here) start()
     }
 
     /** Photos are looked for in Google Photos and mails in Gmail, also when the request doesn't say so. */
-    private fun app(text: String) = if (TaskService.photos(ctx, text)) "Google Photos" else if (TaskService.choices(ctx, text) != null) null else if (TaskService.mails(ctx, text)) "Gmail" else Actions.appFor(ctx, text)?.first
+    private fun app(text: String) = if (TaskService.photos(ctx, text)) "Google Photos" else if (TaskService.choices(ctx, text) != null || TaskService.memory(ctx, text)) null else if (TaskService.mails(ctx, text)) "Gmail" else Actions.appFor(ctx, text)?.first
 
     override fun edit(text: String) {
         asking = when (val now = asking) {
@@ -175,14 +224,15 @@ private class Asker(
             val text = now.text.trim()
             // A correction can have made it a simple command.
             // One that the phone didn't take directly came back here, and goes through Settings now.
-            withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }?.takeIf { it !is Command.Set || text != refused }?.let { return@run act(text, it) }
+            (command(text) ?: withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) })?.takeIf { it !is Command.Set || text != refused }?.let { return@run act(text, it) }
+            if (now.memory) return@run begin(text)
             if (now.service != null) return@run if (Gemma.npuReady(ctx)) begin(text) else trouble(text, Missing.PERSON, "I can’t do this one yet", "Gemma reads what ${now.service} says, and it isn’t installed for this phone’s chip.", "Try again")
             if (now.calendar || Plan.saysRide(text) && Agenda.event(text)) {
                 val go = { if (now.calendar) begin(text) else start(text, now) }
                 return@run when {
                     Calendar.allowed(ctx) -> go()
                     // The overlay can't ask, so Agent's own page goes on with it.
-                    askPermission == null -> open(MainActivity.HOME, text)
+                    askPermission == null -> open(MainActivity.CHAT, now(text))
                     else -> askPermission.invoke(Manifest.permission.READ_CALENDAR) {
                         // A ride goes on without it, and asks where to.
                         if (Calendar.allowed(ctx) || !now.calendar) go()
@@ -194,7 +244,14 @@ private class Asker(
         }
     }
 
-    private fun begin(text: String) = withNotifications { TaskService.begin(ctx, text); onStarted(text) }
+    private fun begin(text: String) = if (Chat.busy()) busy(text) else withNotifications {
+        Chat.follow(ctx, talk, asked(text), text, request.local)
+        TaskService.begin(ctx, text, request.local)
+        started()
+    }
+
+    /** The request stays on the card, so that nothing is lost while another one runs. */
+    private fun busy(text: String) = trouble(text, Missing.BUSY, "I’m still working", "I do one thing at a time, and I’m on ${Chat.current()}. Stop that to start this one, or wait until it’s done.", "Stop it")
 
     private fun start(text: String, now: Asking.Task) {
         run {
@@ -214,12 +271,12 @@ private class Asker(
 
     override fun askGemini() {
         val now = asking as? Asking.Task ?: return
+        if (now.kept) return
         asking = now.copy(checking = true)
         run {
             val text = now.text.trim()
             if (!signedIn()) return@run trouble(text, Missing.SIGN_IN, "Sign in to Gemini first", "It answers questions like this one.", "Sign in")
-            // The answer comes in the chat, where the user can ask on.
-            withNotifications { Chat.ask(ctx, text); open(MainActivity.CHAT, null) }
+            withNotifications { Chat.ask(ctx, talk, text); rest() }
         }
     }
 
@@ -227,28 +284,50 @@ private class Asker(
         val text = (asking as? Asking.Trouble)?.text.orEmpty()
         when (kind) {
             Missing.WORDS -> speak()
-            Missing.PERSON -> read(text)
+            Missing.PERSON -> read(now(text))
             Missing.MIC -> { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); onClose() }
             Missing.SPEECH -> open(MainActivity.SETUP, null)
-            Missing.SIGN_IN -> open(MainActivity.SIGN_IN, text)
+            Missing.SIGN_IN -> open(MainActivity.SIGN_IN, now(text))
             Missing.SHIZUKU -> {
-                open(MainActivity.HOME, text)
+                open(MainActivity.CHAT, now(text))
                 ctx.packageManager.getLaunchIntentForPackage(Phone.SHIZUKU)?.let(ctx::startActivity)
             }
+            Missing.BUSY -> { if (Chat.busy()) TaskService.stop(ctx); read(now(text).copy(ready = true)) }
             Missing.PERMISSION -> { task(text); Phone.askPermission() }
         }
     }
 
     override fun enough() { enough = true }
-    override fun close() { stop(); onClose() }
-    fun stop() { job?.cancel() }
+    override fun close() {
+        // What was asked before is still there to read, and to ask on.
+        if (stays && Chat.all.value?.get(talk) != null && asking != Asking.Ready) { halt(); asking = Asking.Ready } else quit()
+    }
+    override fun quit() { halt(); onClose() }
+    override fun whole() = open(MainActivity.CHAT, null)
+    fun halt() { job?.cancel() }
     /** Agent never listens when its card is out of sight. */
-    fun left() { if (asking is Asking.Listening) close() }
+    fun left() { if (asking is Asking.Listening) quit() }
+
+    // What the turns of the chat offer, on the assistant's card
+
+    override fun stop() = TaskService.stop(ctx)
+    override fun allow(yes: Boolean) = TaskService.answer(ctx, yes)
+    override fun open(work: Work) { if (work.parked) TaskService.open(ctx) else Actions.run(ctx, Command.OpenApp(work.app)); quit() }
+    override fun answer(work: Work, answer: String, remember: Boolean) = Chat.answer(ctx, talk, work, answer, remember)?.let { started() } ?: Unit
+    override fun again(work: Work) { read(Request(work.goal, local = work.local, phone = work.local, ready = true)) }
+    override fun afresh(work: Work) { Trails.refuse(ctx, work.trail); again(work) }
+    override fun stopAsking() = Chat.stop(ctx, talk)
+    override fun signIn() = open(MainActivity.SIGN_IN, null)
+    override fun link(address: String) {
+        // Without a browser there is nothing to open it with.
+        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onSuccess { quit() }
+    }
 
     /** Agent's own page keeps the [request] until the user comes back to it. This card isn't among the recent apps. */
-    private fun open(page: String, request: String?) {
-        onClose()
+    private fun open(page: String, request: Request?) {
+        quit()
         MainActivity.request = request
+        MainActivity.chat = talk
         ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(MainActivity.PAGE, page))
     }
 
@@ -283,23 +362,37 @@ private val CLOSED = Regex("^(?:xanh|green) ?sm", RegexOption.IGNORE_CASE)
 const val GEMINI = "gemini-4-hydrogen-low"
 
 /**
- * The card for a new request, over what is on the screen. It listens, unless [typed] has the words already. [askPermission] asks Android
- * for a permission and then goes on. It is null in the assistant's overlay, which can't ask. [onStarted] gets the words of the task that began.
+ * The card for a request in the chat [talk], over what is on the screen. It listens, unless [typed] has the words already. [askPermission] asks Android
+ * for a permission and then goes on. It is null in the assistant's overlay, which can't ask, and there the card is the whole chat until the user closes it.
+ * Over Agent's own page [onStarted] is called when the chat behind the card shows how it goes on.
  */
 @Composable
-fun AskSheet(typed: String?, onClose: () -> Unit, onStarted: (String) -> Unit, askPermission: ((String, () -> Unit) -> Unit)?) {
+fun AskSheet(talk: Long, typed: Request?, onClose: () -> Unit, onStarted: () -> Unit, askPermission: ((String, () -> Unit) -> Unit)?) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val asker = remember { Asker(ctx, scope, onClose, onStarted, askPermission) }
+    var leaving by remember { mutableStateOf(false) }
+    // The card sinks first, and only then the caller takes it away.
+    fun leave(then: () -> Unit) { if (!leaving) { leaving = true; scope.launch { delay(LEAVE_MS); then() } } }
+    val asker = remember { Asker(ctx, scope, talk, { leave(onClose) }, { leave(onStarted) }, askPermission, listens = typed == null) }
+    val pull = backGesture(true, asker::quit)
     LaunchedEffect(typed) { if (typed == null) asker.speak() else asker.read(typed) }
-    DisposableEffect(Unit) {
-        val lifecycle = (ctx as? ComponentActivity)?.lifecycle
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) asker.left() }
-        lifecycle?.addObserver(observer)
-        onDispose { lifecycle?.removeObserver(observer); asker.stop() }
+    LaunchedEffect(Unit) { Work.now.collect { asker.makeWay(it) } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            // The assistant's window starts over each time, but nothing is redrawn in it once it is hidden, so its work has to end here. Tasks and Gemini's answers go on without it.
+            if (event == Lifecycle.Event.ON_STOP) if (askPermission == null) asker.halt() else asker.left()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); asker.halt() }
     }
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .32f)).clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Close", onClick = asker::close), Alignment.BottomCenter) {
+    Rising(leaving, asker::quit, pull = pull) {
         // The empty click keeps a tap on the card from closing it.
-        AskCard(asker.asking, asker, Modifier.navigationBarsPadding().imePadding().padding(8.dp).widthIn(max = 560.dp).clickable(remember { MutableInteractionSource() }, null) {})
+        val place = Modifier.safeDrawingPadding().padding(8.dp).widthIn(max = 560.dp).clickable(remember { MutableInteractionSource() }, null) {}
+        if (askPermission != null) AskCard(asker.asking, asker, place) else {
+            val chats by Chat.all.collectAsState()
+            val work by Work.now.collectAsState()
+            ChatCard(chats?.get(talk)?.turns.orEmpty(), work, asker.asking, asker, asker, place)
+        }
     }
 }

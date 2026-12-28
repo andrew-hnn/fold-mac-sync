@@ -1,16 +1,19 @@
 package io.github.andrewhnn.agent.ui
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -22,23 +25,18 @@ import androidx.compose.ui.unit.sp
  */
 class Look(
     val ink: Color, val soft: Color, val card: Color, val ground: Color, val pane: Color, val line: Color,
-    val main: Color, val onMain: Color, val mint: Color, val onMint: Color,
+    val main: Color, val onMain: Color, val tone: Color, val onTone: Color,
     val turn: Color, val onTurn: Color, val turnSoft: Color, val turnRow: Color, val bad: Color,
 )
 
-val LightLook = Look(
-    ink = Color(0xFF10201B), soft = Color(0xFF43544E), card = Color(0xFFFFFFFF), ground = Color(0xFFE9EFEC), pane = Color(0xFFF4F8F6), line = Color(0xFFCBD7D2),
-    main = Color(0xFF087A63), onMain = Color(0xFFFFFFFF), mint = Color(0xFFCDEBE1), onMint = Color(0xFF074438),
-    turn = Color(0xFF063B31), onTurn = Color(0xFFFFFFFF), turnSoft = Color(0xFFB9DDD2), turnRow = Color(0xFF0E5042), bad = Color(0xFFA3341F),
+/** Android makes [c] from the user's wallpaper, so every colour here follows it, in light and in dark. */
+fun look(c: ColorScheme) = Look(
+    ink = c.onSurface, soft = c.onSurfaceVariant, card = c.surfaceBright, ground = c.surfaceContainer, pane = c.surfaceContainerHigh, line = c.outlineVariant,
+    main = c.primary, onMain = c.onPrimary, tone = c.secondaryContainer, onTone = c.onSecondaryContainer,
+    turn = c.tertiary, onTurn = c.onTertiary, turnSoft = c.onTertiary.copy(alpha = .6f), turnRow = c.onTertiary.copy(alpha = .14f).compositeOver(c.tertiary), bad = c.error,
 )
 
-val DarkLook = Look(
-    ink = Color(0xFFE3EDE9), soft = Color(0xFFAFC0B9), card = Color(0xFF1C2622), ground = Color(0xFF0B110F), pane = Color(0xFF141C19), line = Color(0xFF3A4843),
-    main = Color(0xFF7FD8C0), onMain = Color(0xFF00382C), mint = Color(0xFF14483B), onMint = Color(0xFFC8F2E5),
-    turn = Color(0xFFA9E8D6), onTurn = Color(0xFF06231C), turnSoft = Color(0xFF1F4F42), turnRow = Color(0xFF8FD6C2), bad = Color(0xFFFFB4A3),
-)
-
-val LocalLook = staticCompositionLocalOf { LightLook }
+val LocalLook = staticCompositionLocalOf { look(lightColorScheme()) }
 
 /** Text sizes. The weight is part of each, so screens only choose a colour. */
 object Type {
@@ -53,11 +51,12 @@ object Type {
     val small = TextStyle(fontSize = 13.sp, lineHeight = 19.sp)
 }
 
-/** [font] comes from the caller, because it is an Android resource and these screens are also drawn off the phone. */
+/** Material 3 Expressive. [font] and [scheme] come from the caller, because they are Android's and these screens are also drawn off the phone. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun AgentTheme(font: FontFamily = FontFamily.Default, dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val look = if (dark) DarkLook else LightLook
-    MaterialTheme(colorScheme = look.scheme(dark)) {
+fun AgentTheme(font: FontFamily, scheme: ColorScheme, content: @Composable () -> Unit) {
+    val look = remember(scheme) { look(scheme) }
+    MaterialExpressiveTheme(scheme, MotionScheme.expressive(), typography = remember(font) { Typography(font) }) {
         CompositionLocalProvider(
             LocalLook provides look,
             LocalContentColor provides look.ink,
@@ -66,11 +65,3 @@ fun AgentTheme(font: FontFamily = FontFamily.Default, dark: Boolean = isSystemIn
         )
     }
 }
-
-/** For Material's own parts, such as switches and text fields. */
-private fun Look.scheme(dark: Boolean): ColorScheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
-    primary = main, onPrimary = onMain, primaryContainer = mint, onPrimaryContainer = onMint,
-    secondaryContainer = mint, onSecondaryContainer = onMint,
-    background = ground, onBackground = ink, surface = ground, onSurface = ink, surfaceVariant = pane, onSurfaceVariant = soft,
-    outline = soft, outlineVariant = line, error = bad,
-)

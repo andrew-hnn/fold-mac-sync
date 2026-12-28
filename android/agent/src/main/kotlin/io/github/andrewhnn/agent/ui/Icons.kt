@@ -26,6 +26,10 @@ object Icons {
     val Phone = line("M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M11 18h2")
     val Send = line("M12 19V5M6 11l6-6 6 6")
     val New = line("M12 5v14M5 12h14")
+    val Calendar = line("M7 5h10a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z", "M4 10h16M8 3v4M16 3v4")
+    val Bike = line("M6 12.500a3.500 3.500 0 1 0 0 7a3.500 3.500 0 1 0 0-7z", "M18 12.500a3.500 3.500 0 1 0 0 7a3.500 3.500 0 1 0 0-7z", "M6 16l4-7h5l3 7M14 5h2l1 4")
+    val Bin = line("M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13")
+    val Hide = line("M4 4l16 16M9.500 5.500A10 10 0 0 1 12 5c6 0 9.500 7 9.500 7a16 16 0 0 1-3 3.800M6 7.500A16 16 0 0 0 2.500 12S6 19 12 19a9 9 0 0 0 4-1")
     val Alert = line("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z", "M12 7.500v5M12 16.200v.1")
 
     val Pointer = ImageVector.Builder("pointer", 24.dp, 24.dp, 34f, 34f).addPath(

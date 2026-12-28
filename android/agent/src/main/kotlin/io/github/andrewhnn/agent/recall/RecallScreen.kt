@@ -58,6 +58,10 @@ fun RecallScreen(onBack: () -> Unit, modifier: Modifier) {
         try { Screenshots.scan(ctx) { scope.launch { turn++ } } } catch (e: CancellationException) { throw e } catch (_: Exception) {}
         turn++
     }
+    LaunchedEffect(Unit) {
+        // Pages come in while this one is open, for example beside another app.
+        while (true) { delay(3_000); if (withContext(Dispatchers.IO) { Memory.of(ctx).size() } != recall.size) turn++ }
+    }
     // The notification can turn it off as well.
     LaunchedEffect(asked, turn, state) {
         // While the user types, and while many screenshots come in.

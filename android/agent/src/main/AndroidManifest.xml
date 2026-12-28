@@ -17,6 +17,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Searching the user's own screenshots, when they allow it. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <!-- Suggestions inside another app's text field, when the user turns them on. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Declared so that "Select photos" doesn't look like all of them. Then the screenshots that aren't selected would count as deleted. -->
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <!-- The memory of the screen goes on after a restart. -->
@@ -30,10 +32,13 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <!-- Which apps are browsers, see AskTextActivity. -->
+        <intent><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.BROWSABLE" /><data android:scheme="https" /></intent>
     </queries>
     <application
         android:name=".App"
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="Agent"
         android:theme="@style/Agent">
@@ -43,6 +48,15 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- "Ask Agent" in the menu that other apps show on selected text. It stays in that app's task, because it can hand a new text back. -->
+        <activity android:name=".suggest.AskTextActivity" android:exported="true" android:label="Ask Agent" android:theme="@style/Agent.Over" android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
         <!-- Phone tests. Only the shell has this permission, so no other app can start a task. -->
@@ -76,6 +90,17 @@
         <service android:name=".recall.RecallService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Remembers the text on the screen on the phone, when the user has turned it on, with a Stop button" />
         </service>
+        <!-- The next event on Samsung's lock screen. The second description is Samsung's own. -->
+        <receiver android:name=".glance.GlanceWidget" android:exported="true" android:label="@string/glance_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/glance" />
+            <meta-data android:name="samsung.appwidget.monotone.info" android:resource="@xml/glance_samsung" />
+        </receiver>
+        <service android:name=".glance.GlanceJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- Shizuku hands its binder to Agent through this provider. -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

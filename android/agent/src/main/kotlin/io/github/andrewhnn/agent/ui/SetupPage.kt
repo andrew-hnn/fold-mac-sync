@@ -3,14 +3,12 @@ package io.github.andrewhnn.agent.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 
 /** What is ready on this phone. Null means it isn't known yet. */
@@ -42,6 +42,8 @@ data class Setup(
     val assistant: Boolean = false,
     val wake: Boolean = false,
     val history: Boolean = false,
+    /** Whether the lock screen may name events. */
+    val names: Boolean = false,
     /** The names of the services that are connected. */
     val services: List<String> = emptyList(),
 )
@@ -60,9 +62,11 @@ interface SetupActions {
     fun model()
     fun assistant()
     fun wake(on: Boolean)
+    fun names(on: Boolean)
     fun clearHistory()
     fun tests()
     fun services()
+    fun suggest()
 }
 
 @Composable
@@ -72,8 +76,8 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp), Arrangement.spacedBy(18.dp)) {
             Group("Apps, timers and calls") {
                 Line("Microphone", if (setup.wake) "Listens for “Okay Agent” while the phone is unlocked" else "Listens only when you ask") { State(setup.mic, "On", "Allow", on::mic) }
-                Line("Vietnamese", setup.speechNews.ifEmpty { "Speech to text on this phone" }) { if (setup.vietnamese == true) Speaks("vi", setup, on) else State(setup.vietnamese, "Ready", "Download", on::vietnamese) }
-                Line("English", if (setup.english == false) "Download it in Android’s speech settings" else "Speech to text on this phone") { if (setup.english == true) Speaks("en", setup, on) }
+                Line("Vietnamese", setup.speechNews.ifEmpty { "Speech to text on this phone" }) { if (setup.vietnamese != false) Speaks("vi", setup, on) else State(false, "Ready", "Download", on::vietnamese) }
+                Line("English", if (setup.english == false) "Download it in Android’s speech settings" else "Speech to text on this phone") { if (setup.english != false) Speaks("en", setup, on) }
                 Line("Your words", "Your own names for the phone’s settings", onClick = on::words) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = LocalLook.current.soft) }
                 Line("Contacts", "So it knows who you mean. Names stay on this phone.") { State(setup.contacts, "On", "Allow", on::contacts) }
                 Line("Calendar", "Answers questions about your day, and finds the place of an event. It’s only read, on this phone.") { State(setup.calendar, "On", "Allow", on::calendar) }
@@ -85,8 +89,11 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
                 Line("Gemini", "Works in the app for you. Google gets the text on that app’s screens, which can include your address.") {
                     State(setup.gemini, "Signed in", if (setup.geminiBusy) "Continue" else "Sign in", on::gemini)
                 }
-                Line("Work out of sight", "Shows the app when it’s ready for you") { Switch(setup.hidden, on::hidden) }
+                Line("Work out of sight", "Shows the app when it’s ready for you") { Toggle(setup.hidden, on::hidden) }
                 Line("Notifications", "Show the steps and a Stop button") { State(setup.notifications, "On", "Allow", on::notifications) }
+            }
+            Group("While you use other apps") {
+                Line("In other apps", "Suggestions in text fields, and “Ask Agent” on selected text", onClick = on::suggest) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = LocalLook.current.soft) }
             }
             Group("Services") {
                 Line("Services", setup.services.joinToString(", ").ifEmpty { "Ask Springboard, Notion and others directly, over MCP" }, onClick = on::services) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = LocalLook.current.soft) }
@@ -94,13 +101,18 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
             Group("Optional") {
                 Line("Assistant app", "Hold the side key to talk to Agent, over any app. It takes Gemini’s place there.") { State(setup.assistant, "On", "Choose", on::assistant) }
                 Line("“Okay Agent”", if (setup.assistant) "Or “Hello Agent”. Listens while the phone is unlocked, with the green microphone dot, and uses some battery." else "Choose Agent as the assistant app first") {
-                    if (setup.assistant) Switch(setup.wake, on::wake)
+                    if (setup.assistant) Toggle(setup.wake, on::wake)
                 }
                 Line("Gemma on this phone", setup.modelNews.ifEmpty { "3.5 GB. For recaps, and for watching an app without Gemini." }) { State(setup.model.takeIf { setup.modelNews.isEmpty() }, "Ready", "Download", on::model) }
             }
+            Group("Lock screen") {
+                Line("Show names and places", if (!setup.calendar) "For Agent’s “Next event” widget. Allow the calendar first." else if (setup.names) "Anyone who sees your lock screen can read them" else "“Next event” only says “Class”, “Meeting” or “Event”, and when") {
+                    if (setup.calendar) Toggle(setup.names, on::names)
+                }
+            }
             Group("This phone") {
                 var sure by remember { mutableStateOf(false) }
-                if (setup.history) Line(if (sure) "Clear everything on the first page?" else "History", if (sure) "This can’t be undone" else "Kept on this phone only. Clearing it also forgets the ways through apps that Agent learned.") {
+                if (setup.history) Line(if (sure) "Clear all chats?" else "Chats", if (sure) "This can’t be undone" else "Kept on this phone only. Clearing it also forgets the ways through apps that Agent learned.") {
                     if (sure) Pill("Keep", { sure = false }, kind = Kind.PLAIN)
                     Pill("Clear", { if (sure) on.clearHistory(); sure = !sure }, kind = Kind.SOFT)
                 }
@@ -112,18 +124,21 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
 
 /** The last language can't be turned off, or Agent would hear nothing. */
 @Composable
-private fun Speaks(language: String, setup: Setup, on: SetupActions) = Switch(language in setup.speaks, { on.speaks(language, it) }, enabled = setup.speaks != setOf(language))
+private fun Speaks(language: String, setup: Setup, on: SetupActions) = Toggle(language in setup.speaks, { on.speaks(language, it) }, enabled = setup.speaks != setOf(language))
 
 /** Shows that something is [done], or the button that does it. */
 @Composable
-private fun RowScope.State(ready: Boolean?, done: String, button: String, onClick: () -> Unit) = when (ready) {
-    true -> Ready(done)
-    false -> Pill(button, onClick, kind = Kind.SOFT)
-    null -> {}
+private fun State(ready: Boolean?, done: String, button: String, onClick: () -> Unit) = Swap(ready) {
+    when (it) {
+        true -> Ready(done)
+        false -> Pill(button, onClick, kind = Kind.SOFT)
+        // It keeps its place, so nothing moves when it is known.
+        null -> Ready(done, known = false)
+    }
 }
 
 @Composable
-private fun Ready(text: String) = Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun Ready(text: String, known: Boolean = true) = Row(if (known) Modifier else Modifier.alpha(0f).clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
     Icon(Icons.Check, null, Modifier.size(20.dp), tint = LocalLook.current.main)
     Words(text, Type.strong, LocalLook.current.main)
 }
@@ -139,9 +154,9 @@ fun SignInPage(state: SignIn, onStart: () -> Unit, onStop: () -> Unit, onPage: (
     Column(modifier.padding(horizontal = 12.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) {
         PageTitle("Gemini", onBack)
         Words("Uses your own Google plan. It gets a task only after you tap Start.", color = look.soft, modifier = Modifier.padding(horizontal = 8.dp))
-        when {
+        Swap(state, key = { if (it.signedIn) 0 else if (it.hasPage) 1 else if (it.working) 2 else 3 }) { state -> when {
             state.signedIn -> Card { Words("You’re signed in.", Type.strong); Pill("Done", onBack, Modifier.fillMaxWidth()) }
-            state.hasPage -> {
+            state.hasPage -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Card {
                     Words("First, sign in with Google and copy the code it shows.", Type.strong)
                     Pill("Open Google’s page", onPage, Modifier.fillMaxWidth())
@@ -154,7 +169,7 @@ fun SignInPage(state: SignIn, onStart: () -> Unit, onStop: () -> Unit, onPage: (
                 }
             }
             state.working -> Card {
-                Words(if (state.installed) "Getting Google’s page…" else "Downloading Gemini’s tool, about 90 MB…", Type.strong)
+                Waiting(if (state.installed) "Getting Google’s page…" else "Downloading Gemini’s tool, about 90 MB…")
                 Pill("Stop", onStop, Modifier.fillMaxWidth(), Kind.SOFT)
             }
             else -> Card {
@@ -162,6 +177,13 @@ fun SignInPage(state: SignIn, onStart: () -> Unit, onStop: () -> Unit, onPage: (
                 Words(if (state.installed) "Sign in with your Google account." else "Agent first downloads Gemini’s tool from Google, about 90 MB.")
                 Pill(if (state.installed) "Sign in" else "Download and sign in", onStart, Modifier.fillMaxWidth())
             }
-        }
+        } }
     }
+}
+
+/** Says [what] is being waited for. */
+@Composable
+fun Waiting(what: String) = Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Busy()
+    Words(what, Type.strong, modifier = Modifier.weight(1f))
 }

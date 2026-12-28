@@ -122,6 +122,8 @@ class RecallTest {
         assertTrue(Protected.on(head + window("81812180")))
         assertFalse(Protected.on(head + window("81810180").replace("pfl=NO_MOVE_ANIMATION", "pfl=2000")))
         assertFalse(Protected.on(head + window("40028", type = "NAVIGATION_BAR") + window("81840308", type = "2226") + window("81810180")))
+        // Secure Folder and a work profile, but not the second copy of a chat app.
+        for ((user, on) in listOf("150" to true, "10" to true, "95" to false)) assertEquals(user, on, Protected.on(head + window("81810180").replace(" u0 ", " u$user ")))
         // Not readable counts as protected.
         assertTrue(Protected.on(head + window("")))
         assertTrue(Protected.on(head + window("flags unknown")))

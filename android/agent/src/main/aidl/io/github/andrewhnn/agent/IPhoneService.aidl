@@ -49,6 +49,17 @@ interface IPhoneService {
     /** The real screen as screen() gives it, or nothing while an app in front protects its window, as banks and private tabs do. */
     byte[] unprotected() = 14;
 
+    /** The text field with the cursor on the real screen while the keyboard is up, see Spot, or an empty text. Waits up to ms until that isn't before any more. Needs follow(). */
+    String field(String before, int ms) = 15;
+    /** Replaces what is in that field, when it still is spot and holds just what it was. False when the app didn't take it. Never presses Enter. */
+    boolean fill(String spot, String was, String text) = 16;
+
+    /**
+     * Puts text in the place of was, in the one plain text field of a web page in app that has it once: 1 when that is done, 0 when it can't be.
+     * 2 when was stands outside a web page, where the app does it itself.
+     */
+    int replace(String app, String was, String text) = 17;
+
     /** Turns a setting, the name of a Switch, on or off. */
     void turn(String setting, boolean on) = 20;
     /** 1 when that setting is on, 0 when it is off, -1 when the phone doesn't say. */

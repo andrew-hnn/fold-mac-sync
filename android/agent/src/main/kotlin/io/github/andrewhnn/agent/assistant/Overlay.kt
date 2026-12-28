@@ -2,12 +2,20 @@ package io.github.andrewhnn.agent.assistant
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.graphics.Color
 import android.os.Bundle
 import android.service.voice.VoiceInteractionSession
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.Window
+import android.view.WindowInsetsController
+import android.view.WindowManager.LayoutParams
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
@@ -17,18 +25,19 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.andrewhnn.agent.AskSheet
-import io.github.andrewhnn.agent.ui.AgentTheme
-import io.github.andrewhnn.agent.ui.BeVietnam
+import io.github.andrewhnn.agent.chat.Chat
+import io.github.andrewhnn.agent.ui.PhoneTheme
 
 /**
- * The card in Android's own assistant window. It lies over the app in front without pausing it, unlike an activity. Android has no
- * lifecycle for such a window, and Compose needs one, so this is its own.
+ * The card in Android's own assistant window. Each time it opens a new chat begins, which ends when it closes. It lies over the app in front without pausing it, unlike an activity. Android has no
+ * lifecycle for such a window and no back gesture that Compose knows, so these are its own.
  */
-class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOwner {
+class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOwner, OnBackPressedDispatcherOwner {
     private val registry = LifecycleRegistry(this)
     private val saved = SavedStateRegistryController.create(this)
     override val lifecycle: Lifecycle get() = registry
     override val savedStateRegistry: SavedStateRegistry get() = saved.savedStateRegistry
+    override val onBackPressedDispatcher = OnBackPressedDispatcher { hide() }
 
     /** Counts the times the card was opened, so that each one starts over. 0 while it is closed. */
     private val opened = mutableIntStateOf(0)
@@ -41,22 +50,51 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
     }
 
     override fun onCreateContentView(): View {
-        window.window?.decorView?.let { it.setViewTreeLifecycleOwner(this); it.setViewTreeSavedStateRegistryOwner(this) }
+        window.window?.let {
+            it.decorView.setViewTreeLifecycleOwner(this)
+            it.decorView.setViewTreeSavedStateRegistryOwner(this)
+            it.decorView.setViewTreeOnBackPressedDispatcherOwner(this)
+            onBackPressedDispatcher.setOnBackInvokedDispatcher(it.onBackInvokedDispatcher)
+            seeThrough(it)
+        }
         return ComposeView(context).apply {
             setContent {
-                AgentTheme(BeVietnam) {
-                    val time = opened.intValue
-                    if (time > 0) key(time) { AskSheet(null, ::hide, { hide() }, askPermission = null) }
-                }
+                val time = opened.intValue
+                // Each time in the colours that the phone has then.
+                if (time > 0) key(time) { PhoneTheme { AskSheet(remember { Chat.begin() }, null, ::hide, ::hide, askPermission = null) } }
             }
         }
     }
+
+    /** Agent draws behind the status and navigation bars. Without the flag Android paints both black, and with its own colours it paints a strip. */
+    @Suppress("DEPRECATION")
+    private fun seeThrough(w: Window) {
+        w.addFlags(LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        w.clearFlags(LayoutParams.FLAG_TRANSLUCENT_NAVIGATION or LayoutParams.FLAG_TRANSLUCENT_STATUS)
+        w.setDecorFitsSystemWindows(false)
+        w.navigationBarColor = Color.TRANSPARENT
+        w.navigationBarDividerColor = Color.TRANSPARENT
+        w.statusBarColor = Color.TRANSPARENT
+        w.isNavigationBarContrastEnforced = false
+        w.isStatusBarContrastEnforced = false
+        w.attributes = w.attributes.apply { layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS }
+    }
+
+    /** Dark clock and icons in light mode. Android's own are white, which can hardly be read on a light app behind the card. */
+    private fun readable(w: Window) {
+        val bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        w.insetsController?.setSystemBarsAppearance(if (context.resources.configuration.isNightModeActive) 0 else bars, bars)
+    }
+
+    /** Only for a back that isn't a gesture. */
+    override fun onBackPressed() = onBackPressedDispatcher.onBackPressed()
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         // Someone else could be holding a locked phone.
         if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return hide()
         registry.currentState = Lifecycle.State.RESUMED
+        window.window?.let(::readable)
         opened.intValue = ++times
         window.window?.decorView?.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
     }

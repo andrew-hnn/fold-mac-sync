@@ -59,6 +59,19 @@ object Private {
         return lines.filterIndexed { i, _ -> !out[i] }
     }
 
+    /** Whether [text] has a line that is never kept. */
+    fun has(text: String): Boolean = text.lines().let { clean(it).size < it.size }
+
+    /** A text field for something that is never suggested, by what it is called: passwords, codes to log in, cards and accounts. */
+    fun field(words: String): Boolean = plain(words).let { SECRET.containsMatchIn(it) || MONEY.containsMatchIn(it) || ASKS.containsMatchIn(it) || WHO.containsMatchIn(it) || BARE.matches(it) }
+    private val MONEY = Regex("(?<![a-z])(?:card ?(?:number|no|holder)|(?:name )?on (?:the |your )?card|(?:credit|debit) card|mm yy(?:yy)?|ccv|sort code|routing (?:number|no)|swift|bic|expiry|expiration|valid thru|so the|chu the|ngay het han|(?:bank )?account (?:number|no)|so tai khoan|iban|pin|username|user name|ten dang nhap)(?![a-z])")
+    /** Codes to log in, which hints name in many ways. Only for fields: a line such as "Confirmation code: ABC123" can be about a booking. */
+    private val ASKS = Regex("(?<![a-z])(?:(?:sms|text message|authenticat(?:or|ion)|confirmation|access|activation|log ?in|sign ?in|backup|(?:two|2) (?:factor|step)) code|code (?:that )?(?:we|was|is|has been)(?: just)? (?:sent|texted)|code sent|code from your (?:phone|app|authenticator)" +
+        "|\\d (?:digit|so)|ma (?:gom|gui|dang nhap|kich hoat)|passwort|kennwort|mot de passe|contrasena|senha)(?![a-z])")
+    /** Papers that prove who someone is. */
+    private val WHO = Regex("(?<![a-z])(?:cccd|cmnd|can cuoc|chung minh|ho chieu|passport|social security|ssn|national id|id (?:card|number)|tax (?:id|code)|ma so thue)(?![a-z])")
+    private val BARE = Regex("(?:(?:enter|nhap) )?(?:the |your )?(?:\\d digit |\\d so )?(?:code|ma)")
+
     private fun lower(line: String) = Normalizer.normalize(line.lowercase(), Normalizer.Form.NFC)
     private fun card(line: String) = CARD.findAll(line).any { m -> luhn(m.value.filter(Char::isDigit)) }
     /** A code of digits that isn't said to be for an order, a trip and the like. */
