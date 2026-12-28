@@ -29,9 +29,12 @@ class RecollectTest {
             assertTrue(s, Recollect.asks(s, now.toLocalDate()))
     }
 
+    @Test fun findsThemAlsoWithAdviceInside() =
+        assertTrue(Recollect.asks("what was the name of the clinic I saw yesterday that said I should call before 5?", now.toLocalDate()))
+
     @Test fun leavesOtherQuestionsAlone() {
         for (s in listOf("I read that coffee is bad for you, is it true?", "why is there a green line on my screen", "cho mình xem thời tiết hôm qua", "mình thấy mệt, nên ăn gì", "take a screenshot", "how do I take a screenshot",
-            "what is the best screen for reading", "cho tôi xem lịch ngày mai", "what's on my calendar tomorrow", "book a bike to school", "what do I teach today", "độ sáng màn hình", "I see, thanks"))
+            "what is the best screen for reading", "cho tôi xem lịch ngày mai", "what's on my calendar tomorrow", "book a bike to school", "what do I teach today", "độ sáng màn hình", "I see, thanks", "why did the clinic close", "what should I read tomorrow"))
             assertFalse(s, Recollect.asks(s, now.toLocalDate()))
     }
 

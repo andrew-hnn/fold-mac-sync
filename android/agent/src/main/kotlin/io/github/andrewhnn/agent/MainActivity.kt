@@ -151,6 +151,8 @@ private fun Pages(intent: Intent) {
     var page by rememberSaveable { mutableStateOf(MainActivity.HOME) }
     /** The open chat. One that the user hasn't asked anything in yet is only its id. */
     var chat by rememberSaveable { mutableStateOf(Chat.begin()) }
+    /** What was typed in the open chat, so that folding the phone doesn't lose it. */
+    var draft by rememberSaveable(chat) { mutableStateOf("") }
     /** The turn on the task page, or null for the task that [Work.now] holds. */
     var shown by rememberSaveable { mutableStateOf<Long?>(null) }
     /** The card for a new request. The words are null when it listens. */
@@ -214,9 +216,10 @@ private fun Pages(intent: Intent) {
             // So that the chat also stays open on the small screen, when the phone is folded.
             page = MainActivity.CHAT
             // The card would come up over another chat when the user left this one meanwhile.
-            scope.launch { Chat.send(ctx, talk, text)?.let { if (chat == talk) ask(it) } }
+            scope.launch { Chat.send(ctx, talk, text)?.let {
+                if (chat == talk) ask(it) else withContext(Dispatchers.IO) { Chat.keep(ctx, talk, text, "This still needs your tap.") }
+            } }
         }
-        override fun gemini(text: String) = Chat.ask(ctx, chat, text)
         override fun signIn() { page = MainActivity.SIGN_IN }
         override fun link(address: String) = ctx.go(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
         override fun new() = open(Chat.begin())
@@ -260,7 +263,7 @@ private fun Pages(intent: Intent) {
     fun Talking(id: Long, modifier: Modifier, back: (() -> Unit)?) {
         val kept = remember { arrayOfNulls<Talk>(1) }
         chats?.get(id)?.let { kept[0] = it }
-        ChatPage(chats?.get(id) ?: kept[0].takeIf { id != chat }, work, on, back, modifier)
+        ChatPage(chats?.get(id) ?: kept[0].takeIf { id != chat }, work, on, back, if (id == chat) draft else "", { draft = it }, modifier)
     }
 
     // The first page and Setup are as the user left them when they come back from a page behind them.

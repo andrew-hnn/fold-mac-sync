@@ -42,10 +42,12 @@ object Refer {
     fun code(text: String, turns: List<Turn>, own: (String) -> Boolean, calendar: (String) -> Boolean, whole: (String) -> Boolean, now: Long = System.currentTimeMillis()): Request? {
         (switch(text, turns, now) ?: limited(text, turns))?.let { return it }
         val last = turns.lastOrNull()?.work ?: return null
+        val fresh = now - turns.last().id <= JUST_MS
         fun after(goal: String, sure: Boolean = true) = Request(goal, text, sure, last.local, phone = true, ready = true)
         (last.outcome as? Outcome.Question)?.takeIf { last.ask == null }?.let { question ->
             picked(text, last.options.sortedByDescending { it.chosen }.map { it.name to it.pick })?.let { return after(question.answered(last.goal, it)) }
-            if (answers(text) && !whole(text)) return after(question.answered(last.goal, text.trim()))
+            // Someone who comes back to an old chat wants something new.
+            if (fresh && answers(text) && !whole(text)) return after(question.answered(last.goal, text.trim()))
         }
         val mine = own(last.goal)
         // Looking something up again does no harm. Anything else waits for a tap.
@@ -96,9 +98,19 @@ object Refer {
 
     /** The same for a spoken follow-up, from what each recogniser [heard]. Nothing is switched when one of them heard more than that, see [Ears]. Then the longer words count, and Agent says that it can't do those. */
     fun spoken(heard: List<List<String>>, turns: List<Turn>, now: Long = System.currentTimeMillis()): Request? {
-        val first = heard.mapNotNull { it.firstOrNull() }
-        if (first.any(Ears::more)) return first.filter(Ears::more).firstNotNullOfOrNull { limited(it, turns) }
-        return heard.flatten().mapNotNull { switch(it, turns, now) }.distinctBy { it.command }.singleOrNull()
+        val all = heard.flatten()
+        val longer = all.filter { Ears.more(it) || NOT.containsMatchIn(Commands.normalize(it)) }
+        if (longer.isNotEmpty()) return longer.firstNotNullOfOrNull { limited(it, turns) }
+        // The likeliest words of each count. A less likely "turn it off" beside "turn it up" only shows that nobody can tell.
+        return heard.mapNotNull { it.firstOrNull() }.mapNotNull { switch(it, turns, now) }.distinctBy { it.command }.singleOrNull()
+    }
+    private val NOT = Regex("(?<!\\p{L})(?:don t|do not|not|never|đừng|khỏi|không cần)(?!\\p{L})")
+
+    /** "Turn it off" as the first words of a chat. Nobody can know what "it" is, and Gemini can't do it either. */
+    fun nothing(text: String): Request? {
+        val said = Commands.normalize(text)
+        if (!TURN.matches(said) && !BACK.matches(said) && !LAI.matches(said)) return null
+        return Request(text, phone = true, ready = true, answer = "This is a new chat, so I don’t know what you mean by that. Name it, such as “turn off battery saver”.")
     }
 
     private const val IT = "it|that|this|them"
@@ -133,6 +145,15 @@ object Refer {
 
     /** Whether [text] seems to need what was said before it. */
     fun leans(text: String): Boolean = plain(text).let { said -> POINTS.containsMatchIn(said) || STARTS.containsMatchIn(said) || BARE.matches(said) }
+
+    /** Whether [text] can be about the [last] answer although nothing in it points back, such as "who's coming?" after a look at the calendar. */
+    fun near(text: String, last: Work) = terms(text).size <= 4 || echoes(text, last)
+    /** Whether [text] has a word that the user can only have from the [last] answer. */
+    fun echoes(text: String, last: Work): Boolean {
+        fun words(s: String) = terms(s).map { it.lowercase() }.filter { it.length > 2 && it !in LITTLE }.toSet()
+        val answer = words(last.outcome?.text.orEmpty()) + last.options.flatMap { words("${it.name} ${it.detail}") }
+        return words(text).any { it in answer - words(last.goal) }
+    }
 
     private val POINTS = words("(?<!time is )it(?! (?:take|takes|rain|rains|raining|snow|snows))|its|them|they|their|he|she|him|her|his|this one|these|those|(?<!(?:is|are|was|were) )there|that one|(?:the )?same|instead|again|(?:to|in|at|for|of|from|with|about|after|before|is|was|do|like|than|on|open|call|show|send|play|find|book|order|buy|read|check|cancel) that$|that (?:place|day|time|event|class|meeting|person|address|shop|ride|mail|app|setting)|" +
         "(?:the |an? )(?:first|second|third|fourth|fifth|last|next|other|cheaper|cheapest|faster|earlier|later|bigger|smaller|another) one|another one|nó|cái (?:đó|này|kia|ấy)|(?:ở|tới|đến|chỗ|nơi|hôm|lúc|người|quán|món|lớp|buổi|ngày|bạn|anh|chị|cô|em) (?:đó|ấy)|cái thứ \\S+|cái còn lại|như (?:vậy|thế)|lần nữa|lúc nãy|vừa (?:nãy|rồi)")

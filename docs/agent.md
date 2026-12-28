@@ -216,19 +216,21 @@ Everything the user asks is a turn of a chat (`Talk`, kept by `Talks`), by voice
 - The card also closes when it has to: when it opened an app or a call, when a task needs the user's own screen (`Asker.makeWay`, because Agent would tap on the card), and when something
   needs a permission, which only Agent's page can ask for. That page then goes on with the same chat. A task or an answer of Gemini goes on without the card, and is in its chat afterwards.
 - A request from the first page begins a new chat too. A chat opened from the list goes on, with Gemini's conversation. The newest 400 turns are kept.
-- A spoken question can be misheard, so the first one of a chat goes to Gemini after a tap. Later ones and typed ones go at once.
+- A spoken question can be misheard, so it goes to Gemini after a tap, unless Gemini gave the last answer less than 30 minutes ago. Typed ones go at once.
+- What was stopped, or cut off because the user left, stays in its chat as "Stopped." and can be asked again. It takes the same way as a new message then, so a private one stays private.
 
 ### Follow-ups
 A new request is first looked at alone, so simple commands take no longer than before. Only one that isn't a command is read as a follow-up (`Refer`):
-1. Code knows the usual ones: "turn it off again" and "is it still on" after a setting or the flashlight, "Bluetooth too", "again", another day, the answer to a question of Agent's, "the second one" from its
-   list. A spoken one counts only when no recogniser heard more than that, as with every setting (`Ears`). "Turn it off" acts at once only when the setting was the very last turn and
+1. Code knows the usual ones: "turn it off again" and "is it still on" after a setting or the flashlight, "Bluetooth too", "again", another day, the answer to a question of Agent's (free words only for 30 minutes), "the second one" from its
+   list. A spoken one counts only when no recogniser heard more than that or a "don't", as with every setting (`Ears`). "Turn it off" as the first words of a chat gets an answer of Agent's own. "Turn it off" acts at once only when the setting was the very last turn and
    less than 30 minutes ago (`Refer.JUST_MS`), because an old chat can be opened again; otherwise the card asks. "Turn it off at ten" gets an answer of Agent's own, that it can only switch right away, and doesn't go to Gemini.
 2. When the words point back ("there", "and Minh?", "the cheaper one") and the last turn was done on the phone, or the request is for the phone, Gemma reads the newest turns that fit in about
-   5,000 characters and writes one whole request. It has to load for that. What it wrote shows on the card or under the answer.
+   5,000 characters and writes one whole request. After a private answer it also reads short questions and ones with a word of that answer ("who's coming?", `Refer.near`). It has to load for that. What it wrote shows on the card or under the answer.
 
 Only the whole request goes on, never the chat. What repeats an action or comes from Gemma waits for a tap on the card, also when it is a simple command; only questions that Agent answers itself run at once.
 Gemini never gets what was only on the phone: code compares the words (`Refer.read`). Those that come from an answer of the phone, or from a private question, make the request `local`, and then Gemma works alone
-(`Work.local`, kept in the history too). A name that is a common word too, such as An, Long or Mai, only counts as known where it stands with a capital. A general question that goes back to the phone's own turns isn't sent; Agent says so and asks for a whole question. In a chat where the last answer is Gemini's, a general follow-up
+(`Work.local`, kept in the history too). A name that is a common word too, such as An, Long or Mai, only counts as known where it stands with a capital. A general question that goes back to the phone's own turns isn't sent; Agent says so and asks for a whole question. The same goes
+for a follow-up to one of the phone's turns that Gemma can't read, because it is busy, missing or fails. Turns that were stopped or failed before an answer don't count as the last one. In a chat where the last answer is Gemini's, a general follow-up
 goes to Gemini, which doesn't know what the phone answered before. None of this has run on a phone yet.
 
 ## Photos

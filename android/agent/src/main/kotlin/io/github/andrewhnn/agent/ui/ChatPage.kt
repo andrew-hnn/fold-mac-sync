@@ -48,15 +48,13 @@ import kotlinx.coroutines.delay
 
 /** What the user can do with a turn of a chat. */
 interface TurnActions : TaskActions {
-    /** A message that Gemini gets again. */
-    fun gemini(text: String)
+    /** A message for this chat. Agent finds out who answers it, also when it is asked again: only then does a private one stay on the phone. */
+    fun send(text: String)
     fun signIn()
     fun link(address: String)
 }
 
 interface ChatActions : TurnActions {
-    /** A new message. Agent finds out who answers it. */
-    fun send(text: String)
     fun speak()
     fun stopAsking()
     /** Shows the steps of a task. */
@@ -67,11 +65,9 @@ interface ChatActions : TurnActions {
     fun drop()
 }
 
-/** One chat, or an empty one without a [talk]. Under each answer it says whether Google had the question. [now] is the task that runs or ran last. [onBack] is null beside the list on the big screen. */
+/** One chat, or an empty one without a [talk]. Under each answer it says whether Google had the question. [now] is the task that runs or ran last. [onBack] is null beside the list on the big screen. [text] is what the user has typed so far. */
 @Composable
-fun ChatPage(talk: Talk?, now: Work, on: ChatActions, onBack: (() -> Unit)?, modifier: Modifier = Modifier) {
-    val look = LocalLook.current
-    var text by rememberSaveable { mutableStateOf("") }
+fun ChatPage(talk: Talk?, now: Work, on: ChatActions, onBack: (() -> Unit)?, text: String, onText: (String) -> Unit, modifier: Modifier = Modifier) {
     val turns = talk?.turns.orEmpty()
     val list = rememberLazyListState()
     // The newest is at the bottom. Someone who scrolled up to read stays there while Gemini writes.
@@ -89,12 +85,12 @@ fun ChatPage(talk: Talk?, now: Work, on: ChatActions, onBack: (() -> Unit)?, mod
                 if (onBack != null) RoundButton(Icons.New, "New chat", on::new)
             }
         }
-        Swap(turns.isEmpty(), Modifier.weight(1f)) { empty -> if (empty) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) { Hello { text = it } }
+        Swap(turns.isEmpty(), Modifier.weight(1f)) { empty -> if (empty) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) { Hello(onText) }
         else LazyColumn(Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)), list, PaddingValues(vertical = 8.dp), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.Bottom)) {
             // An answer that grows pushes the others up at once, without a movement of its own.
             items(turns.asReversed(), key = { it.id }) { TurnRow(it, now, on, Modifier.animateItem(placementSpec = null), on::steps) }
         } }
-        Composer(text, { text = it }, "Ask or tell Agent", talk?.waiting == true, on::send, on::speak, on::stopAsking)
+        Composer(text, onText, "Ask or tell Agent", talk?.waiting == true, on::send, on::speak, on::stopAsking)
     }
 }
 
@@ -158,7 +154,7 @@ private fun Gemini(turn: Turn, on: TurnActions) {
                 Words(why, Type.strong, if (why == "Stopped.") look.soft else look.bad)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (why.startsWith("Sign in")) Pill("Sign in", on::signIn)
-                    Pill("Ask again", { on.gemini(turn.asked) }, kind = Kind.SOFT)
+                    Pill("Ask again", { on.send(turn.asked) }, kind = Kind.SOFT)
                 }
             }
             if (turn.text.isNotEmpty()) From(Icons.Cloud, "Gemini")

@@ -88,6 +88,8 @@ data class Work(
     val trail: String = "",
     /** The [goal] holds something that was only on this phone, such as a name from the calendar, so Gemini never works on it. */
     val local: Boolean = false,
+    /** Tells one run from another with the same [goal]. 0 for one that is only read back from a file. */
+    val began: Long = 0,
 ) {
     /** Whether the signs in the [outcome] are Markdown. What Agent leaves for the user to do is always its own sentence. */
     val formatted get() = markdown && (outcome is Outcome.Answer || outcome is Outcome.Failed)

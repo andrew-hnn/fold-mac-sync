@@ -131,7 +131,7 @@ class TaskService : Service() {
         // A finished app that waits on the hidden display makes room: the new task can be the answer to its question.
         val old = job?.takeIf { waiting || ended }
         val fresh = job == null || old != null
-        if (fresh) { waiting = false; ended = false; dismissed = false; Work.update { Work(goal, local = intent?.getBooleanExtra(LOCAL, false) ?: false) } }
+        if (fresh) { waiting = false; ended = false; dismissed = false; Work.update { Work(goal, local = intent?.getBooleanExtra(LOCAL, false) ?: false, began = System.nanoTime()) } }
         startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         if (!fresh) return START_NOT_STICKY
         while (opened.tryReceive().isSuccess) { /* A tap on Open was for the last task. */ }
