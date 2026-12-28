@@ -1,9 +1,10 @@
 package io.github.andrewhnn.agent
 
 import android.content.Context
-
-/** What was said, and the simple command in it if there is one. */
-class Heard(val text: String, val command: Command?)
+import io.github.andrewhnn.agent.task.Work
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /** Turns a recorded or typed request into a [Command], or into the text of a task. */
 object Hearing {
@@ -27,6 +28,23 @@ object Hearing {
             texts += heard.take(1)
         }
         return found ?: (texts.firstOrNull { Actions.appIn(ctx, it) != null } ?: texts.firstOrNull())?.let { Heard(it, null) }
+    }
+
+    /**
+     * Gemma hears the recording itself, on the phone. Its text half runs on the NPU and the part that listens on the CPU. Null when it isn't
+     * on this phone, is busy with a task, or heard nothing.
+     */
+    suspend fun byGemma(ctx: Context, wav: ByteArray, apps: List<String>, say: (String) -> Unit = {}): Heard? = withContext(Dispatchers.IO) {
+        // Two of them don't fit in memory.
+        if (!Gemma.npuReady(ctx) || Work.now.value.let { it.goal.isNotEmpty() && it.outcome == null }) return@withContext null
+        val loaded = Gemma.openNpu(ctx, small = true)
+        try {
+            ensureActive()
+            val t0 = System.currentTimeMillis()
+            val answer = Gemma.decide(loaded.engine, Ears.RULES, "The request is in the recording.", Ears.SHAPE, clips = listOf(wav))
+            say("Gemma loaded in ${loaded.loadMs} ms and heard in ${System.currentTimeMillis() - t0} ms: $answer")
+            Ears.read(answer, apps)
+        } finally { loaded.engine.close() }
     }
 
     /** What the recogniser should listen for: app and contact names, alone and in the usual phrases. They stay on the phone. */
