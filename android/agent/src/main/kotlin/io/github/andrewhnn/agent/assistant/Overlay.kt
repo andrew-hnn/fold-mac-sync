@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
-import android.os.SystemClock
+import android.os.PowerManager
 import android.service.voice.VoiceInteractionSession
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -63,30 +63,48 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
 
     private fun open() {
         shut()
-        card = ComposeView(context).also {
+        val view = ComposeView(context)
+        card = view
+        var seen = false
+        view.setContent {
+            LaunchedEffect(Unit) { repeat(2) { withFrameNanos {} }; seen = true }
             // In the colours that the phone has now.
-            var seen = false
-            it.setContent {
-                LaunchedEffect(Unit) { repeat(2) { withFrameNanos {} }; seen = true }
-                PhoneTheme { AskSheet(remember { Chat.begin() }, null, ::hide, ::hide, askPermission = null) }
-            }
-            setContentView(it)
-            wake(it, SystemClock.uptimeMillis() + DRAWN_MS) { seen }
+            PhoneTheme { AskSheet(remember { Chat.begin() }, null, ::hide, ::hide, askPermission = null) }
         }
+        setContentView(view)
+        wake(view, WAKES) { seen }
+        watch(view)
     }
 
     /**
      * Asks Android to draw [view] until it is [seen]. On the Fold no frame comes by itself when the card opens again after one of Agent's own
-     * pages was open, and the window stays empty. A card that isn't there after all [until] then would only be in the way.
+     * pages was open, and the window stays empty. A card that isn't there after [times] tries would only be in the way. Tries are counted, not
+     * seconds, so that a phone that is only busy gets its time.
      */
-    private fun wake(view: ComposeView, until: Long, seen: () -> Boolean) {
+    private fun wake(view: ComposeView, times: Int, seen: () -> Boolean) {
         if (card !== view || seen()) return
-        if (SystemClock.uptimeMillis() > until) return hide()
+        if (times == 0) return close()
         window.window?.decorView?.run {
             requestLayout()
             invalidate()
-            postDelayed({ wake(view, until, seen) }, AGAIN_MS)
+            postDelayed({ wake(view, times - 1, seen) }, AGAIN_MS)
         }
+    }
+
+    /** Ends the card at once. Android takes the window away a little later. */
+    private fun close() {
+        shut()
+        hide()
+    }
+
+    /**
+     * Without a lock, or before it comes, Android leaves the card open on a dark screen, and the microphone on. Its broadcast and the display's
+     * own signal came many seconds late or not at all, so the open card looks for itself.
+     */
+    private fun watch(view: ComposeView) {
+        if (card !== view) return
+        if (!context.getSystemService(PowerManager::class.java).isInteractive) return close()
+        window.window?.decorView?.postDelayed({ watch(view) }, LOOK_MS)
     }
 
     private fun shut() {
@@ -122,7 +140,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         // Someone else could be holding a locked phone.
-        if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) { shut(); return hide() }
+        if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return close()
         registry.currentState = Lifecycle.State.RESUMED
         window.window?.let(::readable)
         open()
@@ -148,8 +166,9 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
     }
 
     private companion object {
-        /** Far more than the first frame takes. */
-        const val DRAWN_MS = 3_000L
         const val AGAIN_MS = 50L
+        const val LOOK_MS = 500L
+        /** At least three seconds, far more than the first frame takes. */
+        const val WAKES = 60
     }
 }

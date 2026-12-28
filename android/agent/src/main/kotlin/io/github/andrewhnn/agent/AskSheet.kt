@@ -377,8 +377,8 @@ fun AskSheet(talk: Long, typed: Request?, onClose: () -> Unit, onStarted: () -> 
     val asker = remember { Asker(ctx, scope, talk, { leave(onClose) }, { leave(onStarted) }, askPermission, listens = typed == null) }
     val pull = backGesture(true, asker::quit)
     LaunchedEffect(typed) {
-        // A second frame only comes when the first one is on the screen. So Agent never listens while its card can't be seen.
-        if (typed == null) { repeat(2) { withFrameNanos {} }; asker.speak() } else asker.read(typed)
+        // An empty window gets no frames, so Agent doesn't listen until its card has had two.
+        if (typed == null) { repeat(2) { withFrameNanos {} }; if (!leaving) asker.speak() } else asker.read(typed)
     }
     LaunchedEffect(Unit) { Work.now.collect { asker.makeWay(it) } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
