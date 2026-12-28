@@ -14,6 +14,64 @@ class CommandsTest {
     private fun check(vararg cases: Pair<String, Command?>) =
         cases.forEach { (text, want) -> assertEquals(text, want, Commands.match(text, apps)) }
 
+    @Test fun switches() = check(
+        "enable battery saving mode" to Command.Set(Switch.BATTERY, true),
+        "Turn on battery saver" to Command.Set(Switch.BATTERY, true),
+        "can you turn the power saving mode off please" to Command.Set(Switch.BATTERY, false),
+        "bật chế độ tiết kiệm pin" to Command.Set(Switch.BATTERY, true),
+        "Tắt tiết kiệm pin đi" to Command.Set(Switch.BATTERY, false),
+        "Turn off Wi-Fi" to Command.Set(Switch.WIFI, false),
+        "mở wifi lên" to Command.Set(Switch.WIFI, true),
+        "bật giúp mình bluetooth nhé" to Command.Set(Switch.BLUETOOTH, true),
+        "bluetooth off" to Command.Set(Switch.BLUETOOTH, false),
+        "turn on do not disturb" to Command.Set(Switch.DISTURB, true),
+        "tắt không làm phiền" to Command.Set(Switch.DISTURB, false),
+        "switch to dark mode" to Command.Set(Switch.DARK, true),
+        "switch to light mode" to Command.Set(Switch.DARK, false),
+        "bật chế độ tối" to Command.Set(Switch.DARK, true),
+        "put my phone in airplane mode" to Command.Set(Switch.PLANE, true),
+        "bật chế độ máy bay" to Command.Set(Switch.PLANE, true),
+        "turn on flight mode" to Command.Set(Switch.PLANE, true),
+        "bật 4G" to Command.Set(Switch.DATA, true),
+        "tắt dữ liệu di động" to Command.Set(Switch.DATA, false),
+        "tắt định vị trên điện thoại" to Command.Set(Switch.LOCATION, false),
+        "turn on auto-rotate" to Command.Set(Switch.ROTATE, true),
+        "tắt xoay màn hình" to Command.Set(Switch.ROTATE, false),
+        "turn on NFC" to Command.Set(Switch.NFC, true),
+    )
+
+    @Test fun switchesAsked() = check(
+        "is Do not disturb on" to Command.Set(Switch.DISTURB, null),
+        "Is my Wi-Fi on?" to Command.Set(Switch.WIFI, null),
+        "is battery saver turned off?" to Command.Set(Switch.BATTERY, null),
+        "check if bluetooth is on" to Command.Set(Switch.BLUETOOTH, null),
+        "Bluetooth có đang bật không?" to Command.Set(Switch.BLUETOOTH, null),
+        "tiết kiệm pin đang bật chưa" to Command.Set(Switch.BATTERY, null),
+        "có đang bật wifi không" to Command.Set(Switch.WIFI, null),
+    )
+
+    /** English and Vietnamese in one sentence, or Vietnamese without its accents. */
+    @Test fun switchesMixed() = check(
+        "turn on tiết kiệm pin" to Command.Set(Switch.BATTERY, true),
+        "turn on chế độ tiết kiệm pin giúp mình" to Command.Set(Switch.BATTERY, true),
+        "turn tiết kiệm pin off" to Command.Set(Switch.BATTERY, false),
+        "bật battery saver" to Command.Set(Switch.BATTERY, true),
+        "tắt dark mode đi" to Command.Set(Switch.DARK, false),
+        "enable không làm phiền" to Command.Set(Switch.DISTURB, true),
+        "is tiết kiệm pin on" to Command.Set(Switch.BATTERY, null),
+        "battery saver có đang on không" to Command.Set(Switch.BATTERY, null),
+        "turn on tiet kiem pin" to Command.Set(Switch.BATTERY, true),
+        "tat che do may bay" to Command.Set(Switch.PLANE, false),
+        "turn on tiết kiệm nước" to null,
+    )
+
+    /** More than one setting, a time or a page is for the model. */
+    @Test fun switchesLeftOver() = check(
+        "turn on wifi and bluetooth" to null, "turn off wifi at 10 pm" to null, "turn on battery saver when it's below 20 percent" to null,
+        "open wifi settings" to null, "don't turn on wifi" to null, "turn on bluetooth on my watch" to null, "turn off the living room lights" to null,
+        "why is bluetooth off" to null, "tắt wifi lúc 10 giờ" to null, "turn on dark mode in Grab" to null, "is flight VN123 on" to null, "share my location" to null,
+    )
+
     @Test fun timers() = check(
         "Đặt hẹn giờ 10 phút" to Timer(600),
         "hẹn giờ mười lăm phút nhé" to Timer(900),

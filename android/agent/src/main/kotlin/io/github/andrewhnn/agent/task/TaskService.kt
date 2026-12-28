@@ -14,13 +14,16 @@ import androidx.core.content.ContextCompat
 import com.google.ai.edge.litertlm.Engine
 import io.github.andrewhnn.agent.Actions
 import io.github.andrewhnn.agent.Calendar
+import io.github.andrewhnn.agent.Commands
 import io.github.andrewhnn.agent.Agy
 import io.github.andrewhnn.agent.GEMINI as AGY_MODEL
 import io.github.andrewhnn.agent.Gemma
+import io.github.andrewhnn.agent.Hearing
 import io.github.andrewhnn.agent.History
 import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.MainActivity
 import io.github.andrewhnn.agent.Profile
+import io.github.andrewhnn.agent.Speech
 import io.github.andrewhnn.agent.Translate
 import io.github.andrewhnn.agent.mcp.Change
 import io.github.andrewhnn.agent.mcp.Finder
@@ -29,6 +32,7 @@ import io.github.andrewhnn.agent.mcp.Services
 import io.github.andrewhnn.agent.mcp.SignInNeeded
 import io.github.andrewhnn.agent.mcp.Topics
 import io.github.andrewhnn.agent.pages
+import io.github.andrewhnn.agent.savedClips
 import io.github.andrewhnn.agent.task.watch.Watch
 import io.github.andrewhnn.agent.task.watch.WatchService
 import kotlinx.coroutines.CompletableDeferred
@@ -141,11 +145,12 @@ class TaskService : Service() {
         handing = false
         val saved = intent?.getStringExtra(PAGES)
         val words = intent?.getStringExtra(WORDS)
+        val clips = intent?.getBooleanExtra(CLIPS, false) ?: false
         old?.cancel()
         job = scope.launch {
             // It closes its app first.
             old?.join()
-            val result = try { if (words != null) "Done.".also { translate(words) } else if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else byService(goal, coroutineContext.job) ?: byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
+            val result = try { if (clips) "Done.".also { hear() } else if (words != null) "Done.".also { translate(words) } else if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else bySetting(goal) ?: byService(goal, coroutineContext.job) ?: byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
             if (stopped) return@launch // Another task can be running by now.
             say(result)
             Work.update { it.copy(outcome = Outcome.of(result), ask = null) }
@@ -160,6 +165,18 @@ class TaskService : Service() {
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    /** What the speech recogniser and Gemma make of each saved recording, and how long both take. */
+    private suspend fun hear() {
+        val apps = Actions.apps(this)
+        val voices = Speech.voices(this) {}
+        Work.update { it.copy(outcome = Outcome.Answer("Done.")) } // Gemma only listens while no task runs.
+        for ((i, wav) in savedClips(this).withIndex()) {
+            say("Recording ${i + 1}")
+            val quick = runCatching { Hearing.understand(this, wav, apps, Hearing.hints(this, apps), voices, ::say) }.getOrNull()
+            if (quick?.command == null) say("Command: ${runCatching { Hearing.byGemma(this, wav, apps, ::say) }.getOrElse { say("Failed: ${it.message}"); null }?.command}")
+        }
     }
 
     private suspend fun translate(lines: String) {
@@ -186,6 +203,13 @@ class TaskService : Service() {
         Work.update { it.copy(plan = emptyList(), at = 0, options = emptyList()) }
         step("Gemma didn't find it, so Gemini looks")
         return askGemini(goal, AGY_MODEL)
+    }
+
+    /** Sets or reads one of the phone's settings without its page. Null for any other goal, and when the phone didn't take it. */
+    private suspend fun bySetting(goal: String): String? {
+        val command = Commands.setting(goal) ?: return null
+        Phone.problem()?.let { return it }
+        return Actions.set(this, command)?.let { "Answer: $it." }
     }
 
     /**
@@ -557,7 +581,7 @@ class TaskService : Service() {
 
     private fun say(line: String) {
         // It can hold an address, so only a test shows it: adb shell setprop log.tag.AgentProbe DEBUG
-        if (Log.isLoggable("AgentProbe", Log.DEBUG)) Log.i("AgentProbe", line)
+        if (Log.isLoggable("AgentProbe", Log.DEBUG)) Log.i("AgentProbe", if (line.startsWith("Answer:") && own(this, Work.now.value.goal)) "Answer:" + UNSEEN.replace(line.removePrefix("Answer:"), "x") else line)
         mutable.value = line
     }
 
@@ -614,6 +638,8 @@ class TaskService : Service() {
         private const val PAGES = "pages"
         /** Only translates these lines, for tests: `--es words "Chọn điểm đón|mì xào"`. */
         private const val WORDS = "words"
+        /** Hears the saved recordings instead of doing a task, and carries out nothing. For tests. */
+        private const val CLIPS = "clips"
         private const val THINKING = "thinking"
         private const val NOTIFICATION = 2
 
@@ -632,6 +658,9 @@ class TaskService : Service() {
         /** Whether tasks run on a hidden display. */
         fun hidden(ctx: Context) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).getBoolean("hidden", true)
         fun setHidden(ctx: Context, on: Boolean) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).edit().putBoolean("hidden", on).apply()
+
+        /** The words of an answer from the calendar, mails, photos or a service. They stay out of the log, also in a test, while its numbers show whether it is right. */
+        private val UNSEEN = Regex("\\p{L}+")
 
         /** Whether [goal] stays on the phone, whatever happens: it is about the calendar or the user's photos or mails, or names an app of [Actions.personal]. */
         fun here(ctx: Context, goal: String): Boolean = own(ctx, goal) || Actions.appsIn(ctx, goal).any { Actions.personal(ctx, it.second) }

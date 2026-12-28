@@ -49,6 +49,11 @@ interface IPhoneService {
     /** The real screen as screen() gives it, or nothing while an app in front protects its window, as banks and private tabs do. */
     byte[] unprotected() = 14;
 
+    /** Turns a setting, the name of a Switch, on or off. */
+    void turn(String setting, boolean on) = 20;
+    /** 1 when that setting is on, 0 when it is off, -1 when the phone doesn't say. */
+    int state(String setting) = 21;
+
     /** Shizuku calls this to end the process. */
     void destroy() = 16777114;
 }

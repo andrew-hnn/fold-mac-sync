@@ -196,7 +196,7 @@ class Plan(val kind: Kind, val goal: String) {
             // "Latest conversation in ..." and "is Do not disturb on" ask for nothing to be done, so nothing may be changed.
             val plan = Plan((kind(answer?.optString("kind").orEmpty()) ?: Kind.OTHER).let { if (it == Kind.OTHER && (NOUN.containsMatchIn(goal) || asks(goal))) Kind.LOOKUP else it }, goal)
             // A line about the user can explain a word in the request, which only the model can put together.
-            val simple = if (plan.kind != Kind.LOOKUP && plan.kind != Kind.OTHER || about.any { plan.kind in it.type.kinds && About.needed(it.line, goal) }) null else Wish.read(goal, app, plan.kind == Kind.LOOKUP)
+            val simple = if (plan.kind != Kind.LOOKUP && plan.kind != Kind.OTHER || about.any { plan.kind in it.type.kinds && About.needed(it.line, goal) }) null else Wish.state(goal)?.takeIf { plan.kind == Kind.LOOKUP }?.let { JSONObject().put("thing", it) } ?: Wish.read(goal, app, plan.kind == Kind.LOOKUP)
             if (simple != null) plan.filled = simple else plan.fill(ask, about)
             about.forEach { it.fill(plan) }
             // A small model takes the app for the shop.
