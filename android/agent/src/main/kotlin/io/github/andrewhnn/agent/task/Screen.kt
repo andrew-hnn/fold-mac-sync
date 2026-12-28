@@ -114,8 +114,8 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         return items.mapIndexed { i, item -> (if (i > 0 && item.y - items[i - 1].y > wide) "\n" else "") + item.text + if (item.tappable && !item.field) " [button]" else "" }.joinToString("\n")
     }
 
-    /** One line of the page with all that stands on it. [menu]: only things to tap, by their names. */
-    data class Row(val text: String, val heading: Boolean, val menu: Boolean) {
+    /** One line of the page with all that stands on it. [menu]: only things to tap, by their names. [typed]: what is in a text field, where the line is nothing but that. */
+    data class Row(val text: String, val heading: Boolean, val menu: Boolean, val typed: String = "") {
         val markdown get() = if (heading) "## $text" else text
     }
 
@@ -137,7 +137,8 @@ class Screen private constructor(val app: String, val width: Int, val height: In
             // Not the first one: while scrolling, that can be any line.
             val heading = if (marked) row.any { it.heading } else n in 1 until rows.lastIndex && gap(n - 1) > wide && gap(n) <= wide && row.size == 1 && !row[0].tappable && text.length < 60
             // A line that says on or off is more than the name of a page.
-            Row(text, heading, row.none { STATE.containsMatchIn(it.shown) } && row.all { it.tappable && it.shown.none(Char::isDigit) && it.shown.split(' ').size < 6 })
+            Row(text, heading, row.none { STATE.containsMatchIn(it.shown) } && row.all { it.tappable && it.shown.none(Char::isDigit) && it.shown.split(' ').size < 6 },
+                if (row.all { it.field || it.tappable || it.icon }) row.filter { it.field }.joinToString(" ") { it.shown } else "")
         }
     }
 

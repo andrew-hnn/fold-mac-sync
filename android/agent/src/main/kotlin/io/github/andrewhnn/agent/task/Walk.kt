@@ -854,7 +854,7 @@ Form: {"wants": <text>, "ids": [<numbers>], "states": <text>, "match": "same" or
             val way = s.items.filter { it.label !in gone && fresh(it) && Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) }
             (trail.next(way) ?: ahead()?.let { return it } ?: trail.next(way))?.let { say("The same way as before"); return onward(it.first, s) }
         }
-        val rows = s.rows()
+        val rows = facts(s)
         val lines = rows.map { it.markdown }
         if (!asked.add(lines)) return way(s)
         // The name of a page that could have the answer isn't the answer.
@@ -864,13 +864,16 @@ Form: {"wants": <text>, "ids": [<numbers>], "states": <text>, "match": "same" or
         return finish(answer)
     }
 
+    /** The lines that can hold an answer. A search field only says what was typed into it, which is the question itself. */
+    private fun facts(s: Screen) = s.rows().filterNot { it.typed.isNotEmpty() && (Guard.searches(it.text) || Wish.has(plan.goal, it.typed)) }
+
     /** How many lines of the page were searched, and the ones that count for a question about all of it. */
     private var searched = 0
     private val collected = linkedSetOf<String>()
 
     /** Reads the page down to its end, part by part, because a long one doesn't fit into one question. */
     private fun read(s: Screen): Move {
-        val lines = s.rows().map { it.markdown }
+        val lines = facts(s).map { it.markdown }
         val end = atEnd || lines == pages.lastOrNull()
         if (lines != pages.lastOrNull()) pages += lines
         val all = joined(pages)
@@ -900,7 +903,9 @@ Form: {"wants": <text>, "ids": [<numbers>], "states": <text>, "match": "same" or
      * say it, and code checks those. [menu] are lines that prove nothing.
      */
     private fun find(lines: List<String>, menu: Set<String> = emptySet()): Pair<String, Int>? {
-        val (said, ids) = evidence(lines, menu) ?: return null
+        val (said, all) = evidence(lines, menu) ?: return null
+        // "How much" is answered by the lines with a number, and what else was named is the name of a page or a button.
+        val ids = if (AMOUNT.containsMatchIn(plan.goal) && !WHOLE.containsMatchIn(plan.goal)) all.filter { lines[it].any(Char::isDigit) }.ifEmpty { all } else all
         val proof = ids.joinToString("; ") { lines[it] }
         // What belongs to a line often stands right beside it.
         val around = NUMBER.findAll(ids.flatMap { (it - 2..it + 2) }.mapNotNull(lines::getOrNull).joinToString("\n") + "\n$question\n" + Plan.now().replace(CLOCK, "")).map { it.value }.toSet()
@@ -941,7 +946,7 @@ Shape: {"page": <one of these names>}""", "Lines:\n${s.text(dead, 2_500)}\n\nWhi
     }
 
     /** One question about a saved screen, for tests: the answer that it shows, and the line to tap. */
-    fun answerOn(s: Screen): String? = find(s.rows().map { it.markdown })?.first
+    fun answerOn(s: Screen): String? = find(facts(s).map { it.markdown })?.first
     /** What would be opened on a saved screen to get to the answer. */
     fun wayOn(s: Screen): String? = (way(s) as? Move.Tap)?.item?.label
     fun lineOn(s: Screen, question: String): String? = pick(s, question)?.label
@@ -1029,6 +1034,7 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
             if (rest < 0 || !unit.equals(same, ignoreCase = true)) return answer
             return "About ${String.format(java.util.Locale.ENGLISH, "%.1f", rest).removeSuffix(".0")} $unit left. $answer"
         }
+        private val AMOUNT = Regex("(?iu)(?<!\\p{L})(?:how (?:much|many|long|far)|bao nhiêu|bao lâu|bao xa|mấy)(?!\\p{L})")
         private val REST = Regex("(?iu)(?<!\\p{L})(?:left|free|remain(?:s|ing)?|available|còn|trống)(?!\\p{L})")
         private val SPENT = Regex("(?iu)(?<!\\p{L})(?:used|đã (?:dùng|sử dụng))(?!\\p{L})")
         private val OF_ALL = Regex("(?iu)(\\d+(?:[.,]\\d+)?) ?([KMGT]B)(?: (?:used|đã dùng|đã sử dụng))?,? ?(?:/|of|in|out of|trên|trong|trong tổng số) ?(\\d+(?:[.,]\\d+)?) ?([KMGT]B)")

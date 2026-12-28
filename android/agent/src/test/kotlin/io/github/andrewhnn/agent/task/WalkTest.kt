@@ -311,6 +311,19 @@ class WalkTest {
         assertEquals(listOf(null, null, null, "hotspot"), listOf("what is on today", "which alarms are on", "is my 7:00 alarm on", "is the hotspot off?").map(Wish::state))
     }
 
+    @Test fun aSearchFieldIsNoAnswer() {
+        val rows = listOf(Node("app", "storage in Settings", "", 0, 0, 800, 100, field = true, filled = true), Node("app", "Clear search field", "", 800, 0, 1000, 100, tappable = true),
+            Node("app", "Device care, new suggestions here", "", 0, 100, 1000, 200, tappable = true), Node("app", "86 GB used of 256 GB", "", 0, 200, 1000, 300))
+        val page = Screen.of(Node("app", right = 1000, bottom = 2000, children = rows))
+        assertEquals(listOf("storage in Settings", "", ""), page.rows().map { it.typed })
+        fun on(goal: String) = Walk(plan(Plan.Kind.LOOKUP, goal, """{"thing":"storage"}"""), { _, situation, _ ->
+            assertEquals(false, "field:" in situation)
+            """{"ids":[1,2],"match":"same"}"""
+        }, {}).answerOn(page)
+        assertEquals("86 GB used of 256 GB", on("how much storage is used"))
+        assertEquals("Device care, new suggestions here; 86 GB used of 256 GB", on("what is said about storage"))
+    }
+
     @Test fun onlyLooks() {
         val rows = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(Node("app", "Wi-Fi", "", 0, 0, 1000, 100, tappable = true, children = listOf(Node("app", "", "", 800, 0, 900, 100, switch = true))),
             Node("app", "Battery", "", 0, 100, 1000, 200, tappable = true), Node("app", "Message", "", 0, 200, 1000, 300, field = true), Node("app", "Search", "", 0, 300, 1000, 400, field = true))))
