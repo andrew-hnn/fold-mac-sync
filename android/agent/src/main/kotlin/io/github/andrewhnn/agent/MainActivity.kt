@@ -147,7 +147,7 @@ private fun Pages(intent: Intent) {
         override fun ask(text: String) { typed = text; asking = true }
         override fun speak() { typed = null; asking = true }
         override fun again(goal: String) = ask(goal)
-        override fun afresh(work: Work) { Trails.forget(ctx, work.trail); ask(work.goal) }
+        override fun afresh(work: Work) { Trails.refuse(ctx, work.trail); ask(work.goal) }
         override fun stop() = TaskService.stop(ctx)
         override fun allow(yes: Boolean) = TaskService.answer(ctx, yes)
         override fun open(work: Work) { if (work.parked) TaskService.open(ctx) else Actions.run(ctx, Command.OpenApp(work.app)) }
@@ -223,6 +223,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
     val services by Services.all.collectAsState()
     var setup by remember { mutableStateOf(Setup(hidden = TaskService.hidden(ctx), speaks = Speaking.languages(ctx))) }
     var speechNews by remember { mutableStateOf("") }
+    var ways by remember { mutableStateOf(Trails.any(ctx)) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) ctx.go(ctx.settings()) }
 
     LaunchedEffect(Unit) {
@@ -262,11 +263,11 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
             WakeService.set(ctx, on)
             setup = setup.copy(wake = on)
         }
-        override fun clearHistory() { History.clear(ctx); Trails.clear(ctx) }
+        override fun clearHistory() { History.clear(ctx); Trails.clear(ctx); ways = false }
         override fun tests() = open(MainActivity.TESTS)
         override fun services() = open(MainActivity.SERVICES)
     }
-    SetupPage(setup.copy(services = services.orEmpty().filter { it.connected }.map { it.name }, gemini = agy.signedIn, geminiBusy = agy.signInUrl != null, speechNews = speechNews, history = !entries.isNullOrEmpty()), on, onBack, modifier)
+    SetupPage(setup.copy(services = services.orEmpty().filter { it.connected }.map { it.name }, gemini = agy.signedIn, geminiBusy = agy.signInUrl != null, speechNews = speechNews, history = !entries.isNullOrEmpty() || ways), on, onBack, modifier)
 }
 
 @Composable
