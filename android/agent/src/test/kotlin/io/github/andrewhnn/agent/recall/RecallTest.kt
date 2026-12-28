@@ -217,6 +217,14 @@ class RecallTest {
         assertEquals("a gap", 20, parts(5000, 3000..2999)!!.count { it < 10 || it > 4989 })
     }
 
+    @Test fun waitsForAFlickToEnd() {
+        val flick = Nearby.Looks()
+        assertEquals("still moving", 10, generateSequence { flick.again(false) }.takeWhile { it }.count())
+        assertEquals("standing", 2, generateSequence { flick.again(true) }.takeWhile { it }.count())
+        assertTrue(flick.again(true)); flick.found()
+        assertEquals("from the start again", 2, generateSequence { flick.again(true) }.takeWhile { it }.count())
+    }
+
     @Test fun lastWeek() {
         val monday = java.time.LocalDate.of(2026, 12, 28)
         assertEquals(Search(listOf("ve"), 7, 1), Search.of("vé tuần trước", monday))

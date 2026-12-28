@@ -404,12 +404,14 @@ private fun record(seconds: Int): ByteArray {
 private suspend fun recall(ctx: Context, seconds: Int, say: (String) -> Unit) = Phone.use(ctx) { phone ->
     if (!phone.follow()) return@use say("Reading would pause the accessibility services.")
     val end = System.currentTimeMillis() + seconds * 1_000L
+    var again = false
     while (System.currentTimeMillis() < end) {
-        if (phone.changed(0, 2_000) != IPhoneService.CHANGED) continue
+        if (!again && phone.changed(0, 2_000) != IPhoneService.CHANGED) continue
         val start = System.currentTimeMillis()
         val got = runCatching { RecallService.read(ctx, phone) }.getOrElse { RecallService.Reading("not readable: ${it.javaClass.simpleName}") }
         val page = got.page
         say((if (page != null) "would keep ${page.lines.size} lines with ${page.lines.flatMap(Clue::of).size} details" else "skipped, ${got.why}") + ", ${System.currentTimeMillis() - start} ms")
-        delay(2_000)
+        again = got.again
+        delay(if (again) 500 else 2_000)
     }
 }

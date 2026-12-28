@@ -13,6 +13,18 @@ object Nearby {
     private const val EDGE = 10
     private const val BLANKS = 5
 
+    /** While a page loads or is flicked through, nothing is on the screen for a moment. Reading all of it instead can take 10 s, so it is looked at a few times first. */
+    class Looks {
+        private var empty = 0
+        /** Whether to look again soon, after a look that found hardly any text. [still]: nothing has moved for a moment. A page that never stops isn't waited for forever. */
+        @Synchronized fun again(still: Boolean): Boolean {
+            empty++
+            return (empty <= FEW || !still && empty <= MOST).also { if (!it) empty = 0 }
+        }
+        @Synchronized fun found() { empty = 0 }
+        private companion object { const val FEW = 2; const val MOST = 10 }
+    }
+
     /**
      * The numbers of the parts to read out of [count], or null when all have to be. [side] says where a part is: below 0 is above the screen,
      * 0 on it, above 0 is below it, and null when it doesn't say.

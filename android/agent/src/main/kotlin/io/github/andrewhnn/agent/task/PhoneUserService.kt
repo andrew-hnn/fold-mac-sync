@@ -155,7 +155,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             button = n.className?.let { it.endsWith("Button") && !it.endsWith("RadioButton") && !it.endsWith("ToggleButton") } == true,
             choice = n.className?.let { it.endsWith("RadioButton") || it.endsWith("CheckedTextView") } == true,
             // In the order they are drawn, so the last one is on top.
-            children = (if (near != null && page) nearby(n, near.view).filter { it.isVisibleToUser } else children(n)).sortedBy { it.drawingOrder }.map { read(it, near, page) },
+            children = (if (near != null && page) nearby(n, near) else children(n)).sortedBy { it.drawingOrder }.map { read(it, near, page) },
         )
     }
 
@@ -417,7 +417,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         changes.read(HiddenScreen.REAL)
         fun protects() = Protected.on(run(listOf("dumpsys", "window", "windows")))
         // Asked again afterwards, because another window can have come up during the reading.
-        if (protects()) ByteArray(0) else Packed.pack(near().json().toString()).takeUnless { protects() } ?: ByteArray(0)
+        if (protects()) ByteArray(0) else (near()?.let { Packed.pack(it.json().toString()) } ?: byteArrayOf(0)).takeUnless { protects() } ?: ByteArray(0)
     } catch (e: Exception) { error("The screen can't be read: $e") }
 
     /** Everything that happened on any display, for [field] to wait on. */
@@ -498,11 +498,12 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         }
     } catch (e: Exception) { error("Typing failed: $e") }
 
-    /** [letters] is how much visible text the web page has, or null without one. [view] is where it is on the screen. */
-    private class Near { var letters: Int? = null; var view = Rect() }
+    /** [letters] is how much visible text the web page has, or null without one. [view] is where it is on the screen. [less]: a part of it was left out. */
+    private class Near { var letters: Int? = null; var view = Rect(); var less = false }
 
     /** The children of [n], without most of those that are off the screen when there are many. */
-    private fun nearby(n: AccessibilityNodeInfo, view: Rect): List<AccessibilityNodeInfo> {
+    private fun nearby(n: AccessibilityNodeInfo, near: Near): List<AccessibilityNodeInfo> {
+        val view = near.view
         val got = HashMap<Int, AccessibilityNodeInfo?>()
         // Without what is inside it, which Android would otherwise fetch as well.
         fun child(i: Int) = got.getOrPut(i) { n.getChild(i, 0) }
@@ -513,16 +514,21 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             if (c == null || b == null) null else if (c.isVisibleToUser) 0 else if (b.left >= b.right) null else if (b.bottom <= view.top) -1 else if (b.top >= view.bottom) 1 else null
         }
         if (parts == null && got.isNotEmpty()) Log.i("AgentProbe", "A long page doesn't say where its parts are, so all ${n.childCount} are read")
-        return parts?.mapNotNull(::child) ?: children(n)
+        val all = parts?.mapNotNull(::child) ?: children(n)
+        return all.filter { it.isVisibleToUser }.also { if (parts != null || it.size < all.size) near.less = true }
     }
 
-    /** The page without what is off the screen. */
-    private fun near(): Node {
+    private val looks = Nearby.Looks()
+
+    /** The page without what is off the screen, or null when there is nothing on it yet and it is worth another look. */
+    private fun near(): Node? {
         // Android keeps what it once read, and after scrolling a web page that can still say what was visible before.
         if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
         val near = Near()
         val page = read(root(), near)
-        if ((near.letters ?: return page) >= FEW_LETTERS) return page
+        // A small page that was read as a whole just has little text.
+        if (!near.less || (near.letters ?: 0) >= FEW_LETTERS) { looks.found(); return page }
+        if (looks.again(changes.still(HiddenScreen.REAL))) return null
         // A part that is called invisible can still hold visible ones. Slower, but better than missing the page.
         Log.i("AgentProbe", "Hardly any text near the screen, so all of the page is read")
         return read(root())

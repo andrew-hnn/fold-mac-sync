@@ -46,7 +46,7 @@ interface IPhoneService {
 
     /** Lets changed() hear the real screen too. False when that would pause the user's accessibility services. */
     boolean follow() = 13;
-    /** The real screen as screen() gives it, or nothing while an app in front protects its window, as banks and private tabs do. */
+    /** The real screen as screen() gives it, or nothing while an app in front protects its window, as banks and private tabs do. A single 0 when a web page is moving or loading: ask again in half a second. */
     byte[] unprotected() = 14;
 
     /** The text field with the cursor on the real screen while the keyboard is up, see Spot, or an empty text. Waits up to ms until that isn't before any more. Needs follow(). */
