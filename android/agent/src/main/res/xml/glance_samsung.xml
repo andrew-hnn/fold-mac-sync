@@ -4,8 +4,8 @@
     app:initialLayoutMedium="@layout/glance"
     app:initialLayoutSmall="@layout/glance"
     app:initialLayoutTiny="@layout/glance"
-    app:previewLayoutMedium="@layout/glance"
-    app:previewLayoutSmall="@layout/glance"
-    app:previewLayoutTiny="@layout/glance"
+    app:previewLayoutMedium="@layout/glance_preview"
+    app:previewLayoutSmall="@layout/glance_preview"
+    app:previewLayoutTiny="@layout/glance_preview"
     app:targetHost="0x6"
     app:widgetSize="0xb" />

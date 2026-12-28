@@ -25,8 +25,8 @@ import java.time.ZoneId
 import kotlin.concurrent.thread
 
 /**
- * The next event, in the row of widgets on Samsung's lock screen (docs/agent.md). It costs nothing between changes: the calendar wakes it
- * when an event changes, and its alarm waits until the phone is awake anyway.
+ * The next event, in the row of widgets on Samsung's lock screen (docs/agent.md). It does nothing between changes: the calendar wakes it
+ * when an event changes, and an alarm when the next event takes its place.
  */
 class GlanceWidget : AppWidgetProvider() {
     override fun onReceive(ctx: Context, intent: Intent) {
@@ -41,7 +41,9 @@ class GlanceWidget : AppWidgetProvider() {
     override fun onAppWidgetOptionsChanged(ctx: Context, manager: AppWidgetManager, id: Int, options: Bundle) = later(ctx)
 
     override fun onDisabled(ctx: Context) {
-        ctx.getSystemService(AlarmManager::class.java).cancel(alarm(ctx))
+        val alarms = ctx.getSystemService(AlarmManager::class.java)
+        alarms.cancel(alarm(ctx, SOON))
+        alarms.cancel(alarm(ctx, IDLE))
         ctx.getSystemService(JobScheduler::class.java).cancel(JOB)
     }
 
@@ -56,6 +58,9 @@ class GlanceWidget : AppWidgetProvider() {
         /** Samsung's own sizes: 1 is one cell, 2 is two cells, 8 is wider. */
         private const val SIZE = "semWidgetSize"
         private const val TINY = 1
+        /** The two alarms, see [again]. */
+        private const val SOON = 0
+        private const val IDLE = 1
 
         /** Whether the lock screen may show the names and places of events. */
         fun names(ctx: Context) = prefs(ctx).getBoolean("names", false)
@@ -67,29 +72,45 @@ class GlanceWidget : AppWidgetProvider() {
             val manager = AppWidgetManager.getInstance(ctx) ?: return
             val ids = manager.getAppWidgetIds(ComponentName(ctx, GlanceWidget::class.java))
             if (ids.isEmpty()) return
+            fun tiny(id: Int) = manager.getAppWidgetOptions(id).getInt(SIZE) == TINY
+            val now = LocalDateTime.now()
+            if (!Calendar.allowed(ctx)) {
+                val setup = Intent(ctx, MainActivity::class.java).putExtra(MainActivity.PAGE, MainActivity.SETUP)
+                for (id in ids) manager.updateAppWidget(id, views(ctx, "Agent", if (tiny(id)) "Set up" else "Allow calendar", setup))
+                // The user can also allow it in Android's settings, which tells nobody.
+                return again(ctx, now.plusHours(1), wake = false)
+            }
             try {
-                if (!Calendar.allowed(ctx)) {
-                    val setup = Intent(ctx, MainActivity::class.java).putExtra(MainActivity.PAGE, MainActivity.SETUP)
-                    for (id in ids) manager.updateAppWidget(id, views(ctx, "Agent", "Allow calendar", setup))
-                    return
-                }
                 // First listen, then read, so that no change falls in between.
                 listen(ctx)
-                val now = LocalDateTime.now()
-                val events = Calendar.events(ctx, Agenda.Days(now.toLocalDate(), now.toLocalDate().plusDays(1), true))
+                val events = Calendar.events(ctx, Agenda.Days(now.toLocalDate(), now.toLocalDate().plusDays(Glance.DAYS - 1), true))
                 var until = now.plusDays(1)
                 for (id in ids) {
-                    val glance = Glance.of(events, now, names(ctx), manager.getAppWidgetOptions(id).getInt(SIZE) == TINY)
-                    // The calendar app opens after the phone is unlocked.
-                    val day = Intent(Intent.ACTION_VIEW, CalendarContract.CONTENT_URI.buildUpon().appendPath("time").appendPath("${millis(glance.event?.start ?: now)}").build())
-                    manager.updateAppWidget(id, views(ctx, glance.what, glance.time, day))
+                    val glance = Glance.of(events, now, names(ctx), tiny(id))
+                    manager.updateAppWidget(id, views(ctx, glance.what, glance.time, calendar(glance.event?.start ?: now)))
                     until = glance.until
                 }
-                // Not a wake-up: when the phone sleeps, this waits until someone turns it on.
-                ctx.getSystemService(AlarmManager::class.java).set(AlarmManager.RTC, millis(until), alarm(ctx))
+                again(ctx, until, wake = true)
             } catch (e: RuntimeException) {
-                Log.w("AgentGlance", "The lock screen line stays as it was: ${e.javaClass.simpleName}")
+                Log.w("AgentGlance", "The calendar can't be read: ${e.javaClass.simpleName}")
+                // An old event would look like the next one, and could still show a name after the user has hidden them.
+                for (id in ids) manager.updateAppWidget(id, views(ctx, "Calendar", if (tiny(id)) "…" else "Trying again", calendar(now)))
+                again(ctx, now.plusMinutes(15), wake = false)
             }
+        }
+
+        /** The calendar app at [time]. It opens after the phone is unlocked. */
+        private fun calendar(time: LocalDateTime) = Intent(Intent.ACTION_VIEW, CalendarContract.CONTENT_URI.buildUpon().appendPath("time").appendPath("${millis(time)}").build())
+
+        /**
+         * Writes again at [time]. With [wake], also while the phone sleeps, because the always-on display shows the line then: once for each event,
+         * and at midnight. The first alarm is at most 10 minutes late, but waits when the phone sleeps deeply. The second one comes through then,
+         * and can be an hour late. Whichever comes first replaces both.
+         */
+        private fun again(ctx: Context, time: LocalDateTime, wake: Boolean) {
+            val alarms = ctx.getSystemService(AlarmManager::class.java)
+            alarms.setWindow(if (wake) AlarmManager.RTC_WAKEUP else AlarmManager.RTC, millis(time), 10 * 60_000L, alarm(ctx, SOON))
+            if (wake) alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis(time), alarm(ctx, IDLE)) else alarms.cancel(alarm(ctx, IDLE))
         }
 
         private fun views(ctx: Context, what: String, time: String, tap: Intent) = RemoteViews(ctx.packageName, R.layout.glance).apply {
@@ -104,7 +125,7 @@ class GlanceWidget : AppWidgetProvider() {
             ctx.getSystemService(JobScheduler::class.java).schedule(JobInfo.Builder(JOB, ComponentName(ctx, GlanceJob::class.java)).addTriggerContentUri(change).setTriggerContentUpdateDelay(5_000).setTriggerContentMaxDelay(60_000).build())
         }
 
-        private fun alarm(ctx: Context) = PendingIntent.getBroadcast(ctx, 0, Intent(LOOK, Uri.EMPTY, ctx, GlanceWidget::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        private fun alarm(ctx: Context, which: Int) = PendingIntent.getBroadcast(ctx, which, Intent(LOOK, Uri.EMPTY, ctx, GlanceWidget::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         private fun millis(time: LocalDateTime) = time.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         private fun prefs(ctx: Context) = ctx.getSharedPreferences("glance", Context.MODE_PRIVATE)
     }

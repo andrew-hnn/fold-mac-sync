@@ -147,8 +147,10 @@ document how its lock screen picks widgets. Its Weather app has category `0x2000
 does too. A test app marked this way was in the editor's list on the Fold6 (One UI 9, Android 17). An update of One UI can break it.
 
 It says "Class", "Meeting" or "Event" and when that starts. Names and places are off by default (Setup, Lock screen), because anyone can read a
-lock screen. Code reads the calendar, and no model sees it. The always-on display can keep an old picture for hours, so there is no countdown.
-Nothing wakes the phone: a change in the calendar starts a job, and the alarm for the next event waits until the phone is on.
+lock screen, and links to calls never show. Code reads the calendar, and no model sees it. The always-on display can keep an old picture for a
+while, so there is no countdown. It looks a week ahead. An event that is still running, or a whole day, shows when nothing else comes first.
+A change in the calendar starts a job. Otherwise the phone wakes for a moment 10 to 20 minutes after an event starts, and at midnight. In deep
+sleep that can be an hour later.
 
 Not tried on the phone yet: how the three sizes look, whether the colour follows the clock, and the tap that opens the calendar.
 
