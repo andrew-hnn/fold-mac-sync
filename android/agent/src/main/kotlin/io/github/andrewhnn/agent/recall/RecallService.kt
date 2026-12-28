@@ -11,7 +11,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.database.ContentObserver
 import android.graphics.drawable.Icon
@@ -25,6 +24,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.text.format.DateUtils
 import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.andrewhnn.agent.IPhoneService
@@ -48,6 +48,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -89,25 +90,34 @@ class RecallService : Service() {
     }
 
     private suspend fun run() {
-        scope.launch { runCatching { Memory.of(this@RecallService).tidy() }; scan() }
+        scope.launch { scan() }
+        scope.launch { while (true) { runCatching { Memory.of(this@RecallService).tidy() }; delay(TIDY_MS) } }
         while (true) {
             // Shizuku stops when the phone restarts, and the user can start it at any time.
             val problem = Phone.problem()
-            if (problem != null) { mutable.value = State(problem); delay(10_000); continue }
+            if (problem != null) { tell(State(problem)); delay(10_000); continue }
             try {
                 Phone.use(this) { follow(it) }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 // The kind of error only: its message could hold text from the screen.
                 Log.w(TAG, "Reading stopped: ${e.javaClass.simpleName}")
-                mutable.value = State("Reading the screen stopped. I’ll try again.")
+                tell(State("Reading the screen stopped. I’ll try again."))
                 delay(10_000)
             }
         }
     }
 
+    /** Its notification must not say that Agent remembers while it doesn't. */
+    private fun tell(now: State) {
+        if (!scope.isActive) return
+        val before = mutable.value
+        mutable.value = now
+        if (now.news != before.news) getSystemService(NotificationManager::class.java).notify(NOTIFICATION, ongoing())
+    }
+
     private suspend fun follow(phone: IPhoneService) {
         if (!phone.follow()) {
-            mutable.value = State("This phone can’t be read without pausing your accessibility services, so nothing is kept.")
+            tell(State("This phone can’t be read without pausing your accessibility services, so nothing is kept."))
             delay(600_000)
             return
         }
@@ -122,7 +132,7 @@ class RecallService : Service() {
         while (true) {
             currentCoroutineContext().ensureActive()
             val why = pause()
-            mutable.value = State(why.orEmpty(), running = true)
+            tell(State(why.orEmpty(), running = true))
             if (why != null) { delay(5_000); continue }
             if (phone.changed(0, WAIT_MS) != IPhoneService.CHANGED) continue
             val start = SystemClock.elapsedRealtime()
@@ -136,10 +146,12 @@ class RecallService : Service() {
     }
 
     private fun look(phone: IPhoneService) {
+        val memory = Memory.of(this)
+        val stamp = memory.stamp
         val page = read(this, phone).page ?: return
         if (pause() != null) return
-        val memory = Memory.of(this)
-        val kept = memory.keep(page) ?: return
+        // The user can have turned it off meanwhile.
+        val kept = memory.keep(page, stamp) { Memory.wanted(this) && page.app !in Memory.leftOut(this) } ?: return
         chips.turned()
         // One suggestion at a time, and the one in the text field is nearer.
         if (chips.showing) return
@@ -148,8 +160,9 @@ class RecallService : Service() {
     }
 
     private fun suggest(now: Moment, memory: Memory) {
-        if (now.time - lastCue < BETWEEN_MS) return
-        told.values.removeIf { now.time - it > AGAIN_MS }
+        // Not below 0, after the clock was set back.
+        if (now.time - lastCue in 0 until BETWEEN_MS) return
+        told.values.removeIf { now.time - it !in 0..AGAIN_MS }
         val out = Memory.leftOut(this)
         val cue = Cues.find(now, memory) { page, clue -> page.app !in out && plain(clue.text) !in told && !chips.done(clue.text, now.time) } ?: return
         told[plain(cue.clue.text)] = now.time
@@ -164,9 +177,11 @@ class RecallService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).putExtra(MainActivity.PAGE, MainActivity.RECALL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val copy = PendingIntent.getForegroundService(this, 1, Intent(this, RecallService::class.java).setAction(COPY).putExtra(TEXT, cue.clue.text), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val from = if (cue.from.picture != null) "your screenshot" else cue.from.label
+        // "Tomorrow" on an old page isn't the day after this one.
+        val source = "From $from, ${DateUtils.getRelativeTimeSpanString(cue.from.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)}, about ${cue.key}"
         val builder = Notification.Builder(this, CUES).setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(cue.line.take(120)).setContentText("From $from, about ${cue.key}")
-            .setStyle(Notification.BigTextStyle().bigText("From $from, about ${cue.key}"))
+            .setContentTitle(cue.line.take(120)).setContentText(source)
+            .setStyle(Notification.BigTextStyle().bigText(source))
             // Nothing of it on a locked phone.
             .setVisibility(Notification.VISIBILITY_SECRET)
             .setOngoing(true).setTimeoutAfter(SHOWN_MS).setContentIntent(open)
@@ -192,10 +207,11 @@ class RecallService : Service() {
     }
 
     private fun ongoing(): Notification {
+        val news = mutable.value.news
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, "Memory", NotificationManager.IMPORTANCE_MIN))
         val stop = PendingIntent.getForegroundService(this, 2, Intent(this, RecallService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("Agent remembers what you see").setContentText("Only on this phone. Private apps are left out.")
+            .setContentTitle(if (news.isEmpty()) "Agent remembers what you see" else "Agent remembers nothing now").setContentText(news.ifEmpty { "Only on this phone. Private apps are left out." })
             .setOngoing(true).addAction(Notification.Action.Builder(null as Icon?, "Stop", stop).build()).build()
     }
 
@@ -220,16 +236,19 @@ class RecallService : Service() {
             if (read.isEmpty()) return Reading("protected window")
             val screen = Screen.of(Node.parse(JSONObject(Packed.open(read))))
             if (screen.app.isEmpty() || screen.loading) return Reading("still loading")
-            val label = label(ctx, screen.app)
+            val label = Memory.name(ctx, screen.app)
             return when {
                 Private.app(screen.app, label) -> Reading("private or system app")
                 screen.app in Memory.leftOut(ctx) -> Reading("left out by the user")
-                Private.page(screen) -> Reading("private page")
+                Private.page(screen) || sites.private(screen) -> Reading("private page")
                 else -> Moment.of(screen, label, System.currentTimeMillis())?.let { Reading("", it) } ?: Reading("hardly any text")
             }
         }
 
-        private fun label(ctx: Context, app: String) = try { ctx.packageManager.getApplicationInfo(app, 0).loadLabel(ctx.packageManager).toString() } catch (_: PackageManager.NameNotFoundException) { app }
+        private val sites = Private.Sites()
+
+        /** Takes a suggestion away, because what it comes from was forgotten. */
+        fun hush(ctx: Context) = ctx.getSystemService(NotificationManager::class.java).cancel(CUE)
 
         private const val TAG = "AgentRecall"
         private const val STOP = "stop"
@@ -243,6 +262,7 @@ class RecallService : Service() {
         /** At most one reading in this time, on a page that never stands still. */
         private const val GAP_MS = 4_000L
         private const val LONGEST_GAP_MS = 30_000L
+        private const val TIDY_MS = 3_600_000L
         private const val BETWEEN_MS = 60_000L
         private const val AGAIN_MS = 24 * 3_600_000L
         private const val SHOWN_MS = 90_000L
@@ -251,7 +271,7 @@ class RecallService : Service() {
         private val mutable = MutableStateFlow(State())
         val state: StateFlow<State> = mutable.asStateFlow()
 
-        /** Starts when the user wants it. Called when Agent opens too, because a restart of the phone ends it. */
+        /** Starts when the user wants it. Called when Agent opens and after a restart of the phone, see [RecallStart]. */
         fun start(ctx: Context) { if (Memory.wanted(ctx)) ContextCompat.startForegroundService(ctx, Intent(ctx, RecallService::class.java)) }
         fun set(ctx: Context, on: Boolean) {
             Memory.want(ctx, on)

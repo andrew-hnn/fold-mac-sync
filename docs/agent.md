@@ -73,21 +73,24 @@ does this on Pixels, is closed to other apps, so suggestions come as a quiet not
 - `RecallService` waits for the real screen to change and settle, then reads its text through Shizuku, at most once in 4 seconds, and up to 30 on a page
   that takes long to read. Of a web page it only reads what is on the screen: a very long article took 0.4 to 5.7 s a reading before that. It
   stops while the phone is locked, warm or under 20 % battery. Text and no pictures: it is smaller, and Gemma can't read pictures on the NPU.
-- `Private` and `Protected` decide what is never kept: banks, wallets, password apps, private tabs, login pages, card numbers and codes.
+- `Private` and `Protected` decide what is never kept: banks, wallets, password apps, private tabs, login pages, card numbers and codes,
+  also when the name and the code stand on two lines. A bank's site in a browser counts as well (`Private.Sites` goes by the address), and so does the Secure Folder.
   The shell can read a window that blocks screenshots, so `unprotected()` looks for that mark in `dumpsys window` before and after each reading.
   When it can't tell, nothing is kept.
-- `Memory` is a SQLite database with full-text search in Agent's own folder. Pages go after 30 days. Nothing of it is logged or given to
+- `Memory` is a SQLite database with full-text search in Agent's own folder. Pages go after 30 days, checked every hour and when Memory opens. Nothing of it is logged or given to
   Gemini. The user can leave an app out, forget a page, or forget everything.
 - `Cues` picks a suggestion with plain code, so no model runs in the background. The page in front and an earlier one from another app must share
   a code, a number, an address or a full name that few pages have, and the earlier page must have a detail near it that isn't on the
   screen already. Each detail is suggested once a day, and at most one a minute.
 - `Screenshots` reads the user's own screenshots with ML Kit, whose model is in the app. The pictures stay on the phone; ML Kit may send
-  Google usage and performance figures. These are kept as they are, also those of private apps, because the user took them. Card numbers and codes are still left out.
+  Google usage and performance figures. They have their own switch. The app is in the name of a Samsung screenshot, so those of private apps and of apps the user left out aren't opened.
+  A forgotten one isn't read again. A cropped or renamed picture of a bank can't be told apart, except by its text.
 - `Recollect` answers questions such as "what was the address I saw yesterday?", in the chat and from the card. It needs a sign that the user saw it,
   because "I read that coffee is bad" is for Gemini. Code works out the days (`Past`), finds the pages and takes the lines around the words. Gemma
   picks those that answer, and the answer names the app and time. A question about a whole day gets a list, without a model. The answer
   stays in the chat and the history when the page is forgotten.
 - Untested on the phone: these questions, and a real protected window.
+- `RecallStart` starts it again after a restart of the phone. Shizuku still has to be started by hand, and the notification says so.
 - Private tabs were skipped on the phone (One UI prints the flags as a bare number, `0x2000` is the mark). Untested: battery use, and how often suggestions are useful.
   A `uiautomator` test over adb can't run at the same time.
 

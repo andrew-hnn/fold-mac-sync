@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -54,11 +55,14 @@ data class Recall(
     val found: List<Found>? = null,
     /** The apps that the user left out: package and name. */
     val leftOut: List<Pair<String, String>> = emptyList(),
+    /** The other apps, while the user chooses one to leave out. */
+    val apps: List<Pair<String, String>>? = null,
 )
 
 interface RecallActions {
     fun turn(on: Boolean)
-    fun screenshots()
+    fun screenshots(on: Boolean)
+    fun choose(open: Boolean)
     fun search(text: String)
     fun open(found: Found)
     fun use(use: Use)
@@ -78,9 +82,11 @@ fun RecallPage(recall: Recall, on: RecallActions, onBack: () -> Unit, modifier: 
         LazyColumn(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val found = recall.found
             if (recall.asked.isBlank()) item("settings") { Settings(recall, on, Modifier.animateItem().padding(bottom = 16.dp)) }
-            if (found != null && found.isEmpty() && (recall.asked.isNotBlank() || recall.on || recall.screenshots)) item("none") {
+            if (found != null && found.isEmpty() && recall.apps == null && (recall.asked.isNotBlank() || recall.on || recall.screenshots)) item("none") {
                 Line(if (recall.asked.isBlank()) "Nothing here yet" else "Nothing found", if (recall.asked.isBlank()) "Pages appear after you’ve used an app for a moment" else "Try fewer words")
             }
+            val apps = recall.apps.takeIf { recall.asked.isBlank() }
+            if (apps != null) return@LazyColumn items(apps, key = { it.first }) { (app, name) -> Line(name) { Pill("Leave out", { on.leaveOut(app, true) }, kind = Kind.SOFT) } }
             itemsIndexed(found.orEmpty(), key = { _, f -> f.id }) { i, f ->
                 val top = if (i == 0) 24.dp else 4.dp
                 val bottom = if (i == found.orEmpty().lastIndex) 24.dp else 4.dp
@@ -95,9 +101,10 @@ private fun Settings(recall: Recall, on: RecallActions, modifier: Modifier) = Co
     Group {
         Line("Remember what I see", recall.news.ifEmpty { "Keeps the text of the apps you use for 30 days, chats too, and shows what fits later. Only on this phone." }) { Toggle(recall.on, on::turn) }
         Line("Screenshots", if (recall.screenshots) "The text in them can be searched" else "Makes the text in them searchable, on this phone") {
-            if (!recall.screenshots) Pill("Allow", on::screenshots, kind = Kind.SOFT)
+            Toggle(recall.screenshots, on::screenshots)
         }
         Line("Always left out", "Banks, wallets, password apps, private tabs, and every page that blocks screenshots")
+        Line("Leave an app out", "Nothing of it is kept, and what was kept is forgotten") { Pill(if (recall.apps == null) "Choose" else "Done", { on.choose(recall.apps == null) }, kind = Kind.SOFT) }
         for ((app, name) in recall.leftOut) Line(name, "Left out by you") { Pill("Take in", { on.leaveOut(app, false) }, kind = Kind.SOFT) }
         if (recall.size > 0) {
             var sure by remember { mutableStateOf(false) }
@@ -128,7 +135,7 @@ private fun Entry(found: Found, open: Boolean, on: RecallActions, modifier: Modi
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (use in found.uses) Pill(use.label, { on.use(use) }, kind = Kind.SOFT)
                 Pill(if (found.screenshot) "Open screenshot" else "Open app", { on.open(found) }, kind = Kind.PLAIN)
-                if (!found.screenshot) Pill("Forget", { on.forget(found) }, kind = Kind.PLAIN)
+                Pill("Forget", { on.forget(found) }, kind = Kind.PLAIN)
                 if (found.app.isNotEmpty()) Pill("Leave this app out", { on.leaveOut(found.app, true) }, kind = Kind.PLAIN)
             }
         } }
