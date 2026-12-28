@@ -19,6 +19,12 @@ enum class Switch(val label: String, val words: String, val read: List<String>, 
     NFC("NFC", "nfc", listOf("dumpsys", "nfc"), listOf("svc", "nfc"), "enable", "disable", Regex("mState=on"), Regex("mState=off"));
 
     fun turn(on: Boolean) = set + if (on) this.on else off
+
+    companion object {
+        /** What people say, for the speech recogniser. Each one knows a single language, so the mixed ones need the help most. */
+        val HINTS = listOf("tiết kiệm pin", "không làm phiền", "chế độ tối", "chế độ máy bay", "dữ liệu di động", "định vị", "battery saver", "do not disturb", "dark mode", "airplane mode", "mobile data", "Wi-Fi", "Bluetooth")
+            .flatMap { name -> listOf("turn on $name", "turn off $name", "bật $name", "tắt $name") }
+    }
 }
 
 private fun global(key: String) = listOf("settings", "get", "global", key)

@@ -52,18 +52,20 @@ object Commands {
 
     private const val MY = "(?:giúp tôi |giúp mình |giùm )?(?:the |my |phone s )*"
     private const val PLACE = "(?: (?:on|of) (?:my|the|this) phone| (?:trên|của) (?:điện thoại|máy)(?: này| của tôi| của mình)?)?"
-    // "Mở" also opens a page, but "mở wifi" is how people turn it on.
+    // "Mở" also opens a page, but "mở wifi" is how people turn it on. Verbs and names of both languages go together: "turn on tiết kiệm pin".
     private val SETS = Switch.entries.map { switch ->
         val name = "$MY(?:${switch.words})(?: mode)?"
         Triple(switch,
-            Regex("(?:turn on|switch on|switch to|enable|activate|bật|mở|kích hoạt) $name(?: on| lên)?$PLACE|(?:turn|switch|put) $name on$PLACE|(?:put|set) (?:the |my )?phone (?:in|into|on|to) $name"),
-            Regex("(?:turn off|switch off|disable|deactivate|tắt|ngắt) $name(?: off)?$PLACE|(?:turn|switch) $name off$PLACE"))
+            either("(?:turn on|switch on|switch to|enable|activate|bật|mở|kích hoạt) $name(?: on| lên)?$PLACE|(?:turn|switch|put) $name on$PLACE|(?:put|set) (?:the |my )?phone (?:in|into|on|to) $name"),
+            either("(?:turn off|switch off|disable|deactivate|tắt|ngắt) $name(?: off)?$PLACE|(?:turn|switch) $name off$PLACE"))
     }
     private val STATES = Switch.entries.map { switch ->
         val name = "$MY(?:${switch.words})(?: mode)?"
-        switch to Regex("(?:check (?:if |whether )?)?(?:is )?$name$PLACE(?: is)?(?: currently| still)?(?: turned| switched)? (?:on|off|enabled|disabled|active)$PLACE(?: or (?:not|on|off))?(?: right now| now)?|" +
-            "$name$PLACE (?:(?:có )?(?:đang )?(?:được )?(?:bật|tắt|mở)(?: hay)? (?:không|chưa|tắt|bật)|có (?:bật|tắt|mở) không)|có (?:đang )?(?:bật|tắt|mở) $name$PLACE (?:không|chưa)")
+        switch to either("(?:check (?:if |whether )?)?(?:is )?$name$PLACE(?: is)?(?: currently| still)?(?: turned| switched)? (?:on|off|enabled|disabled|active)$PLACE(?: or (?:not|on|off))?(?: right now| now)?|" +
+            "$name$PLACE (?:(?:có )?(?:đang )?(?:được )?(?:bật|tắt|mở|on|off)(?: hay)? (?:không|chưa|tắt|bật)|có (?:bật|tắt|mở|on|off) không)|có (?:đang )?(?:bật|tắt|mở) $name$PLACE (?:không|chưa)")
     }
+    /** The [pattern] as it is, or typed without any accents. */
+    private fun either(pattern: String) = Regex("(?:$pattern)|(?:${plain(pattern)})")
     /** A state without a question, such as "bluetooth off", is a wish for that state. */
     private val SHORT = Regex("(?!(?:is|check) ).* (on|off)")
 

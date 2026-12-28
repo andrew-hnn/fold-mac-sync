@@ -32,6 +32,6 @@ object Hearing {
     /** What the recogniser should listen for: app and contact names, alone and in the usual phrases. They stay on the phone. */
     fun hints(ctx: Context, apps: List<String>): List<String> {
         val people = Actions.people(ctx)
-        return apps + people + apps.flatMap { listOf("mở $it", "open $it") } + people.flatMap { listOf("gọi cho $it", "call $it") }
+        return Switch.HINTS + apps + people + apps.flatMap { listOf("mở $it", "open $it") } + people.flatMap { listOf("gọi cho $it", "call $it") }
     }
 }

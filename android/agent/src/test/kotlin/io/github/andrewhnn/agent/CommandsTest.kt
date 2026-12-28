@@ -50,6 +50,21 @@ class CommandsTest {
         "có đang bật wifi không" to Command.Set(Switch.WIFI, null),
     )
 
+    /** English and Vietnamese in one sentence, or Vietnamese without its accents. */
+    @Test fun switchesMixed() = check(
+        "turn on tiết kiệm pin" to Command.Set(Switch.BATTERY, true),
+        "turn on chế độ tiết kiệm pin giúp mình" to Command.Set(Switch.BATTERY, true),
+        "turn tiết kiệm pin off" to Command.Set(Switch.BATTERY, false),
+        "bật battery saver" to Command.Set(Switch.BATTERY, true),
+        "tắt dark mode đi" to Command.Set(Switch.DARK, false),
+        "enable không làm phiền" to Command.Set(Switch.DISTURB, true),
+        "is tiết kiệm pin on" to Command.Set(Switch.BATTERY, null),
+        "battery saver có đang on không" to Command.Set(Switch.BATTERY, null),
+        "turn on tiet kiem pin" to Command.Set(Switch.BATTERY, true),
+        "tat che do may bay" to Command.Set(Switch.PLANE, false),
+        "turn on tiết kiệm nước" to null,
+    )
+
     /** More than one setting, a time or a page is for the model. */
     @Test fun switchesLeftOver() = check(
         "turn on wifi and bluetooth" to null, "turn off wifi at 10 pm" to null, "turn on battery saver when it's below 20 percent" to null,
