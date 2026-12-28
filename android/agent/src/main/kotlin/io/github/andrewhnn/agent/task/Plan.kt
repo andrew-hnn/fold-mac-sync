@@ -201,13 +201,13 @@ class Plan(val kind: Kind, val goal: String) {
             about.forEach { it.fill(plan) }
             // A small model takes the app for the shop.
             if (plan.filled.optString("shop").trim().equals(app, ignoreCase = true)) plan.filled.put("shop", "")
-            // Or for the thing: "storage used, in Settings". The phone itself is no name to look for either.
+            // Or for the thing: "storage used, in Settings". The phone itself is no name to look for either, and neither is "this".
             val wanted = text(plan.filled, "wanted")
             if (wanted.isNotEmpty() && text(plan.filled, "thing").let { Wish.same(it, app) || PHONE.matches(it) }) plan.filled.put("thing", wanted).put("wanted", "")
             return plan
         }
 
-        private val PHONE = Regex("(?i)(?:(?:my|this|the|your) )?(?:(?:smart|cell|mobile )?phone|device)|(?:chiếc |cái )?(?:điện thoại|máy)(?: (?:này|của .+))?")
+        private val PHONE = Regex("(?i)this|that|it|here|đây|này|(?:(?:my|this|the|your) )?(?:(?:smart|cell|mobile )?phone|device)|(?:chiếc |cái )?(?:điện thoại|máy)(?: (?:này|của .+))?")
 
         /** A model doesn't know the date. */
         fun now(at: LocalDateTime = LocalDateTime.now()): String = at.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH)) +
