@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -375,7 +376,10 @@ fun AskSheet(talk: Long, typed: Request?, onClose: () -> Unit, onStarted: () -> 
     fun leave(then: () -> Unit) { if (!leaving) { leaving = true; scope.launch { delay(LEAVE_MS); then() } } }
     val asker = remember { Asker(ctx, scope, talk, { leave(onClose) }, { leave(onStarted) }, askPermission, listens = typed == null) }
     val pull = backGesture(true, asker::quit)
-    LaunchedEffect(typed) { if (typed == null) asker.speak() else asker.read(typed) }
+    LaunchedEffect(typed) {
+        // A second frame only comes when the first one is on the screen. So Agent never listens while its card can't be seen.
+        if (typed == null) { repeat(2) { withFrameNanos {} }; asker.speak() } else asker.read(typed)
+    }
     LaunchedEffect(Unit) { Work.now.collect { asker.makeWay(it) } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {

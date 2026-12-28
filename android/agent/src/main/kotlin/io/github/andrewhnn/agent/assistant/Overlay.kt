@@ -14,7 +14,9 @@ import android.view.WindowManager.LayoutParams
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
@@ -62,8 +64,14 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         shut()
         card = ComposeView(context).also {
             // In the colours that the phone has now.
-            it.setContent { PhoneTheme { AskSheet(remember { Chat.begin() }, null, ::hide, ::hide, askPermission = null) } }
+            var seen = false
+            it.setContent {
+                LaunchedEffect(Unit) { repeat(2) { withFrameNanos {} }; seen = true }
+                PhoneTheme { AskSheet(remember { Chat.begin() }, null, ::hide, ::hide, askPermission = null) }
+            }
             setContentView(it)
+            // On the Fold nothing was drawn any more after a display went away with one of Agent's pages on it. An empty window would only be in the way.
+            window.window?.decorView?.postDelayed({ if (card === it && !seen) hide() }, DRAWN_MS)
         }
     }
 
@@ -123,5 +131,10 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         shut()
         registry.currentState = Lifecycle.State.DESTROYED
         super.onDestroy()
+    }
+
+    private companion object {
+        /** Far more than the first frame takes. */
+        const val DRAWN_MS = 3_000L
     }
 }
