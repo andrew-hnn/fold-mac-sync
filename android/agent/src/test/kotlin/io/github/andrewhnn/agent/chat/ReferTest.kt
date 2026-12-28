@@ -58,6 +58,21 @@ class ReferTest {
         assertNull(code("turn it off"))
     }
 
+    @Test fun `more than a switch gets an answer of Agent's own`() {
+        for (s in listOf("turn it off at ten", "turn it off in 5 minutes", "don't turn it off", "turn it on and call mum", "tắt nó lúc 10 giờ", "tắt nó đi lúc mười giờ", "đừng tắt nó")) {
+            val r = code(s, saver)!!
+            assertTrue(s, "Battery saver" in r.answer!!)
+            assertNull(s, r.command)
+            // The setting can still be meant after that.
+            val left = Turn(++ids, s, done = true, work = Work(s, outcome = Outcome.Failed(r.answer!!)))
+            assertEquals(s, Command.Set(Switch.BATTERY, false), code("ok turn it off", saver, left)?.command)
+        }
+        assertTrue("flashlight" in code("turn it off in a minute", light)!!.answer!!)
+        for (s in listOf("turn it down", "why did you turn it off", "how do I turn it off at ten")) assertNull(s, code(s, saver))
+        assertNull(code("turn it off at ten", saver, gemini("my TV is too bright", "Lower the backlight.")))
+        assertNull(code("turn it off at ten", did("open Spotify", "Opened Spotify")))
+    }
+
     @Test fun `it can be something else after Gemini or a while, so the user is asked`() {
         val tv = gemini("my TV is too bright", "Lower the backlight.")
         for (r in listOf(code("turn it off", saver, tv), Refer.switch("turn it off", listOf(saver), saver.id + Talks.PAUSE_MS + 1), code("bluetooth too", saver, tv))) {

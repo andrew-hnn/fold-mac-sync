@@ -111,6 +111,7 @@ private class Asker(
     /** Goes on with a request that is whole. */
     private suspend fun go(next: Request) {
         request = next
+        next.answer?.let { return trouble(next.text, Missing.WORDS, "I can’t do that one", it, "Speak") }
         next.command?.takeIf { next.sure }?.let { act(next.text, it) } ?: task(next.text)
     }
 

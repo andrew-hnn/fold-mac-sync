@@ -215,7 +215,7 @@ whether it was a setting, a task or a question. "New chat" begins an empty one. 
 A new request is first looked at alone, so simple commands take no longer than before. Only one that isn't a command is read as a follow-up (`Refer`):
 1. Code knows the usual ones: "turn it off again" and "is it still on" after a setting or the flashlight, "Bluetooth too", "again", another day, the answer to a question of Agent's, "the second one" from its
    list. A spoken one counts only when no recogniser heard more than that, as with every setting (`Ears`). "Turn it off" acts at once only when the setting was the very last turn and
-   less than 30 minutes ago; otherwise the card asks.
+   less than 30 minutes ago; otherwise the card asks. "Turn it off at ten" gets an answer of Agent's own, that it can only switch right away, and doesn't go to Gemini.
 2. When the words point back ("there", "and Minh?", "the cheaper one") and the last turn was done on the phone, or the request is for the phone, Gemma reads the newest turns that fit in about
    5,000 characters and writes one whole request. It has to load for that. What it wrote shows on the card or under the answer.
 

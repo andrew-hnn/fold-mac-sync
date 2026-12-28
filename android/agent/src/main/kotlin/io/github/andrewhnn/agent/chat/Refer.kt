@@ -8,6 +8,7 @@ import io.github.andrewhnn.agent.Words
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Plan
 import io.github.andrewhnn.agent.task.Shape
+import io.github.andrewhnn.agent.task.Work
 import java.text.Normalizer
 
 /** What the user wants, as [text] that is whole without the session. */
@@ -25,6 +26,8 @@ data class Request(
     val ready: Boolean = false,
     /** The setting that "turn it off again" means. */
     val command: Command? = null,
+    /** What Agent says itself, because it can't do this and nobody else can either. */
+    val answer: String? = null,
 )
 
 /**
@@ -34,7 +37,7 @@ data class Request(
 object Refer {
     /** What [text] means after [turns], when code can tell. [own] and [calendar] say whether Agent answers a request itself, and [whole] whether one has a way of its own. */
     fun code(text: String, turns: List<Turn>, own: (String) -> Boolean, calendar: (String) -> Boolean, whole: (String) -> Boolean, now: Long = System.currentTimeMillis()): Request? {
-        switch(text, turns, now)?.let { return it }
+        (switch(text, turns, now) ?: limited(text, turns))?.let { return it }
         val last = turns.lastOrNull()?.work ?: return null
         fun after(goal: String, sure: Boolean = true) = Request(goal, text, sure, last.local, phone = true, ready = true)
         (last.outcome as? Outcome.Question)?.takeIf { last.ask == null }?.let { question ->
@@ -55,14 +58,12 @@ object Refer {
         val turn = turns.lastOrNull { it.work != null } ?: return null
         val last = turn.work!!
         val just = turn === turns.last() && now - turn.id <= Talks.PAUSE_MS
-        val answer = last.outcome as? Outcome.Answer ?: return null
-        val setting = Switch.entries.firstOrNull { answer.text.matches(Regex("${Regex.escape(it.label)} is (?:on|off)")) }
-        val light = answer.text.startsWith("Flashlight ")
+        val (setting, light) = switched(last)
         if (setting == null && !light) return null
         val said = Commands.normalize(text)
         (TURN.matchEntire(said) ?: BACK.matchEntire(said) ?: LAI.matchEntire(said))?.let { m ->
             val on = m.groupValues.drop(1).first { it.isNotEmpty() } in ON
-            return Request("Turn ${if (on) "on" else "off"} ${setting?.label ?: "the flashlight"}", text, sure = just, phone = true, ready = true, command = if (setting != null) Command.Set(setting, on) else Command.Flashlight(on))
+            return Request("Turn ${if (on) "on" else "off"} ${setting?.label ?: LIGHT}", text, sure = just, phone = true, ready = true, command = if (setting != null) Command.Set(setting, on) else Command.Flashlight(on))
         }
         if (setting != null && IS_IT.matches(said)) return Request("Is ${setting.label} on", text, phone = true, ready = true, command = Command.Set(setting, null))
         // Another setting, for which the same is wanted.
@@ -74,6 +75,21 @@ object Refer {
         // "And Bluetooth?" can also only ask.
         return Request(goal, text, sure = too && just || wish == null, phone = true, ready = true, command = Commands.setting(goal))
     }
+
+    /** The setting that [work] was about, or whether that was the flashlight. Also when Agent only said that it can't do more with it. */
+    private fun switched(work: Work): Pair<Switch?, Boolean> {
+        val said = work.outcome?.text.orEmpty()
+        return Switch.entries.firstOrNull { said == "${it.label} is on" || said == "${it.label} is off" || said == limit(it.label) } to (work.outcome is Outcome.Answer && said.startsWith("Flashlight ") || said == limit(LIGHT))
+    }
+
+    /** "Turn it off at ten", right after a setting. Only this phone knows what "it" is, and Agent can't wait for a time or a condition. */
+    private fun limited(text: String, turns: List<Turn>): Request? {
+        val (setting, light) = switched(turns.lastOrNull()?.work ?: return null)
+        if (setting == null && !light || !MORE.containsMatchIn(Commands.normalize(text))) return null
+        return Request(text, phone = true, ready = true, answer = limit(setting?.label ?: LIGHT))
+    }
+    private fun limit(name: String) = "I can only turn $name on or off right away, not at a set time or together with something else. I left it as it is."
+    private const val LIGHT = "the flashlight"
 
     /** The same for a spoken follow-up, from what each recogniser [heard]. Nothing is switched when one of them heard more than that, see [Ears]. */
     fun spoken(heard: List<List<String>>, turns: List<Turn>, now: Long = System.currentTimeMillis()): Request? {
@@ -88,6 +104,7 @@ object Refer {
     private val BACK = Regex("(?:(?:and|now) )?(?:back (on|off)|(on|off) again)(?: now)?")
     /** One of the words behind the verb has to be there. A recogniser that only knows Vietnamese hears "tắt dark mode" as "tắt". */
     private val LAI = Regex("(?:(?:rồi|giờ|thôi|và) )*(bật|mở|tắt|ngắt)(?: (?:lên|luôn|ngay))*(?: (?:$NO|lại))(?: (?:$NO|lại|lên|luôn|ngay|đi))*")
+    private val MORE = Regex("^(?:(?:and|then|now|ok|actually|don t|do not|rồi|giờ|thôi|và|đừng) )*(?:(?:turn|switch|put) (?:(?:$IT) (?:back )?(?:on|off)|(?:back )?(?:on|off) (?:$IT))|(?:bật|mở|tắt|ngắt) (?:(?:lên|lại) )?(?:$NO))(?= |$)")
     private val IS_IT = Regex("is (?:it|that) (?:(?:still|now|turned|switched) )*(?:on|off)(?: now| or (?:on|off))?|(?:$NO) (?:(?:có|đang|còn|vẫn) )*(?:bật|tắt|mở)(?: hay tắt)?(?: không| chưa)?")
     private val ALSO = Regex("^(?:(?:and|what about|how about|(?:thế |vậy )?còn|và) )+")
     private val TOO = Regex(" (?:too|as well|also|nữa|luôn|cũng vậy|thì sao)$")

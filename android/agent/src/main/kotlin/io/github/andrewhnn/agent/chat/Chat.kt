@@ -128,6 +128,7 @@ object Chat {
             currentCoroutineContext().ensureActive()
             return null
         } finally { reading = null }
+        request.answer?.let { said -> withContext(Dispatchers.IO) { add(ctx, Turn(id, text, done = true, work = Work(request.text, outcome = Outcome.Failed(said)))) }; return null }
         fun card() = request.also { drop(ctx, id) }
         request.command?.let { return if (request.sure && simple(ctx, text, request.text, it, id)) null else card() }
         val goal = request.text
