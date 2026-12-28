@@ -208,5 +208,6 @@ object Reading {
         Plan(Plan.Kind.valueOf(saved.getString("kind")), goal).also { plan ->
             for (name in form.keys()) plan.filled.put(name, form.optJSONArray(name)?.let(::words) ?: form.getJSONObject(name).getJSONArray("all").let { all -> JSONArray(List(all.length()) { words(all.getJSONArray(it)) }) })
         }
-    }.getOrNull()
+        // One that names nothing is read again.
+    }.getOrNull()?.takeIf { it.kind != Plan.Kind.LOOKUP && it.kind != Plan.Kind.OTHER || it.filled.has("thing") }
 }

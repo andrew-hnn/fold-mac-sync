@@ -751,7 +751,10 @@ class WalkTest {
         fun thing(goal: String, form: String) = Plan.make(goal, "Settings", emptyList()) { rules, _, _ -> if ("what a request is about" in rules) """{"kind":"lookup"}""" else form }.filled.let { it.optString("thing") to it.optString("wanted") }
         assertEquals("Android version" to "", thing("what Android version is this", """{"thing":"this","wanted":"Android version"}"""))
         assertEquals("Android version" to "", thing("what Android version does my phone have", """{"thing":"phone","wanted":"Android version"}"""))
-        assertEquals("dung lượng còn trống" to "", thing("điện thoại của mình còn trống bao nhiêu", """{"thing":"điện thoại của mình","wanted":"dung lượng còn trống"}"""))
+        // The list only takes words from the request, so the model's own don't count.
+        assertEquals("điện thoại của mình còn trống bao nhiêu" to "", thing("điện thoại của mình còn trống bao nhiêu", """{"thing":"điện thoại của mình","wanted":"dung lượng còn trống"}"""))
+        // Nothing that the model named is in the request.
+        assertEquals("apps use the most battery" to "", thing("which apps use the most battery in Settings", """{"thing":"power consumption"}"""))
         assertEquals("phone number" to "carrier", thing("which carrier has my phone number", """{"thing":"phone number","wanted":"carrier"}"""))
     }
 
