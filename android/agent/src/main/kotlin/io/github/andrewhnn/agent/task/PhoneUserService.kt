@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.Region
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -174,9 +175,27 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
 
     override fun tap(display: Int, x: Int, y: Int) {
         check(display !in shifted) { "The app fills only a part of the screen, so a tap could hit the wrong thing. Turn the phone upright and ask again." }
-        input(display, "tap", x, y)
+        if (free(display, x, y)) input(display, "tap", x, y)
     }
-    override fun swipe(display: Int, x1: Int, y1: Int, x2: Int, y2: Int, ms: Int) = input(display, "swipe", x1, y1, x2, y2, ms)
+    override fun swipe(display: Int, x1: Int, y1: Int, x2: Int, y2: Int, ms: Int) { if (free(display, x1, y1)) input(display, "swipe", x1, y1, x2, y2, ms) }
+
+    /**
+     * Waits until no notification lies over this place, because a touch would open what somebody wrote to the user. False when it stays. Then nothing is
+     * touched, and the next look at the screen shows that nothing changed.
+     */
+    private fun free(display: Int, x: Int, y: Int): Boolean {
+        listen()
+        if (within(POP_UP_MS) { !covered(display, x, y) }) return true
+        Log.w("AgentProbe", "Something lies over the place to touch, so nothing was touched")
+        return false
+    }
+
+    private fun covered(display: Int, x: Int, y: Int): Boolean {
+        val all = windows(display)
+        // Only where a window can be touched, which is less than its size for the one with the notifications.
+        val touch = all.map { w -> Region().also(w::getRegionInScreen).bounds.let { HiddenScreen.Place(w.type, w.layer, w.root?.packageName?.toString().orEmpty(), it.left, it.top, it.right, it.bottom) } }
+        return HiddenScreen.covered(touch, x, y)
+    }
     override fun key(display: Int, code: Int) = input(display, "keyevent", code)
 
     @Synchronized
@@ -492,6 +511,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
          * trusted, no touch feedback, own focus, and never takes the focus from the user's screen.
          * Not its own display group: that would go to sleep, and may lock the phone when it ends.
          */
+        /** A notification goes away by itself after about 5 seconds. */
+        const val POP_UP_MS = 8_000L
         const val FLAGS = 1 or (1 shl 3) or (1 shl 6) or (1 shl 8) or (1 shl 10) or (1 shl 13) or (1 shl 14) or (1 shl 16)
         val COMPONENT = Regex("[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+")
         val FAILED = Regex("^(?:Error|Exception)|SecurityException", RegexOption.MULTILINE)

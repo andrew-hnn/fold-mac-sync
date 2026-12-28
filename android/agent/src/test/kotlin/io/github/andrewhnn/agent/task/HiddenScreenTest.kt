@@ -3,12 +3,28 @@ package io.github.andrewhnn.agent.task
 import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.task.HiddenScreen.Start
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HiddenScreenTest {
     private fun task(id: Int, display: Int, visible: Boolean, app: String = "test.food", top: String = "$app/.Main", activities: Int = 1) =
         AppTask(id, id, display, app, top, activities, visible)
+
+    @Test fun aNotificationOverTheButtonIsNotTouched() {
+        fun place(type: Int, layer: Int, app: String, top: Int, bottom: Int, left: Int = 0, right: Int = 1080) = HiddenScreen.Place(type, layer, app, left, top, right, bottom)
+        val app = place(HiddenScreen.APPLICATION, 1, "com.app", 0, 1920)
+        val note = place(HiddenScreen.SYSTEM, 5, "com.android.systemui", 60, 300)
+        assertTrue(HiddenScreen.covered(listOf(app, note), 900, 150))
+        assertFalse(HiddenScreen.covered(listOf(app, note), 900, 600))
+        // A small pill, and the bars at the edges.
+        assertTrue(HiddenScreen.covered(listOf(app, place(HiddenScreen.SYSTEM, 5, "com.samsung.pill", 60, 150, 300, 780)), 500, 100))
+        assertFalse(HiddenScreen.covered(listOf(app, place(HiddenScreen.SYSTEM, 5, "com.android.systemui", 0, 90)), 500, 50))
+        // The app's own small window, and one that says it covers everything.
+        assertFalse(HiddenScreen.covered(listOf(app, place(HiddenScreen.SYSTEM, 5, "com.app", 60, 300)), 900, 150))
+        assertFalse(HiddenScreen.covered(listOf(app, place(HiddenScreen.SYSTEM, 5, "com.android.systemui", 0, 1920)), 900, 150))
+    }
 
     @Test fun anAppInFrontOfTheUserStays() {
         assertEquals(Start.IN_USE, HiddenScreen.start(listOf(task(1, 0, true)), "test.food", 7, setOf(7)))
