@@ -142,8 +142,8 @@ Some text with `lib_call`.
             assertEquals(goal, offered, "A branch's events" in asked[0])
             assertTrue(goal, calls.none { it.has("path_params") || it.optJSONObject("query")?.has("branch_key") == true })
         }
-        // When none of those fits, the others are still there.
-        assertEquals("Answer: Sun 27 Dec 08:00 to 08:30, Early", answer("which branches are open today", """{"id": 0}""", """{"id": 2}""", "{}", """{"ids": [2], "answer": ""}""").first)
+        // When none of those fits, the others are still there. The service sent South first, and a schedule goes by time.
+        assertEquals("Answer: Sun 27 Dec 08:00 to 08:30, Early", answer("which branches are open today", """{"id": 0}""", """{"id": 2}""", "{}", """{"ids": [1], "answer": ""}""").first)
     }
 
     @Test fun readsOnWhenAPageIsShort() {

@@ -166,12 +166,14 @@ service. Still to watch:
 1. Speech to text on the phone, in Vietnamese and English (`Speech`).
 2. Fixed patterns for apps, timers, alarms, calls and the flashlight (`Commands`), carried out by `Actions`. A command must
    match as a whole. Calls stop at the dialer.
-3. Otherwise, unless the words name an app or are a question that Agent answers itself, Gemma E2B hears the original recording (`Ears`).
-   Each recogniser knows one language, so it garbles half of "turn on tiết kiệm pin". Gemma writes down the words, which go through the
-   patterns again, and names the setting in case a word is a little off. Its choice counts only for a short request without a time, a
-   condition or a second wish. The model loads on the NPU for this and closes again. The part that listens runs on the CPU.
+3. Each recogniser knows one language, so of "turn on tiết kiệm pin" one hears "Turn on" and the other "tiết kiệm pin". `Ears` joins such
+   halves. A setting is only switched when no recogniser heard more than that: of "turn off Wi-Fi at ten pm" one of them lost the time without a
+   trace. A name and a state alone ("tiết kiệm pin on") are no command when spoken, because that is what is left of a question.
+4. Otherwise, unless the words name an app or are a question that Agent answers itself, Gemma E2B hears the original recording. The model
+   loads on the NPU for this and closes again, and the part that listens runs on the CPU. What it writes down goes through the same
+   checks, and it has to hold the verb: on the Fold Gemma lost "tắt" from "tắt dark mode" and said "on".
    To test: `--ez clips true` for `TaskService` hears the WAV files in the app's `files/test` folder and carries out nothing.
-4. Hard requests go to Gemini through agy. Not connected yet.
+5. Hard requests go to Gemini through agy. Not connected yet.
 
 The same 20 computer-voiced commands on the Fold, 24 December:
 

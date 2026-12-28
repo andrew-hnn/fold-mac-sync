@@ -97,7 +97,8 @@ class Lookup(
         val next = if (soon(goal)) found.filter { it.at != null && it.at > now }.sortedBy { it.at }.ifEmpty { null } else null
         // What is over isn't the next one.
         if (next == null && soon(goal) && found.isNotEmpty() && found.all { it.at != null }) return "Answer: Nothing is coming up in $service${wanted.arguments.optJSONObject("query")?.let(::range).orEmpty()}."
-        val rows = next ?: found
+        // A service lists things in its own order, and a schedule goes by time.
+        val rows = next ?: if (found.all { it.at != null }) found.sortedBy { it.at } else found
         if (rows.isEmpty() && json is JSONObject && Data.more(json)) return "Answer: I found nothing for that in the part of $service that I read${wanted.arguments.optJSONObject("query")?.let(::range).orEmpty()}. There is more, so ask for a class or a person by name."
         if (rows.isEmpty()) return "Answer: $service has nothing for that${wanted.arguments.optJSONObject("query")?.let(::range).orEmpty()}."
         val more = json is JSONObject && Data.more(json)
@@ -241,6 +242,8 @@ object Data {
     private val SKIP = Regex("(?:.*_)?(?:key|keys|id|ids|uuid|url|link|avatar|token|cursor|hash|color|colour)|(?:created|updated|edited|deleted|modified)(?:_.*)?|info|metadata", RegexOption.IGNORE_CASE)
     private val NAMES = listOf("title", "name", "full_name", "display_name", "label", "subject", "username", "code")
     private val KEYLIKE = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}|https?://\\S+")
+    /** Somebody's mail address helps nobody in a list. Gemma still gets it, for a question about it. */
+    private val MAIL = Regex("\\S+@\\S+\\.\\S+")
     private val AT = DateTimeFormatter.ofPattern("EEE d MMM HH:mm", java.util.Locale.ENGLISH)
 
     /** The largest piece of JSON in [text]. A tool can write a line of its own before and after it. */
@@ -310,10 +313,10 @@ object Data {
         // What is the same everywhere, such as the class whose students these are, tells the user nothing.
         val same = if (all.size < 2) emptySet() else all[0].filter { p -> !p.third && all.all { p in it } }.toSet()
         return all.mapIndexed { i, parts ->
-            val times = parts.filter { it.third }.map { it.second }.take(2)
+            val times = parts.filter { it.third }.map { it.second }.distinct().take(2)
             // The end only needs its time when it is on the day of the start.
             val time = if (times.size == 2 && times[0].dropLast(5) == times[1].dropLast(5)) "${times[0]} to ${times[1].takeLast(5)}" else times.joinToString(" to ")
-            val told = parts.filter { !it.third && it !in same && it.second.length <= 60 }.sortedBy { if (named(it.first)) 0 else 1 }
+            val told = parts.filter { !it.third && it !in same && it.second.length <= 60 && !MAIL.containsMatchIn(it.second) }.sortedBy { if (named(it.first)) 0 else 1 }
             val name = told.firstOrNull { named(it.first) }
             val rest = told.filter { it != name }.take(2).joinToString(", ") { "${it.first}: ${it.second}" }
             Row(parts.joinToString("; ") { "${it.first}: ${it.second}" }.take(LINE), listOf(time, name?.second.orEmpty(), rest).filter { it.isNotEmpty() }.joinToString(", "), starts[i])
