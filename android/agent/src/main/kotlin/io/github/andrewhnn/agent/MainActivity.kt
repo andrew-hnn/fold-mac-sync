@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +43,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.andrewhnn.agent.assistant.WakeService
+import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.glance.GlanceWidget
 import io.github.andrewhnn.agent.mcp.Change
 import io.github.andrewhnn.agent.mcp.ConnectService
@@ -49,25 +51,23 @@ import io.github.andrewhnn.agent.mcp.Scopes
 import io.github.andrewhnn.agent.mcp.Services
 import io.github.andrewhnn.agent.recall.RecallScreen
 import io.github.andrewhnn.agent.recall.RecallService
-import io.github.andrewhnn.agent.chat.Chat
+import io.github.andrewhnn.agent.suggest.SuggestScreen
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.task.Pick
 import io.github.andrewhnn.agent.task.TaskService
 import io.github.andrewhnn.agent.task.Trails
 import io.github.andrewhnn.agent.task.Work
-import io.github.andrewhnn.agent.suggest.SuggestScreen
 import io.github.andrewhnn.agent.task.watch.WatchService
 import io.github.andrewhnn.agent.task.watch.Watching
 import io.github.andrewhnn.agent.ui.AboutPage
-import io.github.andrewhnn.agent.ui.AgentTheme
-import io.github.andrewhnn.agent.ui.BeVietnam
 import io.github.andrewhnn.agent.ui.ChatActions
 import io.github.andrewhnn.agent.ui.ChatPage
 import io.github.andrewhnn.agent.ui.Home
 import io.github.andrewhnn.agent.ui.HomeActions
 import io.github.andrewhnn.agent.ui.HomePage
 import io.github.andrewhnn.agent.ui.LocalLook
+import io.github.andrewhnn.agent.ui.PhoneTheme
 import io.github.andrewhnn.agent.ui.ServiceActions
 import io.github.andrewhnn.agent.ui.ServiceCard
 import io.github.andrewhnn.agent.ui.ServicePage
@@ -77,9 +77,10 @@ import io.github.andrewhnn.agent.ui.SetupActions
 import io.github.andrewhnn.agent.ui.SetupPage
 import io.github.andrewhnn.agent.ui.SignIn
 import io.github.andrewhnn.agent.ui.SignInPage
+import io.github.andrewhnn.agent.ui.Swap
 import io.github.andrewhnn.agent.ui.TaskPage
+import io.github.andrewhnn.agent.ui.Turning
 import io.github.andrewhnn.agent.ui.over
-import io.github.andrewhnn.agent.ui.said
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -95,7 +96,7 @@ class MainActivity : ComponentActivity() {
         // Otherwise Android draws a white strip behind the gesture bar.
         window.isNavigationBarContrastEnforced = false
         Translate.prepare(this)
-        setContent { AgentTheme(BeVietnam) { Pages(latest.value) } }
+        setContent { PhoneTheme { Pages(latest.value) } }
     }
 
     override fun onResume() {
@@ -124,6 +125,15 @@ class MainActivity : ComponentActivity() {
         const val TESTS = "tests"
         const val SERVICES = "services"
         const val SUGGEST = "suggest"
+    }
+}
+
+/** A page, and which entry is [shown] on the task page. */
+private data class Place(val page: String, val shown: Long? = null) {
+    val depth get() = when (page) {
+        MainActivity.HOME -> 0
+        MainActivity.SIGN_IN, MainActivity.TESTS, MainActivity.SERVICES, MainActivity.SUGGEST -> 2
+        else -> 1
     }
 }
 
@@ -203,41 +213,53 @@ private fun Pages(intent: Intent) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { then() }
 
     val current = work.takeIf { it.goal.isNotEmpty() && (!it.over || it.outcome is Outcome.Question) }
-    val chosen = entries?.firstOrNull { it.time == shown }
     val home = Home(current, agy.working == AgyService.ASKING, watching, entries)
 
+    fun entry(id: Long?) = entries?.firstOrNull { it.time == id }
+
+    /** The entry [id], or without one the task that runs or ran last. */
     @Composable
-    fun task(modifier: Modifier, back: (() -> Unit)?) {
-        // On the big screen something is always beside the list.
-        val entry = chosen ?: if (back == null && current == null) entries?.firstOrNull() else null
+    fun Task(id: Long?, modifier: Modifier, back: (() -> Unit)?) {
+        // A removed entry stays as it was while its page leaves.
+        val kept = remember { arrayOfNulls<Entry>(1) }
+        entry(id)?.let { kept[0] = it }
+        val entry = kept[0]
         val what = entry?.work ?: work
         if (what.goal.isNotEmpty()) TaskPage(what, on, back, entry?.let { { History.remove(ctx, it.time); shown = null; page = MainActivity.HOME } }, modifier)
     }
 
+    val first = rememberSaveableStateHolder()
     Box(Modifier.fillMaxSize().background(LocalLook.current.ground)) {
-        val full = Modifier.fillMaxSize().safeDrawingPadding().padding(vertical = 12.dp)
-        val narrow = Modifier.align(Alignment.TopCenter).widthIn(max = 640.dp).then(full)
-        when (page) {
-            MainActivity.ABOUT -> {
-                var saved by remember { mutableStateOf(Profile.get(ctx)) }
-                AboutPage(saved, Profile.MAX, { Profile.set(ctx, it); saved = Profile.get(ctx) }, back, narrow)
-            }
-            MainActivity.RECALL -> RecallScreen(back, narrow)
-            MainActivity.CHAT -> ChatPage(talk, work, on, back, narrow)
-            MainActivity.SETUP -> SetUp({ page = it }, back, narrow)
-            MainActivity.SIGN_IN -> GeminiSignIn(back, narrow)
-            MainActivity.TESTS -> TestsPage(intent, full)
-            MainActivity.SERVICES -> ServicePages(back, narrow)
-            MainActivity.SUGGEST -> SuggestScreen({ page = MainActivity.RECALL }, back, narrow)
-            else -> if (wide) Row(full) {
-                HomePage(home.copy(selected = chosen?.time ?: entries?.firstOrNull()?.time?.takeIf { current == null }), on, Modifier.width(396.dp))
-                Box(Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp).clip(RoundedCornerShape(28.dp)).background(LocalLook.current.pane)) {
-                    task(Modifier.padding(vertical = 20.dp, horizontal = 8.dp), null)
+        // On the big screen a task is beside the list, on the first page.
+        val place = if (page != MainActivity.TASK) Place(page) else if (wide) Place(MainActivity.HOME) else Place(page, shown)
+        Turning(place, { from, to -> to.depth >= from.depth }) { at ->
+            val full = Modifier.fillMaxSize().safeDrawingPadding().padding(vertical = 12.dp)
+            val narrow = Modifier.align(Alignment.TopCenter).widthIn(max = 640.dp).then(full)
+            when (at.page) {
+                MainActivity.ABOUT -> {
+                    var saved by remember { mutableStateOf(Profile.get(ctx)) }
+                    AboutPage(saved, Profile.MAX, { Profile.set(ctx, it); saved = Profile.get(ctx) }, back, narrow)
                 }
-            } else if (page == MainActivity.TASK) task(full, back) else HomePage(home, on, full)
+                MainActivity.RECALL -> RecallScreen(back, narrow)
+                MainActivity.CHAT -> ChatPage(talk, work, on, back, narrow)
+                MainActivity.SETUP -> SetUp({ page = it }, back, narrow)
+                MainActivity.SIGN_IN -> GeminiSignIn(back, narrow)
+                MainActivity.TESTS -> TestsPage(intent, full)
+                MainActivity.SERVICES -> ServicePages(back, narrow)
+                MainActivity.SUGGEST -> SuggestScreen({ page = MainActivity.RECALL }, back, narrow)
+                MainActivity.TASK -> Task(at.shown, full, back)
+                // The list is where it was when the user comes back to it.
+                else -> first.SaveableStateProvider(MainActivity.HOME) { if (wide) Row(full) {
+                    // Something is always beside the list.
+                    val beside = (entry(shown) ?: entries?.firstOrNull()?.takeIf { current == null })?.time
+                    HomePage(home.copy(selected = beside), on, Modifier.width(396.dp))
+                    Box(Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp).clip(RoundedCornerShape(28.dp)).background(LocalLook.current.pane)) {
+                        Swap(beside, Modifier.fillMaxSize()) { Task(it, Modifier.fillMaxSize().padding(vertical = 20.dp, horizontal = 8.dp), null) }
+                    }
+                } else HomePage(home, on, full) }
+            }
         }
         if (asking) {
-            BackHandler { asking = false }
             key(typed) { AskSheet(
                 typed, onClose = { asking = false },
                 onStarted = { goal -> asking = false; if (page == MainActivity.CHAT) Chat.follow(ctx, goal, goal) else on.showWork() },
@@ -348,7 +370,12 @@ private fun ServicePages(onBack: () -> Unit, modifier: Modifier) {
     }
     val open = cards.firstOrNull { it.id == shown }
     BackHandler(open != null) { shown = null }
-    if (open != null) ServicePage(open, on, { shown = null }, modifier) else ServicesPage(cards, on, onBack, modifier)
+    Turning(shown.takeIf { open != null }, { _, to -> to != null }) { id ->
+        val here = remember { arrayOfNulls<ServiceCard>(1) }
+        // A removed service stays as it was while its page leaves.
+        cards.firstOrNull { it.id == id }?.let { here[0] = it }
+        here[0]?.let { ServicePage(it, on, { shown = null }, modifier) } ?: ServicesPage(cards, on, onBack, modifier)
+    }
 }
 
 private fun Context.settings() = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))

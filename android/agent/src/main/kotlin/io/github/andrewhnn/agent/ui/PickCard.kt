@@ -1,5 +1,6 @@
 package io.github.andrewhnn.agent.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,11 +59,11 @@ interface PickActions {
 fun PickCard(picked: Picked, on: PickActions, modifier: Modifier = Modifier) {
     val look = LocalLook.current
     var question by rememberSaveable { mutableStateOf("") }
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(look.card).padding(16.dp), Arrangement.spacedBy(12.dp)) {
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(look.card).animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Mark(36.dp)
             Words("“${picked.text.trim()}”", color = look.soft, maxLines = 2, modifier = Modifier.weight(1f))
-            RoundButton(Icons.Close, "Close", on::close)
+            RoundButton(Icons.Close, "Close", on::close, back = look.pane)
         }
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
             if (!picked.own && picked.asked == null) {
@@ -71,7 +73,10 @@ fun PickCard(picked: Picked, on: PickActions, modifier: Modifier = Modifier) {
             picked.asked?.let { Words(it, Type.strong, modifier = Modifier.padding(horizontal = 4.dp)) }
             if (picked.asked != null || picked.way != null) Column(Modifier.padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
                 if (picked.answer.isNotEmpty()) SelectionContainer { if (picked.own) Words(picked.answer, Type.about) else Answer(picked.answer, look.pane) }
-                else if (picked.working) Words(if (picked.looking) "Looking it up…" else if (picked.way != null) "Writing…" else "Thinking…", color = look.soft)
+                else if (picked.working) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Busy()
+                    Words(if (picked.looking) "Looking it up…" else if (picked.way != null) "Writing…" else "Thinking…", color = look.soft)
+                }
                 picked.trouble?.let { Words(it, color = look.bad) }
             }
         }

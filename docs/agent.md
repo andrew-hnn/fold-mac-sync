@@ -34,8 +34,11 @@ the whole task to Google's `agy` CLI on the user's personal plan. It also hosts 
 | Bound service with a signature permission | Our own apps only. No privileged permission, survives reboots. Use this for Helm and Recap. |
 
 ## Agent's own screens
-Drawn in Compose from the design (Be Vietnam Pro, green from the icon). A light card means Agent has something to show. The solid dark
-card means that the user has to act, and nothing else uses it.
+Material 3 Expressive in the phone's own colours: Android makes them from the wallpaper, in light and in dark (`PhoneTheme`, `Look`).
+The font is Be Vietnam Pro. A light card means Agent has something to show. The solid card in the third colour (tertiary) means that the
+user has to act, and only it and the step that runs now use that colour.
+- `Motion.kt` holds how things move, with the theme's springs. `Swap` changes one thing for another, `Turning` turns pages, `Rising` brings
+  up a card over an app. What is on its way out takes no more taps. What moves without an end is only shown while something is being done.
 - `MainActivity` holds the pages: what is running and what was done, one task, About you, Setup, the Gemini sign-in and the tests.
   From 600 dp wide, the list and the task are side by side. An intent with a `probe` extra opens the tests page and runs that test.
 - `AskSheet` is the card for a new request. `MainActivity` shows it, and so does the assistant's overlay (next section).
@@ -46,8 +49,9 @@ card means that the user has to act, and nothing else uses it.
 
 ## The assistant app and "Okay Agent"
 `assistant/` makes Agent an assistant app. Only the user can choose it, in Settings, and it then replaces Gemini on the side key.
-- `Overlay` shows `AskSheet` in Android's assistant window, so the app underneath keeps running. That window can't ask for permissions;
-  what needs one goes on in `MainActivity`. It doesn't open over the lock screen.
+- `Overlay` shows `AskSheet` in Android's assistant window, so the app underneath keeps running. It asks for a see-through navigation
+  bar itself, because Android otherwise paints it black there. That window can't ask for permissions; what needs one goes on in
+  `MainActivity`. It doesn't open over the lock screen.
 - `SpeechRelay` exists because Android requires a speech service from an assistant and may make it the phone's default for other apps. It
   passes requests on to Android's recogniser on the phone.
 - `WakeService` listens for "Okay Agent" and "Hello Agent". It is off until the user turns it on in Setup, and only listens while the phone

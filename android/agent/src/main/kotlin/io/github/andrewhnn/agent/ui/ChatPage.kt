@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -66,13 +67,15 @@ fun ChatPage(talk: Talk?, now: Work, on: ChatActions, onBack: () -> Unit, modifi
     val turns = talk?.turns.orEmpty()
     val list = rememberLazyListState()
     // The newest is at the bottom. Someone who scrolled up to read stays there while Gemini writes.
-    LaunchedEffect(turns.lastOrNull()?.id) { list.scrollToItem(0) }
+    var newest by remember { mutableStateOf(turns.lastOrNull()?.id) }
+    LaunchedEffect(turns.lastOrNull()?.id) { if (newest == null) list.scrollToItem(0) else list.animateScrollToItem(0); newest = turns.lastOrNull()?.id }
     Column(modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(16.dp)) {
         PageTitle("Chat", onBack) { if (turns.isNotEmpty()) RoundButton(Icons.New, "New chat", on::new) }
-        if (talk != null && turns.isEmpty()) Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) { Hello { text = it } }
-        else LazyColumn(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)), list, PaddingValues(vertical = 8.dp), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.Bottom)) {
-            items(turns.asReversed(), key = { it.id }) { TurnRow(it, now, on) }
-        }
+        Swap(talk != null && turns.isEmpty(), Modifier.weight(1f)) { empty -> if (empty) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) { Hello { text = it } }
+        else LazyColumn(Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)), list, PaddingValues(vertical = 8.dp), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.Bottom)) {
+            // An answer that grows pushes the others up at once, without a movement of its own.
+            items(turns.asReversed(), key = { it.id }) { TurnRow(it, now, on, Modifier.animateItem(placementSpec = null)) }
+        } }
         val waiting = talk?.waiting == true
         // A tap on Stop that comes just too late must not start the microphone, which takes its place.
         var ending by remember { mutableStateOf(false) }
@@ -80,20 +83,23 @@ fun ChatPage(talk: Talk?, now: Work, on: ChatActions, onBack: () -> Unit, modifi
         val send = { if (text.isNotBlank() && !waiting) { on.send(text.trim()); text = "" } }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             Field(text, { text = it }, "Ask or tell Agent", Modifier.weight(1f).heightIn(min = 64.dp), look.card, onDone = send)
-            if (waiting || ending && text.isBlank()) RoundButton(Icons.Stop, "Stop Gemini", { if (waiting) on.stopAsking() }, 64.dp, main = true)
-            else if (text.isBlank()) RoundButton(Icons.Mic, "Speak", on::speak, 64.dp, main = true)
-            else RoundButton(Icons.Send, "Send", send, 64.dp, main = true)
+            val (icon, label, act) = when {
+                waiting || ending && text.isBlank() -> Triple(Icons.Stop, "Stop Gemini", { if (waiting) on.stopAsking() })
+                text.isBlank() -> Triple(Icons.Mic, "Speak", { on.speak() })
+                else -> Triple(Icons.Send, "Send", send)
+            }
+            RoundButton(icon, label, act, 64.dp, main = true)
         }
     }
 }
 
 @Composable
-private fun TurnRow(turn: Turn, now: Work, on: ChatActions) {
+private fun TurnRow(turn: Turn, now: Work, on: ChatActions, modifier: Modifier) {
     val look = LocalLook.current
-    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+    Column(modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
         Box(Modifier.fillMaxWidth().padding(start = 48.dp), Alignment.CenterEnd) {
-            Box(Modifier.clip(RoundedCornerShape(24.dp, 24.dp, 6.dp, 24.dp)).background(look.mint).padding(horizontal = 18.dp, vertical = 12.dp)) {
-                SelectionContainer { Words(turn.asked, color = look.onMint) }
+            Box(Modifier.clip(RoundedCornerShape(24.dp, 24.dp, 6.dp, 24.dp)).background(look.tone).padding(horizontal = 18.dp, vertical = 12.dp)) {
+                SelectionContainer { Words(turn.asked, color = look.onTone) }
             }
         }
         val work = turn.work
@@ -117,7 +123,7 @@ private fun Gemini(turn: Turn, on: ChatActions) {
     val look = LocalLook.current
     Column(Modifier.padding(horizontal = 8.dp).semantics { if (turn.done) liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(10.dp)) {
         if (turn.text.isNotEmpty()) SelectionContainer { Answer(turn.text) }
-        if (!turn.done) From(Icons.Cloud, if (turn.looking) "Gemini is looking it up" else if (turn.text.isEmpty()) "Gemini is thinking" else "Gemini is writing")
+        if (!turn.done) From(null, if (turn.looking) "Gemini is looking it up" else if (turn.text.isEmpty()) "Gemini is thinking" else "Gemini is writing")
         else {
             Links(turn.text, onClick = on::link)
             turn.trouble?.let { why ->
@@ -134,12 +140,12 @@ private fun Gemini(turn: Turn, on: ChatActions) {
 
 private val Markdown.Link.host get() = address.substringAfter("://").substringBefore('/').removePrefix("www.")
 
-/** Who answered, or is about to. */
+/** Who answered, or is about to, without an [icon]. */
 @Composable
-private fun From(icon: ImageVector, who: String) = Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun From(icon: ImageVector?, who: String) = Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
     val look = LocalLook.current
-    Icon(icon, null, Modifier.size(16.dp), tint = look.soft)
-    Words(who, Type.small, look.soft)
+    if (icon != null) Icon(icon, null, Modifier.size(16.dp), tint = look.soft) else Busy(24.dp)
+    Swap(who) { Words(it, Type.small, look.soft) }
 }
 
 /** The web pages that Gemini's [text] names, in rows of the colour [back]. */

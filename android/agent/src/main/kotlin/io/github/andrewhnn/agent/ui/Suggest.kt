@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,13 +37,13 @@ fun Chip(text: String, says: String, marked: Boolean, onClick: () -> Unit, onHol
     val look = LocalLook.current
     Row(
         // The edge keeps it apart from a field of the same colour.
-        Modifier.fillMaxHeight().widthIn(max = 220.dp).clip(CircleShape).background(look.mint).border(1.dp, look.onMint.copy(alpha = .14f), CircleShape)
+        Modifier.pop().fillMaxHeight().widthIn(max = 220.dp).clip(CircleShape).background(look.tone).border(1.dp, look.onTone.copy(alpha = .14f), CircleShape)
             .combinedClickable(role = Role.Button, onLongClickLabel = "Where this comes from", onLongClick = onHold, onClick = onClick)
             .padding(start = if (marked) 10.dp else 14.dp, end = 14.dp).semantics { contentDescription = says },
         Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
     ) {
-        if (marked) Icon(Icons.Pointer, null, Modifier.size(16.dp), tint = look.onMint)
-        Words(text, Type.strong, look.onMint, maxLines = 1)
+        if (marked) Icon(Icons.Pointer, null, Modifier.size(16.dp), tint = look.onTone)
+        Words(text, Type.strong, look.onTone, maxLines = 1)
     }
 }
 
@@ -62,7 +61,7 @@ interface WhyActions {
 fun WhyCard(why: Why, on: WhyActions) {
     val look = LocalLook.current
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(look.card).border(1.dp, look.line, RoundedCornerShape(28.dp)).heightIn(max = 380.dp).verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.pop().fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(look.card).border(1.dp, look.line, RoundedCornerShape(28.dp)).heightIn(max = 380.dp).verticalScroll(rememberScrollState()).padding(16.dp),
         Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.padding(horizontal = 4.dp)) {
@@ -116,7 +115,7 @@ fun SuggestPage(now: Suggesting, on: SuggestActions, onBack: () -> Unit, modifie
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp), Arrangement.spacedBy(20.dp)) {
         PageTitle("In other apps", onBack)
         Group("While you type") {
-            Line("Suggestions in empty text fields", "Found on this phone, in what Agent remembers from your screen. A tap types it in and sends nothing. Hold it to see where it’s from.") { Switch(now.on, on::turn) }
+            Line("Suggestions in empty text fields", "Found on this phone, in what Agent remembers from your screen. A tap types it in and sends nothing. Hold it to see where it’s from.") { Toggle(now.on, on::turn) }
             if (now.on && !now.allowed) Line("Show over other apps", "Android asks you to allow this for Agent") { Pill("Allow", on::allow, kind = Kind.SOFT) }
             if (now.on && !now.memory) Line("Memory is off", "Suggestions come from what Agent remembers, so there are none yet") { Pill("Open", on::memory, kind = Kind.SOFT) }
         }
@@ -126,7 +125,7 @@ fun SuggestPage(now: Suggesting, on: SuggestActions, onBack: () -> Unit, modifie
             for ((app, name) in now.quiet) Line(name, "Turned off by you") { Pill("Turn on", { on.take(app) }, kind = Kind.SOFT) }
         }
         Group("When you select text") {
-            Line("“Ask Agent” in the text menu", "Some apps don’t show it. Gemini gets the text only when you ask something or rewrite.") { Switch(now.menu, on::menu) }
+            Line("“Ask Agent” in the text menu", "Some apps don’t show it. Gemini gets the text only when you ask something or rewrite.") { Toggle(now.menu, on::menu) }
         }
     }
 }

@@ -3,14 +3,12 @@ package io.github.andrewhnn.agent.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,7 +82,7 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
                 Line("Gemini", "Works in the app for you. Google gets the text on that app’s screens, which can include your address.") {
                     State(setup.gemini, "Signed in", if (setup.geminiBusy) "Continue" else "Sign in", on::gemini)
                 }
-                Line("Work out of sight", "Shows the app when it’s ready for you") { Switch(setup.hidden, on::hidden) }
+                Line("Work out of sight", "Shows the app when it’s ready for you") { Toggle(setup.hidden, on::hidden) }
                 Line("Notifications", "Show the steps and a Stop button") { State(setup.notifications, "On", "Allow", on::notifications) }
             }
             Group("While you use other apps") {
@@ -96,13 +94,13 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
             Group("Optional") {
                 Line("Assistant app", "Hold the side key to talk to Agent, over any app. It takes Gemini’s place there.") { State(setup.assistant, "On", "Choose", on::assistant) }
                 Line("“Okay Agent”", if (setup.assistant) "Or “Hello Agent”. Listens while the phone is unlocked, with the green microphone dot, and uses some battery." else "Choose Agent as the assistant app first") {
-                    if (setup.assistant) Switch(setup.wake, on::wake)
+                    if (setup.assistant) Toggle(setup.wake, on::wake)
                 }
                 Line("Gemma on this phone", setup.modelNews.ifEmpty { "3.5 GB. For recaps, and for watching an app without Gemini." }) { State(setup.model.takeIf { setup.modelNews.isEmpty() }, "Ready", "Download", on::model) }
             }
             Group("Lock screen") {
                 Line("Show names and places", if (!setup.calendar) "For Agent’s “Next event” widget. Allow the calendar first." else if (setup.names) "Anyone who sees your lock screen can read them" else "“Next event” only says “Class”, “Meeting” or “Event”, and when") {
-                    if (setup.calendar) Switch(setup.names, on::names)
+                    if (setup.calendar) Toggle(setup.names, on::names)
                 }
             }
             Group("This phone") {
@@ -119,10 +117,12 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
 
 /** Shows that something is [done], or the button that does it. */
 @Composable
-private fun RowScope.State(ready: Boolean?, done: String, button: String, onClick: () -> Unit) = when (ready) {
-    true -> Ready(done)
-    false -> Pill(button, onClick, kind = Kind.SOFT)
-    null -> {}
+private fun State(ready: Boolean?, done: String, button: String, onClick: () -> Unit) = Swap(ready) {
+    when (it) {
+        true -> Ready(done)
+        false -> Pill(button, onClick, kind = Kind.SOFT)
+        null -> {}
+    }
 }
 
 @Composable
@@ -142,9 +142,9 @@ fun SignInPage(state: SignIn, onStart: () -> Unit, onStop: () -> Unit, onPage: (
     Column(modifier.padding(horizontal = 12.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) {
         PageTitle("Gemini", onBack)
         Words("Uses your own Google plan. It gets a task only after you tap Start.", color = look.soft, modifier = Modifier.padding(horizontal = 8.dp))
-        when {
+        Swap(state, key = { if (it.signedIn) 0 else if (it.hasPage) 1 else if (it.working) 2 else 3 }) { state -> when {
             state.signedIn -> Card { Words("You’re signed in.", Type.strong); Pill("Done", onBack, Modifier.fillMaxWidth()) }
-            state.hasPage -> {
+            state.hasPage -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Card {
                     Words("First, sign in with Google and copy the code it shows.", Type.strong)
                     Pill("Open Google’s page", onPage, Modifier.fillMaxWidth())
@@ -157,7 +157,7 @@ fun SignInPage(state: SignIn, onStart: () -> Unit, onStop: () -> Unit, onPage: (
                 }
             }
             state.working -> Card {
-                Words(if (state.installed) "Getting Google’s page…" else "Downloading Gemini’s tool, about 90 MB…", Type.strong)
+                Waiting(if (state.installed) "Getting Google’s page…" else "Downloading Gemini’s tool, about 90 MB…")
                 Pill("Stop", onStop, Modifier.fillMaxWidth(), Kind.SOFT)
             }
             else -> Card {
@@ -165,6 +165,13 @@ fun SignInPage(state: SignIn, onStart: () -> Unit, onStop: () -> Unit, onPage: (
                 Words(if (state.installed) "Sign in with your Google account." else "Agent first downloads Gemini’s tool from Google, about 90 MB.")
                 Pill(if (state.installed) "Sign in" else "Download and sign in", onStart, Modifier.fillMaxWidth())
             }
-        }
+        } }
     }
+}
+
+/** Says [what] is being waited for. */
+@Composable
+fun Waiting(what: String) = Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Busy()
+    Words(what, Type.strong, modifier = Modifier.weight(1f))
 }

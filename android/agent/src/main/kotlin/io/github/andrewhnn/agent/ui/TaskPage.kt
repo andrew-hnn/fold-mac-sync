@@ -1,6 +1,7 @@
 package io.github.andrewhnn.agent.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,10 +32,10 @@ fun TaskPage(work: Work, on: TaskActions, onBack: (() -> Unit)?, onRemove: (() -
                 if (work.app.isNotEmpty()) Words(work.app, color = look.soft)
             }
             WorkCard(work, on, live = onRemove == null)
-            if (work.options.isNotEmpty()) Options(work.options, if (onRemove == null && work.outcome is Outcome.Question) ({ on.answer(work, it.pick, false) }) else null)
+            if (work.options.isNotEmpty()) Box(Modifier.appear()) { Options(work.options, if (onRemove == null && work.outcome is Outcome.Question) ({ on.answer(work, it.pick, false) }) else null) }
             if (work.steps.isNotEmpty()) Steps(work)
         }
-        if (work.over && work.trail.isNotEmpty()) Line("Is this wrong?", "Agent remembers how it got here, and goes the same way next time") { Pill("Find another way", { on.afresh(work) }, kind = Kind.SOFT) }
+        if (work.over && work.trail.isNotEmpty()) Group { Line("Is this wrong?", "Agent remembers how it got here, and goes the same way next time") { Pill("Find another way", { on.afresh(work) }, kind = Kind.SOFT) } }
         if (work.over) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
             onRemove?.let { Pill("Remove", it, Modifier.weight(1f), Kind.PAGE) }
             if (onRemove != null || work.outcome !is Outcome.Question) Pill("Do it again", { on.again(work.goal) }, Modifier.weight(1f), Kind.SOFT)

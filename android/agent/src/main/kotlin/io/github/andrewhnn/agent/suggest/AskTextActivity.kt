@@ -14,35 +14,35 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import io.github.andrewhnn.agent.MainActivity
 import io.github.andrewhnn.agent.task.Event
 import io.github.andrewhnn.agent.task.Phone
-import io.github.andrewhnn.agent.ui.AgentTheme
-import io.github.andrewhnn.agent.ui.BeVietnam
+import io.github.andrewhnn.agent.ui.LEAVE_MS
+import io.github.andrewhnn.agent.ui.PhoneTheme
 import io.github.andrewhnn.agent.ui.PickActions
 import io.github.andrewhnn.agent.ui.PickCard
 import io.github.andrewhnn.agent.ui.Picked
+import io.github.andrewhnn.agent.ui.Rising
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -57,7 +57,9 @@ class AskTextActivity : ComponentActivity() {
         if (text.isBlank()) return finish()
         if (savedInstanceState == null) Aside.clear()
         enableEdgeToEdge()
-        setContent { AgentTheme(BeVietnam) { Page(text, own = !intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)) } }
+        // Otherwise Android draws a strip behind the navigation bar.
+        window.isNavigationBarContrastEnforced = false
+        setContent { PhoneTheme { Page(text, own = !intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)) } }
     }
 
     override fun onDestroy() {
@@ -73,9 +75,11 @@ class AskTextActivity : ComponentActivity() {
         val place = remember { if (own) null else Picks.place(text) }
         var asked by rememberSaveable { mutableStateOf<String?>(null) }
         var chosen by rememberSaveable { mutableStateOf<Aside.Way?>(null) }
+        var leaving by remember { mutableStateOf(false) }
+        LaunchedEffect(leaving) { if (leaving) { delay(LEAVE_MS); finish() } }
         val answer = if (own) Aside.clean(state.text) else state.text
         val on = object : PickActions {
-            override fun close() = finish()
+            override fun close() { leaving = true }
             override fun calendar() { event?.let { add(it, text) } }
             override fun ride() {
                 place?.let { MainActivity.request = Picks.ride(it) } ?: return
@@ -91,10 +95,11 @@ class AskTextActivity : ComponentActivity() {
                 finish()
             }
         }
-        Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Close", onClick = ::finish).safeDrawingPadding().padding(8.dp), Alignment.BottomCenter) {
+        // Android itself dims the app behind.
+        Rising(leaving, on::close, dim = false) {
             PickCard(
                 Picked(text, own, event?.line().orEmpty(), place.orEmpty(), Aside.Way.entries.map { it.label }, chosen?.label, asked, answer, state.working, state.looking, state.trouble, text.length > Aside.MOST),
-                on, Modifier.widthIn(max = 480.dp).clickable(remember { MutableInteractionSource() }, null) {},
+                on, Modifier.safeDrawingPadding().padding(8.dp).widthIn(max = 480.dp).clickable(remember { MutableInteractionSource() }, null) {},
             )
         }
     }

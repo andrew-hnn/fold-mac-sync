@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -78,25 +77,9 @@ fun ServicePage(service: ServiceCard, on: ServiceActions, onBack: () -> Unit, mo
     Column(modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(16.dp)) {
         PageTitle(service.name, onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp), Arrangement.spacedBy(18.dp)) {
-            Words(service.address, Type.small, look.soft, Modifier.padding(horizontal = 16.dp))
-            when {
-                service.hasPage -> TurnCard("Sign in in your browser", "Come back here when the page says you’re signed in.") {
-                    Buttons { Pill("Stop", on::stop, Modifier.weight(1f), Kind.GHOST); Pill("Open page", on::page, Modifier.weight(1f), Kind.TURN) }
-                }
-                service.working -> Card { Words("Connecting…", Type.strong); Pill("Stop", on::stop, Modifier.fillMaxWidth(), Kind.SOFT) }
-                service.choices.isNotEmpty() -> Choices(service, on)
-                service.needsClient -> {
-                    var client by rememberSaveable { mutableStateOf("") }
-                    Card {
-                        Words(service.error)
-                        Field(client, { client = it }, "Client ID", Modifier.fillMaxWidth())
-                        Pill("Save and connect", { on.client(service.id, client) }, Modifier.fillMaxWidth(), enabled = client.isNotBlank())
-                    }
-                }
-                !service.connected || service.error.isNotEmpty() -> Card {
-                    if (service.error.isNotEmpty()) Words(service.error, color = look.bad)
-                    Pill("Connect", { on.connect(service.id) }, Modifier.fillMaxWidth())
-                }
+            Column {
+                Words(service.address, Type.small, look.soft, Modifier.padding(horizontal = 16.dp))
+                Swap(service, key = ServiceCard::stage) { Stage(it, on) }
             }
             if (service.connected) Used(service, on)
             var sure by remember(service.id) { mutableStateOf(false) }
@@ -112,12 +95,48 @@ fun ServicePage(service: ServiceCard, on: ServiceActions, onBack: () -> Unit, mo
     }
 }
 
+/** What the service waits for, which chooses the card that [Stage] shows. */
+private val ServiceCard.stage get() = when {
+    hasPage -> 0
+    working -> 1
+    choices.isNotEmpty() -> 2
+    needsClient -> 3
+    !connected || error.isNotEmpty() -> 4
+    else -> 5
+}
+
+@Composable
+private fun Stage(service: ServiceCard, on: ServiceActions) {
+    val look = LocalLook.current
+    if (service.stage < 5) Column(Modifier.padding(top = 18.dp), Arrangement.spacedBy(18.dp)) {
+        when (service.stage) {
+            0 -> TurnCard("Sign in in your browser", "Come back here when the page says you’re signed in.") {
+                Buttons { Pill("Stop", on::stop, Modifier.weight(1f), Kind.GHOST); Pill("Open page", on::page, Modifier.weight(1f), Kind.TURN) }
+            }
+            1 -> Card { Words("Connecting…", Type.strong); Pill("Stop", on::stop, Modifier.fillMaxWidth(), Kind.SOFT) }
+            2 -> Choices(service, on)
+            3 -> {
+                var client by rememberSaveable { mutableStateOf("") }
+                Card {
+                    Words(service.error)
+                    Field(client, { client = it }, "Client ID", Modifier.fillMaxWidth())
+                    Pill("Save and connect", { on.client(service.id, client) }, Modifier.fillMaxWidth(), enabled = client.isNotBlank())
+                }
+            }
+            4 -> Card {
+                if (service.error.isNotEmpty()) Words(service.error, color = look.bad)
+                Pill("Connect", { on.connect(service.id) }, Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
 @Composable
 private fun Choices(service: ServiceCard, on: ServiceActions) {
     var chosen by rememberSaveable(service.id, service.choices.size) { mutableStateOf(service.chosen) }
     val single = service.choices.singleOrNull() == EVERYTHING
     if (!single) Group("What may Agent read?") {
-        for (c in service.choices) Line(readable(c)) { Switch(c in chosen, { yes -> chosen = if (yes) chosen + c else chosen - c }) }
+        for (c in service.choices) Line(readable(c)) { Toggle(c in chosen, { yes -> chosen = if (yes) chosen + c else chosen - c }) }
     }
     Words(if (single) "This service doesn’t let you choose what Agent may do. Agent still only looks things up, unless you turn on changes later." else "Agent doesn’t ask for permission to change anything.", color = LocalLook.current.soft, modifier = Modifier.padding(horizontal = 16.dp))
     Pill("Sign in", { on.signIn(service.id, if (single) service.choices else chosen) }, Modifier.fillMaxWidth(), enabled = single || chosen.isNotEmpty())
@@ -128,9 +147,9 @@ private fun Used(service: ServiceCard, on: ServiceActions) {
     val look = LocalLook.current
     var words by rememberSaveable(service.id, service.words) { mutableStateOf(service.words) }
     Group("How Agent uses it") {
-        Line("Use ${service.name}", "For questions that name it or one of the words below") { Switch(service.on, { on.on(service.id, it) }) }
-        Line("Let Gemini help", "Only for questions that ${service.name} has no ready look-up for. Google then gets your question with the names taken out, never the answer. A name can slip through.") { Switch(service.gemini, { on.gemini(service.id, it) }) }
-        if (service.changes != null) Line("Let Agent change things", "Agent shows you each change and waits for your yes. Locks, alarms, valves and doors stay yours.") { Switch(service.changes, { on.changes(service.id, it) }) }
+        Line("Use ${service.name}", "For questions that name it or one of the words below") { Toggle(service.on, { on.on(service.id, it) }) }
+        Line("Let Gemini help", "Only for questions that ${service.name} has no ready look-up for. Google then gets your question with the names taken out, never the answer. A name can slip through.") { Toggle(service.gemini, { on.gemini(service.id, it) }) }
+        if (service.changes != null) Line("Let Agent change things", "Agent shows you each change and waits for your yes. Locks, alarms, valves and doors stay yours.") { Toggle(service.changes, { on.changes(service.id, it) }) }
     }
     Card {
         Words("Questions with these words", Type.strong)

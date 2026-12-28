@@ -19,8 +19,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import io.github.andrewhnn.agent.ui.AgentTheme
-import io.github.andrewhnn.agent.ui.BeVietnam
+import io.github.andrewhnn.agent.ui.PhoneTheme
 
 /**
  * Something small of Agent's over another app. It never takes the keyboard away from that app, and touches beside it go through.
@@ -47,7 +46,7 @@ class Floating(ctx: Context, private val outside: (() -> Unit)? = null, content:
         view.setViewTreeLifecycleOwner(this)
         view.setViewTreeSavedStateRegistryOwner(this)
         view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-        view.setContent { AgentTheme(BeVietnam) { content() } }
+        view.setContent { PhoneTheme { content() } }
         if (outside != null) view.setOnTouchListener { _, e -> (e.action == MotionEvent.ACTION_OUTSIDE).also { if (it) outside.invoke() } }
         registry.currentState = Lifecycle.State.RESUMED
     }

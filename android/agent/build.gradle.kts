@@ -59,7 +59,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
-    implementation(platform(libs.androidx.compose.bom))
+    implementation(platform(libs.androidx.compose.bom.agent))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
     // Gemma 4 E4B through LiteRT-LM: the on-device model Agent shares with Recap.

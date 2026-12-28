@@ -6,12 +6,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
-import androidx.activity.ComponentActivity
-import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -24,13 +21,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.task.Agenda
 import io.github.andrewhnn.agent.task.Outcome
@@ -43,11 +39,14 @@ import io.github.andrewhnn.agent.task.watch.Watch
 import io.github.andrewhnn.agent.ui.AskActions
 import io.github.andrewhnn.agent.ui.AskCard
 import io.github.andrewhnn.agent.ui.Asking
+import io.github.andrewhnn.agent.ui.LEAVE_MS
 import io.github.andrewhnn.agent.ui.Missing
+import io.github.andrewhnn.agent.ui.Rising
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -269,15 +268,23 @@ const val GEMINI = "gemini-4-hydrogen-low"
 fun AskSheet(typed: String?, onClose: () -> Unit, onStarted: (String) -> Unit, askPermission: ((String, () -> Unit) -> Unit)?) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val asker = remember { Asker(ctx, scope, onClose, onStarted, askPermission) }
+    var leaving by remember { mutableStateOf(false) }
+    // The card sinks first, and only then the caller takes it away.
+    fun leave(then: () -> Unit) { if (!leaving) { leaving = true; scope.launch { delay(LEAVE_MS); then() } } }
+    val asker = remember { Asker(ctx, scope, { leave(onClose) }, { leave { onStarted(it) } }, askPermission) }
+    // The assistant's window sends the back button elsewhere.
+    if (askPermission != null) BackHandler(onBack = asker::close)
     LaunchedEffect(typed) { if (typed == null) asker.speak() else asker.read(typed) }
-    DisposableEffect(Unit) {
-        val lifecycle = (ctx as? ComponentActivity)?.lifecycle
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) asker.left() }
-        lifecycle?.addObserver(observer)
-        onDispose { lifecycle?.removeObserver(observer); asker.stop() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            // The assistant's window starts over each time, but nothing is redrawn in it once it is hidden, so its work has to end here.
+            if (event == Lifecycle.Event.ON_STOP) if (askPermission == null) asker.stop() else asker.left()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); asker.stop() }
     }
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .32f)).clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Close", onClick = asker::close), Alignment.BottomCenter) {
+    Rising(leaving, asker::close) {
         // The empty click keeps a tap on the card from closing it.
         AskCard(asker.asking, asker, Modifier.navigationBarsPadding().imePadding().padding(8.dp).widthIn(max = 560.dp).clickable(remember { MutableInteractionSource() }, null) {})
     }

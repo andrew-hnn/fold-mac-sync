@@ -1,6 +1,11 @@
 package io.github.andrewhnn.agent.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,12 +16,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,27 +81,29 @@ fun HomePage(home: Home, on: HomeActions, modifier: Modifier = Modifier, today: 
             RoundButton(Icons.Setup, "Setup", on::setup)
         }
         LazyColumn(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)), contentPadding = PaddingValues(bottom = 8.dp)) {
-            home.work?.let { item("work") { WorkCard(it, on, Modifier.padding(bottom = 16.dp), onClick = on::showWork) } }
+            home.work?.let { item("work") { WorkCard(it, on, Modifier.animateItem().padding(bottom = 16.dp), onClick = on::showWork) } }
             if (home.asking) item("asking") {
-                Group(modifier = Modifier.padding(bottom = 16.dp)) { Line("Asking Gemini", "The answer appears in the chat", Icons.Cloud, onClick = on::chat) { Pill("Stop", on::stopAsking, kind = Kind.SOFT) } }
+                Group(modifier = Modifier.animateItem().padding(bottom = 16.dp)) { Line("Asking Gemini", "The answer appears in the chat", onClick = on::chat) { Busy(); Pill("Stop", on::stopAsking, kind = Kind.SOFT) } }
             }
-            if (home.watching.isNotEmpty()) item("watching") { Watches(home.watching, on) }
+            if (home.watching.isNotEmpty()) item("watching") { Watches(home.watching, on, Modifier.animateItem()) }
             home.entries?.let { entries ->
-                if (entries.isEmpty()) item("empty") { Examples { text = it } }
+                if (entries.isEmpty()) item("empty") { Examples(Modifier.animateItem().appear()) { text = it } }
                 itemsIndexed(entries, key = { _, e -> e.time }) { i, entry ->
                     val day = entry.time.day()
                     val first = i == 0 || entries[i - 1].time.day() != day
                     val last = i == entries.lastIndex || entries[i + 1].time.day() != day
-                    if (first && day != today) Words(day.name(today), Type.strong, look.soft, Modifier.padding(start = 16.dp, top = if (i == 0) 0.dp else 20.dp, bottom = 6.dp))
-                    EntryRow(entry, entry.time == home.selected, first, last) { on.show(entry) }
+                    Column(Modifier.animateItem().then(if (i < 12) Modifier.appear(i) else Modifier)) {
+                        if (first && day != today) Words(day.name(today), Type.strong, look.soft, Modifier.padding(start = 16.dp, top = if (i == 0) 0.dp else 20.dp, bottom = 6.dp))
+                        EntryRow(entry, entry.time == home.selected, first, last) { on.show(entry) }
+                    }
                 }
             }
         }
         val send = { if (text.isNotBlank()) { on.ask(text.trim()); text = "" } }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Field(text, { text = it }, "Type in any language", Modifier.weight(1f).heightIn(min = 64.dp), look.card, onDone = send)
-            if (text.isBlank()) RoundButton(Icons.Mic, "Speak", on::speak, 64.dp, main = true)
-            else RoundButton(Icons.Check, "Ask Agent", send, 64.dp, main = true)
+            val blank = text.isBlank()
+            RoundButton(if (blank) Icons.Mic else Icons.Check, if (blank) "Speak" else "Ask Agent", if (blank) on::speak else send, 64.dp, main = true)
         }
     }
 }
@@ -104,17 +112,21 @@ fun HomePage(home: Home, on: HomeActions, modifier: Modifier = Modifier, today: 
 private fun EntryRow(entry: Entry, selected: Boolean, first: Boolean, last: Boolean, onClick: () -> Unit) {
     val look = LocalLook.current
     val work = entry.work
-    val shape = RoundedCornerShape(topStart = if (first) 24.dp else 0.dp, topEnd = if (first) 24.dp else 0.dp, bottomStart = if (last) 24.dp else 0.dp, bottomEnd = if (last) 24.dp else 0.dp)
+    val touch = remember { MutableInteractionSource() }
+    val pressed by touch.collectIsPressedAsState()
+    val top = corner(first || selected || pressed)
+    val bottom = corner(last || selected || pressed)
+    val back by animateColorAsState(if (selected) look.tone else look.card, MaterialTheme.motionScheme.defaultEffectsSpec())
     Row(
-        Modifier.padding(bottom = if (last) 0.dp else 2.dp).fillMaxWidth().clip(shape).background(if (selected) look.mint else look.card)
-            .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.padding(bottom = if (last) 0.dp else 2.dp).fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(back)
+            .clickable(touch, LocalIndication.current, onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
         Arrangement.spacedBy(14.dp),
     ) {
-        val soft = if (selected) look.onMint else look.soft
+        val soft = if (selected) look.onTone else look.soft
         Icon(work.icon(), null, Modifier.size(22.dp), tint = when {
             work.outcome == Outcome.STOPPED -> soft
             work.outcome is Outcome.Failed -> look.bad
-            selected -> look.onMint
+            selected -> look.onTone
             else -> look.main
         })
         Column(Modifier.weight(1f)) {
@@ -137,10 +149,10 @@ private fun Work.icon(): ImageVector = when (outcome) {
 
 /** The apps Agent looks at for the user. */
 @Composable
-private fun Watches(watching: List<Watching>, on: HomeActions) = Group("Watching", Modifier.padding(bottom = 16.dp)) {
+private fun Watches(watching: List<Watching>, on: HomeActions, modifier: Modifier) = Group("Watching", modifier.padding(bottom = 16.dp)) {
     for (w in watching) {
         val until = TIME.format(Instant.ofEpochMilli(w.endsAt).atZone(ZoneId.systemDefault()))
-        if (w.found) Line("Found it in ${w.app}", w.goal, Icons.Eye, LocalLook.current.mint) { Pill("Open", { on.openWatch(w) }) }
+        if (w.found) Line("Found it in ${w.app}", w.goal, Icons.Eye, LocalLook.current.tone) { Pill("Open", { on.openWatch(w) }) }
         else Line(w.goal, "${w.app}, until $until", Icons.Eye)
     }
     Line("Only while the screen is on", "It never taps anything") { Pill(if (watching.size > 1) "Stop all" else "Stop", on::stopWatching, kind = Kind.SOFT) }
@@ -148,7 +160,7 @@ private fun Watches(watching: List<Watching>, on: HomeActions) = Group("Watching
 
 /** Shown before anything was asked. A tap puts the example in the field. */
 @Composable
-private fun Examples(use: (String) -> Unit) = Group("Try one of these") {
+private fun Examples(modifier: Modifier, use: (String) -> Unit) = Group("Try one of these", modifier) {
     for ((ask, what) in listOf(
         "mở Spotify" to "Opens an app",
         "hẹn giờ 20 phút" to "Sets a timer or an alarm",
