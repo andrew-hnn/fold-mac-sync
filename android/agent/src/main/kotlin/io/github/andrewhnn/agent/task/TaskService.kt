@@ -493,13 +493,16 @@ class TaskService : Service() {
             // One that never began would keep this scope open.
             suspend fun loaded() { if (load.isActive) load.join() else load.cancel() }
             val planned = async {
-                val plan = Plan.make(goal, label, Profile.sorted(this@TaskService, ask), ask)
-                // These always have questions, so it loads while the app opens, which takes about as long.
-                if (plan.kind != Plan.Kind.RIDE && plan.kind != Plan.Kind.ORDER) load.start()
+                // The same words again needn't be read again. This way has no kind, see [Trail.key].
+                val plan = Trails.plan(this@TaskService, trailId(Plan.Kind.OTHER, goal, packageName, label), goal)?.also { say("The same request as before") }
+                    ?: Plan.make(goal, label, Profile.sorted(this@TaskService, ask), ask)
+                val trail = Trails.get(this@TaskService, trailId(plan.kind, goal, packageName, label, plan.filled.optString("vehicle")))
+                // These always have questions, so it loads while the app opens, which takes about as long. Only a way that is known can do without.
+                if (plan.kind == Plan.Kind.LOOKUP || plan.kind == Plan.Kind.OTHER && !trail.known) load.start()
                 toEvent(plan, ask)
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
                 // Without thinking, a small model loses its way when it has to plan and act at once.
-                plan to if (thinking == 0) Walk(plan, ask, ::say, Meaning(Translate)) else null
+                plan to if (thinking == 0) Walk(plan, ask, ::say, Meaning(Translate), trail) else null
             }
             fun known(s: Screen) = planned.isCompleted && runCatching { planned.getCompleted().second?.knows(s) }.getOrNull() == true
             try {
@@ -507,8 +510,11 @@ class TaskService : Service() {
                     try {
                         val (plan, walk) = planned.await()
                         plan.onStep = ::progress
-                        step("Working in $label")
-                        if (walk != null) walk.run(packageName, hands).let { Done(it, walk.acts, walk.options, plan.kind, walk.lost) }
+                        step(if (walk?.trail?.known == true) "Working in $label, the way I know" else "Working in $label")
+                        if (walk != null) walk.run(packageName, hands).let {
+                            learn(trailId(plan.kind, goal, packageName, label, plan.filled.optString("vehicle")), walk.trail.after(it, walk.lost), plan)
+                            Done(it, walk.acts, walk.options, plan.kind, walk.lost)
+                        }
                         else Done(Task(about, packageName, hands, plan, { rules, situation -> Gemma.decide(engine(), rules, situation, thinking = thinking) }, ::say).run())
                         // Before the app waits for the user, which can take minutes. Never while the model still works.
                     } finally { if (planned.isCompleted) { loaded(); close() } }
@@ -519,6 +525,16 @@ class TaskService : Service() {
                 close()
             }
         }
+    }
+
+    private fun trailId(kind: Plan.Kind, goal: String, app: String, label: String, vehicle: String = "") = Trails.mark(this)(Trail.key(kind, goal, app, label, vehicle))
+
+    /** Remembers the [steps] of a task that ended right, see [Trail.after]. */
+    private fun learn(id: String, steps: List<Step>?, plan: Plan? = null) {
+        if (stopped) return
+        val known = Trails.set(this, id, steps, plan)
+        if (steps != null) say(if (known) "Remembered a way of ${steps.size} steps" else "No way to remember")
+        Work.update { it.copy(trail = if (known) id else "") }
     }
 
     /** agy gets the whole task and the phone tools. Google's terms don't allow using it as a bare model for our own loop. */
@@ -546,6 +562,8 @@ class TaskService : Service() {
             }
             val reply = runCatching { JSONObject(r.out) }.getOrNull()
             say("Gemini took ${r.ms} ms in all, exit ${r.code}. ${r.err.take(300)}")
+            // Next time Gemma goes the way that Gemini found. Rides and orders have steps of their own, which Gemini's taps don't tell.
+            if (tools.kind == Plan.Kind.LOOKUP || tools.kind == Plan.Kind.OTHER) tools.ended?.takeIf(Trail::right)?.let { learn(trailId(tools.kind, goal, packageName, label), Trail.of(tools.acts, Trails.mark(this))) }
             Done(tools.ended ?: reply?.optString("response")?.ifBlank { null } ?: "Gemini gave no answer. ${reply?.optString("error").orEmpty()}", tools.acts, tools.options, tools.kind)
         }
     }
