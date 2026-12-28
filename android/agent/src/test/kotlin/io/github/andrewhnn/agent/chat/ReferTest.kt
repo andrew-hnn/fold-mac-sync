@@ -207,6 +207,20 @@ class ReferTest {
         }
     }
 
+    @Test fun `a setting never changes when one recogniser heard only a part`() {
+        for ((short, long) in listOf("turn it off" to "turn it off at ten", "tắt nó đi" to "tắt nó lúc 10 giờ")) for (heard in listOf(listOf(short, long), listOf(long, short))) {
+            val r = Refer.spoken(heard.map(::listOf), listOf(saver), now)
+            assertNull(short, r?.command)
+            // Agent says that it can't do that later.
+            assertNotNull(short, r?.answer)
+            // The short words alone still name the setting, so they only make a card.
+            val alone = code(short, saver)!!.aloud()
+            assertEquals(short, Command.Set(Switch.BATTERY, false), alone.command)
+            assertFalse(short, alone.sure)
+        }
+        assertTrue(Refer.spoken(listOf(listOf("turn it off")), listOf(saver), now)!!.sure)
+    }
+
     // Chats
 
     @Test fun `each call is a chat of its own, and what follows stays in it`() {

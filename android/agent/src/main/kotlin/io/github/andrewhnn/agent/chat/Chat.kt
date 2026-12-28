@@ -130,7 +130,7 @@ object Chat {
         val id = fresh()
         val request = try { coroutineScope {
             reading = id to coroutineContext.job
-            understand(ctx, text, turns) { add(ctx, talk, Turn(id, text, reading = true)) }
+            understand(ctx, text, turns) { add(ctx, talk, Turn(id, text, reading = true)) }.let { if (spoken) it.aloud() else it }
         } } catch (e: CancellationException) {
             // The user stopped it, or left.
             withContext(NonCancellable + Dispatchers.IO) { change(id) { it.copy(reading = false, done = true, trouble = "Stopped.") }; save(ctx) }

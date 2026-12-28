@@ -28,7 +28,10 @@ data class Request(
     val command: Command? = null,
     /** What Agent says itself, because it can't do this and nobody else can either. */
     val answer: String? = null,
-)
+) {
+    /** The same for spoken words that [Refer.spoken] didn't take: a recogniser can have dropped a part, so a setting waits for the user's tap. */
+    fun aloud() = if (command == null) this else copy(sure = false)
+}
 
 /**
  * Turns a follow-up into a whole request, from what was asked in the same chat. Code does the usual ones in no time. For the others Gemma
@@ -91,9 +94,10 @@ object Refer {
     private fun limit(name: String) = "I can only turn $name on or off right away, not at a set time or together with something else. I left it as it is."
     private const val LIGHT = "the flashlight"
 
-    /** The same for a spoken follow-up, from what each recogniser [heard]. Nothing is switched when one of them heard more than that, see [Ears]. */
+    /** The same for a spoken follow-up, from what each recogniser [heard]. Nothing is switched when one of them heard more than that, see [Ears]. Then the longer words count, and Agent says that it can't do those. */
     fun spoken(heard: List<List<String>>, turns: List<Turn>, now: Long = System.currentTimeMillis()): Request? {
-        if (heard.mapNotNull { it.firstOrNull() }.any(Ears::more)) return null
+        val first = heard.mapNotNull { it.firstOrNull() }
+        if (first.any(Ears::more)) return first.filter(Ears::more).firstNotNullOfOrNull { limited(it, turns) }
         return heard.flatten().mapNotNull { switch(it, turns, now) }.distinctBy { it.command }.singleOrNull()
     }
 
