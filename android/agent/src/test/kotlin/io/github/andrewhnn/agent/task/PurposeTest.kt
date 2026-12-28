@@ -34,8 +34,8 @@ class PurposeTest {
             assertEquals(goal, false, Regex("(?i)phone|điện thoại").containsMatchIn(Purpose.bare(goal)))
         }
         for (goal in listOf("who called me in the Phone app", "find my phone", "call me on my phone", "what is my phone number", "open Phone")) assertEquals(goal, false, Purpose.device(goal))
-        for (goal in listOf("is Do not disturb on", "Is my Wi-Fi off?", "turn on dark mode", "turn bluetooth off", "what's my battery level?", "how much storage is left", "Bluetooth đang bật không?", "tắt không làm phiền", "pin còn bao nhiêu?")) assertEquals(goal, true, Purpose.device(goal))
-        for (goal in listOf("what is wifi", "what is the best battery", "order a battery", "turn on the lamp", "is the location of the exam on the map", "is bluetooth on this speaker on sale", "bật đèn")) assertEquals(goal, false, Purpose.device(goal))
+        for (goal in listOf("is Do not disturb on", "Is my Wi-Fi off?", "turn on dark mode", "turn bluetooth off", "what's my battery level?", "how much storage is left", "Bluetooth đang bật không?", "tắt không làm phiền", "pin còn bao nhiêu?", "What Android version is this?", "which version of Android am I on", "đây là phiên bản Android nào?")) assertEquals(goal, true, Purpose.device(goal))
+        for (goal in listOf("what is wifi", "what Android version is best", "which wifi router is this", "what is the best battery", "order a battery", "turn on the lamp", "is the location of the exam on the map", "is bluetooth on this speaker on sale", "bật đèn")) assertEquals(goal, false, Purpose.device(goal))
         assertEquals("open the last call in my phone app", Purpose.bare("open the last call in my phone app"))
     }
 
