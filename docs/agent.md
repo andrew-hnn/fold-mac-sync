@@ -171,16 +171,19 @@ that aren't a search are blocked for both models. In other tasks such a row may 
 
 **Ways that worked.** When a task ends right, Agent remembers what it opened on the way (`Trail`, `Trails`), and next time code goes that way
 without asking Gemma. It isn't a replay of taps: `Walk` still runs, and the known line only stands in for the question "which line leads there?".
-- The line has to be there exactly once, by its name and, apart from numbers, its whole text. Otherwise the app has changed: `Walk` waits once,
-  scrolls as far down as the line stood before, and then asks Gemma. What Gemma chooses replaces that step. `Guard` checks every tap as before.
+- The line has to be there exactly once, by its name with its numbers ("128GB" isn't "256GB") and, apart from counts, its whole text. Otherwise the app has changed: `Walk` waits once,
+  scrolls as far down as the line stood before, looks for the step after it (a pop-up may be gone), and then asks Gemma. What Gemma chooses replaces that step. `Guard` checks every tap as before, and a known line that is a last button now is never followed.
 - For a look-up, Gemma isn't asked for the answer before the last page of the way. The answer itself is always read anew.
-- A ride and an order remember the way into the service, never the place, the dish, a price or the last button. Any other goal goes by its words
-  without the day. A line with a date or a time ends what is remembered.
+- A ride and an order remember the way into the service, never the place, the pickup point, the dish, a price or the last button. Any other goal goes by its words
+  without the day. A line with a date, a time or a price, one without letters, and one like "See all" or "Next" end what is remembered.
+- "My latest order" is another one next time. So for a goal with "latest", "cheapest", "mới nhất" and the like, the last line is never remembered.
 - The same request, word for word, isn't read again either (`Reading`), so Gemma can load while Agent is already on its way.
 - Of several searches in one field, only the one that found something is remembered.
 - What Gemini finds after Gemma gave up is remembered too, so the next time it stays on the phone.
-- A way that no longer leads anywhere is forgotten. An answer can also be wrong without Agent noticing, so the page of a task has "Find another
-  way", which forgets it. Clearing the history forgets all of them.
+- A way that no longer leads anywhere, or out of the app, is forgotten. "The page doesn't say" is never learned from. When the app was further on
+  already, the longer way is kept.
+- An answer can also be wrong without Agent noticing, so the page of a task has "Find another way", also after a stopped task. It forgets the way,
+  and Gemma isn't offered its last line again for that request, until a task finds nothing without it. Clearing the history forgets everything.
 - Requests and lines are kept only as marks (SHA-256 with a secret made on the phone), because they can name people. How a request was understood is kept as places in the
   request, without its words. At most 200 ways.
 

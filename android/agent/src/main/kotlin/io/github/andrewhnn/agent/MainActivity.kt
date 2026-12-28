@@ -197,7 +197,7 @@ private fun Pages(intent: Intent) {
             asking = true
         }
         override fun again(work: Work) = ask(Request(work.goal, local = work.local, phone = work.local, ready = true))
-        override fun afresh(work: Work) { Trails.forget(ctx, work.trail); again(work) }
+        override fun afresh(work: Work) { Trails.refuse(ctx, work.trail); again(work) }
         override fun stop() = TaskService.stop(ctx)
         override fun allow(yes: Boolean) = TaskService.answer(ctx, yes)
         override fun open(work: Work) { if (work.parked) TaskService.open(ctx) else Actions.run(ctx, Command.OpenApp(work.app)) }
@@ -332,6 +332,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
     var setup by remember { mutableStateOf(lastSetup.copy(hidden = TaskService.hidden(ctx), names = GlanceWidget.names(ctx), speaks = Speaking.languages(ctx)).now()) }
     lastSetup = setup
     var speechNews by remember { mutableStateOf("") }
+    var ways by remember { mutableStateOf(Trails.any(ctx)) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) ctx.go(ctx.settings()) }
 
     LaunchedEffect(Unit) {
@@ -364,13 +365,13 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
             WakeService.set(ctx, on)
             setup = setup.copy(wake = on)
         }
-        override fun clearHistory() { Chat.clear(ctx); Trails.clear(ctx) }
+        override fun clearHistory() { Chat.clear(ctx); Trails.clear(ctx); ways = false }
         override fun names(on: Boolean) { GlanceWidget.setNames(ctx, on); setup = setup.copy(names = on) }
         override fun tests() = open(MainActivity.TESTS)
         override fun services() = open(MainActivity.SERVICES)
         override fun suggest() = open(MainActivity.SUGGEST)
     }
-    SetupPage(setup.copy(services = services.orEmpty().filter { it.connected }.map { it.name }, gemini = agy.signedIn, geminiBusy = agy.signInUrl != null, speechNews = speechNews, history = !chats?.all.isNullOrEmpty()), on, onBack, modifier)
+    SetupPage(setup.copy(services = services.orEmpty().filter { it.connected }.map { it.name }, gemini = agy.signedIn, geminiBusy = agy.signInUrl != null, speechNews = speechNews, history = !chats?.all.isNullOrEmpty() || ways), on, onBack, modifier)
 }
 
 @Composable
