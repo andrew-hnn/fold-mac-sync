@@ -124,7 +124,7 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
 
 /** The last language can't be turned off, or Agent would hear nothing. */
 @Composable
-private fun Speaks(language: String, setup: Setup, on: SetupActions) = Toggle(language in setup.speaks, enabled = setup.speaks != setOf(language)) { on.speaks(language, it) }
+private fun Speaks(language: String, setup: Setup, on: SetupActions) = Toggle(language in setup.speaks, { on.speaks(language, it) }, enabled = setup.speaks != setOf(language))
 
 /** Shows that something is [done], or the button that does it. */
 @Composable
