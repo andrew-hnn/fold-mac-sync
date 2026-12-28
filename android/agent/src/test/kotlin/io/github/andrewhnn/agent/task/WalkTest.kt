@@ -322,6 +322,11 @@ class WalkTest {
         }, {}).answerOn(page)
         assertEquals("86 GB used of 256 GB", on("how much storage is used"))
         assertEquals("Device care, new suggestions here; 86 GB used of 256 GB", on("what is said about storage"))
+        // A page's name is no amount, and how much a search found is no answer.
+        fun only(goal: String, vararg lines: String) = Walk(plan(Plan.Kind.LOOKUP, goal, """{"thing":"storage"}"""), { _, _, _ -> """{"ids":[1],"match":"same"}""" }, {}).answerOn(screen(*lines))
+        assertEquals(null, only("how much storage is left", "Device care, new suggestions here", "Storage"))
+        assertEquals("No storage in use", only("how much storage is used", "No storage in use", "Storage"))
+        assertEquals(listOf(null, null), listOf("Results (10)", "Kết quả tìm kiếm: 3").map { only("which apps use storage", it, "Apps") })
     }
 
     @Test fun onlyLooks() {

@@ -905,7 +905,8 @@ Form: {"wants": <text>, "ids": [<numbers>], "states": <text>, "match": "same" or
     private fun find(lines: List<String>, menu: Set<String> = emptySet()): Pair<String, Int>? {
         val (said, all) = evidence(lines, menu) ?: return null
         // "How much" is answered by the lines with a number, and what else was named is the name of a page or a button.
-        val ids = if (AMOUNT.containsMatchIn(plan.goal) && !WHOLE.containsMatchIn(plan.goal)) all.filter { lines[it].any(Char::isDigit) }.ifEmpty { all } else all
+        val ids = if (AMOUNT.containsMatchIn(plan.goal) && !WHOLE.containsMatchIn(plan.goal)) all.filter { lines[it].any(Char::isDigit) }.ifEmpty { all.filter { NONE.containsMatchIn(lines[it]) } } else all
+        if (ids.isEmpty()) { say("Those lines have no number"); return null }
         val proof = ids.joinToString("; ") { lines[it] }
         // What belongs to a line often stands right beside it.
         val around = NUMBER.findAll(ids.flatMap { (it - 2..it + 2) }.mapNotNull(lines::getOrNull).joinToString("\n") + "\n$question\n" + Plan.now().replace(CLOCK, "")).map { it.value }.toSet()
@@ -919,7 +920,8 @@ Form: {"wants": <text>, "ids": [<numbers>], "states": <text>, "match": "same" or
         var room = 5_000
         val shown = lines.takeWhile { room -= it.length + 6; room > 0 }
         // What is switched off isn't what counts, when something else in the list is on, unless it is what the question names.
-        val off = if (WHOLE.containsMatchIn(plan.goal) || OFF.containsMatchIn(plan.goal) || shown.none { it.endsWith("(on)") }) emptySet() else shown.indices.filter { shown[it].endsWith("(off)") && !Wish.has(shown[it], wish.thing) }.toSet()
+        val counts = shown.indices.filter { RESULTS.matches(shown[it].removePrefix("## ")) }.toSet()
+        val off = counts + if (WHOLE.containsMatchIn(plan.goal) || OFF.containsMatchIn(plan.goal) || shown.none { it.endsWith("(on)") }) emptySet() else shown.indices.filter { shown[it].endsWith("(off)") && !Wish.has(shown[it], wish.thing) }.toSet()
         val proofs = shown.indices.filter { it !in off && shown[it] !in menu && !shown[it].startsWith("## ") && (shown[it].any(Char::isDigit) || shown[it].split(' ').size >= 3) }
             // A page can say it in one word, such as "Offline".
             .ifEmpty { shown.indices.filter { it !in off && shown[it] !in menu && !shown[it].startsWith("## ") } }
@@ -1034,6 +1036,10 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
             if (rest < 0 || !unit.equals(same, ignoreCase = true)) return answer
             return "About ${String.format(java.util.Locale.ENGLISH, "%.1f", rest).removeSuffix(".0")} $unit left. $answer"
         }
+        /** How many things a search found, which says nothing about them. */
+        private val RESULTS = Regex("(?iu)(?:\\d+ )?(?:search )?(?:results?|kết quả)(?: tìm kiếm)?(?: ?[(:]? ?\\d+\\)?)?")
+        /** An amount without a number. */
+        private val NONE = Regex("(?iu)(?<!\\p{L})(?:no|not|none|never|nothing|unlimited|full|empty|forever|always|không|chưa|hết|đầy|luôn)(?!\\p{L})")
         private val AMOUNT = Regex("(?iu)(?<!\\p{L})(?:how (?:much|many|long|far)|bao nhiêu|bao lâu|bao xa|mấy)(?!\\p{L})")
         private val REST = Regex("(?iu)(?<!\\p{L})(?:left|free|remain(?:s|ing)?|available|còn|trống)(?!\\p{L})")
         private val SPENT = Regex("(?iu)(?<!\\p{L})(?:used|đã (?:dùng|sử dụng))(?!\\p{L})")
