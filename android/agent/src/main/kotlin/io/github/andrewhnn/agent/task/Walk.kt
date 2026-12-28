@@ -62,7 +62,10 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             if (screen.app != app) {
                 // A link can lead out of the app. On the hidden display nobody else can have opened something.
                 val link = (last as? Move.Tap)?.item?.label
-                if (!looking || !phone.hidden || link == null || away++ == 2) return "Stopped, because another app came to the front."
+                if (!looking || !phone.hidden || link == null || away++ == 2) {
+                    if (phone.hidden && link != null) trail.out()
+                    return "Stopped, because another app came to the front."
+                }
                 taps[link] = 2
                 if (depth > 0) depth--
                 trail.back()
@@ -301,8 +304,8 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
         val searching = entering && s.items.any { it.field && (TO.containsMatchIn(it.label) || places(s).isNotEmpty() || typed && plain(it.label) == plain(want("destination"))) }
         // Its hint can come a moment after the page, and Gemma takes longer than that.
         if (clear == null && entering && !searching && placed.isEmpty() && hintless++ < 2) return Move.Wait.also { say("No field for the destination yet, only: ${s.items.filter { it.field }.map { it.label.take(40) }}") }
-        // Between the field and the chosen destination only places count.
-        if (clear == null && !searching && (!entering || placed.isNotEmpty())) followed(s, if (placed.isNotEmpty()) listOf("pickup") else listOf("home", "start"))?.let { return it }
+        // From the field on, only places and the pickup point count, and those are another ride's.
+        if (clear == null && !searching && !entering && placed.isEmpty()) followed(s, listOf("home", "start"))?.let { return it }
         val page = if (clear != null || searching) "places" else page(s, if (entering || placed.isNotEmpty()) RIDE_PAGES.lines().filterNot { it.startsWith("- home") || it.startsWith("- start") }.joinToString("\n") else RIDE_PAGES)
         // This page still loads.
         if (placed.isNotEmpty() && page == "other") return if (waits++ < 10) Move.Wait else stuckAt("the page after the destination")
@@ -319,14 +322,17 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
 
     /** Opens [line], which the way into a ride or an order goes through: [role] is the page it was on. */
     private fun step(line: Screen.Item, role: String): Move {
-        trail.took(line.label, role)
+        // The pickup point can be an address, and it is wherever the user is now.
+        if (role != "pickup") trail.took(line.label, role)
         when (role) { "start" -> entering = true; "pickup" -> { plan.at = 2; started = true } }
         return Move.Tap(line)
     }
 
     /** The next step of the way that worked before, when it belongs to a page of [roles]. Null when the model has to look. */
     private fun followed(s: Screen, roles: List<String>): Move? {
-        val (line, role) = trail.next(s.items.filter { !it.field && fresh(it) && Guard.taps(it, s, plan.kind) && !LATER.containsMatchIn(it.label) }) ?: return trail.ahead(0, atEnd)
+        val lines = s.items.filter { !it.field && fresh(it) && Guard.taps(it, s, plan.kind) && !LATER.containsMatchIn(it.label) }
+        // After waiting in vain, the step after the missing one counts too.
+        val (line, role) = trail.next(lines) ?: trail.ahead(0, atEnd)?.let { return it } ?: trail.next(lines) ?: return null
         if (role !in roles) return null
         say("The same way as before")
         return step(line, role)
@@ -654,9 +660,11 @@ Shape: {"id": <the number of the ride, or 0>}""",
         if (tried.isNotEmpty() && wish.on == null && opens(plan.goal) && (wish.wanted.isEmpty() || OPENS.matches(wish.wanted)) && s.items.any { !it.target && Wish.same(it.label, wish.thing) }) return Move.End("Done: ${wish.thing} is open.")
         val gone = left(s)
         val lines = s.items.filter { it.label !in gone && (Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) || Guard.last(it, s, plan.kind) && (!Guard.bare(it, s) || whose(it, s) != null)) }
-        val sure = if (tried.size == FAR) null else direct(lines, s) ?: trail.next(lines)?.first
-        if (sure == null && tried.size < FAR) ahead()?.let { return it }
-        val line = sure ?: if (tried.size == FAR) null else leads(lines, wish.what) ?: searchable(s)
+        val sure = if (tried.size == FAR) null else direct(lines, s)
+        // The last button is only for the model to find: it can belong to something else.
+        val way = lines.filter { !Guard.last(it, s, plan.kind) }
+        val known = if (sure != null || tried.size == FAR) null else trail.next(way) ?: ahead()?.let { return it } ?: trail.next(way)
+        val line = sure ?: known?.first ?: if (tried.size == FAR) null else leads(lines, wish.what) ?: searchable(s)
         if (line == null) return if (atEnd || tried.size == FAR || scrolls++ == 3) leave() else Move.Scroll
         if (!Guard.last(line, s, plan.kind) && !wish.another(line)) return onward(line, s)
         plan.at = plan.steps.size - 1
@@ -711,7 +719,7 @@ Shape: {"id": <the number of the ride, or 0>}""",
     private val searches = queries.size
     /** What a search found, once one of them was opened. A wide screen still shows the others beside the page, and they lead somewhere else. */
     private var results = emptySet<String>()
-    private fun left(s: Screen) = if (results.isNotEmpty() && s.items.any(Guard::searches)) tried + results else tried
+    private fun left(s: Screen) = (if (results.isNotEmpty() && s.items.any(Guard::searches)) tried + results else tried) + s.items.map { it.label }.filter(trail::refused)
 
     /** The one line with the name of what is wanted needs no model. The first line can be the title of the page itself. */
     private fun direct(lines: List<Screen.Item>, s: Screen): Screen.Item? {
@@ -843,10 +851,10 @@ Form: {"wants": <text>, "ids": [<numbers>], "states": <text>, "match": "same" or
         // The pages on the way to the answer didn't have it the last time, so there is nothing to ask before the last one.
         if (tried.size < FAR) {
             val gone = left(s)
-            trail.next(s.items.filter { it.label !in gone && fresh(it) && Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) })?.let { say("The same way as before"); return onward(it.first, s) }
-            ahead()?.let { return it }
+            val way = s.items.filter { it.label !in gone && fresh(it) && Guard.taps(it, s, plan.kind) && (!it.field || Guard.types(it, plan.kind)) }
+            (trail.next(way) ?: ahead()?.let { return it } ?: trail.next(way))?.let { say("The same way as before"); return onward(it.first, s) }
         }
-        val rows = s.rows()
+        val rows = facts(s)
         val lines = rows.map { it.markdown }
         if (!asked.add(lines)) return way(s)
         // The name of a page that could have the answer isn't the answer.
@@ -856,13 +864,16 @@ Form: {"wants": <text>, "ids": [<numbers>], "states": <text>, "match": "same" or
         return finish(answer)
     }
 
+    /** The lines that can hold an answer. A search field only says what was typed into it, which is the question itself. */
+    private fun facts(s: Screen) = s.rows().filterNot { it.typed.isNotEmpty() && (Guard.searches(it.text) || Wish.has(plan.goal, it.typed)) }
+
     /** How many lines of the page were searched, and the ones that count for a question about all of it. */
     private var searched = 0
     private val collected = linkedSetOf<String>()
 
     /** Reads the page down to its end, part by part, because a long one doesn't fit into one question. */
     private fun read(s: Screen): Move {
-        val lines = s.rows().map { it.markdown }
+        val lines = facts(s).map { it.markdown }
         val end = atEnd || lines == pages.lastOrNull()
         if (lines != pages.lastOrNull()) pages += lines
         val all = joined(pages)
@@ -892,7 +903,9 @@ Form: {"wants": <text>, "ids": [<numbers>], "states": <text>, "match": "same" or
      * say it, and code checks those. [menu] are lines that prove nothing.
      */
     private fun find(lines: List<String>, menu: Set<String> = emptySet()): Pair<String, Int>? {
-        val (said, ids) = evidence(lines, menu) ?: return null
+        val (said, all) = evidence(lines, menu) ?: return null
+        // "How much" is answered by the lines with a number, and what else was named is the name of a page or a button.
+        val ids = if (AMOUNT.containsMatchIn(plan.goal) && !WHOLE.containsMatchIn(plan.goal)) all.filter { lines[it].any(Char::isDigit) }.ifEmpty { all } else all
         val proof = ids.joinToString("; ") { lines[it] }
         // What belongs to a line often stands right beside it.
         val around = NUMBER.findAll(ids.flatMap { (it - 2..it + 2) }.mapNotNull(lines::getOrNull).joinToString("\n") + "\n$question\n" + Plan.now().replace(CLOCK, "")).map { it.value }.toSet()
@@ -933,7 +946,7 @@ Shape: {"page": <one of these names>}""", "Lines:\n${s.text(dead, 2_500)}\n\nWhi
     }
 
     /** One question about a saved screen, for tests: the answer that it shows, and the line to tap. */
-    fun answerOn(s: Screen): String? = find(s.rows().map { it.markdown })?.first
+    fun answerOn(s: Screen): String? = find(facts(s).map { it.markdown })?.first
     /** What would be opened on a saved screen to get to the answer. */
     fun wayOn(s: Screen): String? = (way(s) as? Move.Tap)?.item?.label
     fun lineOn(s: Screen, question: String): String? = pick(s, question)?.label
@@ -1021,6 +1034,7 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
             if (rest < 0 || !unit.equals(same, ignoreCase = true)) return answer
             return "About ${String.format(java.util.Locale.ENGLISH, "%.1f", rest).removeSuffix(".0")} $unit left. $answer"
         }
+        private val AMOUNT = Regex("(?iu)(?<!\\p{L})(?:how (?:much|many|long|far)|bao nhiêu|bao lâu|bao xa|mấy)(?!\\p{L})")
         private val REST = Regex("(?iu)(?<!\\p{L})(?:left|free|remain(?:s|ing)?|available|còn|trống)(?!\\p{L})")
         private val SPENT = Regex("(?iu)(?<!\\p{L})(?:used|đã (?:dùng|sử dụng))(?!\\p{L})")
         private val OF_ALL = Regex("(?iu)(\\d+(?:[.,]\\d+)?) ?([KMGT]B)(?: (?:used|đã dùng|đã sử dụng))?,? ?(?:/|of|in|out of|trên|trong|trong tổng số) ?(\\d+(?:[.,]\\d+)?) ?([KMGT]B)")
@@ -1086,7 +1100,7 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
         private val CLOCK = Regex("\\d\\d:\\d\\d")
         private val LINE_NUMBER = Regex("(?<![\\p{L}\\p{N}])L\\d+: ")
         private val NUMBER_ANY = Regex("\\d+")
-        private val NOTHING = Regex("(?:do(?:es)?|did) not (?:say|specify|mention|show|provide|contain)|(?:doesn't|don't) (?:say|specify|mention|show|provide|contain)|not (?:mentioned|specified|provided)|không (?:có thông tin|đề cập|nêu|rõ)", RegexOption.IGNORE_CASE)
+        internal val NOTHING = Regex("(?:do(?:es)?|did) not (?:say|specify|mention|show|provide|contain)|(?:doesn't|don't) (?:say|specify|mention|show|provide|contain)|not (?:mentioned|specified|provided)|không (?:có thông tin|đề cập|nêu|rõ)", RegexOption.IGNORE_CASE)
 
         /** Pages read while scrolling, as one list. What stays at the top and the bottom counts once, and so does what two pages share. */
         fun joined(pages: List<List<String>>): List<String> {

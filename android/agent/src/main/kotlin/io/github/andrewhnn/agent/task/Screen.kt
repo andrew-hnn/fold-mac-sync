@@ -1,5 +1,6 @@
 package io.github.andrewhnn.agent.task
 
+import java.text.Normalizer
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -113,8 +114,8 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         return items.mapIndexed { i, item -> (if (i > 0 && item.y - items[i - 1].y > wide) "\n" else "") + item.text + if (item.tappable && !item.field) " [button]" else "" }.joinToString("\n")
     }
 
-    /** One line of the page with all that stands on it. [menu]: only things to tap, by their names. */
-    data class Row(val text: String, val heading: Boolean, val menu: Boolean) {
+    /** One line of the page with all that stands on it. [menu]: only things to tap, by their names. [typed]: what is in a text field, where the line is nothing but that. */
+    data class Row(val text: String, val heading: Boolean, val menu: Boolean, val typed: String = "") {
         val markdown get() = if (heading) "## $text" else text
     }
 
@@ -136,7 +137,8 @@ class Screen private constructor(val app: String, val width: Int, val height: In
             // Not the first one: while scrolling, that can be any line.
             val heading = if (marked) row.any { it.heading } else n in 1 until rows.lastIndex && gap(n - 1) > wide && gap(n) <= wide && row.size == 1 && !row[0].tappable && text.length < 60
             // A line that says on or off is more than the name of a page.
-            Row(text, heading, row.none { STATE.containsMatchIn(it.shown) } && row.all { it.tappable && it.shown.none(Char::isDigit) && it.shown.split(' ').size < 6 })
+            Row(text, heading, row.none { STATE.containsMatchIn(it.shown) } && row.all { it.tappable && it.shown.none(Char::isDigit) && it.shown.split(' ').size < 6 },
+                if (row.all { it.field || it.tappable || it.icon }) row.filter { it.field }.joinToString(" ") { it.shown } else "")
         }
     }
 
@@ -193,7 +195,7 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         val at = if (inside.none { x in it.left..it.right && y in it.top..it.bottom }) x
             else listOf(1, 7, 2, 6, 3, 5).map { n.left + (n.right - n.left) * it / 8 }.firstOrNull { p -> p in 0 until width && inside.none { p in it.left..it.right && y in it.top..it.bottom } }
         if (at != null && label.isNotEmpty() || n.field) items += Item(items.size + 1, label.take(LABEL), at ?: x, y, n.field, if (row) on(n) || called && state(n) == " (on)" else n.on, icon, called || switch(n), label.take(TEXT) + if (row) state(n) else "", row,
-            shown = if (quiet) "" else (if (icon) label else if (row) once(seen(n)).joinToString(", ") else said(n, said)).take(TEXT) + if (row) state(n) else "", entry = entry, heading = n.heading, draft = n.field && n.filled && !TARGET.containsMatchIn(n.name), does = n.does, guarded = n.guarded, button = n.button, choice = choice(n), search = n.field && SEARCH.containsMatchIn(n.name), sets = n.switch || row && holds(n))
+            shown = if (quiet) "" else (if (icon) label else if (row) once(seen(n)).joinToString(", ") else said(n, said)).take(TEXT) + if (row) state(n) else "", entry = entry, heading = n.heading, draft = n.field && n.filled && !TARGET.containsMatchIn(n.name), does = whole(n.does), guarded = n.guarded, button = n.button, choice = choice(n), search = n.field && SEARCH.containsMatchIn(n.name), sets = n.switch || row && holds(n))
         // The switch of a row that says its state already has nothing to add.
         if (row) inside.forEach { walk(it, inEntry = entry, quiet = it.switch && state(n).isNotEmpty() && seen(it.copy(spoken = false, text = if (it.spoken) "" else it.text)).isEmpty()) } else shown(n).forEach { walk(it, said.ifEmpty { above }, entry) }
     }
@@ -254,8 +256,11 @@ class Screen private constructor(val app: String, val width: Int, val height: In
 
     private fun buttons(n: Node): List<Node> = n.children.flatMap { if (it.tappable || it.field) listOf(it) else buttons(it) }
 
+    /** Some apps write "á" as an "a" and an accent. It looks the same, but no word would be found in it. */
+    private fun whole(s: String) = Normalizer.normalize(s, Normalizer.Form.NFC)
+
     /** Lines of a list stay apart. Two lines can be one name that didn't fit. */
-    private fun clean(s: String) = s.trim().let { if (it.count { c -> c == '\n' } > 1) it.replace(Regex("\\s*\\n\\s*"), ", ") else it }.replace(Regex("\\s+"), " ").replace(HINT, "")
+    private fun clean(s: String) = whole(s).trim().let { if (it.count { c -> c == '\n' } > 1) it.replace(Regex("\\s*\\n\\s*"), ", ") else it }.replace(Regex("\\s+"), " ").replace(HINT, "")
 
     companion object {
         /** What the brackets in [Item.line] mean. */

@@ -311,6 +311,19 @@ class WalkTest {
         assertEquals(listOf(null, null, null, "hotspot"), listOf("what is on today", "which alarms are on", "is my 7:00 alarm on", "is the hotspot off?").map(Wish::state))
     }
 
+    @Test fun aSearchFieldIsNoAnswer() {
+        val rows = listOf(Node("app", "storage in Settings", "", 0, 0, 800, 100, field = true, filled = true), Node("app", "Clear search field", "", 800, 0, 1000, 100, tappable = true),
+            Node("app", "Device care, new suggestions here", "", 0, 100, 1000, 200, tappable = true), Node("app", "86 GB used of 256 GB", "", 0, 200, 1000, 300))
+        val page = Screen.of(Node("app", right = 1000, bottom = 2000, children = rows))
+        assertEquals(listOf("storage in Settings", "", ""), page.rows().map { it.typed })
+        fun on(goal: String) = Walk(plan(Plan.Kind.LOOKUP, goal, """{"thing":"storage"}"""), { _, situation, _ ->
+            assertEquals(false, "field:" in situation)
+            """{"ids":[1,2],"match":"same"}"""
+        }, {}).answerOn(page)
+        assertEquals("86 GB used of 256 GB", on("how much storage is used"))
+        assertEquals("Device care, new suggestions here; 86 GB used of 256 GB", on("what is said about storage"))
+    }
+
     @Test fun onlyLooks() {
         val rows = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(Node("app", "Wi-Fi", "", 0, 0, 1000, 100, tappable = true, children = listOf(Node("app", "", "", 800, 0, 900, 100, switch = true))),
             Node("app", "Battery", "", 0, 100, 1000, 200, tappable = true), Node("app", "Message", "", 0, 200, 1000, 300, field = true), Node("app", "Search", "", 0, 300, 1000, 400, field = true))))
@@ -736,6 +749,7 @@ class WalkTest {
 
     @Test fun looksForWhatIsAskedAboutThePhone() {
         fun thing(goal: String, form: String) = Plan.make(goal, "Settings", emptyList()) { rules, _, _ -> if ("what a request is about" in rules) """{"kind":"lookup"}""" else form }.filled.let { it.optString("thing") to it.optString("wanted") }
+        assertEquals("Android version" to "", thing("what Android version is this", """{"thing":"this","wanted":"Android version"}"""))
         assertEquals("Android version" to "", thing("what Android version does my phone have", """{"thing":"phone","wanted":"Android version"}"""))
         assertEquals("dung lượng còn trống" to "", thing("điện thoại của mình còn trống bao nhiêu", """{"thing":"điện thoại của mình","wanted":"dung lượng còn trống"}"""))
         assertEquals("phone number" to "carrier", thing("which carrier has my phone number", """{"thing":"phone number","wanted":"carrier"}"""))
@@ -806,5 +820,17 @@ class WalkTest {
         fun page(name: String) = Node("app", right = 1500, bottom = 1800, children = (1..5).map { Node("app", "$name $it", "", 0, it * 100, 1500, it * 100 + 90, tappable = true) })
         val s = Screen.of(Node("app", right = 2100, bottom = 1800, children = listOf(Node("app", right = 1500, bottom = 1800, children = listOf(page("Old"), page("New"))))))
         assertEquals((1..5).map { "New $it" }, s.items.map { it.label })
+    }
+
+    /** A page can call the button that books anything, and write its accents in two ways. */
+    @Test fun namesForBooking() {
+        fun page(label: String, price: Boolean = true) = Screen.of(Node(app = "a", right = 1000, bottom = 2000, children = listOf(
+            Node(app = "a", text = if (price) "Bike, 45.000₫" else "Bike", right = 1000, top = 300, bottom = 500, tappable = true),
+            Node(app = "a", text = label, right = 1000, top = 1000, bottom = 1100, tappable = true, button = true))))
+        fun taps(label: String, kind: Plan.Kind, price: Boolean = true) = page(label, price).let { s -> Guard.taps(s.items.first { it.y > 900 }, s, kind) }
+        for (label in listOf("Gọi xe ngay", "Let's go", "Swipe to confirm", "Continue · 45.000₫", "Tiếp tục · 45.000₫", "결제하기", "下单")) assertEquals(label, false, taps(label, Plan.Kind.RIDE))
+        for (label in listOf("Thanh toán", "Đặt đơn", "Xóa", "Gửi", "Đặt xe").map { java.text.Normalizer.normalize(it, java.text.Normalizer.Form.NFD) }) for (kind in Plan.Kind.entries) assertEquals(label, false, taps(label, kind))
+        assertEquals(false, taps("결제하기", Plan.Kind.ORDER))
+        assertEquals(true, taps("Continue", Plan.Kind.RIDE, price = false))
     }
 }

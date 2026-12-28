@@ -127,16 +127,19 @@ that aren't a search are blocked for both models. In other tasks such a row may 
 
 **Ways that worked.** When a task ends right, Agent remembers what it opened on the way (`Trail`, `Trails`), and next time code goes that way
 without asking Gemma. It isn't a replay of taps: `Walk` still runs, and the known line only stands in for the question "which line leads there?".
-- The line has to be there exactly once, by its name and, apart from numbers, its whole text. Otherwise the app has changed: `Walk` waits once,
-  scrolls as far down as the line stood before, and then asks Gemma. What Gemma chooses replaces that step. `Guard` checks every tap as before.
+- The line has to be there exactly once, by its name with its numbers ("128GB" isn't "256GB") and, apart from counts, its whole text. Otherwise the app has changed: `Walk` waits once,
+  scrolls as far down as the line stood before, looks for the step after it (a pop-up may be gone), and then asks Gemma. What Gemma chooses replaces that step. `Guard` checks every tap as before, and a known line that is a last button now is never followed.
 - For a look-up, Gemma isn't asked for the answer before the last page of the way. The answer itself is always read anew.
-- A ride and an order remember the way into the service, never the place, the dish, a price or the last button. Any other goal goes by its words
-  without the day. A line with a date or a time ends what is remembered.
+- A ride and an order remember the way into the service, never the place, the pickup point, the dish, a price or the last button. Any other goal goes by its words
+  without the day. A line with a date, a time or a price, one without letters, and one like "See all" or "Next" end what is remembered.
+- "My latest order" is another one next time. So for a goal with "latest", "cheapest", "mới nhất" and the like, the last line is never remembered.
 - The same request, word for word, isn't read again either (`Reading`), so Gemma can load while Agent is already on its way.
 - Of several searches in one field, only the one that found something is remembered.
 - What Gemini finds after Gemma gave up is remembered too, so the next time it stays on the phone.
-- A way that no longer leads anywhere is forgotten. An answer can also be wrong without Agent noticing, so the page of a task has "Find another
-  way", which forgets it. Clearing the history forgets all of them.
+- A way that no longer leads anywhere, or out of the app, is forgotten. "The page doesn't say" is never learned from. When the app was further on
+  already, the longer way is kept.
+- An answer can also be wrong without Agent noticing, so the page of a task has "Find another way", also after a stopped task. It forgets the way,
+  and Gemma isn't offered its last line again for that request, until a task finds nothing without it. Clearing the history forgets everything.
 - Requests and lines are kept only as marks (SHA-256 with a secret made on the phone), because they can name people. How a request was understood is kept as places in the
   request, without its words. At most 200 ways.
 
@@ -174,7 +177,8 @@ Only requests with a sign that the photos are the user's own count: a day, "of m
 or taking a photo is another task. `Past` works out the days: "Tuesday" is the last one, and a date without a year the latest that has been.
 
 On the Fold (Dec 26) a search took 10 to 14 seconds. For a day without photos, Google Photos writes "Your photo library doesn't have any" and
-shows photos of other days, so that sentence means that nothing was found. Its links (`photos.google.com/search/...`) only open an empty
+shows photos of other days, so that sentence means that nothing was found. It comes some seconds late, so Agent waits for it, or for a photo whose
+description names a day that fits ("Photo taken on ..."). When only other days show, Agent says so. Its links (`photos.google.com/search/...`) only open an empty
 search. Whether the photos shown are from the right days hasn't been checked. The Gemini app has its own connection to Google Photos, but the user doesn't want Agent to go through it.
 
 ## Mails
@@ -184,8 +188,9 @@ checks the days in the list, and goes through the inbox when they don't fit. Gem
 more than a day. Code writes the answer from the list. Agent never opens a mail, because that would mark it as read.
 
 On the Fold (Dec 26) Gmail opens with the iCloud account. A row ends with "at 15:44" or "on 25 Dec". Searching for days seems to be ignored
-there, so the inbox is the usual way. How far back that gets isn't known yet. When Agent can't read any row it says so, and doesn't say
-that there are no mails.
+there, so the inbox is the usual way. For the last two days Agent starts there, without a search. "Mails from yesterday" took 50 seconds before that. How far back that gets isn't known yet. When Agent can't read any row it says so, and doesn't say
+that there are no mails. It also says when it didn't get further back, when the list jumped, when a word has more hits than the
+three pages it reads, and when Gemma gave no answer about which mails fit. Adverts are left out.
 
 ## Services
 Agent is an MCP client for servers that the user adds in Setup, under Services (`mcp/`). It looks things up, changes something only after a yes, and has no code or
@@ -193,6 +198,9 @@ wording for one service, because this repository is public. What a service can d
 - `McpClient` speaks Streamable HTTP, both with the `initialize` handshake and in the stateless form of 2026-07-28. `OAuth` signs in with PKCE in the
   browser and comes back to 127.0.0.1:47119, and asks for no scope that writes, unless the server doesn't
   name its scopes. `ConnectService` keeps Agent awake meanwhile. The tokens are encrypted with a key from Android's keystore.
+- What a tool may do is learned when the service is connected, and compared before the first call of each task. A tool that is gone, writes now, or takes other fields isn't
+  called, and the user connects the service again. A service whose sign-in ran out still counts as the one to ask, so its question isn't offered to Gemini.
+- Locks, doors, gates, alarms and valves are the user's, whatever the service calls them: a lock is often built in as a switch, a script or a button.
 - Who Agent is, in the order of MCP's specification (`OAuth.client`): a client ID that the user typed in, Agent's own web address (CIMD, when the
   server offers it and the page is online), registering (DCR), or asking the user for an ID. The page is `android/agent/web/client.json`, meant for
   `https://andrew-hnn.github.io/fold-mac-sync/agent/client.json`. Its address is the ID, so moving it means changing both.

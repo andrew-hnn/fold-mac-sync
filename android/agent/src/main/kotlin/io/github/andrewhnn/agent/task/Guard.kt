@@ -116,6 +116,7 @@ object Guard {
 
     /** Text fields that stay the user's own: Enter would send what is in them. */
     fun usersOwn(field: Screen.Item) = COMPOSE.containsMatchIn(field.text) || NOTE.containsMatchIn(field.text) || WRITES.containsMatchIn(field.text) && !SEARCHES.containsMatchIn(field.text)
+    fun searches(line: String) = SEARCHES.containsMatchIn(line)
     fun searches(field: Screen.Item) = field.field && !field.draft && (field.search || SEARCHES.containsMatchIn(field.text)) && !COMPOSE.containsMatchIn(field.text)
     /** Whether Enter may follow the typing. It sends a message, so outside a ride or an order only a search gets it. */
     fun enters(field: Screen.Item, kind: Plan.Kind) = kind == Plan.Kind.RIDE || kind == Plan.Kind.ORDER || searches(field)
@@ -123,15 +124,19 @@ object Guard {
     /** Words that ask for a driver, in other apps, and what is paid with. */
     private val ASKS = Regex("(?<![\\p{L}])(?:request|find (?:a |my )?(?:driver|ride)|tìm tài xế|tìm xe)(?![\\p{L}])|^(?:cash|tiền mặt|card|thẻ|visa|mastercard|momo|zalopay|grabpay|wallet|ví|offers?|promos?|vouchers?|ưu đãi)(?=$|[ ,]*[^\\p{L} ,]|,)", RegexOption.IGNORE_CASE)
     /** With a price on the page, going on can be the booking. */
-    private val GOES = Regex("^(?:continue|next|yes|ok(?:ay)?|go|done|proceed|start|tiếp(?: tục| theo)?|có|xong|bắt đầu|đi)(?=$|[^\\p{L} ])", RegexOption.IGNORE_CASE)
+    private val GOES = Regex("^(?:continue|next|yes|ok(?:ay)?|go|done|proceed|start|tiếp(?: tục| theo)?|có|xong|bắt đầu|đi)(?=$| *[^\\p{L} ])", RegexOption.IGNORE_CASE)
+    /** Other names for the button that books, which are harmless on a page without prices. */
+    private val HAILS = Regex("(?<![\\p{L}])(?:(?:gọi|bắt) (?:xe|tài xế)|let['’]?s (?:go|ride)|get (?:a |my |the )?(?:ride|bike|car)|swipe|slide|vuốt|trượt|kéo)(?![\\p{L}])", RegexOption.IGNORE_CASE)
+    /** Words in a script that none of the rules here can read. */
+    private fun foreign(label: String) = label.any { it.isLetter() } && label.none { it.isLetter() && Character.UnicodeScript.of(it.code) == Character.UnicodeScript.LATIN }
     private fun rides(item: Screen.Item, s: Screen) = (!unnamed(item) || AWAY.containsMatchIn(split(item.label))) && !ASKS.containsMatchIn(item.text) &&
-        !(GOES.containsMatchIn(item.text) && s.items.any { PRICE.containsMatchIn(it.text) })
+        !((GOES.containsMatchIn(item.text) || HAILS.containsMatchIn(item.text)) && s.items.any { PRICE.containsMatchIn(it.text) })
 
     /**
      * Whether a task of [kind] may tap [item] on this page. In a ride, a button without words can be the one that books. The model
      * chose the kind and can be wrong, so any page with a price is as strict. An order has rules of its own for what stands beside prices.
      */
-    fun taps(item: Screen.Item, screen: Screen, kind: Plan.Kind) = (kind == Plan.Kind.ORDER || kind != Plan.Kind.RIDE && screen.items.none { PRICE.containsMatchIn(it.text) } || rides(item, screen)) &&
+    fun taps(item: Screen.Item, screen: Screen, kind: Plan.Kind) = !((kind == Plan.Kind.RIDE || kind == Plan.Kind.ORDER) && !item.field && foreign(item.label)) && (kind == Plan.Kind.ORDER || kind != Plan.Kind.RIDE && screen.items.none { PRICE.containsMatchIn(it.text) } || rides(item, screen)) &&
         !(kind == Plan.Kind.LOOKUP && changes(item) && !closes(item.label)) && !last(item, screen, kind) && !never(item, screen) && !(closes(item.label) && rings(screen)) &&
         (kind == Plan.Kind.RIDE || kind == Plan.Kind.ORDER || item.field || closes(item.label) || navigates(item)) &&
         // A ride goes on from page to page with such buttons, and an order chooses options. What they never need is left alone there too.
