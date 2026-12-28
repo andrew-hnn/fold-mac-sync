@@ -56,7 +56,7 @@ class MailsTest {
     }
 
     @Test fun goesThroughTheInboxWhenTheSearchIgnoresTheDays() {
-        val hands = Fake(listOf(inbox, field, page("field:after", "Shop, Before Christmas, Buy, Dec 1"), inbox, page("Minh, Lunch, Are you free, Dec 22", "University, Exam dates, Room 12, Dec 22", "Old, Thing, Text, Dec 20")))
+        val hands = Fake(listOf(inbox, field, page("field:after", "Shop, Before Christmas, Buy, Dec 1"), inbox, page("Minh, Lunch, Are you free, Dec 22", "University, Exam dates, Room 12, Dec 22", "Old, Thing, Text, Dec 20", "Old, Thing 2, Text, Dec 20")))
         val asked = mutableListOf<String>()
         val said = find("what did the school send me last Tuesday?", hands) { _, situation, _ -> asked += situation; "{\"ids\": [2]}" }
         assertEquals("Answer: Tue 22 Dec: University, Exam dates, Room 12", said)
@@ -64,8 +64,60 @@ class MailsTest {
         assertEquals(listOf("key 4", "swipe"), hands.done.drop(2))
     }
 
+    /** As Gmail on the Fold writes its rows. */
+    @Test fun readsTheDayBehindAWord() {
+        val hands = Fake(listOf(page("Search in emails", "Unread, Contact photo, Minh, Lunch on Dec 30, Are you free, at 15:44", "Profile image Bank, Your bill, Meet me at noon on 25 Dec", "Shop, Sale, Buy, at 09:10", "Old, Thing, Text, on 24 Dec", "Old, Thing 2, Text, on 24 Dec")))
+        assertEquals("Answer: Fri 25 Dec: Minh, Lunch on Dec 30, Are you free\nFri 25 Dec: Bank, Your bill, Meet me at noon\nFri 25 Dec: Shop, Sale, Buy", find("mails from 25/12", hands))
+        // The last days are in the inbox already, so there is no search. It is only pulled down for the newest ones.
+        assertEquals(listOf("swipe"), hands.done)
+    }
+
+    @Test fun goesBackWhenTheListRolledTooFar() {
+        val hands = Fake(listOf(page("Shop, New, Text, at 09:10", "Shop, One, Text, on 24 Dec"), page("Shop, Three, Text, on 23 Dec", "Shop, Four, Text, on 23 Dec"), page("Shop, One, Text, on 24 Dec", "Shop, Two, Text, on 24 Dec", "Shop, Three, Text, on 23 Dec")))
+        assertEquals("Answer: Thu 24 Dec: Shop, One, Text\nThu 24 Dec: Shop, Two, Text", find("mails from 24/12", hands))
+        assertEquals(listOf("swipe", "swipe"), hands.done)
+    }
+
+    private fun read(vararg lines: String) = Mails.mails(Screen.of(page(*lines)), today).map { "${it.day} ${it.text}" }
+
+    @Test fun readsWhatRowsCanLookLike() {
+        assertEquals(listOf("2026-12-25 Minh, Lunch, Hi"), read("Minh, Lunch, Hi, at 3:44\u202FPM"))
+        assertEquals(listOf("2025-12-25 Minh, Lunch, Hi", "2025-12-25 An, Ăn trưa, Chào"), read("Minh, Lunch, Hi, on Dec 25, 2025", "An, Ăn trưa, Chào, 25 thg 12, 2025"))
+        assertEquals(listOf("2026-12-24 Minh, Lunch, Hi"), read("Sponsored, Shop, Winter sale, ends on 31 Dec", "Minh, Lunch, Hi, on 24 Dec"))
+        assertEquals(listOf("2026-12-25 Minh, 👍"), read("Minh, 👍, at 15:44"))
+        assertEquals(listOf("2026-12-25 Minh, Profile picture updated, Important"), read("Unread, Contact photo, Minh, Profile picture updated, Important, at 15:44, Starred"))
+        assertEquals(2, read("Grab, Receipt, Thanks, on 24 Dec", "Grab, Receipt, Thanks, on 24 Dec").size)
+        assertEquals("2025-12-03", Mails.day("12/3/25", today, monthFirst = true).toString())
+        assertEquals("2025-03-12", Mails.day("12/3/25", today, monthFirst = false).toString())
+    }
+
+    @Test fun keepsNames() {
+        for ((said, about) in listOf("mails from An" to "an", "email của An hôm qua" to "an", "find an email about the exam" to "exam", "mails from An in November" to "an")) assertEquals(said, about, Mails(said, today).about)
+    }
+
+    @Test fun dropsTheMailsOfOtherDaysThatFollow() {
+        val hands = Fake(listOf(inbox, field, page("field:after", "Minh, Lunch, Hi, at 09:10"), page("Old, Thing, Text, Dec 1"), page("Minh, Lunch, Hi, at 09:10", "Old, Thing, Text, Dec 1", "Older, Thing, Text, Dec 1")))
+        assertEquals("Answer: Fri 25 Dec: Minh, Lunch, Hi", find("mails from the last 7 days", hands))
+    }
+
+    @Test fun saysWhenAGapStaysOpen() {
+        val hands = Fake(listOf(page("Shop, One, Text, at 09:10"), page("Shop, One, Text, at 09:10"), page("Shop, Four, Text, on 23 Dec")))
+        assertTrue("some can be missing" in find("mails from 25/12", hands))
+    }
+
+    @Test fun showsAllWhenGemmaSaysNothing() {
+        val said = find("what did the school send me on 24/12", Fake(listOf(page("Shop, New, Text, at 09:10", "University, Exam, Room 12, on 24 Dec", "Old, Thing, Text, on 20 Dec", "Old, Thing 2, Text, on 20 Dec")))) { _, _, _ -> "no idea" }
+        assertEquals("Answer: Thu 24 Dec: University, Exam, Room 12\nI couldn't tell which of them are about “school”, so these are all.", said)
+    }
+
+    @Test fun doesNotTakeAListItCannotReadForNoMails() {
+        assertTrue(find("find my mails about invoice", Fake(listOf(inbox, field, page("field:invoice", "Shop, Invoice, Dear customer", "Bank, Invoice, Hello")))).startsWith("I need you: I can't read"))
+        assertEquals("Answer: I found no mails about “invoice” in Gmail.", find("find my mails about invoice", Fake(listOf(inbox, field, page("field:invoice", "No results")))))
+        assertEquals("Answer: Tue 22 Dec: Shop, Invoice, No results yet", find("find my mails about invoice", Fake(listOf(inbox, field, page("field:invoice", "Shop, Invoice, No results yet, on 22 Dec")))))
+    }
+
     @Test fun saysHowFarItGot() {
         val hands = Fake(listOf(inbox, field, page("field:after", "No results"), inbox))
-        assertEquals("Answer: I found no mails from 10 December 2026 in Gmail.\nI didn't get as far back as 10 December 2026, so there can be more.", find("mails from 10/12", hands))
+        assertEquals("Answer: I found no mails from 10 December 2026 in Gmail.\nI didn't get further back than 10 December 2026, so there can be more.", find("mails from 10/12", hands))
     }
 }

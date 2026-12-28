@@ -73,6 +73,25 @@ class PhotosTest {
         val end = search(Fake(node("Photo", tab = "Search"), node("field:Search your photos"), node("field:me", "No results")))
         assertEquals("Answer: Google Photos found no photos of you from December 10, 2026.", end.text)
         assertTrue(!end.found)
+        // Google Photos then shows photos of other days below it.
+        val other = Fake(node("Photo", tab = "Search"), node("field:Search your photos"), node("field:Search or follow up", "Your photo library doesn't have any photos of you from December 10, 2026", "Photo taken on 2 Mar"))
+        assertTrue(!search(other).found)
+    }
+
+    @Test fun countsDaysBackFromToday() {
+        for (said in listOf("mails from the last 7 days", "thư trong 7 ngày qua", "mails from the past week", "photos from the past seven days"))
+            assertEquals(said, today.minusDays(7) to today, Past.of(said, today)?.let { it.first to it.last })
+    }
+
+    @Test fun knowsHowGooglePhotosSaysNo() {
+        for (no in listOf("Thư viện ảnh của bạn không có bất kỳ ảnh nào", "Không có bức ảnh nào", "There aren't any photos of you", "I wasn't able to find photos from that day", "There are no photos from December 10"))
+            assertTrue(no, !search(Fake(node("Photo", tab = "Search"), node("field:Search your photos"), node("field:me", no, "Photo taken on Dec 10, 2026, 3:04 PM"))).found)
+    }
+
+    @Test fun readsTheDaysOfThePhotos() {
+        fun first(taken: String) = search(Fake(node("Photo", tab = "Search"), node("field:Search your photos"), node("field:Search or follow up", taken))).text
+        for (taken in listOf("Photo taken on Dec 10, 2026, 3:04:05 PM", "Photo taken on 10 Dec 2026, 15:04", "Ảnh chụp vào 10 thg 12, 2026")) assertTrue(taken, "Open it to see them." in first(taken) && "other days" !in first(taken))
+        assertEquals("Answer: Google Photos probably has no photos of you from December 10, 2026. The first photos it shows are from other days.", first("Photo taken on Mar 2, 2019, 3:04 PM"))
     }
 
     @Test fun leavesOtherFieldsAndButtonsAlone() {
