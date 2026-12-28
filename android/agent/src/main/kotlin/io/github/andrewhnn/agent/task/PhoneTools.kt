@@ -16,6 +16,10 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
         private set
     /** What was done, to repeat it on another screen. */
     val acts = mutableListOf<Act>()
+    /** The same without what changed nothing, as the way to remember. */
+    val way = mutableListOf<Act>()
+    /** Adds [act] to the way when the page [now] shows something new. */
+    private fun went(act: Act, now: String) = now.also { if (" Nothing changed." !in it.lineSequence().first()) way += act }
     /** What there was to choose from, as the model reports it at the end. */
     var options: List<Option> = emptyList()
         private set
@@ -95,19 +99,19 @@ class PhoneTools(private val app: String, private val phone: Hands, private val 
                 looking && (Guard.changes(target) || Guard.last(target, now)) -> "\"${target.label}\" can change something, and this goal only looks. Find another way."
                 Guard.last(target, now, plan.kind) -> "\"${target.label}\" is the user's tap. Call finish with status ready and that button."
                 !Guard.taps(target, now, plan.kind) -> "Tapping \"${target.label}\" isn't allowed."
-                phone.touch(target, app) { i, s -> Guard.taps(i, s, plan.kind) } -> { acts += Act.Tap(target.label); look("Tapped \"${target.label}\".") }
+                phone.touch(target, app) { i, s -> Guard.taps(i, s, plan.kind) } -> { acts += Act.Tap(target.label); went(Act.Tap(target.label), look("Tapped \"${target.label}\".")) }
                 else -> look("\"${target.label}\" moved or is gone, so nothing was tapped.")
             }
             "type" -> when {
                 target?.field != true -> "That line isn't a text field."
                 !Guard.types(target, plan.kind) -> "Typing into \"${target.label}\" isn't allowed."
-                phone.find(target, app) { i, _ -> Guard.types(i, plan.kind) }?.let { phone.type(it.x, it.y, args.optString("text"), Guard.enters(it, plan.kind)) } == true -> { acts += Act.Type(target.label, args.optString("text")); look("Typed.") }
+                phone.find(target, app) { i, _ -> Guard.types(i, plan.kind) }?.let { phone.type(it.x, it.y, args.optString("text"), Guard.enters(it, plan.kind)) } == true -> { acts += Act.Type(target.label, args.optString("text")); went(Act.Type(target.label, args.optString("text")), look("Typed.")) }
                 else -> "The app didn't take the text. Tap the field first."
             }
             "read_all" -> all(now)
-            "scroll_down" -> { acts += Act.Down; phone.scroll(now, 0.7, 0.3); look("Scrolled down.") }
-            "scroll_up" -> { acts += Act.Up; phone.scroll(now, 0.3, 0.7); look("Scrolled up.") }
-            "back" -> { acts += Act.Back; phone.key(KEY_BACK); look("Went back.") }
+            "scroll_down" -> { acts += Act.Down; phone.scroll(now, 0.7, 0.3); went(Act.Down, look("Scrolled down.")) }
+            "scroll_up" -> { acts += Act.Up; phone.scroll(now, 0.3, 0.7); went(Act.Up, look("Scrolled up.")) }
+            "back" -> { acts += Act.Back; phone.key(KEY_BACK); went(Act.Back, look("Went back.")) }
             else -> "There is no tool called $name."
         }
     }
