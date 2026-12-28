@@ -26,9 +26,11 @@ fun WordsPage(settings: List<OwnWords>, onSave: (String, List<String>) -> Unit, 
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp), Arrangement.spacedBy(16.dp)) {
             Words("Agent knows the usual English and Vietnamese names. Add your own for a setting, and “turn on” or “bật” works with them too.", color = LocalLook.current.soft, modifier = Modifier.padding(horizontal = 8.dp))
             Group("Phone settings") {
-                for (s in settings) Line(s.label, s.names.joinToString(", "), onClick = { open = if (open == s.id) "" else s.id })
+                for (s in settings) {
+                    Line(s.label, s.names.joinToString(", "), onClick = { open = if (open == s.id) "" else s.id })
+                    if (open == s.id) Names(s) { onSave(s.id, it); open = "" }
+                }
             }
-            settings.firstOrNull { it.id == open }?.let { s -> Names(s) { onSave(s.id, it); open = "" } }
         }
     }
 }
