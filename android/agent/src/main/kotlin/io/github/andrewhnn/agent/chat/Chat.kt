@@ -251,9 +251,11 @@ This conversation started on ${Plan.now(LocalDateTime.now())}."""
     /** The task service does one thing at a time, and ignores what comes meanwhile. */
     private fun busy() = Work.now.value.run { goal.isNotEmpty() && outcome == null || ask != null }
 
-    private suspend fun end(ctx: Context, id: Long, work: (Work) -> Work) = withContext(Dispatchers.IO) {
-        change(id) { it.copy(done = true, work = it.work?.let(work)) }
-        save(ctx)
+    private suspend fun end(ctx: Context, id: Long, work: (Work) -> Work) {
+        withContext(Dispatchers.IO) {
+            change(id) { it.copy(done = true, work = it.work?.let(work)) }
+            save(ctx)
+        }
     }
 
     @Synchronized private fun fresh() = maxOf(System.currentTimeMillis(), last + 1).also { last = it }

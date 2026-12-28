@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -112,7 +113,7 @@ fun ChatCard(turns: List<Turn>, now: Work, asking: Asking, on: AskActions, turn:
             RoundButton(Icons.Chat, "Open this chat in Agent", on::whole)
             RoundButton(Icons.Close, "Close", on::quit)
         }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 460.dp).clip(RoundedCornerShape(24.dp)), list, reverseLayout = true, verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.Bottom)) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 460.dp).clip(RoundedCornerShape(24.dp)), list, PaddingValues(vertical = 8.dp), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.Bottom)) {
             items(turns.asReversed(), key = { it.id }) { TurnRow(it, now, turn, Modifier.animateItem(placementSpec = null)) }
         }
         Swap(asking, key = { it::class }) { step ->

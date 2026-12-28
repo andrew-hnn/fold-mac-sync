@@ -85,7 +85,8 @@ fun ChatPage(talk: Talk?, now: Work, on: ChatActions, onBack: (() -> Unit)?, mod
                 Pill("Remove", on::drop, kind = Kind.SOFT)
             } else if (turns.isNotEmpty()) {
                 RoundButton(Icons.Bin, "Remove this chat", { sure = true })
-                RoundButton(Icons.New, "New chat", on::new)
+                // The list beside it has this button too.
+                if (onBack != null) RoundButton(Icons.New, "New chat", on::new)
             }
         }
         Swap(turns.isEmpty(), Modifier.weight(1f)) { empty -> if (empty) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) { Hello { text = it } }
