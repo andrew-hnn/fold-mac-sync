@@ -200,6 +200,23 @@ class RecallTest {
         assertEquals("line g200", m.lines.last())
     }
 
+    @Test fun findsWhatIsOnTheScreen() {
+        var asked = 0
+        fun parts(count: Int, shown: IntRange, blank: Set<Int> = emptySet()): List<Int>? {
+            asked = 0
+            return Nearby.parts(count) { i -> asked++; if (i in blank) null else if (i < shown.first) -1 else if (i > shown.last) 1 else 0 }
+        }
+        for (shown in listOf(0..25, 2000..2030, 4980..4999)) {
+            assertTrue("$shown", parts(5000, shown)!!.containsAll(shown.toList()))
+            assertTrue("$shown asked $asked", asked < 80)
+        }
+        assertTrue(parts(5000, 2000..2030)!!.containsAll(listOf(0, 4999)))
+        assertTrue(parts(5000, 2000..2030, setOf(2499, 2500, 2010))!!.containsAll((2000..2009) + (2011..2030)))
+        assertNull("nothing says where it is", parts(5000, 2000..2030, (0..4999).toSet()))
+        assertNull("few", parts(20, 3..5))
+        assertEquals("a gap", 20, parts(5000, 3000..2999)!!.count { it < 10 || it > 4989 })
+    }
+
     @Test fun lastWeek() {
         val monday = java.time.LocalDate.of(2026, 12, 28)
         assertEquals(Search(listOf("ve"), 7, 1), Search.of("vé tuần trước", monday))

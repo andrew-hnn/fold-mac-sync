@@ -26,6 +26,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dalvik.system.PathClassLoader
 import io.github.andrewhnn.agent.IPhoneService
+import io.github.andrewhnn.agent.recall.Nearby
 import io.github.andrewhnn.agent.Switch
 import io.github.andrewhnn.agent.recall.Protected
 import io.github.andrewhnn.agent.suggest.Picks
@@ -138,6 +139,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         val b = bounds(n)
         // Some Compose holders call themselves invisible while the button inside is visible, such as Grab's "Add to Basket".
         val seen = n.isVisibleToUser
+        if (near != null && page && !web) near.view = b
         // The web page itself is named by its title, which needn't be on the screen.
         if (near != null && page) near.letters = (near.letters ?: 0) + if (web && seen) n.text?.length ?: 0 else 0
         return Node(
@@ -153,7 +155,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             button = n.className?.let { it.endsWith("Button") && !it.endsWith("RadioButton") && !it.endsWith("ToggleButton") } == true,
             choice = n.className?.let { it.endsWith("RadioButton") || it.endsWith("CheckedTextView") } == true,
             // In the order they are drawn, so the last one is on top.
-            children = children(n).filter { near == null || !page || it.isVisibleToUser }.sortedBy { it.drawingOrder }.map { read(it, near, page) },
+            children = (if (near != null && page) nearby(n, near.view).filter { it.isVisibleToUser } else children(n)).sortedBy { it.drawingOrder }.map { read(it, near, page) },
         )
     }
 
@@ -496,8 +498,23 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         }
     } catch (e: Exception) { error("Typing failed: $e") }
 
-    /** [letters] is how much visible text the web page has, or null without one. */
-    private class Near { var letters: Int? = null }
+    /** [letters] is how much visible text the web page has, or null without one. [view] is where it is on the screen. */
+    private class Near { var letters: Int? = null; var view = Rect() }
+
+    /** The children of [n], without most of those that are off the screen when there are many. */
+    private fun nearby(n: AccessibilityNodeInfo, view: Rect): List<AccessibilityNodeInfo> {
+        val got = HashMap<Int, AccessibilityNodeInfo?>()
+        // Without what is inside it, which Android would otherwise fetch as well.
+        fun child(i: Int) = got.getOrPut(i) { n.getChild(i, 0) }
+        val parts = Nearby.parts(n.childCount) { i ->
+            val c = child(i)
+            val b = c?.let(::bounds)
+            // The browser cuts what is above or below at the edge of the page, so a height can be negative.
+            if (c == null || b == null) null else if (c.isVisibleToUser) 0 else if (b.left >= b.right) null else if (b.bottom <= view.top) -1 else if (b.top >= view.bottom) 1 else null
+        }
+        if (parts == null && got.isNotEmpty()) Log.i("AgentProbe", "A long page doesn't say where its parts are, so all ${n.childCount} are read")
+        return parts?.mapNotNull(::child) ?: children(n)
+    }
 
     /** The page without what is off the screen. */
     private fun near(): Node {
