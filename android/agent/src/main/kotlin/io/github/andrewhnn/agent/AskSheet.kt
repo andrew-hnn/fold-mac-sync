@@ -77,13 +77,20 @@ private class Asker(
             asking = Asking.Thinking
             val voices = Speech.voices(ctx) {}
             if (voices.isEmpty()) return@run trouble("", Missing.SPEECH, "Speech isn’t ready yet", "Download Vietnamese or English in Setup. Typing works already.", "Open setup")
-            val heard = withContext(Dispatchers.IO) {
-                val apps = Actions.apps(ctx)
-                Hearing.understand(ctx, wav, apps, Hearing.hints(ctx, apps), voices)
-            } ?: return@run unheard()
+            val apps = withContext(Dispatchers.IO) { Actions.apps(ctx) }
+            val quick = withContext(Dispatchers.IO) { Hearing.understand(ctx, wav, apps, Hearing.hints(ctx, apps), voices) }
+            // Gemma takes seconds, so it only listens when these words lead nowhere.
+            val clear = quick != null && (quick.command != null || withContext(Dispatchers.IO) { clear(quick.text) })
+            val heard = (if (clear) quick else runCatching { Hearing.byGemma(ctx, wav, apps) }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: quick) ?: return@run unheard()
             heard.command?.let { act(heard.text, it) } ?: task(heard.text)
         }
     }
+
+    /**
+     * Whether Agent knows what to do with [text]: it names an app, or is a question that Agent answers itself. "Turn on TikTok pin" doesn't
+     * count, because that is how a recogniser hears a setting in the other language.
+     */
+    private fun clear(text: String) = !SWITCHES.containsMatchIn(text) && (Actions.appIn(ctx, text) != null || TaskService.own(ctx, text) || TaskService.choices(ctx, text) != null || Plan.saysRide(text) || Watch.asked(text))
 
     /** A request that was typed or corrected. */
     fun read(text: String) = run {
@@ -263,6 +270,8 @@ private class Asker(
     }
 
 }
+
+private val SWITCHES = Regex("^(?:please )?(?:turn|switch|enable|disable|bật|tắt)(?![\\p{L}])", RegexOption.IGNORE_CASE)
 
 /** Xanh SM. The user has a tool on the phone that hides Shizuku from it. */
 private val CLOSED = Regex("^(?:xanh|green) ?sm", RegexOption.IGNORE_CASE)
