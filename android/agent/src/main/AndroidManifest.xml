@@ -28,6 +28,7 @@
         <intent><action android:name="android.speech.RecognitionService" /></intent>
     </queries>
     <application
+        android:name=".App"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="Agent"

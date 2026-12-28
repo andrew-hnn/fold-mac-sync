@@ -79,10 +79,11 @@ private class Asker(
             val voices = Speech.voices(ctx) {}
             if (voices.isEmpty()) return@run trouble("", Missing.SPEECH, "Speech isn’t ready yet", "Download Vietnamese or English in Setup. Typing works already.", "Open setup")
             val apps = withContext(Dispatchers.IO) { Actions.apps(ctx) }
-            val quick = withContext(Dispatchers.IO) { Hearing.understand(ctx, wav, apps, Hearing.hints(ctx, apps), voices) }
+            val texts = mutableListOf<List<String>>()
+            val quick = withContext(Dispatchers.IO) { Hearing.understand(ctx, wav, apps, Hearing.hints(ctx, apps), voices, texts = texts) }
             // Gemma takes seconds, so it only listens when these words lead nowhere.
-            val clear = quick != null && (quick.command != null || withContext(Dispatchers.IO) { clear(quick.text) })
-            val heard = (if (clear) quick else runCatching { Hearing.byGemma(ctx, wav, apps) }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: quick) ?: return@run unheard()
+            val clear = quick != null && (quick.whole || withContext(Dispatchers.IO) { clear(quick.text) })
+            val heard = (if (clear) quick else runCatching { Hearing.byGemma(ctx, wav, apps, texts) }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: quick) ?: return@run unheard()
             heard.command?.let { act(heard.text, it) } ?: task(heard.text)
         }
     }

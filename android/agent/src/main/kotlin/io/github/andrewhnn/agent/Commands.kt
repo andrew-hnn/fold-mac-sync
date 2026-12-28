@@ -23,7 +23,7 @@ object Commands {
     fun match(text: String, apps: Collection<String>): Command? {
         val s = normalize(text)
         light(s)?.let { return it }
-        switch(s)?.let { return it }
+        Words.now.command(s)?.let { return it }
         timer(s)?.let { return it }
         alarm(s)?.let { return it }
         OPEN.matchEntire(s)?.let { m -> app(m.groupValues[1], apps)?.let { return Command.OpenApp(it) } }
@@ -45,38 +45,8 @@ object Commands {
         else -> null
     }
 
-    // Switches
-
-    /** The simple command in [text] that sets or reads one setting, for a request that didn't come through [match]. */
-    fun setting(text: String): Command.Set? = switch(normalize(text))
-
-    private const val MY = "(?:giúp tôi |giúp mình |giùm )?(?:the |my |phone s )*"
-    private const val PLACE = "(?: (?:on|of) (?:my|the|this) phone| (?:trên|của) (?:điện thoại|máy)(?: này| của tôi| của mình)?)?"
-    // "Mở" also opens a page, but "mở wifi" is how people turn it on. Verbs and names of both languages go together: "turn on tiết kiệm pin".
-    private val SETS = Switch.entries.map { switch ->
-        val name = "$MY(?:${switch.words})(?: mode)?"
-        Triple(switch,
-            either("(?:turn on|switch on|switch to|enable|activate|bật|mở|kích hoạt) $name(?: on| lên)?$PLACE|(?:turn|switch|put) $name on$PLACE|(?:put|set) (?:the |my )?phone (?:in|into|on|to) $name"),
-            either("(?:turn off|switch off|disable|deactivate|tắt|ngắt) $name(?: off)?$PLACE|(?:turn|switch) $name off$PLACE"))
-    }
-    private val STATES = Switch.entries.map { switch ->
-        val name = "$MY(?:${switch.words})(?: mode)?"
-        switch to either("(?:check (?:if |whether )?)?(?:is )?$name$PLACE(?: is)?(?: currently| still)?(?: turned| switched)? (?:on|off|enabled|disabled|active)$PLACE(?: or (?:not|on|off))?(?: right now| now)?|" +
-            "$name$PLACE (?:(?:có )?(?:đang )?(?:được )?(?:bật|tắt|mở|on|off)(?: hay)? (?:không|chưa|tắt|bật)|có (?:bật|tắt|mở|on|off) không)|có (?:đang )?(?:bật|tắt|mở) $name$PLACE (?:không|chưa)")
-    }
-    /** The [pattern] as it is, or typed without any accents. */
-    private fun either(pattern: String) = Regex("(?:$pattern)|(?:${plain(pattern)})")
-    /** A state without a question, such as "bluetooth off", is a wish for that state. */
-    private val SHORT = Regex("(?!(?:is|check) ).* (on|off)")
-
-    private fun switch(s: String): Command.Set? {
-        if (LIGHT_MODE.matches(s)) return Command.Set(Switch.DARK, false)
-        for ((switch, on, off) in SETS) if (on.matches(s)) return Command.Set(switch, true) else if (off.matches(s)) return Command.Set(switch, false)
-        val asked = STATES.firstOrNull { it.second.matches(s) }?.first ?: return null
-        val short = SHORT.matchEntire(s)?.takeIf { " is " !in s && " or " !in s && Regex("$MY(?:${asked.words})(?: mode)? (?:on|off)").matches(s) }
-        return Command.Set(asked, short?.let { it.groupValues[1] == "on" })
-    }
-    private val LIGHT_MODE = Regex("(?:turn on|switch on|switch to|enable|bật|chuyển sang) $MY(?:light (?:mode|theme)|(?:chế độ|giao diện|nền) sáng)")
+    /** The simple command in [text] that sets or reads one setting. The words for it are in the [Dictionary]. */
+    fun setting(text: String): Command.Set? = Words.now.command(normalize(text))
 
     // Timers
 
@@ -152,7 +122,7 @@ object Commands {
         return labels.filter { distance(key(it), key) <= allowed }.singleOrNull()
     }
 
-    private fun plain(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}"), "").replace('đ', 'd')
+    internal fun plain(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}"), "").replace('đ', 'd')
     private fun words(s: String) = plain(s).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
     private fun key(s: String) = words(s).joinToString("")
 

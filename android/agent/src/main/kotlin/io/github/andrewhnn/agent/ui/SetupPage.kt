@@ -28,6 +28,8 @@ data class Setup(
     val notifications: Boolean = false,
     val vietnamese: Boolean? = null,
     val english: Boolean? = null,
+    /** The languages that the user speaks to Agent, such as "vi". */
+    val speaks: Set<String> = emptySet(),
     /** What the download of Vietnamese says, empty when there is none. */
     val speechNews: String = "",
     val shizukuRuns: Boolean = false,
@@ -50,6 +52,8 @@ interface SetupActions {
     fun calendar()
     fun notifications()
     fun vietnamese()
+    fun speaks(language: String, on: Boolean)
+    fun words()
     fun screenControl()
     fun hidden(on: Boolean)
     fun gemini()
@@ -68,8 +72,9 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp), Arrangement.spacedBy(18.dp)) {
             Group("Apps, timers and calls") {
                 Line("Microphone", if (setup.wake) "Listens for “Okay Agent” while the phone is unlocked" else "Listens only when you ask") { State(setup.mic, "On", "Allow", on::mic) }
-                Line("Vietnamese", setup.speechNews.ifEmpty { "Speech to text on this phone" }) { State(setup.vietnamese, "Ready", "Download", on::vietnamese) }
-                Line("English", if (setup.english == false) "Download it in Android’s speech settings" else "Speech to text on this phone") { if (setup.english == true) Ready("Ready") }
+                Line("Vietnamese", setup.speechNews.ifEmpty { "Speech to text on this phone" }) { if (setup.vietnamese == true) Speaks("vi", setup, on) else State(setup.vietnamese, "Ready", "Download", on::vietnamese) }
+                Line("English", if (setup.english == false) "Download it in Android’s speech settings" else "Speech to text on this phone") { if (setup.english == true) Speaks("en", setup, on) }
+                Line("Your words", "Your own names for the phone’s settings", onClick = on::words) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = LocalLook.current.soft) }
                 Line("Contacts", "So it knows who you mean. Names stay on this phone.") { State(setup.contacts, "On", "Allow", on::contacts) }
                 Line("Calendar", "Answers questions about your day, and finds the place of an event. It’s only read, on this phone.") { State(setup.calendar, "On", "Allow", on::calendar) }
             }
@@ -95,7 +100,7 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
             }
             Group("This phone") {
                 var sure by remember { mutableStateOf(false) }
-                if (setup.history) Line(if (sure) "Clear everything on the first page?" else "History", if (sure) "This can’t be undone" else "Kept on this phone only") {
+                if (setup.history) Line(if (sure) "Clear everything on the first page?" else "History", if (sure) "This can’t be undone" else "Kept on this phone only. Clearing it also forgets the ways through apps that Agent learned.") {
                     if (sure) Pill("Keep", { sure = false }, kind = Kind.PLAIN)
                     Pill("Clear", { if (sure) on.clearHistory(); sure = !sure }, kind = Kind.SOFT)
                 }
@@ -104,6 +109,10 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
         }
     }
 }
+
+/** The last language can't be turned off, or Agent would hear nothing. */
+@Composable
+private fun Speaks(language: String, setup: Setup, on: SetupActions) = Switch(language in setup.speaks, { on.speaks(language, it) }, enabled = setup.speaks != setOf(language))
 
 /** Shows that something is [done], or the button that does it. */
 @Composable

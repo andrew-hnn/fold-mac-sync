@@ -46,6 +46,8 @@ interface TaskActions {
     /** Answers a [Outcome.Question]. Agent starts again with the answer. */
     fun answer(work: Work, answer: String, remember: Boolean)
     fun again(goal: String)
+    /** Forgets the way that Agent took for [work], and does it again. */
+    fun afresh(work: Work)
 }
 
 val Work.running get() = goal.isNotEmpty() && outcome == null
