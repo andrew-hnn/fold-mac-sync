@@ -12,8 +12,15 @@ import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.util.Log
 import io.github.andrewhnn.agent.task.HiddenScreen
+import io.github.andrewhnn.agent.task.Phone as Shell
 import io.github.andrewhnn.agent.task.Pick
+import io.github.andrewhnn.agent.task.Purpose
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.time.LocalTime
 
 /** Carries out a [Command]. Calls stop at the dialer, so the user makes the call. */
@@ -25,16 +32,20 @@ object Actions {
 
     /** The installed app named in [text], as label and package. The longest name wins. */
     fun appIn(ctx: Context, text: String): Pair<String, String>? = appsIn(ctx, text).maxByOrNull { it.first.length }
+    /** The app to work in: the one that is named, or Settings for a question about the phone itself. */
+    fun appFor(ctx: Context, text: String): Pair<String, String>? = appIn(ctx, text) ?: if (!Purpose.device(text)) null else
+        launchers(ctx).firstOrNull { it.activityInfo.packageName == SETTINGS }?.let { it.loadLabel(ctx.packageManager).toString() to SETTINGS }
+    private const val SETTINGS = "com.android.settings"
     // A shop that the user picked can be called like another app.
-    fun appsIn(ctx: Context, said: String): List<Pair<String, String>> = Pick.without(said).let { text -> launchers(ctx)
+    fun appsIn(ctx: Context, said: String): List<Pair<String, String>> = Purpose.bare(Pick.without(said)).let { text -> launchers(ctx)
         .map { it.loadLabel(ctx.packageManager).toString() to it.activityInfo.packageName }
         .filter { (label, _) -> Regex("(?i)(?<![\\p{L}\\p{N}])${Regex.escape(label)}(?![\\p{L}\\p{N}])").containsMatchIn("$text ${text.replace(JOINED, " ")}") } }
     /** "GrabBike" names Grab. */
     private val JOINED = Regex("(?<=\\p{Ll})(?=\\p{Lu})")
 
-    /** The [app] with another one that shows some of its pages: a browser for an installed web app, Samsung's Device care and the search for Settings. */
+    /** The [app] with another one that shows some of its pages: a browser for an installed web app, Samsung's Device care, its Modes (with Do not disturb) and the search for Settings. */
     fun web(ctx: Context, app: String): Pair<String, Set<String>>? = when {
-        app == "com.android.settings" -> app to setOf("com.samsung.android.lool", "com.android.settings.intelligence")
+        app == "com.android.settings" -> app to setOf("com.samsung.android.lool", "com.android.settings.intelligence", "com.samsung.android.app.routines")
         app.startsWith("org.chromium.webapk.") -> runCatching {
             ctx.packageManager.getApplicationInfo(app, PackageManager.GET_META_DATA).metaData?.getString("org.chromium.webapk.shell_apk.runtimeHost")
         }.getOrNull()?.let { app to setOf(it) }
@@ -89,6 +100,8 @@ object Actions {
                 start(ctx, Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)))
                 "Ready to call $name"
             }
+            // Needs the shell, see set().
+            is Command.Set -> null
             is Command.Flashlight -> {
                 val cameras = ctx.getSystemService(CameraManager::class.java)
                 cameras.cameraIdList.firstOrNull { cameras.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }?.let {
@@ -98,6 +111,21 @@ object Actions {
             }
         }
     } catch (_: ActivityNotFoundException) { null }
+
+    /** Sets or reads one of the phone's settings without opening a page. Null when the phone didn't take it, and then the page in Settings can still do it. */
+    suspend fun set(ctx: Context, command: Command.Set): String? = withContext(Dispatchers.IO) {
+        val name = command.switch.name
+        try {
+            Shell.use(ctx) { phone ->
+                command.on?.let { phone.turn(name, it) }
+                val wanted = command.on?.let { if (it) 1 else 0 }
+                var now = phone.state(name)
+                // Some radios take a second or two.
+                for (i in 1..12) { if (wanted == null || now == wanted) break; delay(250); now = phone.state(name) }
+                if (now < 0 || wanted != null && now != wanted) null else "${command.switch.label} is ${if (now == 1) "on" else "off"}"
+            }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("AgentProbe", "$name couldn't be set directly", e); null }
+    }
 
     private fun start(ctx: Context, intent: Intent) = ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 

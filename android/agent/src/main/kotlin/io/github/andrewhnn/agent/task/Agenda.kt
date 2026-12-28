@@ -47,11 +47,14 @@ object Agenda {
         if (NEXT_WEEK.containsMatchIn(said) && WEEK.none { it.containsMatchIn(said) }) return Days(monday.plusDays(7), monday.plusDays(13), true)
         if (LAST_WEEK.containsMatchIn(said) && WEEK.none { it.containsMatchIn(said) }) return Days(monday.minusDays(7), monday.minusDays(1), true)
         if (THIS_MONTH.containsMatchIn(said)) return Days(today.withDayOfMonth(1), today.withDayOfMonth(today.lengthOfMonth()), true)
+        if (LAST_MONTH.containsMatchIn(said)) return today.minusMonths(1).let { Days(it.withDayOfMonth(1), it.withDayOfMonth(it.lengthOfMonth()), true) }
         if (THIS_WEEK.containsMatchIn(said)) return Days(today, monday.plusDays(6), true)
         if (WEEKEND.containsMatchIn(said)) return Days(maxOf(today, monday.plusDays(5)), monday.plusDays(6), true)
         for ((ahead, words) in NEAR) if (words.containsMatchIn(said)) return day(today.plusDays(ahead))
         WEEK.indexOfFirst { it.containsMatchIn(said) }.takeIf { it >= 0 }?.let { i ->
             val soon = monday.plusDays(i.toLong())
+            if (LAST_WEEK.containsMatchIn(said)) return day(soon.minusDays(7))
+            if (LAST_DAY.containsMatchIn(said) || WAS.containsMatchIn(said) && !NEXT_WEEK.containsMatchIn(said)) return day(if (soon < today) soon else soon.minusDays(7))
             return day(if (NEXT_WEEK.containsMatchIn(said) || soon < today) soon.plusDays(7) else soon)
         }
         return Days(today, today.plusDays(AHEAD), false)
@@ -117,6 +120,10 @@ Shape: {"ids": [<numbers>]}""", "It is now ${Plan.now(now)}.\n\nEvents:\n${shown
     private val NEXT_WEEK = words("next week|tuần sau|tuần tới")
     private val THIS_WEEK = words("this week|tuần này")
     private val LAST_WEEK = words("last week|tuần trước|tuần rồi")
+    /** "Last Friday", "thứ sáu vừa rồi", and questions about what has been. */
+    private val LAST_DAY = words("(?:last|past) (?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:thứ (?:\\p{L}+|\\d)|chủ nhật) (?:vừa )?(?:rồi|qua)")
+    private val WAS = words("did|was|were|had|đã")
+    private val LAST_MONTH = words("last month|tháng trước|tháng rồi")
     private val THIS_MONTH = words("this month|tháng này")
     private val WEEKEND = words("weekend|cuối tuần")
     private val NEAR = listOf(2L to words("day after tomorrow|ngày kia"), -1L to words("yesterday(?:'s|’s)?|hôm qua"), 1L to words("tomorrow(?:'s|’s)?|ngày mai|(?:sáng|chiều|tối) mai"), 0L to words("today(?:'s|’s)?|tonight|hôm nay|(?:sáng|chiều|tối) nay"))

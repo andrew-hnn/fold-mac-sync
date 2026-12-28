@@ -22,8 +22,8 @@ class Wish(val thing: String, val wanted: String, val details: List<String>, pri
      */
     fun missing(s: Screen, written: Boolean = true) = details.filter { d -> LIMIT.containsMatchIn(d) || NOT.containsMatchIn(d) || s.items.none { (!it.target || it.on || written && it.field && !Guard.searches(it)) && has(it.text, d.replace(AT, "")) } }
 
-    /** The switch of [thing] on [s], by exactly its name. */
-    fun switch(s: Screen) = s.items.filter { it.switch && same(name(it), thing) }.singleOrNull()
+    /** The switch of [thing] on [s], by exactly its name. A row and the switch in it can both have that name. */
+    fun switch(s: Screen, thing: String = this.thing) = s.items.filter { it.sets && same(name(it), thing) }.takeIf { all -> all.all { it.y == all[0].y && on(it) == on(all[0]) } }?.firstOrNull()
 
     /** The one of two choices, such as "Light" and "Dark", that switches [thing] to what is wanted. */
     fun choice(s: Screen): Screen.Item? {
@@ -60,7 +60,7 @@ Each text is a few words copied from the request. A field that the request says 
             if (NOT.containsMatchIn(goal)) return null
             val said = goal.trim().trimEnd('?', '.', '!').replace(Regex("(?:^| )(?:on|in|from|with|using|trên|trong|ở|bằng) (?:the |my )?(?:app )?${Regex.escape(app)}(?: app)?(?![\\p{L}])", RegexOption.IGNORE_CASE), "")
                 .replace(POLITE, "").trim()
-            val (thing, wanted) = if (looks) (LOOKS.matchEntire(said)?.groupValues?.get(1) ?: return null) to "" else
+            val (thing, wanted) = if (looks) ((IS.matchEntire(said) ?: LOOKS.matchEntire(said))?.groupValues?.get(1) ?: return null) to "" else
                 SWITCHES.firstNotNullOfOrNull { it.matchEntire(said) }?.let { it.groupValues[1] to "" } ?: SET.matchEntire(said)?.let { it.groupValues[1] to it.groupValues[2] } ?:
                 GET.matchEntire(said)?.let { it.groupValues[2] to it.groupValues[1] } ?: OPEN.matchEntire(said)?.let { it.groupValues[1] to "" } ?: return null
             val name = thing.trim()
@@ -75,6 +75,9 @@ Each text is a few words copied from the request. A field that the request says 
         private val GET = whole("(install|update|download|cài đặt|cài|cập nhật|tải) $MY(.+)")
         private val OPEN = whole("(?:open|go to|mở|vào) $MY(.+?)(?: page)?")
         private val LOOKS = whole("(?:what(?:['’]s| is| are)|show(?: me)?|check|see|tell me|xem|kiểm tra|cho xem) $MY(.+?)(?: (?:là gì|là bao nhiêu|thế nào))?")
+        private val IS = whole("(?!(?:what|which|who|how|when|where|why) )(?:(?:is|are) $MY)?(.+?)(?: (?:is|are|có|đang|có đang))? (?:(?:turned |switched |still )?(?:on|off|enabled|disabled|active)|(?:bật|tắt)(?: (?:không|chưa))?)")
+        /** What [goal] asks about, when it only asks if that is on or off, without a number or a day that says which one. */
+        fun state(goal: String): String? = IS.matchEntire(goal.trim().trimEnd('?', '.', '!', ' '))?.groupValues?.get(1)?.takeIf { Plan.asks(goal) && !NUMBERS.containsMatchIn(goal) && Plan.days(goal).none() }
         /** Joins a second thing to do, or says more than a name. */
         private val MORE = Regex("(?<![\\p{L}])(?:and|then|also|if|when|because|và|rồi|nếu|khi|vì|or|hoặc|to|for|at|cho|lúc)(?![\\p{L}])|[,;:]", RegexOption.IGNORE_CASE)
 
@@ -109,7 +112,12 @@ Each text is a few words copied from the request. A field that the request says 
         /** The same name, however it is written: "Wi-Fi" is "wifi". */
         fun same(a: String, b: String) = words(a).joinToString("").let { it.isNotEmpty() && it == words(b).joinToString("") }
         /** The name in a row, without its state and what stands under it. */
-        fun name(line: Screen.Item) = line.label.substringBefore(", ").removeSuffix(" (on)").removeSuffix(" (off)")
+        /** Whether the switch in [line] is on. A switch that can be tapped by itself only shows in the text of its row. */
+        fun on(line: Screen.Item) = line.on || line.text.endsWith(" (on)")
+        fun name(line: Screen.Item) = line.label.replace(STATE, "").substringBefore(", ").removeSuffix(" (on)").removeSuffix(" (off)")
+
+        /** What Samsung's rows say before their name: "Off, Switch, Show on Apps screen". */
+        private val STATE = whole("^(?:(?:on|off|(?:đang )?(?:bật|tắt)), )?(?:switch|công tắc), ")
 
         private fun short(s: String) = s.take(60)
         private const val MOST = 8

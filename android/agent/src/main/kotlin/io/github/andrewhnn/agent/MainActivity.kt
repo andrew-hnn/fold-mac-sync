@@ -48,6 +48,7 @@ import io.github.andrewhnn.agent.mcp.Services
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.task.TaskService
+import io.github.andrewhnn.agent.task.Trails
 import io.github.andrewhnn.agent.task.Work
 import io.github.andrewhnn.agent.task.watch.WatchService
 import io.github.andrewhnn.agent.task.watch.Watching
@@ -64,7 +65,9 @@ import io.github.andrewhnn.agent.ui.ServicePage
 import io.github.andrewhnn.agent.ui.ServicesPage
 import io.github.andrewhnn.agent.ui.Setup
 import io.github.andrewhnn.agent.ui.SetupActions
+import io.github.andrewhnn.agent.ui.OwnWords
 import io.github.andrewhnn.agent.ui.SetupPage
+import io.github.andrewhnn.agent.ui.WordsPage
 import io.github.andrewhnn.agent.ui.SignIn
 import io.github.andrewhnn.agent.ui.SignInPage
 import io.github.andrewhnn.agent.ui.TaskPage
@@ -102,6 +105,7 @@ class MainActivity : ComponentActivity() {
         const val SIGN_IN = "sign in"
         const val TESTS = "tests"
         const val SERVICES = "services"
+        const val WORDS = "words"
     }
 }
 
@@ -143,6 +147,7 @@ private fun Pages(intent: Intent) {
         override fun ask(text: String) { typed = text; asking = true }
         override fun speak() { typed = null; asking = true }
         override fun again(goal: String) = ask(goal)
+        override fun afresh(work: Work) { Trails.forget(ctx, work.trail); ask(work.goal) }
         override fun stop() = TaskService.stop(ctx)
         override fun allow(yes: Boolean) = TaskService.answer(ctx, yes)
         override fun open(work: Work) { if (work.parked) TaskService.open(ctx) else Actions.run(ctx, Command.OpenApp(work.app)) }
@@ -160,7 +165,7 @@ private fun Pages(intent: Intent) {
         override fun about() { page = MainActivity.ABOUT }
         override fun setup() { page = MainActivity.SETUP }
     }
-    val back = { page = if (page == MainActivity.SIGN_IN && request == null || page == MainActivity.TESTS || page == MainActivity.SERVICES) MainActivity.SETUP else MainActivity.HOME }
+    val back = { page = if (page == MainActivity.SIGN_IN && request == null || page == MainActivity.TESTS || page == MainActivity.SERVICES || page == MainActivity.WORDS) MainActivity.SETUP else MainActivity.HOME }
     BackHandler(page != MainActivity.HOME) { back() }
 
     var then by remember { mutableStateOf({}) }
@@ -190,6 +195,7 @@ private fun Pages(intent: Intent) {
             MainActivity.SIGN_IN -> GeminiSignIn(back, narrow)
             MainActivity.TESTS -> TestsPage(intent, full)
             MainActivity.SERVICES -> ServicePages(back, narrow)
+            MainActivity.WORDS -> OwnNames(back, narrow)
             else -> if (wide) Row(full) {
                 HomePage(home.copy(selected = chosen?.time ?: entries?.firstOrNull()?.time?.takeIf { current == null }), on, Modifier.width(396.dp))
                 Box(Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp).clip(RoundedCornerShape(28.dp)).background(LocalLook.current.pane)) {
@@ -215,7 +221,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
     val agy by AgyService.state.collectAsState()
     val entries by History.entries.collectAsState()
     val services by Services.all.collectAsState()
-    var setup by remember { mutableStateOf(Setup(hidden = TaskService.hidden(ctx))) }
+    var setup by remember { mutableStateOf(Setup(hidden = TaskService.hidden(ctx), speaks = Speaking.languages(ctx))) }
     var speechNews by remember { mutableStateOf("") }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) ctx.go(ctx.settings()) }
 
@@ -243,6 +249,8 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
         override fun contacts() = permission.launch(Manifest.permission.READ_CONTACTS)
         override fun calendar() = permission.launch(Manifest.permission.READ_CALENDAR)
         override fun notifications() = permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        override fun speaks(language: String, on: Boolean) { Speaking.use(ctx, language, on); setup = setup.copy(speaks = Speaking.languages(ctx)) }
+        override fun words() = open(MainActivity.WORDS)
         override fun vietnamese() = Speech.download(ctx, Speech.VIETNAMESE) { speechNews = it }
         override fun screenControl() { if (Phone.running()) Phone.askPermission() else ctx.packageManager.getLaunchIntentForPackage(Phone.SHIZUKU)?.let(ctx::go) }
         override fun hidden(on: Boolean) { TaskService.setHidden(ctx, on); setup = setup.copy(hidden = on) }
@@ -254,7 +262,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
             WakeService.set(ctx, on)
             setup = setup.copy(wake = on)
         }
-        override fun clearHistory() = History.clear(ctx)
+        override fun clearHistory() { History.clear(ctx); Trails.clear(ctx) }
         override fun tests() = open(MainActivity.TESTS)
         override fun services() = open(MainActivity.SERVICES)
     }
@@ -275,6 +283,13 @@ private fun GeminiSignIn(onBack: () -> Unit, modifier: Modifier) {
 }
 
 /** The services, and the one that the user opened. */
+@Composable
+private fun OwnNames(onBack: () -> Unit, modifier: Modifier) {
+    val ctx = LocalContext.current
+    var names by remember { mutableStateOf(Speaking.words(ctx)) }
+    WordsPage(Switch.entries.map { OwnWords(it.name, it.label, names[it].orEmpty()) }, { id, all -> Speaking.name(ctx, Switch.valueOf(id), all); names = Speaking.words(ctx) }, onBack, modifier)
+}
+
 @Composable
 private fun ServicePages(onBack: () -> Unit, modifier: Modifier) {
     val ctx = LocalContext.current

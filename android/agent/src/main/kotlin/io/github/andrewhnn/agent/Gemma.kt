@@ -161,21 +161,25 @@ Write texts in the language of the request."""
      * the NPU and answers no better, so it is only forced when the free answer doesn't fit.
      */
     fun decide(engine: Engine, rules: String, situation: String, shape: String? = null, thinking: Int = 0, pictures: List<ByteArray> = emptyList()): String {
-        val free = turn(engine, rules, situation, null, thinking, pictures)
+        val media = pictures.map { Content.ImageBytes(it) }
+        val free = turn(engine, rules, situation, null, thinking, media)
         if (shape == null || !shapes || Shape.fits(free, shape)) return free
         Log.i("AgentProbe", "The answer doesn't fit, so it is asked again with a schema")
-        return runCatching { turn(engine, rules, situation, shape, thinking, pictures) }.onSuccess { refused = 0 }.getOrElse {
+        return runCatching { turn(engine, rules, situation, shape, thinking, media) }.onSuccess { refused = 0 }.getOrElse {
             Log.w("AgentProbe", "Failed with a schema: ${it.message}")
             if (++refused == 3) { shapes = false; Log.w("AgentProbe", "No more schemas on this model") }
             free
         }
     }
 
+    /** One answer about a recording. It isn't asked again for its shape, because listening twice takes twice as long. */
+    fun hear(engine: Engine, rules: String, situation: String, wav: ByteArray): String = turn(engine, rules, situation, null, 0, listOf(Content.AudioBytes(wav)))
+
     /** False once the library refused three schemas in a row, so that the next questions don't try again. */
     @Volatile private var shapes = true
     @Volatile private var refused = 0
 
-    private fun turn(engine: Engine, rules: String, situation: String, shape: String?, thinking: Int, pictures: List<ByteArray>): String {
+    private fun turn(engine: Engine, rules: String, situation: String, shape: String?, thinking: Int, media: List<Content>): String {
         val config = ConversationConfig(
             enableResponseFormat = shape != null,
             systemInstruction = Contents.of("$SYSTEM\n\n$rules"),
@@ -184,7 +188,7 @@ Write texts in the language of the request."""
             maxOutputToken = 350 + thinking,
         )
         return engine.createConversation(config).use {
-            val reply = it.sendMessage(Contents.of(*(pictures.map { Content.ImageBytes(it) } + Content.Text(situation)).toTypedArray()), responseFormat = shape?.let { s -> ResponseFormat.json(s) })
+            val reply = it.sendMessage(Contents.of(*(media + Content.Text(situation)).toTypedArray()), responseFormat = shape?.let { s -> ResponseFormat.json(s) })
             val answer = reply.toString().trim()
             Log.i("AgentProbe", "Thought ${reply.channels["thought"]?.length ?: 0} characters, answered ${answer.length}")
             answer

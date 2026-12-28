@@ -74,6 +74,25 @@ object HiddenScreen {
         n.right > n.left && n.bottom > n.top && (left > EDGE && n.left < left - EDGE || top > EDGE && n.top < top - EDGE) || n.children.any { shifted(it, left, top) }
     private const val EDGE = 8
 
+    /** Where a window can be touched, and the [app] it belongs to. */
+    data class Place(val type: Int, val layer: Int, val app: String, val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        fun has(x: Int, y: Int) = x in left until right && y in top until bottom
+    }
+
+    /**
+     * Whether something that isn't part of the app lies over it at this place, such as a notification that just came in. The status bar and the
+     * navigation bar don't count, and neither does a window over most of the screen, which would block every touch.
+     */
+    fun covered(windows: List<Place>, x: Int, y: Int): Boolean {
+        val width = windows.maxOfOrNull { it.right } ?: return false
+        val height = windows.maxOf { it.bottom }
+        val under = windows.filter { it.type == APPLICATION && it.has(x, y) }.maxByOrNull { it.layer } ?: return false
+        return windows.any { w ->
+            val bar = w.right - w.left > width * 0.9 && w.bottom - w.top < height * 0.07
+            w.type == SYSTEM && w.layer > under.layer && w.app != under.app && w.has(x, y) && !bar && w.bottom - w.top < height / 2
+        }
+    }
+
     private fun area(n: Node) = (n.right - n.left).toLong() * (n.bottom - n.top)
     private fun over(a: Node, b: Node) = (minOf(a.right, b.right) - maxOf(a.left, b.left)).coerceAtLeast(0).toLong() * (minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)).coerceAtLeast(0)
 }

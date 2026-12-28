@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.Region
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -24,6 +25,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dalvik.system.PathClassLoader
 import io.github.andrewhnn.agent.IPhoneService
+import io.github.andrewhnn.agent.Switch
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -86,8 +88,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     }
 
     // Only a few exception types cross to the app's process, IllegalStateException is one.
-    override fun screen(display: Int): String = try {
-        if (display == HiddenScreen.REAL) root().also { listen() }.let { read(it).also { n -> aimed(display, listOf(it.window to n)) } }.json().toString() else readHidden(display).json().toString()
+    override fun screen(display: Int): ByteArray = try {
+        Packed.pack(if (display == HiddenScreen.REAL) root().also { listen() }.let { read(it).also { n -> aimed(display, listOf(it.window to n)) } }.json().toString() else readHidden(display).json().toString())
     } catch (e: Exception) { error("The screen can't be read: $e") }
 
     /**
@@ -173,9 +175,27 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
 
     override fun tap(display: Int, x: Int, y: Int) {
         check(display !in shifted) { "The app fills only a part of the screen, so a tap could hit the wrong thing. Turn the phone upright and ask again." }
-        input(display, "tap", x, y)
+        if (free(display, x, y)) input(display, "tap", x, y)
     }
-    override fun swipe(display: Int, x1: Int, y1: Int, x2: Int, y2: Int, ms: Int) = input(display, "swipe", x1, y1, x2, y2, ms)
+    override fun swipe(display: Int, x1: Int, y1: Int, x2: Int, y2: Int, ms: Int) { if (free(display, x1, y1)) input(display, "swipe", x1, y1, x2, y2, ms) }
+
+    /**
+     * Waits until no notification lies over this place, because a touch would open what somebody wrote to the user. False when it stays. Then nothing is
+     * touched, and the next look at the screen shows that nothing changed.
+     */
+    private fun free(display: Int, x: Int, y: Int): Boolean {
+        listen()
+        if (within(POP_UP_MS) { !covered(display, x, y) }) return true
+        Log.w("AgentProbe", "Something lies over the place to touch, so nothing was touched")
+        return false
+    }
+
+    private fun covered(display: Int, x: Int, y: Int): Boolean {
+        val all = windows(display)
+        // Only where a window can be touched, which is less than its size for the one with the notifications.
+        val touch = all.map { w -> Region().also(w::getRegionInScreen).bounds.let { HiddenScreen.Place(w.type, w.layer, w.root?.packageName?.toString().orEmpty(), it.left, it.top, it.right, it.bottom) } }
+        return HiddenScreen.covered(touch, x, y)
+    }
     override fun key(display: Int, code: Int) = input(display, "keyevent", code)
 
     @Synchronized
@@ -370,6 +390,24 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     }
 
     private val shell = ShellFunctions()
+    // Only the commands that Switch has, whatever the caller sends.
+    override fun turn(setting: String, on: Boolean) {
+        val switch = Switch.valueOf(setting)
+        if (switch == Switch.DARK) dark(on) else run(switch.turn(on))
+    }
+
+    override fun state(setting: String): Int = Switch.valueOf(setting).let { s ->
+        val said = run(s.read)
+        if (s.yes.containsMatchIn(said)) 1 else if (s.no.containsMatchIn(said)) 0 else -1
+    }
+
+    /** Like the button in the quick settings. `cmd uimode` would also end the user's schedule for it. */
+    private fun dark(on: Boolean) {
+        val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "uimode")
+        val modes = Class.forName("android.app.IUiModeManager\$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+        Class.forName("android.app.IUiModeManager").getMethod("setNightModeActivated", Boolean::class.javaPrimitiveType).invoke(modes, on)
+    }
+
     override fun functions() = shell.list()
     override fun call(app: String, id: String, arguments: String) = shell.call(app, id, arguments)
 
@@ -473,6 +511,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
          * trusted, no touch feedback, own focus, and never takes the focus from the user's screen.
          * Not its own display group: that would go to sleep, and may lock the phone when it ends.
          */
+        /** A notification goes away by itself after about 5 seconds. */
+        const val POP_UP_MS = 8_000L
         const val FLAGS = 1 or (1 shl 3) or (1 shl 6) or (1 shl 8) or (1 shl 10) or (1 shl 13) or (1 shl 14) or (1 shl 16)
         val COMPONENT = Regex("[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+")
         val FAILED = Regex("^(?:Error|Exception)|SecurityException", RegexOption.MULTILINE)

@@ -59,6 +59,16 @@ card means that the user has to act, and nothing else uses it.
   "Hello Agent" 37 of 40 with 1 false, "Hey Agent" 25 to 29 of 40 with 16 to 24 false, so that one is left out. With more noise, 45 of 80 for
   the first two. It heard none of the few clips from a Vietnamese voice. Real voices and battery use are untested.
 
+## Settings that can be on or off
+Battery saver, Wi-Fi, Bluetooth, Do not disturb, dark mode, airplane mode, mobile data, location, auto-rotate and NFC are set and read
+directly (`Switch`), without a model and without opening Settings. The shell user runs a fixed command for each, through Shizuku. Code
+reads the setting again before it says that it is on or off. When the phone didn't take it, the request goes through Settings as before.
+
+The words are in one file for each language (`resources/words`), and `Dictionary` looks a request up as a whole. The names of settings become "_",
+words that say nothing go, and what is left has to be in a file: "turn on tiết kiệm pin" is "turn on _", and of "turn off Wi-Fi at 10 pm" too much is left, so
+that still goes to the model. In Setup the user chooses the languages they speak, and adds their own names for settings (`Speaking`). Each
+language is one more recogniser that hears every spoken setting, and its file is used for typed requests too.
+
 ## Working inside other apps
 `task/` gives Gemma a goal and no steps for the app. Each round it gets the goal, its last actions and the current screen as a
 numbered list, and chooses one action. It also says what it expects to see, so a wrong turn shows up in the next round.
@@ -89,8 +99,26 @@ Installing an app is a last tap for the user, like booking.
 
 A lookup asks something an app can show, such as today's schedule. On each screen Gemma is first asked whether the answer is there
 already, Then code reads the page down to its end
-and joins the parts, and Gemma answers from all of it at once. A lookup only looks: rows with a switch, buttons that end a task and text fields
-that aren't a search are blocked for both models. An installed web app (WebAPK) shows its pages in a browser's window, so that browser's window counts as the app's.
+and joins the parts, and Gemma answers from all of it at once. A question ("is Do not disturb on") is always a lookup, whatever the model calls it. A lookup only looks: rows with a switch anywhere in them, buttons that end a task and text fields
+that aren't a search are blocked for both models. In other tasks such a row may open a page, unless it calls itself a switch, and if the tap switched it after all, Agent stops and says so. An installed web app (WebAPK) shows its pages in a browser's window, so that browser's window counts as the app's.
+
+**Ways that worked.** When a task ends right, Agent remembers what it opened on the way (`Trail`, `Trails`), and next time code goes that way
+without asking Gemma. It isn't a replay of taps: `Walk` still runs, and the known line only stands in for the question "which line leads there?".
+- The line has to be there exactly once, by its name and, apart from numbers, its whole text. Otherwise the app has changed: `Walk` waits once,
+  scrolls as far down as the line stood before, and then asks Gemma. What Gemma chooses replaces that step. `Guard` checks every tap as before.
+- For a look-up, Gemma isn't asked for the answer before the last page of the way. The answer itself is always read anew.
+- A ride and an order remember the way into the service, never the place, the dish, a price or the last button. Any other goal goes by its words
+  without the day. A line with a date or a time ends what is remembered.
+- The same request, word for word, isn't read again either (`Reading`), so Gemma can load while Agent is already on its way.
+- Of several searches in one field, only the one that found something is remembered.
+- What Gemini finds after Gemma gave up is remembered too, so the next time it stays on the phone.
+- A way that no longer leads anywhere is forgotten. An answer can also be wrong without Agent noticing, so the page of a task has "Find another
+  way", which forgets it. Clearing the history forgets all of them.
+- Requests and lines are kept only as marks (SHA-256 with a secret made on the phone), because they can name people. How a request was understood is kept as places in the
+  request, without its words. At most 200 ways.
+
+On the Fold (Dec 28), "What Android version does my phone have" took 16.1 s and 7 questions the first time, and 13.6 s and 3 questions the second time. That was
+before the same request was kept, which isn't tested on the phone yet.
 
 Every question is a fresh conversation. The probes `screen` and `walk` save screens and try the questions on them without touching an app.
 
@@ -164,9 +192,14 @@ service. Still to watch:
 1. Speech to text on the phone, in Vietnamese and English (`Speech`).
 2. Fixed patterns for apps, timers, alarms, calls and the flashlight (`Commands`), carried out by `Actions`. A command must
    match as a whole. Calls stop at the dialer.
-3. Otherwise Gemma E2B on the GPU hears the original audio, with fixed rules as its system prompt. The patterns read what it
-   heard before its own details are used (`Reply`). E4B stays for recaps.
-4. Hard requests go to Gemini through agy. Not connected yet.
+3. Each recogniser knows one language, so of "turn on tiết kiệm pin" one hears "Turn on" and the other "tiết kiệm pin". `Ears` joins such
+   halves. A setting is only switched when no recogniser heard more than that: of "turn off Wi-Fi at ten pm" one of them lost the time without a
+   trace. A name and a state alone ("tiết kiệm pin on") are no command when spoken, because that is what is left of a question.
+4. Otherwise, unless the words name an app or are a question that Agent answers itself, Gemma E2B hears the original recording. The model
+   loads on the NPU for this and closes again, and the part that listens runs on the CPU. What it writes down goes through the same
+   checks, and it has to hold the verb: on the Fold Gemma lost "tắt" from "tắt dark mode" and said "on".
+   To test: `--ez clips true` for `TaskService` hears the WAV files in the app's `files/test` folder and carries out nothing.
+5. Hard requests go to Gemini through agy. Not connected yet.
 
 The same 20 computer-voiced commands on the Fold, 24 December:
 

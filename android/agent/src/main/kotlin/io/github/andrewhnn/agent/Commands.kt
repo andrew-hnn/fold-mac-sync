@@ -11,6 +11,8 @@ sealed interface Command {
     data class Alarm(val hour: Int, val minute: Int, val tomorrow: Boolean = false) : Command
     data class Call(val name: String) : Command
     data class Flashlight(val on: Boolean) : Command
+    /** Turns a setting [on] or off, or only says how it is when [on] is null. */
+    data class Set(val switch: Switch, val on: Boolean?) : Command
 }
 
 /**
@@ -21,6 +23,7 @@ object Commands {
     fun match(text: String, apps: Collection<String>): Command? {
         val s = normalize(text)
         light(s)?.let { return it }
+        Words.now.command(s)?.let { return it }
         timer(s)?.let { return it }
         alarm(s)?.let { return it }
         OPEN.matchEntire(s)?.let { m -> app(m.groupValues[1], apps)?.let { return Command.OpenApp(it) } }
@@ -41,6 +44,9 @@ object Commands {
         LIGHT_OFF.matches(s) -> Command.Flashlight(false)
         else -> null
     }
+
+    /** The simple command in [text] that sets or reads one setting. The words for it are in the [Dictionary]. */
+    fun setting(text: String): Command.Set? = Words.now.command(normalize(text))
 
     // Timers
 
@@ -116,7 +122,7 @@ object Commands {
         return labels.filter { distance(key(it), key) <= allowed }.singleOrNull()
     }
 
-    private fun plain(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}"), "").replace('đ', 'd')
+    internal fun plain(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}"), "").replace('đ', 'd')
     private fun words(s: String) = plain(s).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
     private fun key(s: String) = words(s).joinToString("")
 

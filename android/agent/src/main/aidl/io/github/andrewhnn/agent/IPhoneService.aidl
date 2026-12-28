@@ -2,8 +2,8 @@ package io.github.andrewhnn.agent;
 
 /** Reads and touches the phone as the shell user. Only these actions, no free commands. A display is 0 for the real screen, or one from hide(). */
 interface IPhoneService {
-    /** All windows on the display as one JSON tree, see Node. Throws IllegalStateException when there is nothing to read. */
-    String screen(int display) = 1;
+    /** All windows on the display as one JSON tree, see Node, in the form of Packed. Throws IllegalStateException when there is nothing to read. */
+    byte[] screen(int display) = 1;
     void tap(int display, int x, int y) = 2;
     void swipe(int display, int x1, int y1, int x2, int y2, int ms) = 3;
     /** Replaces the text of the field at this point and presses its Enter when asked to, which can send it. False when there is no field. */
@@ -43,6 +43,11 @@ interface IPhoneService {
     String functions() = 11;
     /** Runs one with JSON arguments and returns its JSON result. */
     String call(String app, String id, String arguments) = 12;
+
+    /** Turns a setting, the name of a Switch, on or off. */
+    void turn(String setting, boolean on) = 20;
+    /** 1 when that setting is on, 0 when it is off, -1 when the phone doesn't say. */
+    int state(String setting) = 21;
 
     /** Shizuku calls this to end the process. */
     void destroy() = 16777114;

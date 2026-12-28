@@ -103,6 +103,8 @@ Expected, to be tested:
 - The hidden screen has a size of its own, so an app can start its page again when it moves to the real screen. Folding the phone restarts it too.
 - Moving: `startActivityFromRecents` with display 0, then `am display move-stack`, then a new launch.
 - Reading: `getWindowsOnAllDisplays` with FLAG_RETRIEVE_INTERACTIVE_WINDOWS, every window in order, because popups are windows too.
+- Touching: a notification that pops up over the place could be opened by a tap. Before each tap and swipe, on either display, the
+  service looks for a small window of another app there, waits up to 8 s for it to go, and touches nothing when it stays (`HiddenScreen.covered`).
 - `input -d <display>`, and the keyboard policy HIDE, so that no keyboard appears on the real screen.
 - An app the user has in front is never taken away. When the user opens the app during a task, that is a takeover, not a failure.
 

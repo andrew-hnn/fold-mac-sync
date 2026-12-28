@@ -59,6 +59,8 @@ private class Asker(
         private set
     private var job: Job? = null
     @Volatile private var enough = false
+    /** A setting that the phone didn't take directly. The page in Settings can still do it. */
+    private var refused: String? = null
     private val prefs = ctx.getSharedPreferences("ask", Context.MODE_PRIVATE)
 
     override fun speak() {
@@ -75,13 +77,21 @@ private class Asker(
             asking = Asking.Thinking
             val voices = Speech.voices(ctx) {}
             if (voices.isEmpty()) return@run trouble("", Missing.SPEECH, "Speech isn’t ready yet", "Download Vietnamese or English in Setup. Typing works already.", "Open setup")
-            val heard = withContext(Dispatchers.IO) {
-                val apps = Actions.apps(ctx)
-                Hearing.understand(ctx, wav, apps, Hearing.hints(ctx, apps), voices)
-            } ?: return@run unheard()
+            val apps = withContext(Dispatchers.IO) { Actions.apps(ctx) }
+            val texts = mutableListOf<List<String>>()
+            val quick = withContext(Dispatchers.IO) { Hearing.understand(ctx, wav, apps, Hearing.hints(ctx, apps), voices, texts = texts) }
+            // Gemma takes seconds, so it only listens when these words lead nowhere.
+            val clear = quick != null && (quick.whole || withContext(Dispatchers.IO) { clear(quick.text) })
+            val heard = (if (clear) quick else runCatching { Hearing.byGemma(ctx, wav, apps, texts) }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: quick) ?: return@run unheard()
             heard.command?.let { act(heard.text, it) } ?: task(heard.text)
         }
     }
+
+    /**
+     * Whether Agent knows what to do with [text]: it names an app, or is a question that Agent answers itself. "Turn on TikTok pin" doesn't
+     * count, because that is how a recogniser hears a setting in the other language.
+     */
+    private fun clear(text: String) = !SWITCHES.containsMatchIn(text) && (Actions.appIn(ctx, text) != null || TaskService.own(ctx, text) || TaskService.choices(ctx, text) != null || Plan.saysRide(text) || Watch.asked(text))
 
     /** A request that was typed or corrected. */
     fun read(text: String) = run {
@@ -89,7 +99,16 @@ private class Asker(
         if (command == null) task(text) else act(text, command)
     }
 
-    private fun act(text: String, command: Command) {
+    private suspend fun act(text: String, command: Command) {
+        if (command is Command.Set) {
+            // Without Shizuku, this and the way through Settings both have to wait for it.
+            when {
+                !Phone.running() -> trouble(text, Missing.SHIZUKU, "Start Shizuku first", "I need it to change the phone’s settings, and it stops when the phone restarts.", "Open Shizuku")
+                Phone.problem() != null -> trouble(text, Missing.PERMISSION, "Allow screen control", "I need it to change the phone’s settings.", "Allow")
+                else -> Actions.set(ctx, command)?.let { done(text, it, stay = true) } ?: also { refused = text; task(text) }
+            }
+            return
+        }
         if (command is Command.Call && !granted(Manifest.permission.READ_CONTACTS)) {
             // The overlay can't ask, so Agent's own page goes on with it.
             askPermission?.invoke(Manifest.permission.READ_CONTACTS) { call(text, command) } ?: open(MainActivity.HOME, text)
@@ -138,7 +157,7 @@ private class Asker(
     }
 
     /** Photos are looked for in Google Photos and mails in Gmail, also when the request doesn't say so. */
-    private fun app(text: String) = if (TaskService.photos(ctx, text)) "Google Photos" else if (TaskService.choices(ctx, text) != null) null else if (TaskService.mails(ctx, text)) "Gmail" else Actions.appIn(ctx, text)?.first
+    private fun app(text: String) = if (TaskService.photos(ctx, text)) "Google Photos" else if (TaskService.choices(ctx, text) != null) null else if (TaskService.mails(ctx, text)) "Gmail" else Actions.appFor(ctx, text)?.first
 
     override fun edit(text: String) {
         asking = when (val now = asking) {
@@ -154,7 +173,8 @@ private class Asker(
         run {
             val text = now.text.trim()
             // A correction can have made it a simple command.
-            withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }?.let { return@run act(text, it) }
+            // One that the phone didn't take directly came back here, and goes through Settings now.
+            withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }?.takeIf { it !is Command.Set || text != refused }?.let { return@run act(text, it) }
             if (now.service != null) return@run if (Gemma.npuReady(ctx)) begin(text) else trouble(text, Missing.PERSON, "I can’t do this one yet", "Gemma reads what ${now.service} says, and it isn’t installed for this phone’s chip.", "Try again")
             if (now.calendar || Plan.saysRide(text) && Agenda.event(text)) {
                 val go = { if (now.calendar) begin(text) else start(text, now) }
@@ -251,6 +271,8 @@ private class Asker(
     }
 
 }
+
+private val SWITCHES = Regex("^(?:please )?(?:turn|switch|enable|disable|bật|tắt)(?![\\p{L}])", RegexOption.IGNORE_CASE)
 
 /** Xanh SM. The user has a tool on the phone that hides Shizuku from it. */
 private val CLOSED = Regex("^(?:xanh|green) ?sm", RegexOption.IGNORE_CASE)

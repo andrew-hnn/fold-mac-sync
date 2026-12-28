@@ -44,6 +44,7 @@ import androidx.core.content.ContextCompat
 import io.github.andrewhnn.agent.task.Ask
 import io.github.andrewhnn.agent.task.Functions
 import io.github.andrewhnn.agent.task.Node
+import io.github.andrewhnn.agent.task.Packed
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.task.Plan
 import io.github.andrewhnn.agent.task.Screen
@@ -133,7 +134,7 @@ fun TestsPage(intent: Intent, modifier: Modifier = Modifier) {
             "screen" -> start { say ->
                 delay(intent.getIntExtra("wait", 8) * 1_000L)
                 val file = File(ctx.getExternalFilesDir("test/screens"), "${System.currentTimeMillis()}.json")
-                Phone.use(ctx) { file.writeText(it.screen(0)) }
+                Phone.use(ctx) { file.writeText(Packed.open(it.screen(0))) }
                 say("Saved ${file.name}")
             }
             // walk: what Gemma would do for --es goal "..." on the saved screens, in their order, without touching any app.
@@ -189,7 +190,7 @@ private suspend fun hidden(ctx: Context, app: String, seconds: Int, say: (String
         for (wait in listOf(3, seconds)) {
             delay(wait * 1_000L)
             val t0 = System.currentTimeMillis()
-            val screen = runCatching { Screen.of(Node.parse(JSONObject(phone.screen(display)))) }
+            val screen = runCatching { Screen.of(Node.parse(JSONObject(Packed.open(phone.screen(display))))) }
             say("After $wait s: ${screen.getOrNull()?.run { "${this.app}, ${items.size} lines" } ?: screen.exceptionOrNull()?.message}, read in ${System.currentTimeMillis() - t0} ms. changed: ${phone.changed(display, 1_000)}")
         }
         say("show: ${phone.show(display)}")
@@ -369,7 +370,7 @@ private fun agy(ctx: Context, say: (String) -> Unit) {
 }
 
 /** WAV clips pushed to the app's files/test folder, in name order. */
-private fun savedClips(ctx: Context): List<ByteArray> =
+internal fun savedClips(ctx: Context): List<ByteArray> =
     File(ctx.getExternalFilesDir(null), "test").listFiles { f -> f.name.endsWith(".wav") }.orEmpty()
         .sortedBy { it.name }.map { it.readBytes() }.ifEmpty { error("No WAV files in the test folder") }
 

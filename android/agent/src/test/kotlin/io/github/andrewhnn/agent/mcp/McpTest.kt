@@ -103,7 +103,7 @@ Some text with `lib_call`.
     }
 
     @Test fun answersAboutTheUsersOwnDay() {
-        val t = Try("""{"id": 4}""", """{}""", """{"ids": [1, 2], "answer": "Two events."}""") { a ->
+        val t = Try("""{"id": 1}""", """{}""", """{"ids": [1, 2], "answer": "Two events."}""") { a ->
             if (a.getString("operation").endsWith("/me")) """GET /v1/members/me -> 200
 {"attributes": {}, "objects": [{"row_key": "$me", "full_name": "Someone"}]}"""
             else """GET /v1/events {"begin": "x"}
@@ -115,6 +115,68 @@ Some text with `lib_call`.
         assertEquals("2026-12-27T00:00:00+07:00 2026-12-27T23:59:59+07:00 $me", "${query["begin"]} ${query["end"]} ${query["user_key"]}")
         // Neither keys nor empty fields use up the model's room.
         assertTrue(t.asked.last(), north !in t.asked.last() && "room" !in t.asked.last() && "updated" !in t.asked.last())
+    }
+
+    @Test fun keepsToTheDayAndTheNextOne() {
+        val events = """{"objects": [${event("South", "2026-12-28T13:00:00Z", "2026-12-28T14:00:00Z")}, ${event("Early", "2026-12-27T01:00:00Z", "2026-12-27T01:30:00Z")}, ${event("North", "2026-12-27T11:00:00Z", "2026-12-27T12:30:00Z")}]}"""
+        fun answer(goal: String, vararg answers: String) = Try(*answers) { a -> if (a.getString("operation").endsWith("/me")) """{"objects": [{"row_key": "$me", "full_name": "Someone"}]}""" else events }.let { it.lookup.answer(goal) to it }
+        // Words such as "next" and "nào" are no name, so nothing is searched for, and code finds the next one.
+        for ((goal, words) in listOf("When is my next class in Library?" to "next class", "lớp tiếp theo của tôi trên Library khi nào" to "lớp tiếp theo")) {
+            val (said, t) = answer(goal, """{"id": 1}""", """{"branch_key": "$words"}""")
+            assertEquals("Answer: Sun 27 Dec 18:00 to 19:30, North", said)
+            // The list of branches takes no day, so it isn't offered.
+            assertTrue(t.asked[0], "Events in a date range" in t.asked[0] && "List branches" !in t.asked[0])
+        }
+        // More words are for the model, which gets what is still to come, in order.
+        val (said, t) = answer("next class at the south branch", """{"id": 1}""", "{}", """{"ids": [2], "answer": ""}""")
+        assertEquals("Answer: Mon 28 Dec 20:00 to 21:00, South", said)
+        assertTrue(t.asked.last(), "Early" !in t.asked.last())
+        val over = Try("""{"id": 1}""", "{}") { a -> if (a.getString("operation").endsWith("/me")) """{"objects": [{"row_key": "$me", "full_name": "Someone"}]}""" else """{"objects": [${event("Early", "2026-12-27T01:00:00Z", "2026-12-27T01:30:00Z")}]}""" }
+        assertEquals("Answer: Nothing is coming up in Library, Sun 27 Dec to Sat 9 Jan.", over.lookup.answer("When is my next class in Library?"))
+        // A look-up that needs a name is only offered when the question can have one, and the service's own name is none.
+        val some = requests + Request("A branch's events", "", "lib_call", JSONObject("""{"operation": "GET /v1/branches/{branch_key}/events", "query": {"begin": "2026-12-24T00:00:00+07:00", "end": "2026-12-24T23:59:59+07:00"}}"""))
+        for ((goal, offered) in listOf("what classes do I have tomorrow in Library" to false, "hôm nay tôi có lớp nào trên Library" to false, "what classes does North have tomorrow" to true)) {
+            val asked = mutableListOf<String>()
+            val calls = mutableListOf<JSONObject>()
+            Lookup("Library", tools, some, "row_key", { _, a -> calls += a; Reply("""{"objects": []}""", false) }, Ask { _, s, _ -> asked += s; if (asked.size == 1) """{"id": 1}""" else """{"branch_key": "Library"}""" }, now = now, zone = zone).answer(goal)
+            assertEquals(goal, offered, "A branch's events" in asked[0])
+            assertTrue(goal, calls.none { it.has("path_params") || it.optJSONObject("query")?.has("branch_key") == true })
+        }
+        // When none of those fits, the others are still there. The service sent South first, and a schedule goes by time.
+        assertEquals("Answer: Sun 27 Dec 08:00 to 08:30, Early", answer("which branches are open today", """{"id": 0}""", """{"id": 2}""", "{}", """{"ids": [1], "answer": ""}""").first)
+    }
+
+    @Test fun readsOnWhenAPageIsShort() {
+        fun ask(pages: List<String>, vararg answers: String): Pair<String?, List<String>> {
+            val marks = mutableListOf<String>()
+            val left = answers.toMutableList()
+            return Lookup("Library", tools, requests, "row_key", { _, a -> marks += a.getJSONObject("query").optString("cursor"); Reply(pages[(marks.size - 1).coerceAtMost(pages.lastIndex)], false) },
+                Ask { _, _, _ -> left.removeAt(0) }, now = now, zone = zone).answer("which classes are there today") to marks
+        }
+        fun page(mark: String?, vararg events: String) = """{"attributes": {"next_cursor": ${mark?.let { "\"$it\"" }}}, "objects": [${events.joinToString()}]}"""
+        val north = event("North", "2026-12-27T11:00:00Z", "2026-12-27T12:30:00Z")
+        assertEquals("Answer: Sun 27 Dec 18:00 to 19:30, North" to listOf("", "a", "b"), ask(listOf(page("a"), page("b"), page(null, north)), """{"id": 1}""", "{}", """{"ids": [1], "answer": ""}"""))
+        assertEquals("Answer: Library has nothing for that, Sun 27 Dec." to listOf("", "a"), ask(listOf(page("a"), page(null)), """{"id": 1}""", "{}"))
+        // Nothing yet isn't nothing.
+        assertTrue(ask(listOf(page("a")), """{"id": 1}""", "{}").let { (said, marks) -> "There is more" in said!! && marks.size == 6 })
+    }
+
+    @Test fun knowsTheUserFromTheSignIn() {
+        fun part(json: String) = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray())
+        val token = "${part("{}")}.${part("""{"sub": "$me", "scp": ["events:read"]}""")}.x"
+        assertEquals(listOf(me, "", "", ""), listOf(token, "opaque", "a.b.c", "").map(OAuth::subject))
+        // The service refuses to show the account.
+        fun ask(own: String): Pair<String?, List<JSONObject>> {
+            val calls = mutableListOf<JSONObject>()
+            val left = mutableListOf("""{"id": 1}""", "{}")
+            val said = Lookup("Library", tools, requests, "row_key", { _, a -> calls += JSONObject(a.toString()); if (a.getString("operation").endsWith("/me")) Reply("Not for this app", true) else Reply("""{"objects": []}""", false) },
+                Ask { _, _, _ -> left.removeAt(0) }, now = now, zone = zone, me = { own }).answer("do I have events tomorrow")
+            return said to calls
+        }
+        val (said, calls) = ask(OAuth.subject(token))
+        assertEquals("Answer: Library has nothing for that, Mon 28 Dec.", said)
+        assertEquals(me, calls.last().getJSONObject("query").getString("user_key"))
+        assertEquals("Answer: Library doesn't tell Agent which user you are, so I can't look up what is yours.", ask("").first)
     }
 
     @Test fun findsAKeyByItsName() {
@@ -138,7 +200,7 @@ Some text with `lib_call`.
         assertEquals("Answer: I found nothing about that in what Library gave me.", t.lookup.answer("Which branches are open?"))
         assertEquals("""{"page_size":20,"status":"Open"}""", t.calls[0].getJSONObject("query").let { q -> JSONObject().apply { q.keys().asSequence().sorted().forEach { put(it, q.get(it)) } } }.toString())
         assertEquals(null, Try("""{"id": 0}""") { error("no call") }.lookup.answer("Close the branch"))
-        assertEquals("Answer: Library has nothing for that, Mon 28 Dec.", Try("""{"id": 4}""", "{}") { """{"objects": []}""" }.lookup.answer("events tomorrow"))
+        assertEquals("Answer: Library has nothing for that, Mon 28 Dec.", Try("""{"id": 1}""", "{}") { """{"objects": []}""" }.lookup.answer("events tomorrow"))
     }
 
     @Test fun neverRunsAChange() {
