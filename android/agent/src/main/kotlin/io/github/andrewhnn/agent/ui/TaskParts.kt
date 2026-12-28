@@ -50,7 +50,7 @@ interface TaskActions {
     fun allow(yes: Boolean)
     /** Answers a [Outcome.Question]. Agent starts again with the answer. */
     fun answer(work: Work, answer: String, remember: Boolean)
-    fun again(goal: String)
+    fun again(work: Work)
     /** Forgets the way that Agent took for [work], and does it again. */
     fun afresh(work: Work)
 }

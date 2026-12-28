@@ -32,6 +32,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -43,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.andrewhnn.agent.assistant.WakeService
 import io.github.andrewhnn.agent.chat.Chat
+import io.github.andrewhnn.agent.chat.Request
 import io.github.andrewhnn.agent.glance.GlanceWidget
 import io.github.andrewhnn.agent.mcp.Change
 import io.github.andrewhnn.agent.mcp.ConnectService
@@ -115,7 +117,7 @@ class MainActivity : ComponentActivity() {
         /** The extra that names the page to open. */
         const val PAGE = "page"
         /** A request that waits until the user is back on the first page. Not an extra: any app can send those, and a simple command runs at once. */
-        var request: String? = null
+        var request: Request? = null
         const val HOME = "home"
         const val TASK = "task"
         const val CHAT = "chat"
@@ -148,8 +150,8 @@ private fun Pages(intent: Intent) {
     var shown by rememberSaveable { mutableStateOf<Long?>(null) }
     /** The card for a new request. The words are null when it listens. */
     var asking by rememberSaveable { mutableStateOf(false) }
-    var typed by rememberSaveable { mutableStateOf<String?>(null) }
-    var request by rememberSaveable { mutableStateOf<String?>(null) }
+    var typed by rememberSaveable(stateSaver = REQUEST) { mutableStateOf<Request?>(null) }
+    var request by rememberSaveable(stateSaver = REQUEST) { mutableStateOf<Request?>(null) }
 
     LaunchedEffect(intent) {
         if (intent.hasExtra("probe") && intent.component?.className.orEmpty().endsWith(".Probe")) page = MainActivity.TESTS
@@ -178,10 +180,11 @@ private fun Pages(intent: Intent) {
     val scope = rememberCoroutineScope()
 
     val on = object : HomeActions, ChatActions {
-        override fun ask(text: String) { typed = text; asking = true }
+        override fun ask(text: String) = ask(Request(text))
+        private fun ask(what: Request) { typed = what; asking = true }
         override fun speak() { typed = null; asking = true }
-        override fun again(goal: String) = ask(goal)
-        override fun afresh(work: Work) { Trails.forget(ctx, work.trail); ask(work.goal) }
+        override fun again(work: Work) = ask(Request(work.goal, local = work.local, phone = work.local, ready = true))
+        override fun afresh(work: Work) { Trails.forget(ctx, work.trail); again(work) }
         override fun stop() = TaskService.stop(ctx)
         override fun allow(yes: Boolean) = TaskService.answer(ctx, yes)
         override fun open(work: Work) { if (work.parked) TaskService.open(ctx) else Actions.run(ctx, Command.OpenApp(work.app)) }
@@ -189,22 +192,22 @@ private fun Pages(intent: Intent) {
             val question = work.outcome as? Outcome.Question ?: return
             if (remember) Profile.set(ctx, (Profile.get(ctx) + "\n" + question.remembered(answer)).trim())
             val goal = question.answered(work.goal, answer)
-            TaskService.begin(ctx, goal)
-            if (page == MainActivity.CHAT) Chat.follow(ctx, Pick.of(answer)?.name ?: answer, goal)
+            Chat.follow(ctx, Pick.of(answer)?.name ?: answer, goal, work.local)
+            TaskService.begin(ctx, goal, work.local)
             shown = null
         }
         override fun showWork() { shown = null; page = MainActivity.TASK }
         override fun show(entry: Entry) { shown = entry.time; page = MainActivity.TASK }
         override fun openWatch(watch: Watching) { WatchService.open(ctx, watch.id) }
         override fun stopWatching() { WatchService.stop(ctx) }
-        override fun stopAsking() = AgyService.stop(ctx)
+        override fun stopAsking() = Chat.stop(ctx)
         override fun recall() { page = MainActivity.RECALL }
-        override fun chat() { page = MainActivity.CHAT }
-        override fun send(text: String) { scope.launch { if (!Chat.send(ctx, text)) ask(text) } }
+        override fun chat() { Chat.rest(ctx); page = MainActivity.CHAT }
+        override fun send(text: String) { scope.launch { Chat.send(ctx, text)?.let { ask(it) } } }
         override fun gemini(text: String) = Chat.ask(ctx, text)
         override fun signIn() { page = MainActivity.SIGN_IN }
         override fun link(address: String) = ctx.go(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
-        override fun new() = Chat.clear(ctx)
+        override fun new() = Chat.new(ctx)
         override fun about() { page = MainActivity.ABOUT }
         override fun setup() { page = MainActivity.SETUP }
     }
@@ -230,7 +233,9 @@ private fun Pages(intent: Intent) {
         entry(id)?.let { kept[0] = it }
         val entry = kept[0]
         val what = entry?.work ?: work
-        if (what.goal.isNotEmpty()) TaskPage(what, on, back, entry?.let { { History.remove(ctx, it.time); shown = null; page = MainActivity.HOME } }, modifier)
+        // The task that runs or ran last belongs to the session in use.
+        val chat: (() -> Unit)? = if (entry == null) ({ page = MainActivity.CHAT }) else ({ Chat.open(ctx, entry); page = MainActivity.CHAT }).takeIf { remember(entry.time, talk) { Chat.has(entry) } }
+        if (what.goal.isNotEmpty()) TaskPage(what, on, back, entry?.let { { History.remove(ctx, it.time); Chat.remove(ctx, it); shown = null; page = MainActivity.HOME } }, chat, modifier)
     }
 
     // The first page and Setup are as the user left them when they come back from a page behind them.
@@ -267,12 +272,15 @@ private fun Pages(intent: Intent) {
         if (asking) {
             key(typed) { AskSheet(
                 typed, onClose = { asking = false },
-                onStarted = { goal -> asking = false; if (page == MainActivity.CHAT) Chat.follow(ctx, goal, goal) else on.showWork() },
+                onStarted = { asking = false; if (page != MainActivity.CHAT) on.showWork() }, chat = page == MainActivity.CHAT,
                 askPermission = { name, next -> then = next; permission.launch(name) },
             ) }
         }
     }
 }
+
+/** Keeps a request while Android recreates the page. A setting that it names is found again from its words. */
+private val REQUEST = listSaver<Request?, Any>({ r -> if (r == null) emptyList() else listOf(r.text, r.asked, r.sure, r.local, r.phone, r.ready) }, { l -> if (l.isEmpty()) null else Request(l[0] as String, l[1] as String, l[2] as Boolean, l[3] as Boolean, l[4] as Boolean, l[5] as Boolean) })
 
 /** What Setup found the last time, so that its page is right from the start. */
 private var lastSetup = Setup()

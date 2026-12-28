@@ -191,23 +191,37 @@ Every question is a fresh conversation. The probes `screen` and `walk` save scre
 `chat/` takes a message and finds out who answers it (`Follow.way`, plain code):
 - A simple command runs at once (`Commands`).
 - Questions about the user's calendar, photos, mails, services and what was on the screen are Agent's own (`TaskService.own`), and none of them gets into Gemini's
-  conversation. Only "Let Gemini help" hands a service's question, without its names, to a separate run of agy. "And on Friday?" after
-  one of them is one too: it asks the same again with the other day (`Follow.again`). Those that lack a permission or Shizuku go to the card, which asks for it.
+  conversation. Only "Let Gemini help" hands a service's question, without its names, to a separate run of agy. Those that lack a permission or Shizuku go to the card, which asks for it.
 - A request that several apps can do goes to the card as well, to choose one.
 - A ride, a watch, a question about the phone itself (`Actions.appFor` takes Settings) or anything in a named app goes through the card for a new request, which says what Google gets. "What is Spotify?" asks about
   the app itself, so it isn't one of these.
 - Everything else goes to Gemini, one question at a time. agy keeps the conversation by its id, so follow-ups work. It only ever has
   Gemini's own turns: nothing that was answered on the phone, and not "About you".
 
-`Stream` shows the answer while agy writes it. Each answer says who gave it. Any other follow-up to an answer from the phone, such as "and
-Minh?", has to be a whole question, or Gemini gets it. "New chat" and clearing the history in Setup delete the chat from
-the phone; Google keeps what it got by its own rules. agy can search the web, but Agent's rules in its settings (`Agy.DENIED`) keep it from running commands, touching files and opening addresses, in every mode.
+`Stream` shows the answer while agy writes it. Each answer says who gave it. Clearing the history in Setup deletes every session from
+the phone, and removing an entry deletes its turn; Google keeps what it got by its own rules. agy can search the web, but Agent's rules in its settings (`Agy.DENIED`) keep it from running commands, touching files and opening addresses, in every mode.
 To test Gemini's part without the screen: `adb shell setprop log.tag.AgentProbe DEBUG`, then `am start-foreground-service -n
 io.github.andrewhnn.agent/.AgyService -a ask --es question "..."` and read the log tag `AgentProbe`. `--es conversation <id>` asks on, and `-a stop` stops it.
 Such a test leaves nothing in the chat.
 On the Fold on 26 December the first words came after 5 s, or 10 s with a web search. The rules refused writing a file, running
 `ls` and reading a file there; opening an address wasn't tried, because Gemini said it has no tool for it. The calendar from the chat isn't tested there yet.
 Neither are questions about the memory of the screen, see `Recollect` above.
+
+### Sessions
+Everything the user asks is a turn of a session (`Talk`, kept by `Talks` in `chat.json`): from the chat, the first page and the assistant's card, by voice or typed,
+whether it was a setting, a task or a question. "New chat" begins an empty one. A request from outside the chat begins one when the session wasn't used for 30 minutes
+(`Talks.PAUSE_MS`), and the chat itself goes on with the one it shows. The list on the first page stays as it is; "Ask on" on an entry's page leads back to its session, with Gemini's conversation. The newest 400 turns are kept.
+
+A new request is first looked at alone, so simple commands take no longer than before. Only one that isn't a command is read as a follow-up (`Refer`):
+1. Code knows the usual ones: "turn it off again" and "is it still on" after a setting or the flashlight, "Bluetooth too", "again", another day, the answer to a question of Agent's, "the second one" from its
+   list. A spoken one counts only when no recogniser heard more than that, as with every setting (`Ears`).
+2. When the words point back ("there", "and Minh?", "the cheaper one") and the last turn was done on the phone, or the request is for the phone, Gemma reads the newest turns that fit in about
+   5,000 characters and writes one whole request. It has to load for that. What it wrote shows on the card or under the answer.
+
+Only the whole request goes on, never the session. What repeats an action or comes from Gemma waits for a tap on the card, also when it is a simple command; only questions that Agent answers itself run at once.
+Gemini never gets what was only on the phone: code compares the words (`Refer.read`). Those that come from an answer of the phone, or from a private question, make the request `local`, and then Gemma works alone
+(`Work.local`, kept in the history too). A general question that goes back to the phone's own turns isn't sent; Agent says so and asks for a whole question. In a chat where the last answer is Gemini's, a general follow-up
+goes to Gemini, which doesn't know what the phone answered before. None of this has run on a phone yet.
 
 ## Photos
 "Photos of me on December 10" goes to the search inside Google Photos, which knows the user's faces and places. Google removed

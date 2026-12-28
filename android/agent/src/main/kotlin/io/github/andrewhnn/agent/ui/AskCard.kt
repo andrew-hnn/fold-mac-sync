@@ -41,9 +41,10 @@ sealed interface Asking {
     /** [level] is how loud it is now, from 0 to 1. */
     data class Listening(val level: Float = 0f) : Asking
     data object Thinking : Asking
-    /** More than a simple command. [app] is the app it names, or null. [first] is true until a first task was given to Gemini. [here] is true when it stays on the phone, [local] when Gemma tries it there first, [calendar] when the answer is in the calendar, [photos] when it is in Google Photos, [memory] when it was on the screen, and [service] names the services that are asked. [choices] are the apps that can do it alike, when it names none. */
+    /** More than a simple command. [app] is the app it names, or null. [first] is true until a first task was given to Gemini. [here] is true when it stays on the phone, [local] when Gemma tries it there first, [calendar] when the answer is in the calendar, [photos] when it is in Google Photos, [memory] when it was on the screen, and [service] names the services that are asked. [choices] are the apps that can do it alike, when it names none. [simple] is true for a command that Agent does at once after the tap, and [kept] when it goes back to something that Gemini doesn't get. */
     data class Task(val text: String, val app: String?, val watch: Boolean = false, val first: Boolean = false, val here: Boolean = false, val local: Boolean = false, val calendar: Boolean = false, val photos: Boolean = false, val checking: Boolean = false,
-        val choices: Pair<Purpose, List<String>>? = null, val service: String? = null, val finder: Boolean = false, val memory: Boolean = false) : Asking
+        val choices: Pair<Purpose, List<String>>? = null, val service: String? = null, val finder: Boolean = false, val memory: Boolean = false,
+        val simple: Boolean = false, val kept: Boolean = false) : Asking
     data class Done(val text: String, val did: String) : Asking
     /** Something is missing. [fix] is the button that helps, and [text] can be corrected. */
     data class Trouble(val text: String, val title: String, val why: String, val fix: String, val kind: Missing) : Asking
@@ -101,10 +102,12 @@ private fun Asked(asking: Asking, on: AskActions) {
                     Group(choices.first.question) { for (app in choices.second) Line(app, back = look.pane, onClick = { if (!asking.checking) on.choose(app) }) { Icon(Icons.Next, null, Modifier.size(18.dp), tint = look.soft) } }
                     Words(if (asking.here) "What the app shows stays on this phone." else if (asking.local) "I work in it on this phone first. Only if Gemini has to take over, Google gets the text on the app’s screens and your About you." else "Gemini works in it. Google gets the text on the app’s screens and your About you.", color = look.soft)
                 }
+                asking.simple -> Words("Is this what you mean? I do it on this phone when you tap Start.", color = look.soft)
                 asking.memory -> Words("I look through what I remember of your screen. It stays on this phone.", color = look.soft)
                 asking.service != null -> Words("I ask ${asking.service}. Gemma reads the answer on this phone." + if (asking.finder) " If no ready look-up fits, Google gets your question with the names taken out, never the answer." else "", color = look.soft)
                 asking.calendar -> Words("I look in your calendar. What it says stays on this phone.", color = look.soft)
                 asking.photos -> Words("I search in Google Photos and leave the results open for you. Google Photos gets the search, and nothing else goes to Google.", color = look.soft)
+                asking.app == null && asking.kept -> Words("This goes back to something I did or answered on your phone, and Gemini doesn’t get that. Add an app’s name to work in it, or ask it as a new question.", color = look.soft)
                 asking.app == null -> Words("I don’t see an app in this. Add its name to work in it, or ask Gemini. Google then gets this question.", color = look.soft)
                 asking.here -> Words("Gemma does this one. What ${asking.app} shows stays on this phone." +
                     if (asking.watch) " Agent then watches ${asking.app} while the screen is on." else "", color = look.soft)
@@ -122,7 +125,7 @@ private fun Asked(asking: Asking, on: AskActions) {
             Buttons {
                 Pill("Cancel", on::close, Modifier.weight(1f), Kind.PLAIN)
                 // A tap on an app starts it.
-                if (choices != null) {} else if (asking.app == null && !asking.calendar && !asking.memory && asking.service == null) Pill("Ask Gemini", on::askGemini, Modifier.weight(1f), enabled = !asking.checking && asking.text.isNotBlank())
+                if (choices != null) {} else if (asking.app == null && !asking.simple && !asking.calendar && !asking.memory && asking.service == null) Pill("Ask Gemini", on::askGemini, Modifier.weight(1f), enabled = !asking.checking && !asking.kept && asking.text.isNotBlank())
                 else Pill(if (asking.checking) "Checking…" else "Start", on::start, Modifier.weight(1f), enabled = !asking.checking)
             }
         }

@@ -27,13 +27,16 @@ object Commands {
         timer(s)?.let { return it }
         alarm(s)?.let { return it }
         OPEN.matchEntire(s)?.let { m -> app(m.groupValues[1], apps)?.let { return Command.OpenApp(it) } }
-        CALL.matchEntire(s)?.let { return Command.Call(it.groupValues[1]) }
+        CALL.matchEntire(s)?.groupValues?.get(1)?.takeUnless(SOMEONE::matches)?.let { return Command.Call(it) }
         return null
     }
 
     private val OPEN = Regex("(?:mở|vào|bật|khởi động|open|launch|start|go to)(?: ứng dụng| app| the)? (.+?)(?: app| lên)?")
     // "họ cho" is how the Fold hears "gọi cho". Calls stop at the dialer, so a wrong guess does no harm.
     private val CALL = Regex("(?:gọi điện cho|gọi điện|gọi cho|họ cho|gọi|call|phone|ring) (.+)")
+
+    /** Who that is was said before, see [io.github.andrewhnn.agent.chat.Refer]. */
+    private val SOMEONE = Regex("(?:her|him|them|it|that|this|nó|họ|(?:anh|chị|cô|em|ông|bà|người|số) (?:ấy|đó|này)|back|lại)(?: (?:back|again|lại))?")
 
     private const val LIGHT = "(?:đèn pin|đèn flash|(?:the |my )?(?:flashlight|torch))"
     private val LIGHT_ON = Regex("(?:bật|mở|turn on|switch on) $LIGHT|turn $LIGHT on")

@@ -28,7 +28,7 @@ object Ears {
     }
 
     /** Whether [text] has a time, a condition or a second wish next to the name of a setting. */
-    private fun more(text: String) = Words.now.more(Commands.normalize(text))
+    fun more(text: String) = Words.now.more(Commands.normalize(text))
     /** "Bluetooth off" typed is a wish. Spoken, it can be all that is left of a question. */
     private fun bare(text: String) = Words.now.bare(Commands.normalize(text))
 

@@ -55,7 +55,7 @@ interface ChatActions : TaskActions {
     fun stopAsking()
     fun signIn()
     fun link(address: String)
-    /** Begins an empty chat. */
+    /** Begins an empty chat. The one before stays under Today. */
     fun new()
 }
 
@@ -84,7 +84,7 @@ fun ChatPage(talk: Talk?, now: Work, on: ChatActions, onBack: () -> Unit, modifi
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             Field(text, { text = it }, "Ask or tell Agent", Modifier.weight(1f).heightIn(min = 64.dp), look.card, onDone = send)
             val (icon, label, act) = when {
-                waiting || ending && text.isBlank() -> Triple(Icons.Stop, "Stop Gemini", { if (waiting) on.stopAsking() })
+                waiting || ending && text.isBlank() -> Triple(Icons.Stop, "Stop", { if (waiting) on.stopAsking() })
                 text.isBlank() -> Triple(Icons.Mic, "Speak", { on.speak() })
                 else -> Triple(Icons.Send, "Send", send)
             }
@@ -113,6 +113,8 @@ private fun TurnRow(turn: Turn, now: Work, on: ChatActions, modifier: Modifier) 
             else -> Column(Modifier.padding(horizontal = 8.dp), Arrangement.spacedBy(10.dp)) {
                 SelectionContainer { Words(work.outcome.said(), color = if (work.outcome is Outcome.Failed && work.outcome != Outcome.STOPPED) look.bad else look.ink) }
                 From(Icons.Phone, "On this phone")
+                // What Agent made of a follow-up, so that a wrong guess shows.
+                if (work.goal != turn.asked) Words("I took it as “${work.goal}”", Type.small, look.soft)
             }
         }
     }
@@ -123,7 +125,7 @@ private fun Gemini(turn: Turn, on: ChatActions) {
     val look = LocalLook.current
     Column(Modifier.padding(horizontal = 8.dp).semantics { if (turn.done) liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(10.dp)) {
         if (turn.text.isNotEmpty()) SelectionContainer { Answer(turn.text) }
-        if (!turn.done) From(null, if (turn.looking) "Gemini is looking it up" else if (turn.text.isEmpty()) "Gemini is thinking" else "Gemini is writing")
+        if (!turn.done) From(null, if (turn.reading) "Reading what you said before, on this phone" else if (turn.looking) "Gemini is looking it up" else if (turn.text.isEmpty()) "Gemini is thinking" else "Gemini is writing")
         else {
             Links(turn.text, onClick = on::link)
             turn.trouble?.let { why ->
@@ -183,6 +185,7 @@ private fun Hello(use: (String) -> Unit) {
         for ((icon, what) in listOf(
             Icons.Cloud to "Gemini answers general questions, so Google gets those messages.",
             Icons.Phone to "Agent itself does timers and calls, and looks in your calendar, photos and mails. Gemini doesn’t get those.",
+            Icons.Chat to "Ask on with “and tomorrow?” or “turn it off again”. What you ask by voice and on the first page is here too. After 30 minutes, a request from there begins a new chat.",
         )) Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(icon, null, Modifier.size(22.dp), tint = LocalLook.current.main)
             Words(what, modifier = Modifier.weight(1f))

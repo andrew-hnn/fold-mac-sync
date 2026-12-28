@@ -134,7 +134,7 @@ class TaskService : Service() {
         val old = job?.takeIf { waiting || ended }
         val fresh = job == null || old != null
         if (old != null && Work.now.value.parked && !quiet) History.add(this, Work.now.value.copy(parked = false))
-        if (fresh) { waiting = false; ended = false; dismissed = false; Work.update { Work(goal) } }
+        if (fresh) { waiting = false; ended = false; dismissed = false; Work.update { Work(goal, local = intent?.getBooleanExtra(LOCAL, false) ?: false) } }
         startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         if (!fresh) return START_NOT_STICKY
         while (opened.tryReceive().isSuccess) { /* A tap on Open was for the last task. */ }
@@ -237,7 +237,7 @@ class TaskService : Service() {
                 val change = if (service.changes) Services.change(this, service, ask, { text -> close(); loaded = lazy { Gemma.openNpu(this, small = true) }; runBlocking(task) { confirm(text) } }, ::say) else null
                 val ways = listOf(lookup::answer) + listOfNotNull(change).map { it::make }
                 for (way in if (Change.question(goal)) ways else ways.reversed()) way(goal)?.let { return it }
-                if (!service.gemini || !Agy.signedIn(this) || stopped) continue
+                if (!service.gemini || Work.now.value.local || !Agy.signedIn(this) || stopped) continue
                 val names = Names(goal, ask)
                 if (!names.sure) continue
                 // Gemma and Gemini's tool don't fit in memory together.
@@ -557,7 +557,7 @@ class TaskService : Service() {
         val (label, packageName) = Actions.appFor(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
         Phone.problem()?.let { return it }
         // Whoever started it.
-        if (Actions.personal(this, packageName) || here(this, goal)) return "What $label shows stays on this phone, so Gemini doesn't work in it."
+        if (Work.now.value.local || Actions.personal(this, packageName) || here(this, goal)) return "What $label shows stays on this phone, so Gemini doesn't work in it."
         if (!Agy.signedIn(this)) return "Sign in to Gemini in Agent first."
         // So that Gemini only gets the lines that fit. The model is gone again before agy starts.
         if (Profile.unsorted(this) && Gemma.npuReady(this)) runCatching {
@@ -671,6 +671,7 @@ class TaskService : Service() {
         /** For phone tests: `am start-foreground-service -n <package>/.task.TaskService --es goal "..." --ez small true --ez npu true --ez quiet true`. */
         private const val QUIET = "quiet"
         private const val FALLBACK = "fallback"
+        private const val LOCAL = "local"
         /** Asks about the saved pages instead, as the `pages` probe does: `--es pages real,form,line,way`. */
         private const val PAGES = "pages"
         /** Only translates these lines, for tests: `--es words "Chọn điểm đón|mì xào"`. */
@@ -729,10 +730,10 @@ class TaskService : Service() {
         /** Whether Agent answers [goal] in a way of its own, without a model working in an app. None of what it finds goes to Gemini. */
         fun own(ctx: Context, goal: String) = photos(ctx, goal) || mails(ctx, goal) || memory(ctx, goal) || calendar(ctx, goal) || services(ctx, goal).isNotEmpty()
 
-        /** Starts the task with Gemma on the phone. Gemini only gets it when Gemma finds nothing, or isn't on this phone. */
-        fun begin(ctx: Context, goal: String) {
-            val here = here(ctx, goal)
-            if (here || Gemma.npuReady(ctx)) start(ctx, goal, small = true, npu = true, fallback = !here) else startGemini(ctx, goal, AGY_MODEL)
+        /** Starts the task with Gemma on the phone. Gemini only gets it when Gemma finds nothing, or isn't on this phone, and never when the [goal] holds something [local], see [Work.local]. */
+        fun begin(ctx: Context, goal: String, local: Boolean = false) {
+            val here = local || here(ctx, goal)
+            if (here || Gemma.npuReady(ctx)) start(ctx, goal, small = true, npu = true, fallback = !here, local = local) else startGemini(ctx, goal, AGY_MODEL)
         }
 
         /** Gives the task to Gemini. An empty [model] is agy's own choice. */
@@ -740,7 +741,7 @@ class TaskService : Service() {
             Intent(ctx, TaskService::class.java).putExtra(GOAL, goal).putExtra(GEMINI, model))
 
         /** [thinking] is how many tokens the model may think before each step. */
-        fun start(ctx: Context, goal: String, small: Boolean = false, thinking: Int = 0, npu: Boolean = false, fallback: Boolean = false) = ContextCompat.startForegroundService(ctx,
-            Intent(ctx, TaskService::class.java).putExtra(GOAL, goal).putExtra(SMALL, small).putExtra(THINKING, thinking).putExtra(NPU, npu).putExtra(FALLBACK, fallback))
+        fun start(ctx: Context, goal: String, small: Boolean = false, thinking: Int = 0, npu: Boolean = false, fallback: Boolean = false, local: Boolean = false) = ContextCompat.startForegroundService(ctx,
+            Intent(ctx, TaskService::class.java).putExtra(GOAL, goal).putExtra(SMALL, small).putExtra(THINKING, thinking).putExtra(NPU, npu).putExtra(FALLBACK, fallback).putExtra(LOCAL, local))
     }
 }

@@ -59,7 +59,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
             setContent {
                 val time = opened.intValue
                 // Each time in the colours that the phone has then.
-                if (time > 0) key(time) { PhoneTheme { AskSheet(null, ::hide, { hide() }, askPermission = null) } }
+                if (time > 0) key(time) { PhoneTheme { AskSheet(null, ::hide, ::hide, askPermission = null) } }
             }
         }
     }
