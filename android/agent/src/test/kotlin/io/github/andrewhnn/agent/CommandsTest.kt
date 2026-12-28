@@ -130,4 +130,17 @@ class CommandsTest {
         "open Netflix" to null,
         "" to null,
     )
+
+    @Test fun callsPeopleOnly() {
+        for (s in listOf("Gọi xe đến trường", "gọi taxi", "call a taxi", "Gọi Grab đến trường", "gọi trà sữa", "call Chrome")) assertEquals(s, null, Commands.match(s, listOf("Grab", "Chrome")))
+        assertEquals(Command.Call("ba"), Commands.match("Gọi cho ba", emptyList()))
+        assertEquals(Command.Call("chị năm"), Commands.match("gọi chị Năm", emptyList()))
+        assertEquals(Command.Call("1 1 3"), Commands.match("gọi một một ba", emptyList()))
+        assertEquals(Command.Call("0912 345 678"), Commands.match("call 0912 345 678", emptyList()))
+    }
+
+    @Test fun nightHours() {
+        for (s in listOf("wake me up at 3 tonight", "set an alarm for 2 tonight")) assertEquals(s, null, Commands.match(s, emptyList()))
+        assertEquals(Command.Alarm(21, 0), Commands.match("wake me up at 9 tonight", emptyList()))
+    }
 }

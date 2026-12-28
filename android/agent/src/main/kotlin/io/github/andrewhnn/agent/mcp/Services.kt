@@ -84,8 +84,8 @@ object Services {
         mutable.value = now
     }
 
-    /** The services that a question can be for, by their name and their words. */
-    fun fitting(ctx: Context, goal: String) = load(ctx).filter { it.on && it.connected && Topics.fit(goal, it.name, it.words) }
+    /** The services that a question can be for, by their name and their words. One that needs a new sign-in still counts, or its question would be offered to Gemini. */
+    fun fitting(ctx: Context, goal: String) = load(ctx).filter { it.on && (it.connected || it.tools.isNotEmpty()) && Topics.fit(goal, it.name, it.words) }
 
     fun client(ctx: Context, service: Service, url: String = service.url) = McpClient(url) { access(ctx, service.id) }
 
@@ -101,14 +101,24 @@ object Services {
         return fresh.also { keep(ctx, id, it) }.access
     }
 
-    fun lookup(ctx: Context, service: Service, ask: Ask, say: (String) -> Unit): Lookup {
-        val client = lazy { client(ctx, service).apply { start() } }
-        return Lookup(service.name, service.tools, service.requests, service.own, { tool, arguments -> client.value.call(tool, arguments) }, ask, say, me = { access(ctx, service.id)?.let(OAuth::subject).orEmpty() })
+    /** Calls the tools of [service]. What each may do was learned when it was connected, so that is compared first: a tool that only read could write by now. */
+    private fun calls(ctx: Context, service: Service, stopped: () -> Boolean): (String, JSONObject) -> Reply {
+        val client = lazy { client(ctx, service).apply { start() }.let { it to it.tools() } }
+        return { tool, arguments ->
+            check(!stopped()) { "Stopped." }
+            val (open, now) = client.value
+            if (!Tool.same(service.tools, now, tool)) throw Changed(service.name)
+            check(!stopped()) { "Stopped." }
+            open.call(tool, arguments)
+        }
     }
 
-    fun change(ctx: Context, service: Service, ask: Ask, confirm: (String) -> Boolean, say: (String) -> Unit): Change {
-        val client = lazy { client(ctx, service).apply { start() } }
-        return Change(service.name, service.tools, { tool, arguments -> client.value.call(tool, arguments) }, ask, confirm, say)
+    fun lookup(ctx: Context, service: Service, ask: Ask, say: (String) -> Unit, stopped: () -> Boolean): Lookup {
+        return Lookup(service.name, service.tools, service.requests, service.own, calls(ctx, service, stopped), ask, say, me = { access(ctx, service.id)?.let(OAuth::subject).orEmpty() })
+    }
+
+    fun change(ctx: Context, service: Service, ask: Ask, confirm: (String) -> Boolean, say: (String) -> Unit, stopped: () -> Boolean, sending: (Int, Int) -> Unit): Change {
+        return Change(service.name, service.tools, calls(ctx, service, stopped), ask, confirm, say, sending)
     }
 
     /** Reads what a service can do, and saves it. Tells whether there is anything to look up. */

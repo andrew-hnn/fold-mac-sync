@@ -275,6 +275,9 @@ wording for one service, because this repository is public. What a service can d
 - `McpClient` speaks Streamable HTTP, both with the `initialize` handshake and in the stateless form of 2026-07-28. `OAuth` signs in with PKCE in the
   browser and comes back to 127.0.0.1:47119, and asks for no scope that writes, unless the server doesn't
   name its scopes. `ConnectService` keeps Agent awake meanwhile. The tokens are encrypted with a key from Android's keystore.
+- What a tool may do is learned when the service is connected, and compared before the first call of each task. A tool that is gone, writes now, or takes other fields isn't
+  called, and the user connects the service again. A service whose sign-in ran out still counts as the one to ask, so its question isn't offered to Gemini.
+- Locks, doors, gates, alarms and valves are the user's, whatever the service calls them: a lock is often built in as a switch, a script or a button.
 - Who Agent is, in the order of MCP's specification (`OAuth.client`): a client ID that the user typed in, Agent's own web address (CIMD, when the
   server offers it and the page is online), registering (DCR), or asking the user for an ID. The page is `android/agent/web/client.json`, meant for
   `https://andrew-hnn.github.io/fold-mac-sync/agent/client.json`. Its address is the ID, so moving it means changing both.

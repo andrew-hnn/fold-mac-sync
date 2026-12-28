@@ -19,12 +19,15 @@ class Change(
     private val ask: Ask,
     private val confirm: (String) -> Boolean,
     private val say: (String) -> Unit = {},
+    /** Told before each call how many are on their way by then, and of how many. */
+    private val sending: (Int, Int) -> Unit = { _, _ -> },
 ) {
     /** What came of [goal], or null when no tool does what it asks. */
     fun make(goal: String): String? {
         val tool = choose(goal) ?: return null
         val fields = tool.schema.optJSONObject("properties") ?: JSONObject()
         say("Change: ${tool.name}")
+        if (Thing.opens(tool.name) || Thing.opens(tool.title)) return left(tool.title)
         val lister = Thing.lister(tools).takeIf { fields.has("name") }
         var things = emptyList<Thing>()
         if (lister != null) {
@@ -33,12 +36,14 @@ class Change(
             things = pick(goal, tool, Thing.read(reply.text))
             if (things.isEmpty()) return "Answer: I didn't find that in $service, so I changed nothing."
             if (things.size > MOST) return "Answer: That is more than $MOST things at once, so I changed nothing. Ask for one room, or for fewer."
-            things.firstOrNull { it.guarded }?.let { return "Answer: Agent leaves locks, alarms, valves and doors to you, so I changed nothing. That includes ${it.name}." }
+            things.firstOrNull { it.guarded }?.let { return left(it.name) }
         }
         val open = fields.keys().asSequence().filter { !(lister != null && it in PLACE) && !it.startsWith("preferred_") }.toList()
         val values = if (open.isEmpty()) JSONObject() else fill(goal, tool, open, fields)
         val missing = tool.schema.optJSONArray("required").strings().filter { it in open && !values.has(it) }
         if (missing.isNotEmpty() || open.isNotEmpty() && values.length() == 0) return "I need you: What should I set for ${Lookup.word(missing.firstOrNull() ?: open[0])}?"
+        // Without a list of things, only the values say what it is about.
+        if (lister == null) values.keys().asSequence().map { values.get(it).toString() }.firstOrNull(Thing::opens)?.let { return left(it) }
         val calls = if (lister == null) listOf(values) else things.map { t ->
             JSONObject(values.toString()).put("name", t.name).apply {
                 if (t.area.isNotEmpty() && fields.has("area")) put("area", t.area)
@@ -52,13 +57,15 @@ class Change(
         for ((i, arguments) in calls.withIndex()) {
             val name = things.getOrNull(i)?.name ?: tool.title
             // It is never sent twice, because it may have worked although the answer got lost.
-            val reply = runCatching { call(tool.name, arguments) }.getOrElse { return after(done) + "I don't know whether \"$name\" worked: ${it.message}" }
+            sending(i + 1, calls.size)
+            val reply = runCatching { call(tool.name, arguments) }.getOrElse { if (it is Changed) throw it; return after(done) + "I don't know whether \"$name\" worked: ${it.message}" }
             if (reply.failed || (Data.json(reply.text) as? JSONObject)?.optString("response_type") == "error") return after(done) + "$service refused \"$name\". ${reason(reply.text)}"
             done += name
         }
         return "Answer: Done. ${tool.title}: ${if (things.isEmpty()) told.joinToString(", ").ifEmpty { service } else done.joinToString(", ")}"
     }
 
+    private fun left(name: String) = "Answer: Agent leaves locks, alarms, valves and doors to you, so I changed nothing. That includes $name."
     private fun after(done: List<String>) = if (done.isEmpty()) "" else "Only these worked: ${done.joinToString(", ")}. "
     private fun reason(text: String): String = (Data.json(text) as? JSONObject)?.let { o -> o.optString("error").ifEmpty { o.optJSONObject("speech")?.optJSONObject("plain")?.optString("speech").orEmpty() } }.orEmpty().ifEmpty { text.lineSequence().first() }.take(200)
 

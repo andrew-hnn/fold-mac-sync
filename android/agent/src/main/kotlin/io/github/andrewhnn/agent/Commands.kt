@@ -1,5 +1,7 @@
 package io.github.andrewhnn.agent
 
+import io.github.andrewhnn.agent.task.Plan
+import io.github.andrewhnn.agent.task.Purpose
 import java.text.Normalizer
 import kotlin.math.min
 
@@ -27,7 +29,7 @@ object Commands {
         timer(s)?.let { return it }
         alarm(s)?.let { return it }
         OPEN.matchEntire(s)?.let { m -> app(m.groupValues[1], apps)?.let { return Command.OpenApp(it) } }
-        CALL.matchEntire(s)?.groupValues?.get(1)?.takeUnless(SOMEONE::matches)?.let { return Command.Call(it) }
+        CALL.matchEntire(letters(text))?.let { call(it.groupValues[1], s, apps)?.let { c -> return c } }
         return null
     }
 
@@ -37,6 +39,14 @@ object Commands {
 
     /** Who that is was said before, see [io.github.andrewhnn.agent.chat.Refer]. */
     private val SOMEONE = Regex("(?:her|him|them|it|that|this|nó|họ|(?:anh|chị|cô|em|ông|bà|người|số) (?:ấy|đó|này)|back|lại)(?: (?:back|again|lại))?")
+    /** "Gọi xe" and "gọi trà sữa" order something, and an app can't be called. Names such as "Ba" and "Năm" are numbers too, so only a row of numbers is one. */
+    private fun call(name: String, s: String, apps: Collection<String>): Command.Call? {
+        if (SOMEONE.matches(normalize(name)) || THING.containsMatchIn(name) || Plan.saysRide(s) || Purpose.of(s, listOf("Grab")) != null || apps.any { key(it) == key(name) }) return null
+        val digits = digits(name)
+        return Command.Call(if (NUMBER.matches(digits)) digits else name)
+    }
+    private val THING = Regex("^(?:(?:a|an|the|một|1) )?(?:xe|taxi|cab|grab|gojek|xanh sm|uber)(?: |$)")
+    private val NUMBER = Regex("\\d+(?: \\d+){2,}|\\d{3,}(?: \\d+)*")
 
     private const val LIGHT = "(?:đèn pin|đèn flash|(?:the |my )?(?:flashlight|torch))"
     private val LIGHT_ON = Regex("(?:bật|mở|turn on|switch on) $LIGHT|turn $LIGHT on")
@@ -99,7 +109,8 @@ object Commands {
             // Midnight, or a time after it, belongs to the next day; other night times are before it.
             "đêm", "at night" -> if (said in 6..11) said + 12 else if (said == 12) 0 else said
             // "12 giờ tối" could be midnight or a slip, so leave it to Gemma.
-            "tối", "tonight", "in the evening" -> if (said == 12) return null else if (said < 12) said + 12 else said
+            // "3 tonight" is a slip, or 3 in the morning.
+            "tối", "tonight", "in the evening" -> if (said == 12 || said < 5) return null else if (said < 12) said + 12 else said
             else -> if (said < 12) said + 12 else said
         }
         if (hour > 23 || minute > 59) return null
@@ -146,7 +157,10 @@ object Commands {
     private val POLITE_END = Regex(" (?:please|for me|nhé|nha|đi|với|ạ|giúp tôi|giúp mình|cho tôi|cho mình)$")
 
     /** Lower case, no punctuation or polite words, and numbers as digits. */
-    internal fun normalize(text: String): String {
+    internal fun normalize(text: String): String = digits(letters(text)).replace(Regex("(^| )an? (?=(?:hour|minute|second)(?: |$))"), "$11 ")
+
+    /** The same with the numbers as they were written. */
+    private fun letters(text: String): String {
         var s = Normalizer.normalize(text, Normalizer.Form.NFC).lowercase()
             .replace(Regex("(\\d{1,2})(?:[:h]|g(?=\\d))(\\d{2})"), "$1 h $2")
             .replace(Regex("(\\d)([ap])\\.?m\\b"), "$1 $2m")
@@ -160,7 +174,7 @@ object Commands {
             val m = POLITE_END.find(s) ?: break
             s = s.substring(0, m.range.first)
         }
-        return digits(s).replace(Regex("(^| )an? (?=(?:hour|minute|second)(?: |$))"), "$11 ")
+        return s
     }
 
     private val UNITS = mapOf(

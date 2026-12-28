@@ -15,14 +15,21 @@ data class Thing(val fields: Map<String, String>) {
     val state get() = fields["state"].orEmpty() + fields["unit_of_measurement"]?.let { " $it" }.orEmpty()
 
     /** Opening these can let someone in or do damage, so Agent leaves them to the user. */
-    val guarded get() = domain in GUARDED || fields["device_class"].orEmpty() in DOORS || domain == "cover" && DOOR.containsMatchIn(fields["names"] ?: name)
+    val guarded get() = domain in GUARDED || fields["device_class"].orEmpty() in DOORS ||
+        domain !in HARMLESS && (fields["names"] ?: name).let { opens(it) && !LAMP.containsMatchIn(it) }
 
     fun row() = Row(fields.entries.joinToString("; ") { "${it.key.replace('_', ' ')}: ${it.value}" }.take(Data.LINE), listOf(name, area, state).filter { it.isNotEmpty() }.joinToString(", "))
 
     companion object {
         private val GUARDED = setOf("lock", "alarm_control_panel", "valve")
         private val DOORS = setOf("door", "garage", "garage_door", "gate", "lock")
-        private val DOOR = Regex("door|garage|gate|cửa(?! sổ)|cổng", RegexOption.IGNORE_CASE)
+        private val DOOR = Regex("door|garage|(?<!\\p{L})(?:gates?|(?:un)?lock(?:s|ed)?|alarm(?! clock)|valves?|siren)(?!\\p{L})|cửa(?! sổ)|cổng|kho[áa](?!\\p{L})|khóa|báo động|van (?:nước|ga)", RegexOption.IGNORE_CASE)
+        /** A lock is often built in as a plain switch, a script or a button. A lamp called "Garage" is still a lamp. */
+        private val HARMLESS = setOf("light", "fan", "climate", "media_player", "sensor", "binary_sensor", "vacuum", "weather", "person")
+        private val LAMP = Regex("light|lamp|đèn|(?<!\\p{L})(?:fan|quạt)(?!\\p{L})", RegexOption.IGNORE_CASE)
+
+        /** Whether [name], of a thing or of a tool, is about something that lets people in or keeps them out. */
+        fun opens(name: String) = DOOR.containsMatchIn(name.replace('_', ' '))
         private val FIELD = Regex("^( *)(- )?([A-Za-z_]+):(?: (.*))?$")
 
         /** The tool that lists what a service has, by name and by place or kind, and that needs nothing to do so. */

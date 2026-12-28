@@ -807,4 +807,16 @@ class WalkTest {
         val s = Screen.of(Node("app", right = 2100, bottom = 1800, children = listOf(Node("app", right = 1500, bottom = 1800, children = listOf(page("Old"), page("New"))))))
         assertEquals((1..5).map { "New $it" }, s.items.map { it.label })
     }
+
+    /** A page can call the button that books anything, and write its accents in two ways. */
+    @Test fun namesForBooking() {
+        fun page(label: String, price: Boolean = true) = Screen.of(Node(app = "a", right = 1000, bottom = 2000, children = listOf(
+            Node(app = "a", text = if (price) "Bike, 45.000₫" else "Bike", right = 1000, top = 300, bottom = 500, tappable = true),
+            Node(app = "a", text = label, right = 1000, top = 1000, bottom = 1100, tappable = true, button = true))))
+        fun taps(label: String, kind: Plan.Kind, price: Boolean = true) = page(label, price).let { s -> Guard.taps(s.items.first { it.y > 900 }, s, kind) }
+        for (label in listOf("Gọi xe ngay", "Let's go", "Swipe to confirm", "Continue · 45.000₫", "Tiếp tục · 45.000₫", "결제하기", "下单")) assertEquals(label, false, taps(label, Plan.Kind.RIDE))
+        for (label in listOf("Thanh toán", "Đặt đơn", "Xóa", "Gửi", "Đặt xe").map { java.text.Normalizer.normalize(it, java.text.Normalizer.Form.NFD) }) for (kind in Plan.Kind.entries) assertEquals(label, false, taps(label, kind))
+        assertEquals(false, taps("결제하기", Plan.Kind.ORDER))
+        assertEquals(true, taps("Continue", Plan.Kind.RIDE, price = false))
+    }
 }
