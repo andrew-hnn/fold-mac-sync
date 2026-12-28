@@ -44,74 +44,78 @@ data class Turn(
 }
 
 /**
- * One session: everything that the user asked in one go, on any of Agent's pages, on the assistant's card or in the chat. [conversation] is agy's id for the
- * part that Gemini knows: only its own turns, never those done on the phone. [touched] is when it was last used.
+ * One chat: everything from when the user called Agent up until they closed it, by voice or typed. [conversation] is agy's id for the part that
+ * Gemini knows: only its own turns, never those done on the phone. [touched] is when the user last asked something in it.
  */
-data class Talk(val turns: List<Turn> = emptyList(), val conversation: String? = null, val touched: Long = 0) {
+data class Talk(val id: Long, val turns: List<Turn> = emptyList(), val conversation: String? = null, val touched: Long = 0) {
     /** Gemini takes one question at a time. */
     val waiting get() = turns.any { !it.done && it.work == null }
 
-    fun json(): JSONObject = JSONObject().put("conversation", conversation).put("touched", touched).put("turns", JSONArray(turns.map { it.json() }))
+    fun json(): JSONObject = JSONObject().put("id", id).put("conversation", conversation).put("touched", touched).put("turns", JSONArray(turns.map { it.json() }))
 
     companion object {
         fun of(o: JSONObject): Talk {
-            val turns = o.getJSONArray("turns")
-            return Talk(List(turns.length()) { Turn.of(turns.getJSONObject(it)) }, o.optString("conversation").ifEmpty { null }, o.optLong("touched"))
+            val turns = o.getJSONArray("turns").let { all -> List(all.length()) { Turn.of(all.getJSONObject(it)) } }
+            val first = turns.firstOrNull()?.id ?: 0
+            // Files from before chats had an id lack it, and the oldest ones the time too.
+            return Talk(o.optLong("id", first), turns, o.optString("conversation").ifEmpty { null }, o.optLong("touched", turns.lastOrNull()?.id ?: 0))
         }
     }
 }
 
-/** The session in use, and the [earlier] ones, newest first. */
-data class Talks(val now: Talk = Talk(), val earlier: List<Talk> = emptyList()) {
-    private val all get() = listOf(now) + earlier
+/** Every chat, the one used last first. None is empty: a chat begins with its first turn. */
+data class Talks(val all: List<Talk> = emptyList()) {
+    fun get(id: Long) = all.firstOrNull { it.id == id }
+    /** The chat with the turn [turn]. */
+    fun with(turn: Long) = all.firstOrNull { t -> t.turns.any { it.id == turn } }
 
-    /** Begins an empty session. */
-    fun fresh() = if (now.turns.isEmpty()) copy(now = Talk()) else Talks(Talk(), all)
-
-    /** Begins a new session when the last request is too long ago to refer to. One with something still going on stays. */
-    fun rested(time: Long) = if (now.turns.all { it.done } && time - now.touched > PAUSE_MS) fresh() else this
-
-    /** Changes the turn [id], in whichever session it is. */
+    /** Changes the turn [id], in whichever chat it is. */
     fun change(id: Long, how: (Turn) -> Turn) = each { t -> if (t.turns.none { it.id == id }) t else t.copy(turns = t.turns.map { if (it.id == id) how(it) else it }) }
-    fun each(how: (Talk) -> Talk) = Talks(how(now), earlier.map(how))
-    fun with(id: Long) = all.firstOrNull { t -> t.turns.any { it.id == id } }
+    fun each(how: (Talk) -> Talk) = Talks(all.map(how))
 
-    /** Adds [turn] to the session in use, or puts it in the place of the one with its id. */
-    fun add(turn: Turn, time: Long): Talks {
+    /** Adds [turn] to the chat [talk], which begins with it when it is new, or puts it in the place of the one with its id. */
+    fun add(turn: Turn, talk: Long, time: Long): Talks {
         if (with(turn.id) != null) return change(turn.id) { turn }
-        return copy(now = now.copy(turns = (now.turns + turn).takeLast(MOST), touched = time)).trimmed()
+        val before = get(talk) ?: Talk(talk)
+        return Talks(listOf(before.copy(turns = (before.turns + turn).takeLast(MOST), touched = time)) + all.filter { it.id != talk }).trimmed()
     }
 
-    fun remove(id: Long) = each { t -> t.copy(turns = t.turns.filter { it.id != id }) }.trimmed()
+    /** Removes one turn, and its chat when nothing else is in it. */
+    fun remove(turn: Long) = each { t -> t.copy(turns = t.turns.filter { it.id != turn }) }.trimmed()
+    /** Removes a whole chat. */
+    fun drop(talk: Long) = Talks(all.filter { it.id != talk })
 
-    /** Goes back to the session with the turn [id]. */
-    fun open(id: Long, time: Long): Talks {
-        val found = with(id) ?: return this
-        return Talks(found.copy(touched = time), all.filter { it !== found && it.turns.isNotEmpty() })
+    /** The chat that [work] belongs to, which can have moved on a little since. */
+    fun where(work: Work) = all.firstOrNull { t -> t.turns.any { it.work == work } } ?: all.firstOrNull { t -> t.turns.any { it.work?.goal == work.goal } }
+
+    /** Takes in what was done before there were chats, each as one of its own. An entry was made when its request had ended, so its turn is older. */
+    fun join(entries: List<Entry>): Talks {
+        val turns = all.flatMap { it.turns }
+        val alone = entries.filter { e -> turns.none { it.id <= e.time && (it.work?.goal ?: it.asked) == e.work.goal } }.map { e ->
+            // Only Gemini's answers in the chat were kept with their Markdown and without an app.
+            val gemini = e.work.run { markdown && app.isEmpty() && steps.isEmpty() }
+            Talk(e.time, listOf(Turn(e.time, e.work.goal, if (gemini) e.work.outcome?.text.orEmpty() else "", done = true, work = e.work.takeUnless { gemini })), touched = e.time)
+        }
+        return Talks((all + alone).sortedByDescending { it.touched }).trimmed()
     }
-
-    /** The turn that [entry] of the history came from. An entry is made when its request has ended, so the turn is older. */
-    fun turn(entry: Entry): Turn? = all.flatMap { it.turns }.filter { it.id <= entry.time && (it.work?.goal ?: it.asked) == entry.work.goal }.maxByOrNull { it.id }
 
     /** The oldest go when there are too many. */
     private fun trimmed(): Talks {
-        var room = ALL - now.turns.size
-        return copy(earlier = earlier.filter { it.turns.isNotEmpty() }.takeWhile { room -= it.turns.size; room >= 0 })
+        var room = ALL
+        return Talks(all.filter { it.turns.isNotEmpty() }.takeWhile { room -= it.turns.size; room >= 0 })
     }
 
-    fun json(): JSONObject = JSONObject().put("now", now.json()).put("earlier", JSONArray(earlier.map { it.json() }))
+    fun json(): JSONObject = JSONObject().put("talks", JSONArray(all.map { it.json() }))
 
     companion object {
-        /** After this long a request begins a new session, unless the user writes in the chat of the old one. */
-        const val PAUSE_MS = 30 * 60_000L
         private const val MOST = 200
         private const val ALL = 400
 
-        /** Also reads the file from before there were sessions, which holds a single one. */
+        /** Also reads the files from before: the one with a session in use and earlier ones, and the one with a single chat. */
         fun of(o: JSONObject): Talks {
-            if (o.has("turns")) return Talks(Talk.of(o).let { it.copy(touched = it.turns.lastOrNull()?.id ?: 0) })
-            val earlier = o.getJSONArray("earlier")
-            return Talks(Talk.of(o.getJSONObject("now")), List(earlier.length()) { Talk.of(earlier.getJSONObject(it)) })
+            fun list(name: String) = o.optJSONArray(name)?.let { a -> List(a.length()) { Talk.of(a.getJSONObject(it)) } }.orEmpty()
+            val all = if (o.has("turns")) listOf(Talk.of(o)) else listOfNotNull(o.optJSONObject("now")?.let(Talk::of)) + list("earlier") + list("talks")
+            return Talks(all.filter { it.turns.isNotEmpty() })
         }
     }
 }

@@ -89,7 +89,7 @@ class ChatTest {
     }
 
     @Test fun `the chat is the same after a restart`() {
-        val talk = Talk(listOf(
+        val talk = Talk(1, listOf(
             Turn(1, "why?", "Because.", done = true),
             Turn(2, "and now?", trouble = "Stopped.", done = true),
             Turn(3, "timer", done = true, work = Work("timer", outcome = Outcome.Answer("Timer set"))),
@@ -98,7 +98,7 @@ class ChatTest {
     }
 
     @Test fun `what was still going on has ended after a restart`() {
-        val talk = Talk.of(JSONObject(Talk(listOf(Turn(1, "why?", "Bec"), Turn(2, "bike", work = Work("bike", "Grab")))).json().toString()))
+        val talk = Talk.of(JSONObject(Talk(1, listOf(Turn(1, "why?", "Bec"), Turn(2, "bike", work = Work("bike", "Grab")))).json().toString()))
         assertFalse(talk.waiting)
         assertNull(talk.conversation)
         assertEquals("Bec", talk.turns[0].text)

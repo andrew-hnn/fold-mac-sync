@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import io.github.andrewhnn.agent.assistant.WakeService
 import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.chat.Request
+import io.github.andrewhnn.agent.chat.Talk
+import io.github.andrewhnn.agent.chat.Turn
 import io.github.andrewhnn.agent.glance.GlanceWidget
 import io.github.andrewhnn.agent.mcp.Change
 import io.github.andrewhnn.agent.mcp.ConnectService
@@ -55,7 +57,6 @@ import io.github.andrewhnn.agent.recall.RecallService
 import io.github.andrewhnn.agent.suggest.SuggestScreen
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Phone
-import io.github.andrewhnn.agent.task.Pick
 import io.github.andrewhnn.agent.task.TaskService
 import io.github.andrewhnn.agent.task.Trails
 import io.github.andrewhnn.agent.task.Work
@@ -118,6 +119,8 @@ class MainActivity : ComponentActivity() {
         const val PAGE = "page"
         /** A request that waits until the user is back on the first page. Not an extra: any app can send those, and a simple command runs at once. */
         var request: Request? = null
+        /** The chat that the next page shows. Without one, a request begins a new chat. */
+        var chat: Long? = null
         const val HOME = "home"
         const val TASK = "task"
         const val CHAT = "chat"
@@ -132,11 +135,11 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** A page, and which entry is [shown] on the task page. */
+/** A page, and what is [shown] on it: the chat on the chat page, the turn on the task page. */
 private data class Place(val page: String, val shown: Long? = null) {
     val depth get() = when (page) {
         MainActivity.HOME -> 0
-        MainActivity.SIGN_IN, MainActivity.TESTS, MainActivity.SERVICES, MainActivity.SUGGEST, MainActivity.WORDS -> 2
+        MainActivity.TASK, MainActivity.SIGN_IN, MainActivity.TESTS, MainActivity.SERVICES, MainActivity.SUGGEST, MainActivity.WORDS -> 2
         else -> 1
     }
 }
@@ -146,7 +149,9 @@ private fun Pages(intent: Intent) {
     val ctx = LocalContext.current
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     var page by rememberSaveable { mutableStateOf(MainActivity.HOME) }
-    /** The entry on the task page, or null for the task that [Work.now] holds. */
+    /** The open chat. One that the user hasn't asked anything in yet is only its id. */
+    var chat by rememberSaveable { mutableStateOf(Chat.begin()) }
+    /** The turn on the task page, or null for the task that [Work.now] holds. */
     var shown by rememberSaveable { mutableStateOf<Long?>(null) }
     /** The card for a new request. The words are null when it listens. */
     var asking by rememberSaveable { mutableStateOf(false) }
@@ -159,90 +164,110 @@ private fun Pages(intent: Intent) {
             page = it
             asking = false
             request = MainActivity.request.also { MainActivity.request = null }
+            (MainActivity.chat.also { MainActivity.chat = null } ?: request?.let { Chat.begin() })?.let { chat = it }
             intent.removeExtra(MainActivity.PAGE)
         }
     }
     LaunchedEffect(page, request) {
-        if (page == MainActivity.HOME) request?.let { typed = it; asking = true; request = null }
+        if (page == MainActivity.HOME || page == MainActivity.CHAT) request?.let { typed = it; asking = true; request = null }
     }
     LaunchedEffect(Unit) {
         AgyService.refresh(ctx)
         RecallService.start(ctx)
-        withContext(Dispatchers.IO) { History.load(ctx); Chat.load(ctx); Services.load(ctx) }
+        withContext(Dispatchers.IO) { Chat.load(ctx); Services.load(ctx) }
     }
 
     val work by Work.now.collectAsState()
-    val entries by History.entries.collectAsState()
     val watching by WatchService.now.collectAsState()
     val agy by AgyService.state.collectAsState()
 
-    val talk by Chat.talk.collectAsState()
+    val chats by Chat.all.collectAsState()
     val scope = rememberCoroutineScope()
 
     val on = object : HomeActions, ChatActions {
-        override fun ask(text: String) = ask(Request(text))
+        private fun open(talk: Long) { chat = talk; shown = null; page = MainActivity.CHAT }
+        override fun ask(text: String) { open(Chat.begin()); send(text) }
         private fun ask(what: Request) { typed = what; asking = true }
-        override fun speak() { typed = null; asking = true }
+        override fun speak() {
+            // On the first page it is for a new chat, which opens once something was said.
+            if (page == MainActivity.HOME && !wide) chat = Chat.begin()
+            typed = null
+            asking = true
+        }
         override fun again(work: Work) = ask(Request(work.goal, local = work.local, phone = work.local, ready = true))
         override fun afresh(work: Work) { Trails.forget(ctx, work.trail); again(work) }
         override fun stop() = TaskService.stop(ctx)
         override fun allow(yes: Boolean) = TaskService.answer(ctx, yes)
         override fun open(work: Work) { if (work.parked) TaskService.open(ctx) else Actions.run(ctx, Command.OpenApp(work.app)) }
-        override fun answer(work: Work, answer: String, remember: Boolean) {
-            val question = work.outcome as? Outcome.Question ?: return
-            if (remember) Profile.set(ctx, (Profile.get(ctx) + "\n" + question.remembered(answer)).trim())
-            val goal = question.answered(work.goal, answer)
-            Chat.follow(ctx, Pick.of(answer)?.name ?: answer, goal, work.local)
-            TaskService.begin(ctx, goal, work.local)
-            shown = null
-        }
-        override fun showWork() { shown = null; page = MainActivity.TASK }
-        override fun show(entry: Entry) { shown = entry.time; page = MainActivity.TASK }
+        override fun answer(work: Work, answer: String, remember: Boolean) { val talk = chats?.where(work)?.id ?: chat; Chat.answer(ctx, talk, work, answer, remember); open(talk) }
+        override fun showWork() { chats?.where(work)?.let { open(it.id) } ?: run { shown = null; page = MainActivity.TASK } }
+        override fun showAsking() { chats?.all?.firstOrNull { it.waiting }?.let { open(it.id) } }
+        override fun show(talk: Talk) = open(talk.id)
+        override fun steps(turn: Turn) { shown = turn.id; page = MainActivity.TASK }
         override fun openWatch(watch: Watching) { WatchService.open(ctx, watch.id) }
         override fun stopWatching() { WatchService.stop(ctx) }
-        override fun stopAsking() = Chat.stop(ctx)
+        override fun stopGemini() = AgyService.stop(ctx)
+        override fun stopAsking() = Chat.stop(ctx, chat)
         override fun recall() { page = MainActivity.RECALL }
-        override fun chat() { Chat.rest(ctx); page = MainActivity.CHAT }
-        override fun send(text: String) { scope.launch { Chat.send(ctx, text)?.let { ask(it) } } }
-        override fun gemini(text: String) = Chat.ask(ctx, text)
+        override fun send(text: String) {
+            val talk = chat
+            // So that the chat also stays open on the small screen, when the phone is folded.
+            page = MainActivity.CHAT
+            // The card would come up over another chat when the user left this one meanwhile.
+            scope.launch { Chat.send(ctx, talk, text)?.let { if (chat == talk) ask(it) } }
+        }
+        override fun gemini(text: String) = Chat.ask(ctx, chat, text)
         override fun signIn() { page = MainActivity.SIGN_IN }
         override fun link(address: String) = ctx.go(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
-        override fun new() = Chat.new(ctx)
+        override fun new() = open(Chat.begin())
+        override fun drop() { Chat.drop(ctx, chat); chat = Chat.begin(); page = MainActivity.HOME }
         override fun about() { page = MainActivity.ABOUT }
         override fun setup() { page = MainActivity.SETUP }
     }
-    val before = if (page == MainActivity.SIGN_IN && request == null || page == MainActivity.TESTS || page == MainActivity.SERVICES || page == MainActivity.SUGGEST || page == MainActivity.WORDS) MainActivity.SETUP else MainActivity.HOME
+    val before = when (page) {
+        MainActivity.SIGN_IN -> if (request == null) MainActivity.SETUP else MainActivity.CHAT
+        MainActivity.TESTS, MainActivity.SERVICES, MainActivity.SUGGEST, MainActivity.WORDS -> MainActivity.SETUP
+        // Its steps were opened from there. One that no chat has comes from the first page.
+        MainActivity.TASK -> if (shown == null) MainActivity.HOME else MainActivity.CHAT
+        else -> MainActivity.HOME
+    }
     val back = { page = before }
-    // On the big screen a task is beside the list, on the first page, and going back leaves Agent there.
-    val place = if (page != MainActivity.TASK) Place(page) else if (wide) Place(MainActivity.HOME) else Place(page, shown)
-    val pull = backGesture(place.page != MainActivity.HOME, back)
+    // On the big screen the chat, or the steps of a task, are beside the list, on the first page.
+    fun place(page: String) = if (wide && (page == MainActivity.CHAT || page == MainActivity.TASK)) Place(MainActivity.HOME) else Place(page, when (page) { MainActivity.CHAT -> chat; MainActivity.TASK -> shown; else -> null })
+    val place = place(page)
+    val pull = backGesture(place.page != MainActivity.HOME || page == MainActivity.TASK, back)
 
     var then by remember { mutableStateOf({}) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { then() }
 
     val current = work.takeIf { it.goal.isNotEmpty() && (!it.over || it.outcome is Outcome.Question) }
-    val home = Home(current, agy.working == AgyService.ASKING, watching, entries)
+    val home = Home(current, agy.working == AgyService.ASKING, watching, chats?.all, beside = wide, selected = chat.takeIf { wide })
 
-    fun entry(id: Long?) = entries?.firstOrNull { it.time == id }
-
-    /** The entry [id], or without one the task that runs or ran last. */
+    /** The task of the turn [id], or without one the task that runs or ran last. */
     @Composable
-    fun Task(id: Long?, modifier: Modifier, back: (() -> Unit)?) {
-        // A removed entry stays as it was while its page leaves.
-        val kept = remember { arrayOfNulls<Entry>(1) }
-        entry(id)?.let { kept[0] = it }
-        val entry = kept[0]
-        val what = entry?.work ?: work
-        // The task that runs or ran last belongs to the session in use.
-        val chat: (() -> Unit)? = if (entry == null) ({ page = MainActivity.CHAT }) else ({ Chat.open(ctx, entry); page = MainActivity.CHAT }).takeIf { remember(entry.time, talk) { Chat.has(entry) } }
-        if (what.goal.isNotEmpty()) TaskPage(what, on, back, entry?.let { { History.remove(ctx, it.time); Chat.remove(ctx, it); shown = null; page = MainActivity.HOME } }, chat, modifier)
+    fun Task(id: Long?, modifier: Modifier) {
+        // A removed one stays as it was while its page leaves.
+        val kept = remember { arrayOfNulls<Work>(1) }
+        chats?.with(id ?: 0)?.turns?.first { it.id == id }?.work?.let { kept[0] = it }
+        val what = kept[0] ?: work
+        // What still runs, or waits for the user, isn't over.
+        val live = id == null || what == work && (!what.over || what.outcome is Outcome.Question)
+        if (what.goal.isNotEmpty()) TaskPage(what, on, back, if (live) null else ({ Chat.remove(ctx, id!!); back() }), modifier)
+    }
+
+    /** The chat [id]. A removed one stays as it was while its page leaves. */
+    @Composable
+    fun Talking(id: Long, modifier: Modifier, back: (() -> Unit)?) {
+        val kept = remember { arrayOfNulls<Talk>(1) }
+        chats?.get(id)?.let { kept[0] = it }
+        ChatPage(chats?.get(id) ?: kept[0].takeIf { id != chat }, work, on, back, modifier)
     }
 
     // The first page and Setup are as the user left them when they come back from a page behind them.
     val kept = rememberSaveableStateHolder()
     LaunchedEffect(page) { if (page == MainActivity.HOME) kept.removeState(MainActivity.SETUP) }
     Box(Modifier.fillMaxSize().background(LocalLook.current.ground)) {
-        Turning(place, { from, to -> to.depth >= from.depth }, pull = pull, under = Place(before)) { at ->
+        Turning(place, { from, to -> to.depth >= from.depth }, pull = pull, under = place(before)) { at ->
             val full = Modifier.fillMaxSize().safeDrawingPadding().padding(vertical = 12.dp)
             val narrow = Modifier.align(Alignment.TopCenter).widthIn(max = 640.dp).then(full)
             when (at.page) {
@@ -251,28 +276,28 @@ private fun Pages(intent: Intent) {
                     AboutPage(saved, Profile.MAX, { Profile.set(ctx, it); saved = Profile.get(ctx) }, back, narrow)
                 }
                 MainActivity.RECALL -> RecallScreen(back, narrow)
-                MainActivity.CHAT -> ChatPage(talk, work, on, back, narrow)
+                MainActivity.CHAT -> Talking(at.shown!!, narrow, back)
                 MainActivity.SETUP -> kept.SaveableStateProvider(MainActivity.SETUP) { SetUp({ page = it }, back, narrow) }
                 MainActivity.SIGN_IN -> GeminiSignIn(back, narrow)
                 MainActivity.TESTS -> TestsPage(intent, full)
                 MainActivity.SERVICES -> ServicePages(back, narrow)
                 MainActivity.WORDS -> OwnNames(back, narrow)
                 MainActivity.SUGGEST -> SuggestScreen({ page = MainActivity.RECALL }, back, narrow)
-                MainActivity.TASK -> Task(at.shown, full, back)
+                MainActivity.TASK -> Task(at.shown, narrow)
                 else -> kept.SaveableStateProvider(MainActivity.HOME) { if (wide) Row(full) {
-                    // Something is always beside the list.
-                    val beside = (entry(shown) ?: entries?.firstOrNull()?.takeIf { current == null })?.time
-                    HomePage(home.copy(selected = beside), on, Modifier.width(396.dp))
+                    HomePage(home, on, Modifier.width(396.dp))
                     Box(Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp).clip(RoundedCornerShape(28.dp)).background(LocalLook.current.pane)) {
-                        Swap(beside, Modifier.fillMaxSize()) { Task(it, Modifier.fillMaxSize().padding(vertical = 20.dp, horizontal = 8.dp), null) }
+                        val pane = Modifier.fillMaxSize().padding(vertical = 20.dp, horizontal = 8.dp)
+                        Swap(if (page == MainActivity.TASK) Place(page, shown) else Place(MainActivity.CHAT, chat), Modifier.fillMaxSize()) {
+                            if (it.page == MainActivity.TASK) Task(it.shown, pane) else Talking(it.shown!!, pane, null)
+                        }
                     }
                 } else HomePage(home, on, full) }
             }
         }
         if (asking) {
-            key(typed) { AskSheet(
-                typed, onClose = { asking = false },
-                onStarted = { asking = false; if (page != MainActivity.CHAT) on.showWork() }, chat = page == MainActivity.CHAT,
+            key(chat, typed) { AskSheet(
+                chat, typed, onClose = { asking = false }, onStarted = { asking = false; page = MainActivity.CHAT },
                 askPermission = { name, next -> then = next; permission.launch(name) },
             ) }
         }
@@ -290,9 +315,8 @@ private var lastSetup = Setup()
 private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier) {
     val ctx = LocalContext.current
     val agy by AgyService.state.collectAsState()
-    val entries by History.entries.collectAsState()
     val services by Services.all.collectAsState()
-    val talk by Chat.talk.collectAsState()
+    val chats by Chat.all.collectAsState()
     fun Setup.now(): Setup {
         fun has(name: String) = ctx.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
         return copy(
@@ -337,13 +361,13 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
             WakeService.set(ctx, on)
             setup = setup.copy(wake = on)
         }
-        override fun clearHistory() { History.clear(ctx); Chat.clear(ctx); Trails.clear(ctx) }
+        override fun clearHistory() { Chat.clear(ctx); Trails.clear(ctx) }
         override fun names(on: Boolean) { GlanceWidget.setNames(ctx, on); setup = setup.copy(names = on) }
         override fun tests() = open(MainActivity.TESTS)
         override fun services() = open(MainActivity.SERVICES)
         override fun suggest() = open(MainActivity.SUGGEST)
     }
-    SetupPage(setup.copy(services = services.orEmpty().filter { it.connected }.map { it.name }, gemini = agy.signedIn, geminiBusy = agy.signInUrl != null, speechNews = speechNews, history = !entries.isNullOrEmpty() || talk?.turns?.isNotEmpty() == true), on, onBack, modifier)
+    SetupPage(setup.copy(services = services.orEmpty().filter { it.connected }.map { it.name }, gemini = agy.signedIn, geminiBusy = agy.signInUrl != null, speechNews = speechNews, history = !chats?.all.isNullOrEmpty()), on, onBack, modifier)
 }
 
 @Composable

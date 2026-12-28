@@ -15,6 +15,7 @@ import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
@@ -24,10 +25,11 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.andrewhnn.agent.AskSheet
+import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.ui.PhoneTheme
 
 /**
- * The card in Android's own assistant window. It lies over the app in front without pausing it, unlike an activity. Android has no
+ * The card in Android's own assistant window. Each time it opens a new chat begins, which ends when it closes. It lies over the app in front without pausing it, unlike an activity. Android has no
  * lifecycle for such a window and no back gesture that Compose knows, so these are its own.
  */
 class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOwner, OnBackPressedDispatcherOwner {
@@ -59,7 +61,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
             setContent {
                 val time = opened.intValue
                 // Each time in the colours that the phone has then.
-                if (time > 0) key(time) { PhoneTheme { AskSheet(null, ::hide, ::hide, askPermission = null) } }
+                if (time > 0) key(time) { PhoneTheme { AskSheet(remember { Chat.begin() }, null, ::hide, ::hide, askPermission = null) } }
             }
         }
     }

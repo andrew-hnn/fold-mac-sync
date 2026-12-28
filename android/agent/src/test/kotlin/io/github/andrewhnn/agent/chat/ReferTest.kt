@@ -75,11 +75,11 @@ class ReferTest {
 
     @Test fun `it can be something else after Gemini or a while, so the user is asked`() {
         val tv = gemini("my TV is too bright", "Lower the backlight.")
-        for (r in listOf(code("turn it off", saver, tv), Refer.switch("turn it off", listOf(saver), saver.id + Talks.PAUSE_MS + 1), code("bluetooth too", saver, tv))) {
+        for (r in listOf(code("turn it off", saver, tv), Refer.switch("turn it off", listOf(saver), saver.id + Refer.JUST_MS + 1), code("bluetooth too", saver, tv))) {
             assertNotNull(r!!.command)
             assertFalse(r.sure)
         }
-        assertTrue(Refer.switch("turn it off", listOf(saver), saver.id + Talks.PAUSE_MS)!!.sure)
+        assertTrue(Refer.switch("turn it off", listOf(saver), saver.id + Refer.JUST_MS)!!.sure)
         // Asking changes nothing.
         assertTrue(code("is it on", saver, tv)!!.sure)
     }
@@ -207,56 +207,74 @@ class ReferTest {
         }
     }
 
-    // Sessions
+    // Chats
 
-    private val pause = Talks.PAUSE_MS
-
-    @Test fun `a pause begins a new session, and nothing is lost`() {
-        val one = Talks().add(gemini("why?", "Because."), 1_000)
-        assertEquals(one, one.rested(1_000 + pause))
-        val two = one.rested(1_001 + pause)
-        assertTrue(two.now.turns.isEmpty())
-        assertEquals("why?", two.earlier.single().turns.single().asked)
-        assertEquals(two, two.rested(1_002 + 2 * pause).copy(now = two.now))
-        // Something still going on belongs to the session that began it.
-        val busy = Talks().add(Turn(900, "bike", work = Work("bike")), 1_000)
-        assertEquals(busy, busy.rested(1_001 + pause))
+    @Test fun `each call is a chat of its own, and what follows stays in it`() {
+        val talks = Talks().add(Turn(500, "why?", done = true), 1, 500).add(Turn(501, "and when?", done = true), 1, 501).add(Turn(600, "when?"), 2, 600)
+        assertEquals(listOf(2L, 1L), talks.all.map { it.id })
+        assertEquals(listOf("why?", "and when?"), talks.get(1)!!.turns.map { it.asked })
+        // However long ago it was, an old chat goes on where it was, and is the newest again.
+        val on = talks.add(Turn(9_000_000_000, "and where?"), 1, 9_000_000_000)
+        assertEquals(listOf(1L, 2L), on.all.map { it.id })
+        assertEquals(3, on.get(1)!!.turns.size)
+        assertNull(talks.get(3))
     }
 
-    @Test fun `an answer finds its session after the user began another`() {
-        val talks = Talks().add(Turn(500, "why?"), 500).fresh().add(Turn(501, "when?"), 501)
+    @Test fun `an answer finds its chat after the user began another`() {
+        val talks = Talks().add(Turn(500, "why?"), 1, 500).add(Turn(501, "when?"), 2, 501)
         val done = talks.change(500) { it.copy(text = "Because.", done = true) }
-        assertEquals("Because.", done.earlier.single().turns.single().text)
-        assertEquals("when?", done.now.turns.single().asked)
+        assertEquals("Because.", done.get(1)!!.turns.single().text)
+        assertEquals(listOf(2L, 1L), done.all.map { it.id })
+        // The turn that was read first gets its place, not a second one.
+        assertEquals(1, talks.add(Turn(501, "when?", "Now.", done = true), 2, 700).get(2)!!.turns.size)
     }
 
-    @Test fun `an entry of the history leads to its session and takes its turn along`() {
-        val talks = Talks().add(Turn(500, "turn it off again", done = true, work = Work("Turn off Battery saver")), 500).fresh().add(Turn(700, "why?", done = true), 700)
-        val entry = Entry(510, Work("Turn off Battery saver"))
-        assertEquals(500L, talks.turn(entry)?.id)
-        val open = talks.open(500, 9_000)
-        assertEquals("turn it off again", open.now.turns.single().asked)
-        assertEquals(9_000L, open.now.touched)
-        assertEquals("why?", open.earlier.single().turns.single().asked)
-        assertTrue(talks.remove(500).earlier.isEmpty())
-        // One from before there were sessions, or a later one with the same words.
-        assertNull(talks.turn(Entry(490, Work("Turn off Battery saver"))))
+    @Test fun `a chat goes with its last turn, or all at once`() {
+        val talks = Talks().add(Turn(500, "why?"), 1, 500).add(Turn(501, "when?"), 2, 501).add(Turn(502, "where?"), 2, 502)
+        assertEquals(listOf(2L), talks.remove(500).all.map { it.id })
+        assertEquals("where?", talks.remove(501).get(2)!!.turns.single().asked)
+        assertEquals(listOf(1L), talks.drop(2).all.map { it.id })
     }
 
-    @Test fun `sessions are the same after a restart, and the old chat becomes the first`() {
-        val talks = Talks().add(Turn(1, "why?", "Because.", done = true), 5).fresh().add(Turn(2, "x", done = true, work = Work("x", outcome = Outcome.Answer("y"), local = true)), 6)
+    @Test fun `a task leads to its chat`() {
+        val work = Work("a bike to school", "Grab")
+        val talks = Talks().add(Turn(500, "bike", work = work), 1, 500).add(Turn(501, "when?"), 2, 501)
+        assertEquals(1L, talks.where(work)?.id)
+        assertEquals(1L, talks.where(work.copy(steps = listOf("Opened Grab")))?.id)
+        assertNull(talks.where(Work("a car to school")))
+    }
+
+    @Test fun `chats are the same after a restart, and older files are read too`() {
+        val talks = Talks().add(Turn(3, "why?", "Because.", done = true), 1, 5).add(Turn(4, "x", done = true, work = Work("x", outcome = Outcome.Answer("y"), local = true)), 2, 6)
         assertEquals(talks, Talks.of(JSONObject(talks.json().toString())))
-        val old = Talks.of(JSONObject("""{"conversation":"c1","turns":[{"id":7,"asked":"why?","text":"Because.","done":true}]}"""))
-        assertEquals("c1", old.now.conversation)
-        assertEquals(7L, old.now.touched)
-        assertNotNull(old.now.turns.single())
+        val single = Talks.of(JSONObject("""{"conversation":"c1","turns":[{"id":7,"asked":"why?","text":"Because.","done":true}]}""")).all.single()
+        assertEquals("c1", single.conversation)
+        assertEquals(7L to 7L, single.id to single.touched)
+        val turn = { id: Int -> """{"id":$id,"asked":"q$id","text":"a","done":true}""" }
+        val sessions = Talks.of(JSONObject("""{"now":{"touched":90,"turns":[]},"earlier":[{"touched":80,"conversation":"c2","turns":[${turn(8)},${turn(9)}]},{"touched":70,"turns":[${turn(6)}]}]}"""))
+        assertEquals(listOf(8L, 6L), sessions.all.map { it.id })
+        assertEquals(80L to "c2", sessions.all[0].touched to sessions.all[0].conversation)
     }
 
-    @Test fun `the oldest sessions go first`() {
+    @Test fun `what was done before there were chats becomes one each`() {
+        val kept = Talks().add(Turn(500, "turn it off again", done = true, work = Work("Turn off Battery saver")), 1, 500)
+        val talks = kept.join(listOf(
+            Entry(900, Work("why?", outcome = Outcome.Answer("**Because.**"), markdown = true)),
+            Entry(510, Work("Turn off Battery saver")), // This one has its turn already.
+            Entry(490, Work("Turn off Battery saver")),
+            Entry(400, Work("when is my class", outcome = Outcome.Answer("At 9."), local = true)),
+        ))
+        assertEquals(listOf(900L, 1L, 490L, 400L), talks.all.map { it.id })
+        // Gemini gave the first, so it may know it. The calendar's answer still stays on the phone.
+        assertEquals("**Because.**", talks.get(900)!!.turns.single().run { assertNull(work); text })
+        assertTrue(talks.get(400)!!.turns.single().work!!.local)
+        assertNotNull(talks.get(490))
+    }
+
+    @Test fun `the oldest chats go first`() {
         var talks = Talks()
-        for (i in 1..450L) talks = talks.fresh().add(Turn(i, "q$i", done = true), i)
-        assertEquals("q450", talks.now.turns.single().asked)
-        assertEquals("q449", talks.earlier.first().turns.single().asked)
-        assertTrue(talks.earlier.size < 400)
+        for (i in 1..450L) talks = talks.add(Turn(i, "q$i", done = true), i, i)
+        assertEquals("q450", talks.all.first().turns.single().asked)
+        assertEquals(400, talks.all.size)
     }
 }

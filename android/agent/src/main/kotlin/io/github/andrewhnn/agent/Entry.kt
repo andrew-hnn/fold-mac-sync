@@ -7,7 +7,7 @@ import io.github.andrewhnn.agent.task.Work
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Something Agent did, as the list on its first page keeps it. [time] is when it ended, and also its id. */
+/** Something Agent did, as a file keeps it. */
 data class Entry(val time: Long, val work: Work) {
     fun json(): JSONObject = JSONObject().put("time", time).put("goal", work.goal).put("app", work.app).put("route", work.route.name)
         .put("steps", JSONArray(work.steps)).put("plan", JSONArray(work.plan)).put("at", work.at).put("trail", work.trail).put("local", work.local)

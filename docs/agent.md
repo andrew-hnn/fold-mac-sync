@@ -39,15 +39,17 @@ The font is Be Vietnam Pro. A light card means Agent has something to show. The 
 user has to act, and only it and the step that runs now use that colour.
 - `Motion.kt` holds how things move, with the theme's springs. `Swap` changes one thing for another, `Turning` turns pages, `Rising` brings
   up a card over an app. What is on its way out takes no more taps. What moves without an end is only shown while something is being done.
-- `MainActivity` holds the pages: what is running and what was done, one task, About you, Setup, the Gemini sign-in and the tests.
-  From 600 dp wide, the list and the task are side by side. An intent with a `probe` extra opens the tests page and runs that test.
+- `MainActivity` holds the pages: the list of chats with what is running, one chat, the steps of a task, About you, Setup, the Gemini sign-in and the tests.
+  From 600 dp wide, the list and the open chat are side by side. An intent with a `probe` extra opens the tests page and runs that test.
 - Back follows the finger (`backGesture`, `Pull`): the page before it already shows behind, and the card shrinks before it sinks. The overlay isn't an
   activity, so `Overlay` hands Android's back gestures on to Compose itself.
-- `AskSheet` is the card for a new request. `MainActivity` shows it, and so does the assistant's overlay (next section).
+- `AskSheet` is the card for a request. Over `MainActivity` it goes away once the chat behind it shows the rest. In the assistant's overlay (next section)
+  it stays open as the chat itself.
 - A request goes through `Mic` (stops when the user does), `Hearing` (speech to text, then `Commands`) and, when it is no simple command,
   a card that names what Google gets. Start is the yes for that one task. The words can be corrected there.
 - `ui/` only draws: it gets plain data and has no Android types except in `Font.kt`, so it can also be drawn on a computer.
-- `History` keeps the last 100 requests in a file on the phone. It is never logged, and the user can clear it.
+- The chats are the whole history, in `chat.json` on the phone. They are never logged, and the user can remove one or clear them all. `history.json`, the list of single
+  requests from before, is read once: each request that no chat has becomes one of its own.
 
 ## The assistant app and "Okay Agent"
 `assistant/` makes Agent an assistant app. Only the user can choose it, in Settings, and it then replaces Gemini on the side key.
@@ -198,8 +200,8 @@ Every question is a fresh conversation. The probes `screen` and `walk` save scre
 - Everything else goes to Gemini, one question at a time. agy keeps the conversation by its id, so follow-ups work. It only ever has
   Gemini's own turns: nothing that was answered on the phone, and not "About you".
 
-`Stream` shows the answer while agy writes it. Each answer says who gave it. Clearing the history in Setup deletes every session from
-the phone, and removing an entry deletes its turn; Google keeps what it got by its own rules. agy can search the web, but Agent's rules in its settings (`Agy.DENIED`) keep it from running commands, touching files and opening addresses, in every mode.
+`Stream` shows the answer while agy writes it. Each answer says who gave it. Clearing the chats in Setup deletes every one from
+the phone, and a chat or a single task can be removed too; Google keeps what it got by its own rules. agy can search the web, but Agent's rules in its settings (`Agy.DENIED`) keep it from running commands, touching files and opening addresses, in every mode.
 To test Gemini's part without the screen: `adb shell setprop log.tag.AgentProbe DEBUG`, then `am start-foreground-service -n
 io.github.andrewhnn.agent/.AgyService -a ask --es question "..."` and read the log tag `AgentProbe`. `--es conversation <id>` asks on, and `-a stop` stops it.
 Such a test leaves nothing in the chat.
@@ -207,19 +209,24 @@ On the Fold on 26 December the first words came after 5 s, or 10 s with a web se
 `ls` and reading a file there; opening an address wasn't tried, because Gemini said it has no tool for it. The calendar from the chat isn't tested there yet.
 Neither are questions about the memory of the screen, see `Recollect` above.
 
-### Sessions
-Everything the user asks is a turn of a session (`Talk`, kept by `Talks` in `chat.json`): from the chat, the first page and the assistant's card, by voice or typed,
-whether it was a setting, a task or a question. "New chat" begins an empty one. A request from outside the chat begins one when the session wasn't used for 30 minutes
-(`Talks.PAUSE_MS`), and the chat itself goes on with the one it shows. The list on the first page stays as it is; "Ask on" on an entry's page leads back to its session, with Gemini's conversation. The newest 400 turns are kept.
+### When a chat begins and ends
+Everything the user asks is a turn of a chat (`Talk`, kept by `Talks`), by voice or typed, whether it is a setting, a task or a question.
+- Each time the user calls Agent up, with the side key or the wake words, `Overlay` begins a new chat. The card stays open and shows the answers, so the user can ask on, and
+  the chat ends when they close it. Calling Agent up again begins the next one. How much time went by doesn't matter.
+- The card also closes when it has to: when it opened an app or a call, when a task needs the user's own screen (`Asker.makeWay`, because Agent would tap on the card), and when something
+  needs a permission, which only Agent's page can ask for. That page then goes on with the same chat. A task or an answer of Gemini goes on without the card, and is in its chat afterwards.
+- A request from the first page begins a new chat too. A chat opened from the list goes on, with Gemini's conversation. The newest 400 turns are kept.
+- A spoken question can be misheard, so the first one of a chat goes to Gemini after a tap. Later ones and typed ones go at once.
 
+### Follow-ups
 A new request is first looked at alone, so simple commands take no longer than before. Only one that isn't a command is read as a follow-up (`Refer`):
 1. Code knows the usual ones: "turn it off again" and "is it still on" after a setting or the flashlight, "Bluetooth too", "again", another day, the answer to a question of Agent's, "the second one" from its
    list. A spoken one counts only when no recogniser heard more than that, as with every setting (`Ears`). "Turn it off" acts at once only when the setting was the very last turn and
-   less than 30 minutes ago; otherwise the card asks. "Turn it off at ten" gets an answer of Agent's own, that it can only switch right away, and doesn't go to Gemini.
+   less than 30 minutes ago (`Refer.JUST_MS`), because an old chat can be opened again; otherwise the card asks. "Turn it off at ten" gets an answer of Agent's own, that it can only switch right away, and doesn't go to Gemini.
 2. When the words point back ("there", "and Minh?", "the cheaper one") and the last turn was done on the phone, or the request is for the phone, Gemma reads the newest turns that fit in about
    5,000 characters and writes one whole request. It has to load for that. What it wrote shows on the card or under the answer.
 
-Only the whole request goes on, never the session. What repeats an action or comes from Gemma waits for a tap on the card, also when it is a simple command; only questions that Agent answers itself run at once.
+Only the whole request goes on, never the chat. What repeats an action or comes from Gemma waits for a tap on the card, also when it is a simple command; only questions that Agent answers itself run at once.
 Gemini never gets what was only on the phone: code compares the words (`Refer.read`). Those that come from an answer of the phone, or from a private question, make the request `local`, and then Gemma works alone
 (`Work.local`, kept in the history too). A name that is a common word too, such as An, Long or Mai, only counts as known where it stands with a capital. A general question that goes back to the phone's own turns isn't sent; Agent says so and asks for a whole question. In a chat where the last answer is Gemini's, a general follow-up
 goes to Gemini, which doesn't know what the phone answered before. None of this has run on a phone yet.

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,7 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import io.github.andrewhnn.agent.Entry
+import io.github.andrewhnn.agent.chat.Talk
+import io.github.andrewhnn.agent.chat.Turn
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Work
 import io.github.andrewhnn.agent.task.watch.Watching
@@ -47,71 +47,73 @@ data class Home(
     /** A question that Gemini is answering. */
     val asking: Boolean = false,
     val watching: List<Watching> = emptyList(),
-    /** What was done, newest first. Null while it loads. */
-    val entries: List<Entry>? = null,
-    /** The entry shown beside the list on the big screen. */
+    /** The one used last first. Null while they load. */
+    val chats: List<Talk>? = null,
+    /** On the big screen the open chat is beside the list, and has the field for the next message. */
+    val beside: Boolean = false,
     val selected: Long? = null,
 )
 
 interface HomeActions : TaskActions {
-    /** A request that was typed. */
+    /** A request that was typed. It begins a new chat. */
     fun ask(text: String)
+    /** Listens for the first request of a new chat. */
     fun speak()
+    /** Opens the chat with the task that runs. */
     fun showWork()
-    fun show(entry: Entry)
+    /** Opens the chat that waits for Gemini. */
+    fun showAsking()
+    fun show(talk: Talk)
+    fun new()
     fun openWatch(watch: Watching)
     fun stopWatching()
-    fun stopAsking()
+    /** Ends the answer that Gemini is writing, in whichever chat it is. */
+    fun stopGemini()
     fun recall()
-    fun chat()
     fun about()
     fun setup()
 }
 
-/** The first page: what needs the user, what Agent did, and a place to ask. */
+/** The first page: what needs the user, a place to begin a new chat, and the chats before. */
 @Composable
 fun HomePage(home: Home, on: HomeActions, modifier: Modifier = Modifier, today: LocalDate = LocalDate.now()) {
     val look = LocalLook.current
     var text by rememberSaveable { mutableStateOf("") }
     Column(modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(16.dp)) {
-        PageTitle("Today") {
+        PageTitle("Chats") {
             RoundButton(Icons.Recall, "Memory", on::recall)
-            RoundButton(Icons.Chat, "Chat", on::chat)
             RoundButton(Icons.Person, "About you", on::about)
             RoundButton(Icons.Setup, "Setup", on::setup)
+            if (home.beside) RoundButton(Icons.New, "New chat", on::new)
         }
         LazyColumn(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)), contentPadding = PaddingValues(bottom = 8.dp)) {
             home.work?.let { item("work") { WorkCard(it, on, Modifier.animateItem().padding(bottom = 16.dp), onClick = on::showWork) } }
             if (home.asking) item("asking") {
-                Group(modifier = Modifier.animateItem().padding(bottom = 16.dp)) { Line("Asking Gemini", "The answer appears in the chat", onClick = on::chat) { Busy(); Pill("Stop", on::stopAsking, kind = Kind.SOFT) } }
+                Group(modifier = Modifier.animateItem().padding(bottom = 16.dp)) { Line("Asking Gemini", "The answer appears in the chat", onClick = on::showAsking) { Busy(); Pill("Stop", on::stopGemini, kind = Kind.SOFT) } }
             }
             if (home.watching.isNotEmpty()) item("watching") { Watches(home.watching, on, Modifier.animateItem()) }
-            home.entries?.let { entries ->
-                if (entries.isEmpty()) item("empty") { Examples(Modifier.animateItem().appear()) { text = it } }
-                itemsIndexed(entries, key = { _, e -> e.time }) { i, entry ->
-                    val day = entry.time.day()
-                    val first = i == 0 || entries[i - 1].time.day() != day
-                    val last = i == entries.lastIndex || entries[i + 1].time.day() != day
+            home.chats?.let { chats ->
+                if (chats.isEmpty() && !home.beside) item("empty") { Examples(Modifier.animateItem().appear()) { text = it } }
+                itemsIndexed(chats, key = { _, t -> t.id }) { i, talk ->
+                    val day = talk.touched.day()
+                    val first = i == 0 || chats[i - 1].touched.day() != day
+                    val last = i == chats.lastIndex || chats[i + 1].touched.day() != day
                     Column(Modifier.animateItem().then(if (i < 12) Modifier.appear(i) else Modifier)) {
-                        if (first && day != today) Words(day.name(today), Type.strong, look.soft, Modifier.padding(start = 16.dp, top = if (i == 0) 0.dp else 20.dp, bottom = 6.dp))
-                        EntryRow(entry, entry.time == home.selected, first, last) { on.show(entry) }
+                        if (first) Words(day.name(today), Type.strong, look.soft, Modifier.padding(start = 16.dp, top = if (i == 0) 0.dp else 20.dp, bottom = 6.dp))
+                        ChatRow(talk, talk.id == home.selected, first, last) { on.show(talk) }
                     }
                 }
             }
         }
-        val send = { if (text.isNotBlank()) { on.ask(text.trim()); text = "" } }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Field(text, { text = it }, "Type in any language", Modifier.weight(1f).heightIn(min = 64.dp), look.card, onDone = send)
-            val blank = text.isBlank()
-            RoundButton(if (blank) Icons.Mic else Icons.Check, if (blank) "Speak" else "Ask Agent", if (blank) on::speak else send, 64.dp, main = true)
-        }
+        if (!home.beside) Composer(text, { text = it }, "Ask or tell Agent", false, on::ask, on::speak, {})
     }
 }
 
+/** A chat by its first request, with what came of the last one. */
 @Composable
-private fun EntryRow(entry: Entry, selected: Boolean, first: Boolean, last: Boolean, onClick: () -> Unit) {
+private fun ChatRow(talk: Talk, selected: Boolean, first: Boolean, last: Boolean, onClick: () -> Unit) {
     val look = LocalLook.current
-    val work = entry.work
+    val turn = talk.turns.last()
     val touch = remember { MutableInteractionSource() }
     val pressed by touch.collectIsPressedAsState()
     val top = corner(first || selected || pressed)
@@ -123,28 +125,37 @@ private fun EntryRow(entry: Entry, selected: Boolean, first: Boolean, last: Bool
         Arrangement.spacedBy(14.dp),
     ) {
         val soft = if (selected) look.onTone else look.soft
-        Icon(work.icon(), null, Modifier.size(22.dp), tint = when {
-            work.outcome == Outcome.STOPPED -> soft
-            work.outcome is Outcome.Failed -> look.bad
+        if (turn.done) Icon(turn.icon(), null, Modifier.size(22.dp), tint = when {
+            turn.stopped -> soft
+            turn.failed -> look.bad
             selected -> look.onTone
             else -> look.main
-        })
+        }) else Busy(22.dp)
         Column(Modifier.weight(1f)) {
-            Words(work.goal, Type.strong, maxLines = 3)
+            Words(talk.turns.first().asked, Type.strong, maxLines = 2)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Words(work.result(), Type.small, soft, Modifier.weight(1f), maxLines = 2)
-                Words(TIME.format(Instant.ofEpochMilli(entry.time).atZone(ZoneId.systemDefault())), Type.small, soft)
+                Words(turn.result(), Type.small, soft, Modifier.weight(1f), maxLines = 2)
+                Words(TIME.format(Instant.ofEpochMilli(talk.touched).atZone(ZoneId.systemDefault())), Type.small, soft)
             }
+            if (talk.turns.size > 1) Words("${talk.turns.size} requests", Type.small, soft)
         }
     }
 }
 
-private fun Work.icon(): ImageVector = when (outcome) {
-    is Outcome.Answer -> Icons.Check
-    is Outcome.HandOff -> Icons.Pointer
-    is Outcome.Question -> Icons.Person
-    Outcome.STOPPED -> Icons.Stop
-    is Outcome.Failed, null -> Icons.Alert
+private val Turn.stopped get() = work?.outcome == Outcome.STOPPED || trouble == Outcome.STOPPED.text
+private val Turn.failed get() = work?.outcome is Outcome.Failed || work == null && trouble != null
+private fun Turn.result() = when {
+    work != null -> work.result().ifEmpty { "Working" }
+    text.isNotEmpty() -> Markdown.plain(text).lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" · ")
+    else -> trouble ?: "Gemini is thinking"
+}
+private fun Turn.icon(): ImageVector = when {
+    stopped -> Icons.Stop
+    failed -> Icons.Alert
+    work == null -> Icons.Chat
+    work.outcome is Outcome.HandOff -> Icons.Pointer
+    work.outcome is Outcome.Question -> Icons.Person
+    else -> Icons.Check
 }
 
 /** The apps Agent looks at for the user. */
@@ -172,4 +183,4 @@ private fun Examples(modifier: Modifier, use: (String) -> Unit) = Group("Try one
 private val TIME = DateTimeFormatter.ofPattern("HH:mm")
 private val DAY = DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.ENGLISH)
 private fun Long.day(): LocalDate = Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault()).toLocalDate()
-private fun LocalDate.name(today: LocalDate) = if (this == today.minusDays(1)) "Yesterday" else DAY.format(this)
+private fun LocalDate.name(today: LocalDate) = if (this == today) "Today" else if (this == today.minusDays(1)) "Yesterday" else DAY.format(this)

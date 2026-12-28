@@ -1,5 +1,6 @@
 package io.github.andrewhnn.agent.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -9,16 +10,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,7 +41,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.andrewhnn.agent.chat.Turn
 import io.github.andrewhnn.agent.task.Purpose
+import io.github.andrewhnn.agent.task.Work
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -45,7 +56,8 @@ sealed interface Asking {
     data class Task(val text: String, val app: String?, val watch: Boolean = false, val first: Boolean = false, val here: Boolean = false, val local: Boolean = false, val calendar: Boolean = false, val photos: Boolean = false, val checking: Boolean = false,
         val choices: Pair<Purpose, List<String>>? = null, val service: String? = null, val finder: Boolean = false, val memory: Boolean = false,
         val simple: Boolean = false, val kept: Boolean = false) : Asking
-    data class Done(val text: String, val did: String) : Asking
+    /** Nothing is being asked. The chat above it shows what came of the last request, and the user can ask on. */
+    data object Ready : Asking
     /** Something is missing. [fix] is the button that helps, and [text] can be corrected. */
     data class Trouble(val text: String, val title: String, val why: String, val fix: String, val kind: Missing) : Asking
 }
@@ -54,7 +66,16 @@ sealed interface Asking {
 enum class Missing { WORDS, SPEECH, MIC, PERSON, SHIZUKU, PERMISSION, SIGN_IN }
 
 interface AskActions {
+    /** Takes back what is being asked, and closes the card when nothing else is on it. */
     fun close()
+    /** Closes the card, and with it the chat. */
+    fun quit()
+    /** A message typed under the chat. */
+    fun send(text: String)
+    /** Ends what the chat waits for. */
+    fun stopAsking()
+    /** Shows the chat on Agent's own page. */
+    fun whole()
     /** The user has finished speaking. */
     fun enough()
     fun speak()
@@ -72,6 +93,34 @@ interface AskActions {
 fun AskCard(asking: Asking, on: AskActions, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(LocalLook.current.card).padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 20.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
         Swap(asking, key = { it::class }) { Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(18.dp)) { Asked(it, on) } }
+    }
+}
+
+/**
+ * The chat over another app, from when the user calls Agent up until they close it. It begins as an [AskCard], and once there are [turns] the next
+ * request stands under them. [now] is the task that runs or ran last.
+ */
+@Composable
+fun ChatCard(turns: List<Turn>, now: Work, asking: Asking, on: AskActions, turn: TurnActions, modifier: Modifier = Modifier) {
+    if (turns.isEmpty()) return AskCard(if (asking == Asking.Ready) Asking.Thinking else asking, on, modifier)
+    val look = LocalLook.current
+    val list = rememberLazyListState()
+    LaunchedEffect(turns.last().id) { list.animateScrollToItem(0) }
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(look.ground).animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()).padding(12.dp), Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.padding(start = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Words("Agent", Type.heading, modifier = Modifier.weight(1f).semantics { heading() })
+            RoundButton(Icons.Chat, "Open this chat in Agent", on::whole)
+            RoundButton(Icons.Close, "Close", on::quit)
+        }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 460.dp).clip(RoundedCornerShape(24.dp)), list, reverseLayout = true, verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.Bottom)) {
+            items(turns.asReversed(), key = { it.id }) { TurnRow(it, now, turn, Modifier.animateItem(placementSpec = null)) }
+        }
+        Swap(asking, key = { it::class }) { step ->
+            if (step == Asking.Ready) {
+                var text by rememberSaveable { mutableStateOf("") }
+                Composer(text, { text = it }, "Ask on", turns.any { !it.done && it.work == null }, on::send, on::speak, on::stopAsking)
+            } else AskCard(step, on)
+        }
     }
 }
 
@@ -129,17 +178,8 @@ private fun Asked(asking: Asking, on: AskActions) {
                 else Pill(if (asking.checking) "Checking…" else "Start", on::start, Modifier.weight(1f), enabled = !asking.checking)
             }
         }
-        is Asking.Done -> {
-            Words(asking.text, Type.said)
-            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-                Mark(36.dp)
-                Words(asking.did, Type.strong, modifier = Modifier.weight(1f))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Pill("Close", on::close, Modifier.weight(1f), Kind.PLAIN)
-                RoundButton(Icons.Mic, "Say something else", on::speak, main = true)
-            }
-        }
+        // Only under a chat, where a field takes its place.
+        Asking.Ready -> {}
         is Asking.Trouble -> {
             if (asking.text.isNotEmpty()) Said(asking.text, on::edit)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

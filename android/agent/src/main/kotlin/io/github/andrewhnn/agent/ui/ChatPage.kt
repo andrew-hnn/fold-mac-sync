@@ -46,22 +46,30 @@ import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Work
 import kotlinx.coroutines.delay
 
-interface ChatActions : TaskActions {
-    /** A new message. Agent finds out who answers it. */
-    fun send(text: String)
+/** What the user can do with a turn of a chat. */
+interface TurnActions : TaskActions {
     /** A message that Gemini gets again. */
     fun gemini(text: String)
-    fun speak()
-    fun stopAsking()
     fun signIn()
     fun link(address: String)
-    /** Begins an empty chat. The one before stays under Today. */
-    fun new()
 }
 
-/** The chat. Under each answer it says whether Google had the question. [now] is the task that runs or ran last. */
+interface ChatActions : TurnActions {
+    /** A new message. Agent finds out who answers it. */
+    fun send(text: String)
+    fun speak()
+    fun stopAsking()
+    /** Shows the steps of a task. */
+    fun steps(turn: Turn)
+    /** Begins an empty chat. The one before stays on the first page. */
+    fun new()
+    /** Forgets this chat. */
+    fun drop()
+}
+
+/** One chat, or an empty one without a [talk]. Under each answer it says whether Google had the question. [now] is the task that runs or ran last. [onBack] is null beside the list on the big screen. */
 @Composable
-fun ChatPage(talk: Talk?, now: Work, on: ChatActions, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun ChatPage(talk: Talk?, now: Work, on: ChatActions, onBack: (() -> Unit)?, modifier: Modifier = Modifier) {
     val look = LocalLook.current
     var text by rememberSaveable { mutableStateOf("") }
     val turns = talk?.turns.orEmpty()
@@ -69,32 +77,47 @@ fun ChatPage(talk: Talk?, now: Work, on: ChatActions, onBack: () -> Unit, modifi
     // The newest is at the bottom. Someone who scrolled up to read stays there while Gemini writes.
     var newest by remember { mutableStateOf(turns.lastOrNull()?.id) }
     LaunchedEffect(turns.lastOrNull()?.id) { if (newest == null) list.scrollToItem(0) else list.animateScrollToItem(0); newest = turns.lastOrNull()?.id }
+    var sure by rememberSaveable(talk?.id) { mutableStateOf(false) }
     Column(modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(16.dp)) {
-        PageTitle("Chat", onBack) { if (turns.isNotEmpty()) RoundButton(Icons.New, "New chat", on::new) }
-        Swap(talk != null && turns.isEmpty(), Modifier.weight(1f)) { empty -> if (empty) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) { Hello { text = it } }
+        PageTitle(if (sure) "Remove it?" else if (turns.isEmpty()) "New chat" else "Chat", onBack) {
+            if (sure) {
+                Pill("Keep", { sure = false }, kind = Kind.PAGE)
+                Pill("Remove", on::drop, kind = Kind.SOFT)
+            } else if (turns.isNotEmpty()) {
+                RoundButton(Icons.Bin, "Remove this chat", { sure = true })
+                RoundButton(Icons.New, "New chat", on::new)
+            }
+        }
+        Swap(turns.isEmpty(), Modifier.weight(1f)) { empty -> if (empty) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) { Hello { text = it } }
         else LazyColumn(Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)), list, PaddingValues(vertical = 8.dp), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.Bottom)) {
             // An answer that grows pushes the others up at once, without a movement of its own.
-            items(turns.asReversed(), key = { it.id }) { TurnRow(it, now, on, Modifier.animateItem(placementSpec = null)) }
+            items(turns.asReversed(), key = { it.id }) { TurnRow(it, now, on, Modifier.animateItem(placementSpec = null), on::steps) }
         } }
-        val waiting = talk?.waiting == true
-        // A tap on Stop that comes just too late must not start the microphone, which takes its place.
-        var ending by remember { mutableStateOf(false) }
-        LaunchedEffect(waiting) { if (waiting) ending = true else { delay(1_000); ending = false } }
-        val send = { if (text.isNotBlank() && !waiting) { on.send(text.trim()); text = "" } }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-            Field(text, { text = it }, "Ask or tell Agent", Modifier.weight(1f).heightIn(min = 64.dp), look.card, onDone = send)
-            val (icon, label, act) = when {
-                waiting || ending && text.isBlank() -> Triple(Icons.Stop, "Stop", { if (waiting) on.stopAsking() })
-                text.isBlank() -> Triple(Icons.Mic, "Speak", { on.speak() })
-                else -> Triple(Icons.Send, "Send", send)
-            }
-            RoundButton(icon, label, act, 64.dp, main = true)
-        }
+        Composer(text, { text = it }, "Ask or tell Agent", talk?.waiting == true, on::send, on::speak, on::stopAsking)
     }
 }
 
+/** Where the user types, with one button beside it: to speak, to send, or to stop what they are [waiting] for. */
 @Composable
-private fun TurnRow(turn: Turn, now: Work, on: ChatActions, modifier: Modifier) {
+fun Composer(text: String, onText: (String) -> Unit, hint: String, waiting: Boolean, onSend: (String) -> Unit, onSpeak: () -> Unit, onStop: () -> Unit, modifier: Modifier = Modifier) {
+    // A tap on Stop that comes just too late must not start the microphone, which takes its place.
+    var ending by remember { mutableStateOf(false) }
+    LaunchedEffect(waiting) { if (waiting) ending = true else { delay(1_000); ending = false } }
+    val send = { if (text.isNotBlank() && !waiting) { onSend(text.trim()); onText("") } }
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+        Field(text, onText, hint, Modifier.weight(1f).heightIn(min = 64.dp), LocalLook.current.card, onDone = send)
+        val (icon, label, act) = when {
+            waiting || ending && text.isBlank() -> Triple(Icons.Stop, "Stop", { if (waiting) onStop() })
+            text.isBlank() -> Triple(Icons.Mic, "Speak", onSpeak)
+            else -> Triple(Icons.Send, "Send", send)
+        }
+        RoundButton(icon, label, act, 64.dp, main = true)
+    }
+}
+
+/** What the user asked, and what came of it. With [onSteps] a task shows the way to its steps. */
+@Composable
+fun TurnRow(turn: Turn, now: Work, on: TurnActions, modifier: Modifier = Modifier, onSteps: ((Turn) -> Unit)? = null) {
     val look = LocalLook.current
     Column(modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
         Box(Modifier.fillMaxWidth().padding(start = 48.dp), Alignment.CenterEnd) {
@@ -107,8 +130,10 @@ private fun TurnRow(turn: Turn, now: Work, on: ChatActions, modifier: Modifier) 
             work == null -> Gemini(turn, on)
             // Something in an app has its own card, with the buttons that fit how it stands.
             work.app.isNotEmpty() || work.outcome == null || work.outcome is Outcome.Question -> {
-                WorkCard(work, on, live = work == now)
+                val steps = onSteps?.takeIf { work.steps.isNotEmpty() }?.let { { it(turn) } }
+                WorkCard(work, on, live = work == now, onClick = steps)
                 if (work.options.isNotEmpty()) Options(work.options, if (work == now && work.outcome is Outcome.Question) ({ on.answer(work, it.pick, false) }) else null)
+                if (steps != null && work.over) Group { Line("How I did it", icon = Icons.Pointer, onClick = steps) { Icon(Icons.Next, null, Modifier.size(18.dp), tint = look.soft) } }
             }
             else -> Column(Modifier.padding(horizontal = 8.dp), Arrangement.spacedBy(10.dp)) {
                 SelectionContainer { Words(work.outcome.said(), color = if (work.outcome is Outcome.Failed && work.outcome != Outcome.STOPPED) look.bad else look.ink) }
@@ -121,7 +146,7 @@ private fun TurnRow(turn: Turn, now: Work, on: ChatActions, modifier: Modifier) 
 }
 
 @Composable
-private fun Gemini(turn: Turn, on: ChatActions) {
+private fun Gemini(turn: Turn, on: TurnActions) {
     val look = LocalLook.current
     Column(Modifier.padding(horizontal = 8.dp).semantics { if (turn.done) liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(10.dp)) {
         if (turn.text.isNotEmpty()) SelectionContainer { Answer(turn.text) }
@@ -185,7 +210,7 @@ private fun Hello(use: (String) -> Unit) {
         for ((icon, what) in listOf(
             Icons.Cloud to "Gemini answers general questions, so Google gets those messages.",
             Icons.Phone to "Agent itself does timers and calls, and looks in your calendar, photos and mails. Gemini doesn’t get those.",
-            Icons.Chat to "Ask on with “and tomorrow?” or “turn it off again”. What you ask by voice and on the first page is here too. After 30 minutes, a request from there begins a new chat.",
+            Icons.Chat to "Ask on with “and tomorrow?” or “turn it off again”. Each time you call Agent up, a new chat begins, and it lasts until you close it.",
         )) Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(icon, null, Modifier.size(22.dp), tint = LocalLook.current.main)
             Words(what, modifier = Modifier.weight(1f))

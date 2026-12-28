@@ -112,7 +112,7 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
             }
             Group("This phone") {
                 var sure by remember { mutableStateOf(false) }
-                if (setup.history) Line(if (sure) "Clear everything on the first page?" else "History", if (sure) "This can’t be undone" else "Kept on this phone only. Clearing it also forgets the ways through apps that Agent learned.") {
+                if (setup.history) Line(if (sure) "Clear all chats?" else "Chats", if (sure) "This can’t be undone" else "Kept on this phone only. Clearing it also forgets the ways through apps that Agent learned.") {
                     if (sure) Pill("Keep", { sure = false }, kind = Kind.PLAIN)
                     Pill("Clear", { if (sure) on.clearHistory(); sure = !sure }, kind = Kind.SOFT)
                 }

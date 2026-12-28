@@ -11,7 +11,7 @@ import io.github.andrewhnn.agent.task.Shape
 import io.github.andrewhnn.agent.task.Work
 import java.text.Normalizer
 
-/** What the user wants, as [text] that is whole without the session. */
+/** What the user wants, as [text] that is whole without the chat. */
 data class Request(
     val text: String,
     /** The user's own words, where they were only a follow-up. */
@@ -20,9 +20,9 @@ data class Request(
     val sure: Boolean = true,
     /** Something in it was only on this phone, so Gemini never works on it. */
     val local: Boolean = false,
-    /** It goes back to a request that Agent did on the phone, which Gemini's side of the session doesn't know. */
+    /** It goes back to a request that Agent did on the phone, which Gemini's side of the chat doesn't know. */
     val phone: Boolean = false,
-    /** Nothing has to be looked up in the session any more. */
+    /** Nothing has to be looked up in the chat any more. */
     val ready: Boolean = false,
     /** The setting that "turn it off again" means. */
     val command: Command? = null,
@@ -31,8 +31,8 @@ data class Request(
 )
 
 /**
- * Turns a follow-up into a whole request, from what was asked in the same session. Code does the usual ones in no time. For the others Gemma
- * reads the session, on the phone. Only the whole request goes on from here, never the session itself.
+ * Turns a follow-up into a whole request, from what was asked in the same chat. Code does the usual ones in no time. For the others Gemma
+ * reads the chat, on the phone. Only the whole request goes on from here, never the chat itself.
  */
 object Refer {
     /** What [text] means after [turns], when code can tell. [own] and [calendar] say whether Agent answers a request itself, and [whole] whether one has a way of its own. */
@@ -57,7 +57,7 @@ object Refer {
     fun switch(text: String, turns: List<Turn>, now: Long = System.currentTimeMillis()): Request? {
         val turn = turns.lastOrNull { it.work != null } ?: return null
         val last = turn.work!!
-        val just = turn === turns.last() && now - turn.id <= Talks.PAUSE_MS
+        val just = turn === turns.last() && now - turn.id <= JUST_MS
         val (setting, light) = switched(last)
         if (setting == null && !light) return null
         val said = Commands.normalize(text)
@@ -196,6 +196,8 @@ Reply with one JSON object: {"request": "<the whole request>"}"""
 
     private fun plain(s: String) = Normalizer.normalize(s, Normalizer.Form.NFC).lowercase().replace('’', '\'').replace(Regex("\\s+"), " ").trim().trimEnd('?', '!', '.', ' ')
     private fun words(any: String) = Regex("(?<![\\p{L}\\p{N}])(?:$any)(?![\\p{L}\\p{N}])")
+    /** For this long "it" is the setting that was switched last, without a question. Someone who comes back to a chat later can mean something else. */
+    const val JUST_MS = 30 * 60_000L
     /** About 2,500 tokens, which leaves enough for the rules and the answer, also in Vietnamese. */
     private const val ROOM = 5_000
 }

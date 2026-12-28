@@ -16,8 +16,6 @@ import androidx.core.content.ContextCompat
 import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.chat.Stream
 import io.github.andrewhnn.agent.suggest.Aside
-import io.github.andrewhnn.agent.task.Outcome
-import io.github.andrewhnn.agent.task.Work
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -141,7 +139,6 @@ class AgyService : Service() {
         say("Answer: ${stream.text}")
         if (stopped) return
         Chat.ended(this, turn, stream.text.ifBlank { null }, stream.conversation, trouble)
-        if (trouble == null && turn != 0L) History.add(this, Work(question, outcome = Outcome.Answer(stream.text), markdown = true))
     }
 
     /** One run of agy, without the phone tools. Returns what it wrote, and what went wrong or null. */
