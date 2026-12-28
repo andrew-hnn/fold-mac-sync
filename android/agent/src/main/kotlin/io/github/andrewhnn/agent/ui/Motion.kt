@@ -4,14 +4,19 @@ package io.github.andrewhnn.agent.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,12 +28,14 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
@@ -38,13 +45,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -82,36 +93,101 @@ fun <T> Swap(state: T, modifier: Modifier = Modifier, key: (T) -> Any? = { it },
 }
 private class Held<T>(var state: T)
 
-/** The pages. One that lies [deeper] comes in from the right, and going back it leaves the same way. */
+/** How far the user has pulled something away with the back gesture, see `backGesture`. */
+class Pull {
+    /** 0 where it belongs, 1 when the finger is as far as it goes. */
+    var at by mutableFloatStateOf(0f)
+    /** From when the finger comes down until it has let go, or everything is back in its place. */
+    var held by mutableStateOf(false)
+        private set
+    var fromLeft by mutableStateOf(true)
+        private set
+    /** Whether the page that leaves now does so because of a gesture. */
+    internal var turning by mutableStateOf(false)
+
+    fun follow(at: Float, fromLeft: Boolean) { this.at = at; this.fromLeft = fromLeft; held = true }
+    fun let() { held = false }
+}
+
+/**
+ * The pages. One that lies [deeper] comes in from the right, and going back it leaves the same way. While the user [pull]s the page away,
+ * it shrinks and [under] shows behind it, which is the page that going back leads to.
+ */
 @Composable
-fun <T> Turning(page: T, deeper: (from: T, to: T) -> Boolean, modifier: Modifier = Modifier, content: @Composable BoxScope.(T) -> Unit) {
+fun <T> Turning(page: T, deeper: (from: T, to: T) -> Boolean, modifier: Modifier = Modifier, pull: Pull = remember { Pull() }, under: T = page, content: @Composable BoxScope.(T) -> Unit) {
     val motion = MaterialTheme.motionScheme
-    AnimatedContent(page, modifier, {
+    val state = remember { SeekableTransitionState(page) }
+    LaunchedEffect(page, pull.held) {
+        when {
+            pull.held -> if (under != page) {
+                pull.turning = true
+                snapshotFlow { pull.at }.collect { state.seekTo(it.coerceIn(0f, 1f) * PULLED, under) }
+            }
+            // The finger let go without going back, and the page is in its place again.
+            pull.turning && state.targetState != page && state.currentState == page -> { state.snapTo(page); pull.turning = false }
+            else -> {
+                if (state.targetState != page) pull.turning = false
+                state.animateTo(page)
+                pull.turning = false
+            }
+        }
+    }
+    rememberTransition(state, "page").AnimatedContent(modifier, {
         val way = if (deeper(initialState, targetState)) 1 else -1
-        (slideInHorizontally(motion.defaultSpatialSpec()) { way * it / 6 } + COMING) togetherWith
+        if (pull.turning) ContentTransform(EnterTransition.None, ExitTransition.KeepUntilTransitionsFinished, targetContentZIndex = -1f, sizeTransform = null)
+        else (slideInHorizontally(motion.defaultSpatialSpec()) { way * it / 6 } + COMING) togetherWith
             (slideOutHorizontally(motion.defaultSpatialSpec()) { -way * it / 6 } + GOING) using null
-    }, label = "page") { Box(Modifier.fillMaxSize().touchable(transition.targetState == EnterExitState.Visible)) { content(it) } }
+    }) {
+        val stays = transition.targetState == EnterExitState.Visible
+        // How far a page is away, for the one on top. The finger leads the first part, and the rest runs by itself.
+        val away = if (pull.turning) transition.animateFloat({ tween(350, easing = LinearEasing) }, "pull") { if (it == EnterExitState.PostExit) 1f else 0f } else NOWHERE
+        val look = LocalLook.current
+        Box(Modifier.fillMaxSize().then(if (pull.turning && !stays) Modifier.pulled(away, pull.fromLeft).border(1.dp, look.line, PAGE).background(look.ground) else Modifier).touchable(stays)) { content(it) }
+    }
+}
+private val NOWHERE = mutableFloatStateOf(0f)
+private val PAGE = RoundedCornerShape(32.dp)
+/** The part of the way that the finger can pull a page. */
+private const val PULLED = .5f
+
+/** The page that the user pulls away: it shrinks beside the finger, and once let go it slides on and fades. */
+private fun Modifier.pulled(away: State<Float>, fromLeft: Boolean) = graphicsLayer {
+    val hand = 1 - (1 - (away.value / PULLED).coerceAtMost(1f)).let { it * it }
+    val alone = ((away.value - PULLED) / (1 - PULLED)).coerceIn(0f, 1f)
+    scaleX = 1 - .1f * hand - .05f * alone
+    scaleY = scaleX
+    translationX = (if (fromLeft) 1 else -1) * (hand * (size.width * .05f - 8.dp.toPx()) + alone * size.width * .12f)
+    // Gone in the first half, so that two texts lie over each other only for a moment.
+    alpha = (1 - 2 * alone).coerceAtLeast(0f)
+    shape = PAGE
+    clip = true
 }
 
 /** How long a card of [Rising] takes to leave. */
 const val LEAVE_MS = 220L
 
-/** A card that rises over what is on the screen, and sinks when it is [leaving]. A tap beside it calls [onOutside]. */
+/** A card that rises over what is on the screen, and sinks when it is [leaving]. A tap beside it calls [onOutside]. A [pull] shrinks it. */
 @Composable
-fun Rising(leaving: Boolean, onOutside: () -> Unit, dim: Boolean = true, content: @Composable () -> Unit) {
+fun Rising(leaving: Boolean, onOutside: () -> Unit, dim: Boolean = true, pull: Pull? = null, content: @Composable () -> Unit) {
     val motion = MaterialTheme.motionScheme
     val dimmed = remember { MutableTransitionState(false) }
     val up = remember { MutableTransitionState(false) }
     dimmed.targetState = !leaving
     up.targetState = !leaving
     Box(Modifier.fillMaxSize().touchable(!leaving)) {
-        if (dim) AnimatedVisibility(dimmed, enter = fadeIn(motion.defaultEffectsSpec()), exit = fadeOut(tween(LEAVE_MS.toInt()))) { Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .32f))) }
+        if (dim) AnimatedVisibility(dimmed, enter = fadeIn(motion.defaultEffectsSpec()), exit = fadeOut(tween(LEAVE_MS.toInt()))) { Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = .32f - .12f * (pull?.at ?: 0f)) }) }
         Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Close", onClick = onOutside))
         AnimatedVisibility(
             up, Modifier.align(Alignment.BottomCenter),
             slideInVertically(motion.defaultSpatialSpec()) { it / 2 } + scaleIn(motion.defaultSpatialSpec(), .86f) + fadeIn(motion.fastEffectsSpec()),
             slideOutVertically(tween(LEAVE_MS.toInt())) { it / 3 } + scaleOut(tween(LEAVE_MS.toInt()), .92f) + fadeOut(tween(LEAVE_MS.toInt())),
-        ) { content() }
+        ) {
+            Box(if (pull == null) Modifier else Modifier.graphicsLayer {
+                scaleX = 1 - .1f * pull.at
+                scaleY = scaleX
+                transformOrigin = TransformOrigin(.5f, 1f)
+            }) { content() }
+        }
     }
 }
 

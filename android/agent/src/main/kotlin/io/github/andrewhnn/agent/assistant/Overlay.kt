@@ -9,6 +9,9 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.Window
 import android.view.WindowManager.LayoutParams
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.ComposeView
@@ -24,13 +27,14 @@ import io.github.andrewhnn.agent.ui.PhoneTheme
 
 /**
  * The card in Android's own assistant window. It lies over the app in front without pausing it, unlike an activity. Android has no
- * lifecycle for such a window, and Compose needs one, so this is its own.
+ * lifecycle for such a window and no back gesture that Compose knows, so these are its own.
  */
-class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOwner {
+class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOwner, OnBackPressedDispatcherOwner {
     private val registry = LifecycleRegistry(this)
     private val saved = SavedStateRegistryController.create(this)
     override val lifecycle: Lifecycle get() = registry
     override val savedStateRegistry: SavedStateRegistry get() = saved.savedStateRegistry
+    override val onBackPressedDispatcher = OnBackPressedDispatcher { hide() }
 
     /** Counts the times the card was opened, so that each one starts over. 0 while it is closed. */
     private val opened = mutableIntStateOf(0)
@@ -46,6 +50,8 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         window.window?.let {
             it.decorView.setViewTreeLifecycleOwner(this)
             it.decorView.setViewTreeSavedStateRegistryOwner(this)
+            it.decorView.setViewTreeOnBackPressedDispatcherOwner(this)
+            onBackPressedDispatcher.setOnBackInvokedDispatcher(it.onBackInvokedDispatcher)
             seeThrough(it)
         }
         return ComposeView(context).apply {
@@ -70,6 +76,9 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         w.isStatusBarContrastEnforced = false
         w.attributes = w.attributes.apply { layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS }
     }
+
+    /** Only for a back that isn't a gesture. */
+    override fun onBackPressed() = onBackPressedDispatcher.onBackPressed()
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)

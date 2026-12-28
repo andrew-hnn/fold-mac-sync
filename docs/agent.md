@@ -41,6 +41,8 @@ user has to act, and only it and the step that runs now use that colour.
   up a card over an app. What is on its way out takes no more taps. What moves without an end is only shown while something is being done.
 - `MainActivity` holds the pages: what is running and what was done, one task, About you, Setup, the Gemini sign-in and the tests.
   From 600 dp wide, the list and the task are side by side. An intent with a `probe` extra opens the tests page and runs that test.
+- Back follows the finger (`backGesture`, `Pull`): the page before it already shows behind, and the card shrinks before it sinks. The overlay isn't an
+  activity, so `Overlay` hands Android's back gestures on to Compose itself.
 - `AskSheet` is the card for a new request. `MainActivity` shows it, and so does the assistant's overlay (next section).
 - A request goes through `Mic` (stops when the user does), `Hearing` (speech to text, then `Commands`) and, when it is no simple command,
   a card that names what Google gets. Start is the yes for that one task. The words can be corrected there.

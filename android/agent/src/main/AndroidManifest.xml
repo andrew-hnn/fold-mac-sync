@@ -33,6 +33,7 @@
     </queries>
     <application
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="Agent"
         android:theme="@style/Agent">

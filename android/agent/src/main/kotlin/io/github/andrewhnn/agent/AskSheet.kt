@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.imePadding
@@ -53,9 +52,10 @@ import kotlinx.coroutines.withContext
 /** Leads one request from the words to a done command or a started task. */
 private class Asker(
     private val ctx: Context, private val scope: CoroutineScope, private val onClose: () -> Unit, private val onStarted: (String) -> Unit,
-    private val askPermission: ((String, () -> Unit) -> Unit)?,
+    private val askPermission: ((String, () -> Unit) -> Unit)?, listens: Boolean,
 ) : AskActions {
-    var asking by mutableStateOf<Asking>(Asking.Thinking)
+    /** One that listens says so from its first moment. */
+    var asking by mutableStateOf<Asking>(if (listens && granted(Manifest.permission.RECORD_AUDIO)) Asking.Listening() else Asking.Thinking)
         private set
     private var job: Job? = null
     @Volatile private var enough = false
@@ -292,9 +292,8 @@ fun AskSheet(typed: String?, onClose: () -> Unit, onStarted: (String) -> Unit, a
     var leaving by remember { mutableStateOf(false) }
     // The card sinks first, and only then the caller takes it away.
     fun leave(then: () -> Unit) { if (!leaving) { leaving = true; scope.launch { delay(LEAVE_MS); then() } } }
-    val asker = remember { Asker(ctx, scope, { leave(onClose) }, { leave { onStarted(it) } }, askPermission) }
-    // The assistant's window sends the back button elsewhere.
-    if (askPermission != null) BackHandler(onBack = asker::close)
+    val asker = remember { Asker(ctx, scope, { leave(onClose) }, { leave { onStarted(it) } }, askPermission, listens = typed == null) }
+    val pull = backGesture(true, asker::close)
     LaunchedEffect(typed) { if (typed == null) asker.speak() else asker.read(typed) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
@@ -305,7 +304,7 @@ fun AskSheet(typed: String?, onClose: () -> Unit, onStarted: (String) -> Unit, a
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); asker.stop() }
     }
-    Rising(leaving, asker::close) {
+    Rising(leaving, asker::close, pull = pull) {
         // The empty click keeps a tap on the card from closing it.
         AskCard(asker.asking, asker, Modifier.navigationBarsPadding().imePadding().padding(8.dp).widthIn(max = 560.dp).clickable(remember { MutableInteractionSource() }, null) {})
     }

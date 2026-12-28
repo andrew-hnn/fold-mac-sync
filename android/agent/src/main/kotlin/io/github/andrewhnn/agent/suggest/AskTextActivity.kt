@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import io.github.andrewhnn.agent.MainActivity
+import io.github.andrewhnn.agent.backGesture
 import io.github.andrewhnn.agent.task.Event
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.ui.LEAVE_MS
@@ -77,6 +78,7 @@ class AskTextActivity : ComponentActivity() {
         var chosen by rememberSaveable { mutableStateOf<Aside.Way?>(null) }
         var leaving by remember { mutableStateOf(false) }
         LaunchedEffect(leaving) { if (leaving) { delay(LEAVE_MS); finish() } }
+        val pull = backGesture(true) { leaving = true }
         val answer = if (own) Aside.clean(state.text) else state.text
         val on = object : PickActions {
             override fun close() { leaving = true }
@@ -96,7 +98,7 @@ class AskTextActivity : ComponentActivity() {
             }
         }
         // Android itself dims the app behind.
-        Rising(leaving, on::close, dim = false) {
+        Rising(leaving, on::close, dim = false, pull) {
             PickCard(
                 Picked(text, own, event?.line().orEmpty(), place.orEmpty(), Aside.Way.entries.map { it.label }, chosen?.label, asked, answer, state.working, state.looking, state.trouble, text.length > Aside.MOST),
                 on, Modifier.safeDrawingPadding().padding(8.dp).widthIn(max = 480.dp).clickable(remember { MutableInteractionSource() }, null) {},

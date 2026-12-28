@@ -10,7 +10,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -206,8 +205,11 @@ private fun Pages(intent: Intent) {
         override fun about() { page = MainActivity.ABOUT }
         override fun setup() { page = MainActivity.SETUP }
     }
-    val back = { page = if (page == MainActivity.SIGN_IN && request == null || page == MainActivity.TESTS || page == MainActivity.SERVICES || page == MainActivity.SUGGEST) MainActivity.SETUP else MainActivity.HOME }
-    BackHandler(page != MainActivity.HOME) { back() }
+    val before = if (page == MainActivity.SIGN_IN && request == null || page == MainActivity.TESTS || page == MainActivity.SERVICES || page == MainActivity.SUGGEST) MainActivity.SETUP else MainActivity.HOME
+    val back = { page = before }
+    // On the big screen a task is beside the list, on the first page, and going back leaves Agent there.
+    val place = if (page != MainActivity.TASK) Place(page) else if (wide) Place(MainActivity.HOME) else Place(page, shown)
+    val pull = backGesture(place.page != MainActivity.HOME, back)
 
     var then by remember { mutableStateOf({}) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { then() }
@@ -228,11 +230,11 @@ private fun Pages(intent: Intent) {
         if (what.goal.isNotEmpty()) TaskPage(what, on, back, entry?.let { { History.remove(ctx, it.time); shown = null; page = MainActivity.HOME } }, modifier)
     }
 
-    val first = rememberSaveableStateHolder()
+    // The first page and Setup are as the user left them when they come back from a page behind them.
+    val kept = rememberSaveableStateHolder()
+    LaunchedEffect(page) { if (page == MainActivity.HOME) kept.removeState(MainActivity.SETUP) }
     Box(Modifier.fillMaxSize().background(LocalLook.current.ground)) {
-        // On the big screen a task is beside the list, on the first page.
-        val place = if (page != MainActivity.TASK) Place(page) else if (wide) Place(MainActivity.HOME) else Place(page, shown)
-        Turning(place, { from, to -> to.depth >= from.depth }) { at ->
+        Turning(place, { from, to -> to.depth >= from.depth }, pull = pull, under = Place(before)) { at ->
             val full = Modifier.fillMaxSize().safeDrawingPadding().padding(vertical = 12.dp)
             val narrow = Modifier.align(Alignment.TopCenter).widthIn(max = 640.dp).then(full)
             when (at.page) {
@@ -242,14 +244,13 @@ private fun Pages(intent: Intent) {
                 }
                 MainActivity.RECALL -> RecallScreen(back, narrow)
                 MainActivity.CHAT -> ChatPage(talk, work, on, back, narrow)
-                MainActivity.SETUP -> SetUp({ page = it }, back, narrow)
+                MainActivity.SETUP -> kept.SaveableStateProvider(MainActivity.SETUP) { SetUp({ page = it }, back, narrow) }
                 MainActivity.SIGN_IN -> GeminiSignIn(back, narrow)
                 MainActivity.TESTS -> TestsPage(intent, full)
                 MainActivity.SERVICES -> ServicePages(back, narrow)
                 MainActivity.SUGGEST -> SuggestScreen({ page = MainActivity.RECALL }, back, narrow)
                 MainActivity.TASK -> Task(at.shown, full, back)
-                // The list is where it was when the user comes back to it.
-                else -> first.SaveableStateProvider(MainActivity.HOME) { if (wide) Row(full) {
+                else -> kept.SaveableStateProvider(MainActivity.HOME) { if (wide) Row(full) {
                     // Something is always beside the list.
                     val beside = (entry(shown) ?: entries?.firstOrNull()?.takeIf { current == null })?.time
                     HomePage(home.copy(selected = beside), on, Modifier.width(396.dp))
@@ -269,6 +270,9 @@ private fun Pages(intent: Intent) {
     }
 }
 
+/** What Setup found the last time, so that its page is right from the start. */
+private var lastSetup = Setup()
+
 /** Reads what is ready on the phone, again and again, because the user changes it in other apps. */
 @Composable
 private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier) {
@@ -277,21 +281,24 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
     val entries by History.entries.collectAsState()
     val services by Services.all.collectAsState()
     val talk by Chat.talk.collectAsState()
-    var setup by remember { mutableStateOf(Setup(hidden = TaskService.hidden(ctx), names = GlanceWidget.names(ctx))) }
+    fun Setup.now(): Setup {
+        fun has(name: String) = ctx.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
+        return copy(
+            mic = has(Manifest.permission.RECORD_AUDIO), contacts = has(Manifest.permission.READ_CONTACTS), calendar = has(Manifest.permission.READ_CALENDAR), notifications = has(Manifest.permission.POST_NOTIFICATIONS),
+            shizukuRuns = Phone.running(), screenControl = Phone.problem() == null,
+            wake = WakeService.wanted(ctx) && has(Manifest.permission.RECORD_AUDIO),
+            assistant = ctx.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT),
+        )
+    }
+    var setup by remember { mutableStateOf(lastSetup.copy(hidden = TaskService.hidden(ctx), names = GlanceWidget.names(ctx)).now()) }
+    lastSetup = setup
     var speechNews by remember { mutableStateOf("") }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) ctx.go(ctx.settings()) }
 
     LaunchedEffect(Unit) {
         while (true) {
-            fun has(name: String) = ctx.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
             val news = withContext(Dispatchers.IO) { Gemma.finishDownload(ctx); Gemma.available(ctx) to Gemma.downloaded(ctx) }
-            setup = setup.copy(
-                mic = has(Manifest.permission.RECORD_AUDIO), contacts = has(Manifest.permission.READ_CONTACTS), calendar = has(Manifest.permission.READ_CALENDAR), notifications = has(Manifest.permission.POST_NOTIFICATIONS),
-                shizukuRuns = Phone.running(), screenControl = Phone.problem() == null,
-                model = news.first, modelNews = news.second?.let { "Downloading, %.1f of 3.5 GB".format(it / 1e9) }.orEmpty(),
-                wake = WakeService.wanted(ctx) && has(Manifest.permission.RECORD_AUDIO),
-                assistant = ctx.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT),
-            )
+            setup = setup.now().copy(model = news.first, modelNews = news.second?.let { "Downloading, %.1f of 3.5 GB".format(it / 1e9) }.orEmpty())
             delay(2_000)
         }
     }
@@ -369,12 +376,13 @@ private fun ServicePages(onBack: () -> Unit, modifier: Modifier) {
         ServiceCard(s.id, s.name, s.url, s.words, s.on, s.gemini, s.changes.takeIf { Change.offered(s.tools).isNotEmpty() }, s.connected, s.requests.map { it.title }, now.working, now.choices, Scopes.usual(now.choices), now.page != null, now.needsClient, now.error)
     }
     val open = cards.firstOrNull { it.id == shown }
-    BackHandler(open != null) { shown = null }
-    Turning(shown.takeIf { open != null }, { _, to -> to != null }) { id ->
+    val pull = backGesture(open != null) { shown = null }
+    val kept = rememberSaveableStateHolder()
+    Turning(shown.takeIf { open != null }, { _, to -> to != null }, pull = pull, under = null) { id ->
         val here = remember { arrayOfNulls<ServiceCard>(1) }
         // A removed service stays as it was while its page leaves.
         cards.firstOrNull { it.id == id }?.let { here[0] = it }
-        here[0]?.let { ServicePage(it, on, { shown = null }, modifier) } ?: ServicesPage(cards, on, onBack, modifier)
+        here[0]?.let { ServicePage(it, on, { shown = null }, modifier) } ?: kept.SaveableStateProvider("list") { ServicesPage(cards, on, onBack, modifier) }
     }
 }
 
