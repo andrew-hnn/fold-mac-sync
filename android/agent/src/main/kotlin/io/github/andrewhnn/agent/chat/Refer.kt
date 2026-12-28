@@ -33,8 +33,8 @@ data class Request(
  */
 object Refer {
     /** What [text] means after [turns], when code can tell. [own] and [calendar] say whether Agent answers a request itself, and [whole] whether one has a way of its own. */
-    fun code(text: String, turns: List<Turn>, own: (String) -> Boolean, calendar: (String) -> Boolean, whole: (String) -> Boolean): Request? {
-        switch(text, turns)?.let { return it }
+    fun code(text: String, turns: List<Turn>, own: (String) -> Boolean, calendar: (String) -> Boolean, whole: (String) -> Boolean, now: Long = System.currentTimeMillis()): Request? {
+        switch(text, turns, now)?.let { return it }
         val last = turns.lastOrNull()?.work ?: return null
         fun after(goal: String, sure: Boolean = true) = Request(goal, text, sure, last.local, phone = true, ready = true)
         (last.outcome as? Outcome.Question)?.takeIf { last.ask == null }?.let { question ->
@@ -50,9 +50,11 @@ object Refer {
 
     // Settings
 
-    /** The setting that "turn it off again" or "and Bluetooth?" means. It has to be the last thing done on the phone. */
-    fun switch(text: String, turns: List<Turn>): Request? {
-        val last = turns.lastOrNull { it.work != null }?.work ?: return null
+    /** The setting that "turn it off again" or "and Bluetooth?" means. It has to be the last thing done on the phone. When Gemini answered since, or some time went by, "it" can be something else, and the user is asked. */
+    fun switch(text: String, turns: List<Turn>, now: Long = System.currentTimeMillis()): Request? {
+        val turn = turns.lastOrNull { it.work != null } ?: return null
+        val last = turn.work!!
+        val just = turn === turns.last() && now - turn.id <= Talks.PAUSE_MS
         val answer = last.outcome as? Outcome.Answer ?: return null
         val setting = Switch.entries.firstOrNull { answer.text.matches(Regex("${Regex.escape(it.label)} is (?:on|off)")) }
         val light = answer.text.startsWith("Flashlight ")
@@ -60,7 +62,7 @@ object Refer {
         val said = Commands.normalize(text)
         (TURN.matchEntire(said) ?: BACK.matchEntire(said) ?: LAI.matchEntire(said))?.let { m ->
             val on = m.groupValues.drop(1).first { it.isNotEmpty() } in ON
-            return Request("Turn ${if (on) "on" else "off"} ${setting?.label ?: "the flashlight"}", text, phone = true, ready = true, command = if (setting != null) Command.Set(setting, on) else Command.Flashlight(on))
+            return Request("Turn ${if (on) "on" else "off"} ${setting?.label ?: "the flashlight"}", text, sure = just, phone = true, ready = true, command = if (setting != null) Command.Set(setting, on) else Command.Flashlight(on))
         }
         if (setting != null && IS_IT.matches(said)) return Request("Is ${setting.label} on", text, phone = true, ready = true, command = Command.Set(setting, null))
         // Another setting, for which the same is wanted.
@@ -70,13 +72,13 @@ object Refer {
         val wish = Words.now.wish(Commands.normalize(last.goal))
         val goal = when (wish) { null -> listOf("is $name on", "$name có bật không"); true -> listOf("turn on $name", "bật $name"); false -> listOf("turn off $name", "tắt $name") }.firstOrNull { Commands.setting(it) != null } ?: return null
         // "And Bluetooth?" can also only ask.
-        return Request(goal, text, sure = too || wish == null, phone = true, ready = true, command = Commands.setting(goal))
+        return Request(goal, text, sure = too && just || wish == null, phone = true, ready = true, command = Commands.setting(goal))
     }
 
     /** The same for a spoken follow-up, from what each recogniser [heard]. Nothing is switched when one of them heard more than that, see [Ears]. */
-    fun spoken(heard: List<List<String>>, turns: List<Turn>): Request? {
+    fun spoken(heard: List<List<String>>, turns: List<Turn>, now: Long = System.currentTimeMillis()): Request? {
         if (heard.mapNotNull { it.firstOrNull() }.any(Ears::more)) return null
-        return heard.flatten().mapNotNull { switch(it, turns) }.distinctBy { it.command }.singleOrNull()
+        return heard.flatten().mapNotNull { switch(it, turns, now) }.distinctBy { it.command }.singleOrNull()
     }
 
     private const val IT = "it|that|this|them"
@@ -113,7 +115,7 @@ object Refer {
 
     private val POINTS = words("(?<!time is )it(?! (?:take|takes|rain|rains|raining|snow|snows))|its|them|they|their|he|she|him|her|his|this one|these|those|(?<!(?:is|are|was|were) )there|that one|(?:the )?same|instead|again|(?:to|in|at|for|of|from|with|about|after|before|is|was|do|like|than|on|open|call|show|send|play|find|book|order|buy|read|check|cancel) that$|that (?:place|day|time|event|class|meeting|person|address|shop|ride|mail|app|setting)|" +
         "(?:the |an? )(?:first|second|third|fourth|fifth|last|next|other|cheaper|cheapest|faster|earlier|later|bigger|smaller|another) one|another one|nó|cái (?:đó|này|kia|ấy)|(?:ở|tới|đến|chỗ|nơi|hôm|lúc|người|quán|món|lớp|buổi|ngày|bạn|anh|chị|cô|em) (?:đó|ấy)|cái thứ \\S+|cái còn lại|như (?:vậy|thế)|lần nữa|lúc nãy|vừa (?:nãy|rồi)")
-    private val STARTS = Regex("^(?:and|what about|how about|or|but|then|còn|thế còn|vậy còn|thế|vậy|và|rồi)(?!\\p{L})")
+    private val STARTS = Regex("^(?:and|what about|how about|or|but|then|còn(?! (?:bao nhiêu|bao lâu|mấy|gì|ai|lại)(?!\\p{L}))|thế còn|vậy còn|thế|vậy|và|rồi)(?!\\p{L})")
     private val BARE = Regex("(?:when|where|who|which|which one|how long|how much|how many|how far|what time|with whom|who with|until when|since when|khi nào|ở đâu|ai|với ai|mấy giờ|bao lâu|bao nhiêu|bao xa|đến mấy giờ)")
 
     // Everything else
@@ -144,19 +146,33 @@ Reply with one JSON object: {"request": "<the whole request>"}"""
 
     /**
      * The request in Gemma's [answer]. Code finds out where its words come from: what neither the user said for something that Google may see, nor
-     * Gemini, makes it [Request.local]. [here] says whether a request stays on the phone.
+     * Gemini, makes it [Request.local]. A name that is also a common word, such as An or Long, has to stand there as a name. [here] says whether a request stays on the phone.
      */
     fun read(answer: String, text: String, turns: List<Turn>, here: (String) -> Boolean): Request {
         val whole = Plan.json(answer)?.optString("request")?.trim()?.trim('"').orEmpty()
-        val more = terms(whole) - terms(text) - LITTLE
-        if (whole.isEmpty() || whole.length > 400 || more.isEmpty()) return Request(text, ready = true)
+        if (whole.isEmpty() || whole.length > 400) return Request(text, ready = true)
         val (phone, gemini) = turns.partition { it.work != null }
-        val told = gemini.flatMap { terms(it.asked) + terms(it.text) }.toSet()
-        val said = phone.filter { !it.work!!.local && !here(it.work.goal) }.flatMap { terms(it.asked) + terms(it.work!!.goal) }.toSet()
-        return Request(whole, text, sure = false, local = (more - told - said).isNotEmpty(), phone = (more - told).isNotEmpty(), ready = true)
+        val (open, closed) = phone.partition { !it.work!!.local && !here(it.work.goal) }
+        val secret = (phone.flatMap { t -> listOf(t.work!!.outcome?.text.orEmpty()) + t.work.options.map { "${it.name} ${it.detail}" } } + closed.flatMap { listOf(it.asked, it.work!!.goal) })
+            .flatMap(::terms).filter { it[0].isUpperCase() }.map { it.lowercase() }.toSet()
+        val more = terms(whole).filterIndexed { i, w -> w.lowercase().let { it !in LITTLE || i > 0 && w[0].isUpperCase() || it in NAMES && it in secret } }
+        /** What is left of [words] without those in [texts]. */
+        fun without(words: List<String>, texts: List<String>): List<String> {
+            val all = texts.flatMap(::terms)
+            val names = all.filter { it[0].isUpperCase() }.map { it.lowercase() }.toSet()
+            val any = all.map { it.lowercase() }.toSet()
+            return words.filter { w -> w.lowercase().let { it !in if (it in secret && (it in NAMES || it in LITTLE)) names else any } }
+        }
+        val new = without(more, listOf(text))
+        if (new.isEmpty()) return Request(text, ready = true)
+        val unknown = without(new, gemini.flatMap { listOf(it.asked, it.text) })
+        return Request(whole, text, sure = false, local = without(unknown, open.flatMap { listOf(it.asked, it.work!!.goal) }).isNotEmpty(), phone = unknown.isNotEmpty(), ready = true)
     }
 
-    private fun terms(s: String) = Regex("[\\p{L}\\p{N}]+").findAll(plain(s)).map { it.value }.toSet()
+    /** With their capitals. */
+    private fun terms(s: String) = Regex("[\\p{L}\\p{N}]+").findAll(Normalizer.normalize(s, Normalizer.Form.NFC)).map { it.value }.toList()
+    /** Common words that are names of people or places too. */
+    private val NAMES = "an long my will can do anh hay hai ba tư năm mai hoa thu xuân đông nam bắc sơn hà bình may mark rose".split(' ').toSet()
     /** Words that tell nobody anything. */
     private val LITTLE = ("a an the is are was were do does did be to of in on at for from with by and or my me i you your what which when where who how much many long far that this it there will can " +
         "là có của tôi mình ở tại trên trong cho với và hay hoặc gì nào khi đâu ai bao nhiêu lâu xa không được đi đến tới từ lúc vào một các những này đó").split(' ').toSet()

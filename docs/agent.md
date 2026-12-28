@@ -214,13 +214,14 @@ whether it was a setting, a task or a question. "New chat" begins an empty one. 
 
 A new request is first looked at alone, so simple commands take no longer than before. Only one that isn't a command is read as a follow-up (`Refer`):
 1. Code knows the usual ones: "turn it off again" and "is it still on" after a setting or the flashlight, "Bluetooth too", "again", another day, the answer to a question of Agent's, "the second one" from its
-   list. A spoken one counts only when no recogniser heard more than that, as with every setting (`Ears`).
+   list. A spoken one counts only when no recogniser heard more than that, as with every setting (`Ears`). "Turn it off" acts at once only when the setting was the very last turn and
+   less than 30 minutes ago; otherwise the card asks.
 2. When the words point back ("there", "and Minh?", "the cheaper one") and the last turn was done on the phone, or the request is for the phone, Gemma reads the newest turns that fit in about
    5,000 characters and writes one whole request. It has to load for that. What it wrote shows on the card or under the answer.
 
 Only the whole request goes on, never the session. What repeats an action or comes from Gemma waits for a tap on the card, also when it is a simple command; only questions that Agent answers itself run at once.
 Gemini never gets what was only on the phone: code compares the words (`Refer.read`). Those that come from an answer of the phone, or from a private question, make the request `local`, and then Gemma works alone
-(`Work.local`, kept in the history too). A general question that goes back to the phone's own turns isn't sent; Agent says so and asks for a whole question. In a chat where the last answer is Gemini's, a general follow-up
+(`Work.local`, kept in the history too). A name that is a common word too, such as An, Long or Mai, only counts as known where it stands with a capital. A general question that goes back to the phone's own turns isn't sent; Agent says so and asks for a whole question. In a chat where the last answer is Gemini's, a general follow-up
 goes to Gemini, which doesn't know what the phone answered before. None of this has run on a phone yet.
 
 ## Photos

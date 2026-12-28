@@ -20,8 +20,9 @@ class ReferTest {
     private var ids = 0L
     private fun did(goal: String, answer: String, app: String = "", local: Boolean = false) = Turn(++ids, goal, done = true, work = Work(goal, app, outcome = Outcome.of(answer).let { if (it is Outcome.Failed) Outcome.Answer(answer) else it }, local = local))
     private fun gemini(asked: String, answer: String) = Turn(++ids, asked, answer, done = true)
-    private fun code(text: String, vararg turns: Turn) = Refer.code(text, turns.toList(), Agenda::asks, Agenda::asks) { "Grab" in it || Agenda.asks(it) }
+    private fun code(text: String, vararg turns: Turn) = Refer.code(text, turns.toList(), Agenda::asks, Agenda::asks, { "Grab" in it || Agenda.asks(it) }, now)
 
+    private val now = 1_000L
     private val saver = did("turn on battery saver", "Battery saver is on")
     private val light = did("turn on the flashlight", "Flashlight on")
 
@@ -57,6 +58,17 @@ class ReferTest {
         assertNull(code("turn it off"))
     }
 
+    @Test fun `it can be something else after Gemini or a while, so the user is asked`() {
+        val tv = gemini("my TV is too bright", "Lower the backlight.")
+        for (r in listOf(code("turn it off", saver, tv), Refer.switch("turn it off", listOf(saver), saver.id + Talks.PAUSE_MS + 1), code("bluetooth too", saver, tv))) {
+            assertNotNull(r!!.command)
+            assertFalse(r.sure)
+        }
+        assertTrue(Refer.switch("turn it off", listOf(saver), saver.id + Talks.PAUSE_MS)!!.sure)
+        // Asking changes nothing.
+        assertTrue(code("is it on", saver, tv)!!.sure)
+    }
+
     @Test fun `the same for another setting`() {
         assertEquals(Command.Set(Switch.BLUETOOTH, true), code("Bluetooth too", saver)?.command)
         assertTrue(code("Bluetooth too", saver)!!.sure)
@@ -74,7 +86,8 @@ class ReferTest {
     }
 
     @Test fun `a spoken one counts only when nobody heard more`() {
-        assertEquals(Command.Set(Switch.BATTERY, false), Refer.spoken(listOf(listOf("tơn ít óp"), listOf("turn it off again")), listOf(saver))?.command)
+        assertEquals(Command.Set(Switch.BATTERY, false), Refer.spoken(listOf(listOf("tơn ít óp"), listOf("turn it off again")), listOf(saver), now)?.command)
+        assertTrue(Refer.spoken(listOf(listOf("turn it off again")), listOf(saver), now)!!.sure)
         assertNull(Refer.spoken(listOf(listOf("lúc 10 giờ"), listOf("turn it off")), listOf(saver)))
         assertNull(Refer.spoken(listOf(listOf("tắt"), listOf("dark mode")), listOf(saver)))
         assertNull(Refer.spoken(listOf(listOf("bật lại"), listOf("turn it off")), listOf(saver)))
@@ -112,7 +125,7 @@ class ReferTest {
 
     @Test fun `only a message that points back needs the session`() {
         for (s in listOf("and Minh?", "how far is it from there?", "book a bike there", "when?", "mấy giờ?", "the cheaper one", "chỗ đó ở đâu", "what about the other one", "còn Lan thì sao", "who is she", "open that", "call her")) assertTrue(s, Refer.leans(s))
-        for (s in listOf("why is the sky blue?", "is there a pharmacy in Hanoi", "what time is it in Tokyo", "how long does it take to boil an egg", "photos that I took yesterday", "thanks", "ngày kia có mưa không", "find a bike to school on Grab")) assertFalse(s, Refer.leans(s))
+        for (s in listOf("why is the sky blue?", "is there a pharmacy in Hanoi", "what time is it in Tokyo", "how long does it take to boil an egg", "photos that I took yesterday", "thanks", "ngày kia có mưa không", "còn bao nhiêu dung lượng trống", "còn mấy ngày nữa là Tết", "find a bike to school on Grab")) assertFalse(s, Refer.leans(s))
     }
 
     @Test fun `the newest turns fit what Gemma can read`() {
@@ -137,6 +150,24 @@ class ReferTest {
         assertTrue(read("How far is my calendar", "how far is it", calendar).local)
         // A request that came from such an answer hands it on.
         assertTrue(read("Book a car to 12 Lê Lợi on Grab", "a car instead", did("Book a bike to 12 Lê Lợi on Grab", "Ready: GrabBike", "Grab", local = true)).local)
+    }
+
+    @Test fun `a name that is a common word too stays there`() {
+        for ((answer, whole) in listOf("09:00 to 10:00: Meet An, at Long An" to "Book a bike to Long An on Grab", "09:00 to 10:00: Lunch with An" to "Book a bike to An on Grab", "09:00: Long" to "Book a bike to Long on Grab",
+            "09:00: Long An" to "Book a bike to long an on Grab", "09:00: Mai" to "Book a bike to Mai on Grab")) {
+            val calendar = did("what's on my calendar today", "Answer: $answer")
+            // Also when the user, a ride or Gemini said the common word.
+            for (turns in listOf(listOf(calendar), listOf(did("get an order, a long one, on Grab", "Ready: x", "Grab"), gemini("an idea for mai?", "an idea for a long day, mai"), calendar))) {
+                val r = Refer.read("""{"request": "$whole"}""", "book a bike there on Grab", turns, Agenda::asks)
+                assertEquals(whole, r.text)
+                assertTrue("$whole after $answer", r.local && r.phone)
+            }
+            assertTrue(whole, Refer.read("""{"request": "$whole"}""", "book an early bike there mai, not a long one, on Grab", listOf(calendar), Agenda::asks).local)
+        }
+        // The user's own place, in a request that Google may see.
+        assertFalse(read("Car to Long An on Grab", "and a car?", did("bike to Long An on Grab", "Ready: GrabBike to Long An", "Grab")).local)
+        // A common word at the start or in the middle is no name.
+        assertFalse(read("An early bike to my school on Grab", "and an early one?", did("bike to school on Grab", "Ready: x", "Grab")).local)
     }
 
     @Test fun `the user's own words for an app may be used again, and what the app said may not`() {

@@ -156,6 +156,8 @@ private class Asker(
 
     /** The user's own words for [text]. One that they corrected is their own. */
     private fun asked(text: String) = if (text == request.text) request.asked else text
+    /** What the session says that [text] is, as long as nobody changed it. */
+    private fun command(text: String) = request.command?.takeIf { text == request.text }
     /** The request with the [text] that the card shows now. */
     private fun now(text: String) = if (text == request.text) request else request.copy(text = text, asked = text, command = null)
 
@@ -169,7 +171,7 @@ private class Asker(
     private fun about(text: String, first: Boolean) = Asking.Task(text, app(text), Watch.asked(text), first, here = request.local || TaskService.here(ctx, text), local = Gemma.npuReady(ctx),
         calendar = TaskService.calendar(ctx, text), photos = TaskService.photos(ctx, text), memory = TaskService.memory(ctx, text), choices = TaskService.choices(ctx, text),
         service = TaskService.services(ctx, text).takeIf { it.isNotEmpty() }?.joinToString(" and ") { it.name }, finder = !request.local && TaskService.services(ctx, text).any { it.gemini },
-        simple = text != refused && Commands.match(text, Actions.apps(ctx)) != null, kept = request.phone)
+        simple = text != refused && (command(text) ?: Commands.match(text, Actions.apps(ctx))) != null, kept = request.phone)
 
     /** The user chose [app] for a request that names none. */
     override fun choose(app: String) {
@@ -203,7 +205,7 @@ private class Asker(
             val text = now.text.trim()
             // A correction can have made it a simple command.
             // One that the phone didn't take directly came back here, and goes through Settings now.
-            withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }?.takeIf { it !is Command.Set || text != refused }?.let { return@run act(text, it) }
+            (command(text) ?: withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) })?.takeIf { it !is Command.Set || text != refused }?.let { return@run act(text, it) }
             if (now.memory) return@run begin(text)
             if (now.service != null) return@run if (Gemma.npuReady(ctx)) begin(text) else trouble(text, Missing.PERSON, "I can’t do this one yet", "Gemma reads what ${now.service} says, and it isn’t installed for this phone’s chip.", "Try again")
             if (now.calendar || Plan.saysRide(text) && Agenda.event(text)) {
