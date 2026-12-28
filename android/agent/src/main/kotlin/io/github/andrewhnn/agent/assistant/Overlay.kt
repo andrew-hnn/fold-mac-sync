@@ -8,6 +8,7 @@ import android.service.voice.VoiceInteractionSession
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.Window
+import android.view.WindowInsetsController
 import android.view.WindowManager.LayoutParams
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.OnBackPressedDispatcherOwner
@@ -77,6 +78,12 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         w.attributes = w.attributes.apply { layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS }
     }
 
+    /** Dark clock and icons in light mode. Android's own are white, which can hardly be read on a light app behind the card. */
+    private fun readable(w: Window) {
+        val bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        w.insetsController?.setSystemBarsAppearance(if (context.resources.configuration.isNightModeActive) 0 else bars, bars)
+    }
+
     /** Only for a back that isn't a gesture. */
     override fun onBackPressed() = onBackPressedDispatcher.onBackPressed()
 
@@ -85,6 +92,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         // Someone else could be holding a locked phone.
         if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return hide()
         registry.currentState = Lifecycle.State.RESUMED
+        window.window?.let(::readable)
         opened.intValue = ++times
         window.window?.decorView?.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
     }
