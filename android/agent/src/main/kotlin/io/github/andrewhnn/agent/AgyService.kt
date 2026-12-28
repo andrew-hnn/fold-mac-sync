@@ -45,6 +45,8 @@ class AgyService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latest = startId
         if (intent?.action == STOP) {
+            // Meant for one answer, and something else is running.
+            if (intent.hasExtra(TURN) && job != null && intent.getLongExtra(TURN, 0) != running) return START_NOT_STICKY
             stopped = true
             process?.destroy()
             if (job == null) stopSelf()
@@ -65,6 +67,7 @@ class AgyService : Service() {
             return START_NOT_STICKY
         }
         stopped = false
+        running = turn
         mutable.update { it.copy(working = title, error = null) }
         val conversation = intent?.getStringExtra(CONVERSATION)
         val question = intent?.getStringExtra(QUESTION).orEmpty()
@@ -207,6 +210,8 @@ class AgyService : Service() {
 
         @Volatile private var job: Thread? = null
         @Volatile private var process: Process? = null
+        /** The question it works on, or 0. */
+        @Volatile private var running = 0L
         @Volatile private var stopped = false
         @Volatile private var codeSent = false
 
@@ -219,6 +224,8 @@ class AgyService : Service() {
         /** Runs [prompt] outside the chat, for [Aside] number [id]. */
         fun aside(ctx: Context, id: Long, prompt: String) = send(ctx, ASIDE) { putExtra(TURN, id).putExtra(QUESTION, prompt) }
         fun stop(ctx: Context) { ctx.startService(Intent(ctx, AgyService::class.java).setAction(STOP)) }
+        /** Stops it only while it works on [turn]. */
+        fun stop(ctx: Context, turn: Long) { ctx.startService(Intent(ctx, AgyService::class.java).setAction(STOP).putExtra(TURN, turn)) }
 
         /** Hands the code from Google's page to agy. */
         fun submitCode(code: String) {

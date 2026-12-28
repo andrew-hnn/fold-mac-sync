@@ -126,6 +126,6 @@ Shape: {"ids": [<numbers>]}""", "It is now ${Plan.now(now)}.\n\nEvents:\n${shown
     private val LAST_MONTH = words("last month|tháng trước|tháng rồi")
     private val THIS_MONTH = words("this month|tháng này")
     private val WEEKEND = words("weekend|cuối tuần")
-    private val NEAR = listOf(2L to words("day after tomorrow|ngày kia"), -1L to words("yesterday(?:'s|’s)?|hôm qua"), 1L to words("tomorrow(?:'s|’s)?|ngày mai|(?:sáng|chiều|tối) mai"), 0L to words("today(?:'s|’s)?|tonight|hôm nay|(?:sáng|chiều|tối) nay"))
+    private val NEAR = listOf(2L to words("day after tomorrow|ngày kia"), -1L to words("yesterday(?:'s|’s)?|hôm qua"), 1L to words("tomorrow(?:'s|’s)?|ngày mai|(?:sáng|trưa|chiều|tối) mai"), 0L to words("today(?:'s|’s)?|tonight|hôm nay|(?:sáng|trưa|chiều|tối) nay"))
     private val WEEK = listOf("monday|thứ (?:hai|2)", "tuesday|thứ (?:ba|3)", "wednesday|thứ (?:tư|4)", "thursday|thứ (?:năm|5)", "friday|thứ (?:sáu|6)", "saturday|thứ (?:bảy|7)", "sunday|chủ nhật|cn").map(::words)
 }

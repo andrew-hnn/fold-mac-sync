@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,6 +32,7 @@ import androidx.lifecycle.lifecycleScope
 import io.github.andrewhnn.agent.MainActivity
 import io.github.andrewhnn.agent.backGesture
 import io.github.andrewhnn.agent.chat.Request
+import io.github.andrewhnn.agent.recall.Private
 import io.github.andrewhnn.agent.task.Event
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.ui.LEAVE_MS
@@ -57,22 +59,35 @@ class AskTextActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.take(LONGEST).orEmpty()
         if (text.isBlank()) return finish()
-        if (savedInstanceState == null) Aside.clear()
+        mine = savedInstanceState?.getLong(MINE) ?: 0
+        val app = callingActivity?.packageName.orEmpty()
+        val secret = Private.has(text) || app.isNotEmpty() && Private.app(app, label(app))
         enableEdgeToEdge()
         // Otherwise Android draws a strip behind the navigation bar.
         window.isNavigationBarContrastEnforced = false
-        setContent { PhoneTheme { Page(text, own = !intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)) } }
+        setContent { PhoneTheme { Page(text, own = !intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false), secret) } }
     }
 
     override fun onDestroy() {
         // Nobody would see the answer.
-        if (isFinishing) { Aside.stop(this); Aside.clear() }
+        if (isFinishing) { Aside.stop(this, mine); Aside.clear(mine) }
         super.onDestroy()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putLong(MINE, mine)
+    }
+
+    /** The number of this card's answer, because two cards can be open. */
+    private var mine by mutableLongStateOf(0)
+
+    private fun label(app: String) = try { packageManager.getApplicationInfo(app, 0).loadLabel(packageManager).toString() } catch (_: PackageManager.NameNotFoundException) { "" }
+
     @Composable
-    private fun Page(text: String, own: Boolean) {
-        val state by Aside.state.collectAsState()
+    private fun Page(text: String, own: Boolean, secret: Boolean) {
+        val all by Aside.state.collectAsState()
+        val state = Aside.of(mine, all)
         val event = remember { if (own) null else Picks.event(text, LocalDateTime.now()) }
         val place = remember { if (own) null else Picks.place(text) }
         var asked by rememberSaveable { mutableStateOf<String?>(null) }
@@ -89,10 +104,10 @@ class AskTextActivity : ComponentActivity() {
                 startActivity(Intent(this@AskTextActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(MainActivity.PAGE, MainActivity.HOME))
                 finish()
             }
-            override fun ask(question: String) { asked = question; Aside.ask(this@AskTextActivity, text, question) }
-            override fun rewrite(way: String) { chosen = Aside.Way.entries.first { it.label == way }.also { Aside.rewrite(this@AskTextActivity, text, it) } }
-            override fun stop() = Aside.stop(this@AskTextActivity)
-            override fun replace() = put(text, answer)
+            override fun ask(question: String) { asked = question; mine = Aside.ask(this@AskTextActivity, text, question) }
+            override fun rewrite(way: String) { chosen = Aside.Way.entries.first { it.label == way }.also { mine = Aside.rewrite(this@AskTextActivity, text, it) } }
+            override fun stop() = Aside.stop(this@AskTextActivity, mine)
+            override fun replace() = put(text, Picks.edged(text, answer))
             override fun copy() {
                 clip(answer)
                 finish()
@@ -101,7 +116,7 @@ class AskTextActivity : ComponentActivity() {
         // Android itself dims the app behind.
         Rising(leaving, on::close, dim = false, pull) {
             PickCard(
-                Picked(text, own, event?.line().orEmpty(), place.orEmpty(), Aside.Way.entries.map { it.label }, chosen?.label, asked, answer, state.working, state.looking, state.trouble, text.length > Aside.MOST),
+                Picked(text, own, event?.line().orEmpty(), place.orEmpty(), Aside.Way.entries.map { it.label }, chosen?.label, asked, answer, state.working, state.looking, state.trouble, text.length > Aside.MOST, secret),
                 on, Modifier.safeDrawingPadding().padding(8.dp).widthIn(max = 480.dp).clickable(remember { MutableInteractionSource() }, null) {},
             )
         }
@@ -110,8 +125,9 @@ class AskTextActivity : ComponentActivity() {
     private fun clip(text: String) = getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("From Agent", text))
 
     /**
-     * Puts [answer] in the place of the selected [text]. An app does that itself with what it gets back. A browser puts it only in the
-     * place of the word that the keyboard still works on, so there Agent writes it into the field, or leaves it to be pasted.
+     * Puts [answer] in the place of the selected [text]. An app does that itself with what it gets back. A web page puts it only in the
+     * place of the word that the keyboard still works on, so there Agent writes it into the field, or leaves it to be pasted. So it does when no
+     * app waits for the answer.
      */
     private fun put(text: String, answer: String) {
         if (putting) return
@@ -119,13 +135,12 @@ class AskTextActivity : ComponentActivity() {
         lifecycleScope.launch {
             val app = callingActivity?.packageName.orEmpty()
             val browsers = packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE), PackageManager.MATCH_ALL)
-            if (browsers.none { it.activityInfo.packageName == app }) setResult(RESULT_OK, Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, answer))
-            else {
-                val done = withContext(Dispatchers.IO) {
-                    try { Phone.problem() == null && Phone.use(this@AskTextActivity) { it.replace(app, text, answer) } } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
-                }
-                if (!done) { clip(answer); Toast.makeText(this@AskTextActivity, "Copied. Paste it over your text.", Toast.LENGTH_LONG).show() }
-            }
+            val browser = browsers.any { it.activityInfo.packageName == app }
+            val done = if (app.isEmpty()) 0 else withContext(Dispatchers.IO) {
+                try { if (Phone.problem() == null) Phone.use(this@AskTextActivity) { it.replace(app, text, answer) } else null } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            } ?: if (browser) 0 else 2
+            if (done == 2) setResult(RESULT_OK, Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, answer))
+            if (done == 0) { clip(answer); Toast.makeText(this@AskTextActivity, "Copied. Paste it over your text.", Toast.LENGTH_LONG).show() }
             finish()
         }
     }
@@ -148,5 +163,6 @@ class AskTextActivity : ComponentActivity() {
     private companion object {
         /** More than anyone reads in a card. */
         const val LONGEST = 100_000
+        const val MINE = "mine"
     }
 }

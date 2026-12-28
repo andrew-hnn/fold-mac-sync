@@ -427,7 +427,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             val end = SystemClock.uptimeMillis() + ms
             while (true) {
                 val count = synchronized(events) { events.count }
-                val now = spot()?.json()?.toString().orEmpty()
+                val now = focused()?.let(::spot)?.json()?.toString().orEmpty()
                 val left = end - SystemClock.uptimeMillis()
                 if (now != before || left <= 0) return now
                 // A video changes the screen all the time. Without a field there is no hurry.
@@ -451,28 +451,49 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
 
     private fun content(n: AccessibilityNodeInfo) = if (n.isShowingHintText) "" else n.text?.toString().orEmpty().trim()
 
-    private fun spot(): Spot? = focused()?.let { n ->
+    private fun spot(n: AccessibilityNodeInfo): Spot {
         val b = bounds(n)
         val said = listOfNotNull(n.hintText, n.contentDescription, n.labeledBy?.text, n.text.takeIf { n.isShowingHintText }).joinToString(" ")
-        Spot(n.packageName?.toString().orEmpty(), n.viewIdResourceName?.substringAfter('/').orEmpty(), said, b.left, b.top, b.right, b.bottom, if (n.isPassword) 0 else content(n).length, n.isPassword, n.inputType)
+        val keys = windows(HiddenScreen.REAL).firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }?.let { w -> Rect().also(w::getBoundsInScreen).top } ?: 0
+        // Its hash code is made of the window and the place in the app that it stands for.
+        return Spot(n.packageName?.toString().orEmpty(), n.viewIdResourceName?.substringAfter('/').orEmpty(), said, b.left, b.top, b.right, b.bottom, if (n.isPassword) 0 else content(n).length, n.isPassword, n.inputType, n.hashCode(), keys)
     }
 
-    override fun fill(app: String, was: String, text: String): Boolean = try {
+    /** What the app made of the text that [fill] put in last. */
+    private var made = ""
+
+    override fun fill(spot: String, was: String, text: String): Boolean = try {
         val field = focused()
-        field != null && field.packageName?.toString() == app && !field.isPassword && content(field) == was.trim() &&
-            set(field, text)
+        val now = field?.let(::content).orEmpty()
+        val free = if (was.isEmpty()) now.isEmpty() else now.isNotEmpty() && (now == made || Picks.alike(now, was))
+        // An app can say yes and keep nothing.
+        field != null && !field.isPassword && Spot.of(spot)?.let { spot(field).same(it) } == true && free && set(field, text) &&
+            (1..20).any { Thread.sleep(100); field.refresh() && content(field).isEmpty() == text.isEmpty() }.also { made = content(field) }
     } catch (e: Exception) { error("Typing failed: $e") }
 
     private fun set(field: AccessibilityNodeInfo, text: String) =
         field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
 
-    override fun replace(app: String, was: String, text: String): Boolean = try {
-        fun fields(n: AccessibilityNodeInfo): List<AccessibilityNodeInfo> =
-            (if (writes(n) && !n.isPassword && n.isVisibleToUser) listOf(n) else emptyList()) + (0 until n.childCount).mapNotNull { n.getChild(it) }.flatMap(::fields)
-        val found = windows(HiddenScreen.REAL).mapNotNull { it.root }.filter { it.packageName?.toString() == app }.flatMap(::fields)
-            .mapNotNull { f -> f.refresh(); Picks.swap(f.text?.toString().orEmpty(), was, text)?.let { f to it } }
-        val (field, all) = found.singleOrNull() ?: (null to "")
-        field != null && set(field, all) && (1..10).any { Thread.sleep(100); field.refresh() && field.text?.toString()?.trim() == all.trim() }
+    override fun replace(app: String, was: String, text: String): Int = try {
+        var pages = false
+        /** All fields that hold [was], and whether they are part of a web page. */
+        fun fields(n: AccessibilityNodeInfo, web: Boolean): List<Pair<AccessibilityNodeInfo, Boolean>> {
+            val page = web || n.className?.toString() == "android.webkit.WebView"
+            if (page) pages = true
+            val own = writes(n) && !n.isPassword && n.isVisibleToUser && n.refresh() && was in n.text?.toString().orEmpty()
+            return (if (own) listOf(n to page) else emptyList()) + (0 until n.childCount).mapNotNull { n.getChild(it) }.flatMap { fields(it, page) }
+        }
+        val found = windows(HiddenScreen.REAL).mapNotNull { it.root }.filter { it.packageName?.toString() == app }.flatMap { fields(it, false) }
+        val (field, web) = found.singleOrNull() ?: (null to found.any { it.second })
+        val all = field?.let { Picks.swap(it.text.toString(), was, text) }
+        fun same(a: String, b: String) = a.replace(SPACES, " ").trim() == b.replace(SPACES, " ").trim()
+        when {
+            if (found.isEmpty()) !pages else !web -> 2
+            // A field with parts holds links, pictures or bold words, and those would be lost.
+            field == null || all == null || field.childCount > 0 -> 0
+            set(field, all) && (1..10).any { Thread.sleep(100); field.refresh() && same(field.text?.toString().orEmpty(), all) } -> 1
+            else -> 0
+        }
     } catch (e: Exception) { error("Typing failed: $e") }
 
     /** [letters] is how much visible text the web page has, or null without one. */
@@ -607,6 +628,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         const val IME_HIDE = 2
         /** An event can come before the page says so itself. So while there is a field, it is looked at this often anyway. */
         const val CURSOR_MS = 250L
+        val SPACES = Regex("[\\s\u00a0]+")
         /** Only [field] waits for these. They don't mean that the page has changed. */
         const val FIELD_EVENTS = AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED
         const val FEW_LETTERS = 20

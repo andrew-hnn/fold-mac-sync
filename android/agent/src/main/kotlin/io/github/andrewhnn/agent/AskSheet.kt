@@ -315,7 +315,7 @@ private class Asker(
     override fun open(work: Work) { if (work.parked) TaskService.open(ctx) else Actions.run(ctx, Command.OpenApp(work.app)); quit() }
     override fun answer(work: Work, answer: String, remember: Boolean) = Chat.answer(ctx, talk, work, answer, remember)?.let { started() } ?: Unit
     override fun again(work: Work) { read(Request(work.goal, local = work.local, phone = work.local, ready = true)) }
-    override fun afresh(work: Work) { Trails.forget(ctx, work.trail); again(work) }
+    override fun afresh(work: Work) { Trails.refuse(ctx, work.trail); again(work) }
     override fun stopAsking() = Chat.stop(ctx, talk)
     override fun signIn() = open(MainActivity.SIGN_IN, null)
     override fun link(address: String) {

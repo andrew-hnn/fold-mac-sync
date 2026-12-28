@@ -104,12 +104,14 @@ to show over other apps.
   and how many letters are in it. What the user typed doesn't leave that process.
 - When the field is empty and stands still, `Chips` reads the page in the same way as the memory does, with the same private apps, pages and
   protected windows. `Cues` then looks for an earlier page that belongs to it. No model runs, and nothing leaves the phone.
-- `Fit` decides what a field takes. Passwords, log-in codes, cards, accounts, user names and address bars take nothing, a booking code field
+- `Fit` decides what a field takes. Passwords, log-in codes, vouchers, cards, accounts, identity papers, user names and address bars take nothing, a booking code field
   takes only codes, a phone field only phone numbers.
-- The chip lies inside the field, on the right. A tap types it through `PhoneUserService.fill`, which checks once more that the field is still
-  empty and in the same app, and never presses Enter. Undo stays for 5 seconds. Holding the chip shows where it is from, and can forget
+- The chip lies inside the field, on the right. A tap types it through `PhoneUserService.fill`, which checks once more that it is the same
+  field and still empty, looks whether the app kept the text, and never presses Enter. Undo stays for 5 seconds, and leaves alone what the
+  user has changed since. A tap in the first 0.4 s doesn't count. Holding the chip shows where it is from, and can forget
   that page or turn suggestions off in this app.
-- It goes away when the user types, when the field loses the cursor or the keyboard closes, and while Agent works on a task. What was
+- It goes away when the user types, when the field loses the cursor or the keyboard closes, and while Agent works on a task. When the page around
+  it changes, such as to another chat, it goes too with the next reading, which can take some seconds. What was
   taken or refused isn't suggested again for a day. While a chip is there, the memory's own notification stays away.
 - Android draws such windows below the keyboard, so a chip can't lie over it.
 
@@ -119,15 +121,20 @@ Any app can open it with any text, so nothing happens before a tap.
   request in Agent, which the user starts.
 - A question, or another wording of the user's own text (politer, shorter, English), goes to Gemini with the selected text and nothing else
   of the page. No chat or history keeps it (`Aside`).
-- What replaces the user's text goes back to the app the way Android means it. A browser puts it only in the place of the last word, so there
-  `PhoneUserService.replace` writes it into the field, or Agent copies it and says so.
+- What replaces the user's text goes back to the app the way Android means it. A web page puts it only in the place of the last word, so there
+  `PhoneUserService.replace` writes it into the field. When the text stands there twice, or the field has links or pictures, Agent copies the
+  new wording and says so.
+- A selected password, code or card number, or text from a private app, gets a warning before anything goes to Google.
 
 Tested on the Fold (Dec 28, made-up pages in Chrome): the first chip came 1.0 to 2.0 s after the tap, inside the field, and typing, Undo, the
 card with the source and going away all worked. Password and OTP fields got none. A page with a password field anywhere on it gets no
 suggestions at all, because the memory doesn't read such pages. With the page still, Agent and its shell process used 1.6 % of a core each.
 "Ask Agent" stands last in the text menu. The calendar form was right, and a question took 7 s. Not tested since the fix: moving from one
-field to another (the next chip came after 4 to 5 s) and replacing text in a browser. Untested: fields of native apps, and folding while a
-chip is there.
+field to another (the next chip came after 4 to 5 s) and replacing text in a browser. Untested: fields of native apps, folding while a chip
+is there, and the fixes that came from the list of edge cases in PR 45.
+
+Known limits: a chip can lie over an app's own icon in its field, and others see it when the user shares the screen. In two windows of one
+browser the page can be read from the other window.
 
 ## Settings that can be on or off
 Battery saver, Wi-Fi, Bluetooth, Do not disturb, dark mode, airplane mode, mobile data, location, auto-rotate and NFC are set and read

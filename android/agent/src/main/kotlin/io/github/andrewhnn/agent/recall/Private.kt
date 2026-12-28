@@ -59,9 +59,17 @@ object Private {
         return lines.filterIndexed { i, _ -> !out[i] }
     }
 
+    /** Whether [text] has a line that is never kept. */
+    fun has(text: String): Boolean = text.lines().let { clean(it).size < it.size }
+
     /** A text field for something that is never suggested, by what it is called: passwords, codes to log in, cards and accounts. */
-    fun field(words: String): Boolean = plain(words).let { SECRET.containsMatchIn(it) || MONEY.containsMatchIn(it) || BARE.matches(it) }
-    private val MONEY = Regex("(?<![a-z])(?:card (?:number|no|holder)|(?:credit|debit) card|expiry|expiration|valid thru|so the|chu the|ngay het han|(?:bank )?account (?:number|no)|so tai khoan|iban|pin|username|user name|ten dang nhap)(?![a-z])")
+    fun field(words: String): Boolean = plain(words).let { SECRET.containsMatchIn(it) || MONEY.containsMatchIn(it) || SIGNS.containsMatchIn(it) || WHO.containsMatchIn(it) || BARE.matches(it) }
+    private val MONEY = Regex("(?<![a-z])(?:card ?(?:number|no|holder)|(?:name )?on (?:the |your )?card|(?:credit|debit) card|mm yy(?:yy)?|ccv|sort code|routing (?:number|no)|swift|bic|expiry|expiration|valid thru|so the|chu the|ngay het han|(?:bank )?account (?:number|no)|so tai khoan|iban|pin|username|user name|ten dang nhap)(?![a-z])")
+    /** Codes to log in, which hints name in many ways. Only for fields: a line such as "Confirmation code: ABC123" can be about a booking. */
+    private val SIGNS = Regex("(?<![a-z])(?:(?:sms|text message|authenticat(?:or|ion)|confirmation|access|activation|log ?in|sign ?in|backup|(?:two|2) (?:factor|step)) code|code (?:that )?(?:we|was|is|has been)(?: just)? (?:sent|texted)|code sent|code from your (?:phone|app|authenticator)" +
+        "|\\d (?:digit|so)|ma (?:gom|gui|dang nhap|kich hoat)|passwort|kennwort|mot de passe|contrasena|senha)(?![a-z])")
+    /** Papers that prove who someone is. */
+    private val WHO = Regex("(?<![a-z])(?:cccd|cmnd|can cuoc|chung minh|ho chieu|passport|social security|ssn|national id|id (?:card|number)|tax (?:id|code)|ma so thue)(?![a-z])")
     private val BARE = Regex("(?:(?:enter|nhap) )?(?:the |your )?(?:\\d digit |\\d so )?(?:code|ma)")
 
     private fun lower(line: String) = Normalizer.normalize(line.lowercase(), Normalizer.Form.NFC)
@@ -98,6 +106,8 @@ object Protected {
     /** The Android user that the app runs for: 0, and 95 for the second copy of a chat app. The Secure Folder is another one. */
     private val USER = Regex("^Window\\{\\w+ u(\\d+) ")
     private const val SECURE = 0x2000L
+    /** The user, and Samsung's second copy of a chat app. */
+    private val OWN = setOf("0", "95")
     private val HEX = Regex("(?:#|0x)?[0-9a-fA-F]{1,8}")
     private val NAMES = Regex("[A-Z][A-Z0-9_]*(?:[ |]+[A-Z][A-Z0-9_]*)*")
 
@@ -107,7 +117,7 @@ object Protected {
             "isVisible=true" in w && DISPLAY.find(w)?.groupValues?.get(1) == "0" && TYPE.find(w)?.groupValues?.get(1)?.let { "APPLICATION" in it || it.toIntOrNull() in 1..99 } == true
         }
         return apps.isEmpty() || apps.any { w ->
-            if (USER.find(w)?.groupValues?.get(1) !in setOf("0", "95")) return@any true
+            if (USER.find(w)?.groupValues?.get(1) !in OWN) return@any true
             val flags = FLAGS.find(w)?.groupValues?.get(1)?.trim() ?: return@any true
             when {
                 // The Fold prints a bare hexadecimal number, others put # in front or write the names.

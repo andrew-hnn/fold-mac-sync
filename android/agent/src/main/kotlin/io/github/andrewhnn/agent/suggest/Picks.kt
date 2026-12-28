@@ -16,6 +16,7 @@ object Picks {
     fun event(text: String, now: LocalDateTime): Event? {
         val said = Normalizer.normalize(text, Normalizer.Form.NFC)
         val low = said.lowercase()
+        if (DOUBT.any { it.containsMatchIn(low) }) return null
         val dates = dates(low, now.toLocalDate())
         val time = time(low)
         val day = when {
@@ -35,6 +36,7 @@ object Picks {
     /** The days that [low] names. Null when one of them can't be told. */
     private fun dates(low: String, today: LocalDate): Set<LocalDate>? {
         val written = DATES.flatMap { (words, read) -> words.findAll(low).map { m -> read(m.groupValues.drop(1)) } }
+        if (written.isEmpty() && UNREAD.containsMatchIn(low)) return null
         if (written.isNotEmpty()) return written.map { (d, m, y) -> day(d, m, y, today) ?: return null }.toSet()
         val days = Agenda.days(low, today)
         return when {
@@ -57,7 +59,7 @@ object Picks {
         var hour = h.toInt()
         val late = part.trim().let { it.startsWith("p") || it in LATE }
         val early = part.trim().startsWith("a")
-        if (late && hour < 12) hour += 12
+        if (late && hour < 12 || part.trim() == "trưa" && hour in 1..4) hour += 12
         if (early && hour == 12) hour = 0
         runCatching { LocalTime.of(hour, if (min == "rưỡi") 30 else min.toIntOrNull() ?: half) }.getOrNull()
     }
@@ -72,6 +74,13 @@ object Picks {
         val at = all.indexOf(was)
         return if (was.isBlank() || at < 0 || all.indexOf(was, at + 1) >= 0) null else all.replaceRange(at, at + was.length, text)
     }
+
+    /** [text] with the spaces and line breaks around it that [was] had, so that it doesn't grow together with its neighbours. */
+    fun edged(was: String, text: String) = was.takeWhile { it.isWhitespace() } + text.trim() + was.takeLastWhile { it.isWhitespace() }
+
+    /** Whether an app may have written [text] in its own way, such as a phone number with spaces. */
+    fun alike(a: String, b: String) = a == b || letters(a).let { it.isNotEmpty() && it == letters(b) }
+    private fun letters(s: String) = Normalizer.normalize(s, Normalizer.Form.NFC).filter { it.isLetterOrDigit() }
 
     /** The request that takes the user to [place], in words that Agent takes for a ride. */
     fun ride(place: String) = "Book a ride to $place"
@@ -89,6 +98,16 @@ object Picks {
         words("(\\d{1,2}) tháng (\\d{1,2})(?:(?:,? năm |/)(20\\d\\d))?") to { g -> Triple(g[0].toInt(), g[1].toInt(), g[2].toIntOrNull()) },
         words("(\\d{1,2})(?:st|nd|rd|th)? (?:of )?($MONTH)\\.?(?:,? (20\\d\\d))?") to { g -> Triple(g[0].toInt(), month(g[1]), g[2].toIntOrNull()) },
         words("($MONTH)\\.? (\\d{1,2})(?:st|nd|rd|th)?(?![:h])(?:,? (20\\d\\d))?") to { g -> Triple(g[1].toInt(), month(g[0]), g[2].toIntOrNull()) },
+    )
+    /** A month next to a number that [DATES] couldn't read. */
+    private val UNREAD = Regex("\\d(?:st|nd|rd|th)? ?(?:of )?(?:$MONTH)(?!\\p{L})|(?<!\\p{L})(?:$MONTH)\\.? \\d|\\d tháng \\d")
+    /** Several days, a time that gets its half of the day from a later one, midnight, which belongs to two days, and other places' time. */
+    private val DOUBT = listOf(
+        Regex("\\d(?:st|nd|rd|th)? ?[-–] ?\\d{1,2}(?:st|nd|rd|th)? (?:of )?(?:$MONTH|tháng)(?!\\p{L})"),
+        Regex("(?<!\\p{L})(?:$MONTH)\\.? \\d{1,2}(?:st|nd|rd|th)? ?[-–] ?\\d{1,2}(?![\\d:.h]| ?[ap]\\.?m)"),
+        Regex("(?<![\\d:.h])(?<!(?:$MONTH)\\.? )\\d{1,2}(?:[:.]\\d{2})? ?(?:[-–]|to|until|đến) ?\\d{1,2}(?:[:.]\\d{2})? ?(?:[ap]\\.?m)(?!\\p{L})"),
+        Regex("\\d ?(?:h|giờ)?(?: ?\\d{2})? (?:đêm|khuya)(?!\\p{L})|(?<!\\d)12 ?(?:h|giờ|:00) ?(?:tối)|midnight|nửa đêm"),
+        Regex("(?:\\d|[ap]\\.?m) ?\\(?(?:[ecmp][sd]?t|cest|bst|ist|jst|kst|sgt|aest|aedt|utc|gmt)(?!\\p{L})(?! ?\\+ ?0?7)"),
     )
     private const val PART = "sáng|trưa|chiều|tối"
     private val LATE = setOf("chiều", "tối")
