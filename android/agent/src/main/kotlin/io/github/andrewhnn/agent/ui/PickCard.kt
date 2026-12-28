@@ -41,6 +41,8 @@ data class Picked(
     val answer: String = "", val working: Boolean = false, val looking: Boolean = false, val trouble: String? = null,
     /** Gemini takes no text as long as this. */
     val long: Boolean = false,
+    /** It looks like a password, a code or a card, or comes from a private app. */
+    val secret: Boolean = false,
 )
 
 interface PickActions {
@@ -80,6 +82,7 @@ fun PickCard(picked: Picked, on: PickActions, modifier: Modifier = Modifier) {
                 picked.trouble?.let { Words(it, color = look.bad) }
             }
         }
+        if (picked.secret && picked.asked == null && picked.way == null) Words("Careful: this looks private, like a password, a code, a card or a banking app. Google gets it if you go on.", color = look.bad, modifier = Modifier.padding(horizontal = 4.dp))
         // They go to a second row when the user's font is large.
         if (picked.own) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (way in picked.ways) Pill(way, { on.rewrite(way) }, kind = if (way == picked.way) Kind.SOFT else Kind.PLAIN, enabled = !picked.working && !picked.long)
@@ -95,6 +98,7 @@ fun PickCard(picked: Picked, on: PickActions, modifier: Modifier = Modifier) {
             else -> "When you ask, Google gets your question and the text you selected, and nothing else on the page."
         }, Type.small, look.soft, Modifier.padding(horizontal = 4.dp))
         if (picked.working) Pill("Stop", on::stop, Modifier.fillMaxWidth(), Kind.PLAIN)
+        else if (picked.asked != null && picked.trouble != null) Pill("Ask again", { on.ask(picked.asked) }, Modifier.fillMaxWidth(), Kind.SOFT)
         else if (picked.answer.isNotEmpty() && picked.trouble == null) Buttons {
             Pill("Copy", on::copy, Modifier.weight(1f), if (picked.own) Kind.PLAIN else Kind.SOFT)
             if (picked.own) Pill("Replace", on::replace, Modifier.weight(1f))

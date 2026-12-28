@@ -210,8 +210,8 @@ class RecallService : Service() {
     /** [news] is why nothing is kept at the moment, or empty. */
     data class State(val news: String = "", val running: Boolean = false)
 
-    /** One reading: the [page] when it may be kept, and else [why] not. */
-    class Reading(val why: String, val page: Moment? = null)
+    /** One reading: the [page] when it may be kept, and else [why] not. [secrets]: it speaks of a password or a code. */
+    class Reading(val why: String, val page: Moment? = null, val secrets: Boolean = false)
 
     companion object {
         /** Reads the page in front and decides whether it may be kept. Keeps nothing itself. */
@@ -225,7 +225,7 @@ class RecallService : Service() {
                 Private.app(screen.app, label) -> Reading("private or system app")
                 screen.app in Memory.leftOut(ctx) -> Reading("left out by the user")
                 Private.page(screen) -> Reading("private page")
-                else -> Moment.of(screen, label, System.currentTimeMillis())?.let { Reading("", it) } ?: Reading("hardly any text")
+                else -> Moment.of(screen, label, System.currentTimeMillis())?.let { Reading("", it, screen.items.any { i -> Private.has(i.text) }) } ?: Reading("hardly any text")
             }
         }
 

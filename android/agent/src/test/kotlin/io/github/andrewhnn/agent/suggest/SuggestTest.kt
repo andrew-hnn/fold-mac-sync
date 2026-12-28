@@ -132,4 +132,65 @@ class SuggestTest {
         assertEquals("\"Yes\" or \"no\"", Aside.clean("\"Yes\" or \"no\""))
         assertEquals("Hi", Aside.clean("<message>\nHi\n</message>"))
     }
+
+    @Test fun fieldsWithTheSameNameAreTwo() {
+        val s = spot("Message", "input").copy(id = 1)
+        assertFalse(s.same(s.copy(id = 2)))
+        assertTrue(s.like(s.copy(id = 2)))
+        assertTrue(s.same(s.copy(keys = 900)))
+    }
+
+    @Test fun knowsCodeFieldsByTheirWords() {
+        for (s in listOf("Enter the code we sent to your phone", "SMS code", "Authenticator code", "Enter confirmation code", "Nhập mã gồm 6 số", "Promo code", "Enter the code we sent to confirm your booking"))
+            assertEquals(s, emptySet<Kind>(), kinds(spot(s)))
+        assertEquals(emptySet<Kind>(), kinds(spot("SMS code", type = 3)))
+        assertEquals(setOf(Kind.CODE), kinds(spot("Confirmation number")))
+        assertEquals(setOf(Kind.CODE), kinds(spot("Enter the booking code")))
+    }
+
+    @Test fun nothingForCardsAndPapers() {
+        for (s in listOf("Name on card", "Cardholder name", "MM/YY", "CCV", "Sort code", "Routing number", "Số CCCD", "Passport number", "Passwort", "Mot de passe"))
+            assertEquals(s, emptySet<Kind>(), kinds(spot(s)))
+    }
+
+    @Test fun whoGetsAMailIsTheUsersChoice() {
+        assertEquals(emptySet<Kind>(), kinds(spot("To", type = 0x21)))
+        assertEquals(emptySet<Kind>(), kinds(spot("Recipients", type = 0x21)))
+        assertEquals(setOf(Kind.PHONE), kinds(spot("Số điện thoại người nhận", type = 3)))
+    }
+
+    @Test fun knowsWhichWayAFieldReads() {
+        assertTrue(spot("رسالة").rtl)
+        assertTrue(spot("הודעה").rtl)
+        assertFalse(spot("Nhắn tin").rtl)
+        assertFalse(spot().rtl)
+    }
+
+    @Test fun noonAndDoubtfulTimes() {
+        assertEquals(d(29, 12, 13, year = 2026), at("1h trưa mai"))
+        assertEquals(d(29, 12, 12, year = 2026), at("12h trưa mai"))
+        assertEquals(d(5, 1, 19), at("19h-21h ngày 5/1"))
+        assertEquals(d(5, 1, 19, 30), at("Jan 5 - 7:30 pm"))
+        assertEquals(d(5, 1, 15), at("5 January, 15:00 GMT+7"))
+        for (s in listOf("12h đêm 5/1", "Tomorrow 2-4 pm", "Tomorrow 2 to 4 pm", "5-7 January, 9:00", "5–7 January, 9:00", "January 5-7, 9:00", "Tomorrow 3 pm EST", "Tomorrow 15:00 (UTC)")) assertNull(s, at(s))
+    }
+
+    @Test fun keepsTheSpacesAround() {
+        assertEquals("send it ", Picks.edged("send it now ", "send it"))
+        assertEquals("\nHi\n\n", Picks.edged("\nHello\n\n", " Hi\n"))
+    }
+
+    @Test fun knowsItsTextInAnotherForm() {
+        assertTrue(Picks.alike("0912345678", "0912 345 678"))
+        assertFalse(Picks.alike("0912345678", "0912 345 678 9"))
+        assertFalse(Picks.alike("", "…"))
+    }
+
+    @Test fun aCardShowsOnlyItsOwnAnswer() {
+        val now = Aside.State(7, "B")
+        assertEquals("B", Aside.of(7, now).text)
+        assertEquals(Aside.State(), Aside.of(0, now))
+        assertEquals("", Aside.of(6, now).text)
+        assertTrue(Aside.of(6, now).trouble != null)
+    }
 }

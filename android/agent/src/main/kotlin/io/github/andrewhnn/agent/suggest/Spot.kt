@@ -8,21 +8,30 @@ import org.json.JSONObject
 /**
  * The text field with the cursor in the app in front. [name] is what its app calls it and [said] what the user reads in or beside it.
  * [filled] is how much is typed already: what it is never leaves the shell process. [type] is Android's `inputType`.
+ * [id] tells apart two fields that are called the same. [keys] is where the keyboard begins, or 0.
  */
 data class Spot(
     val app: String, val name: String, val said: String, val left: Int, val top: Int, val right: Int, val bottom: Int,
-    val filled: Int = 0, val password: Boolean = false, val type: Int = 0,
+    val filled: Int = 0, val password: Boolean = false, val type: Int = 0, val id: Int = 0, val keys: Int = 0,
 ) {
     /** The same field, even when the keyboard or the page has moved it. */
-    fun same(other: Spot) = app == other.app && name == other.name && type == other.type && (said == other.said || filled != other.filled)
+    fun same(other: Spot) = id == other.id && like(other)
+
+    /** The same field as far as its names tell. An app can build a field anew and give it another [id]. */
+    fun like(other: Spot) = app == other.app && name == other.name && type == other.type && (said == other.said || filled != other.filled)
+
+    /** Its text begins on the right, as in Arabic and Hebrew. */
+    val rtl get() = said.firstOrNull { it.isLetter() }?.let { Character.getDirectionality(it) in RIGHT } == true
 
     fun json(): JSONObject = JSONObject().put("app", app).put("name", name).put("said", said).put("left", left).put("top", top).put("right", right).put("bottom", bottom)
-        .put("filled", filled).put("password", password).put("type", type)
+        .put("filled", filled).put("password", password).put("type", type).put("id", id).put("keys", keys)
 
     companion object {
+        private val RIGHT = setOf(Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC)
+
         /** Null when there is no field. */
         fun of(json: String): Spot? = if (json.isEmpty()) null else JSONObject(json).run {
-            Spot(getString("app"), getString("name"), getString("said"), getInt("left"), getInt("top"), getInt("right"), getInt("bottom"), getInt("filled"), getBoolean("password"), getInt("type"))
+            Spot(getString("app"), getString("name"), getString("said"), getInt("left"), getInt("top"), getInt("right"), getInt("bottom"), getInt("filled"), getBoolean("password"), getInt("type"), getInt("id"), getInt("keys"))
         }
     }
 }
@@ -43,10 +52,13 @@ object Fit {
             kind == TEXT && more == URI || BAR.containsMatchIn(words) -> emptySet()
             kind == DATE -> emptySet()
             kind == PHONE -> setOf(Clue.Kind.PHONE)
+            // To whom a mail goes is the user's own choice.
+            (kind == TEXT && more in MAIL || MAILED.containsMatchIn(words)) && (TO.containsMatchIn(words) || TO_ALONE.matches(plain(spot.said))) -> emptySet()
             kind == TEXT && more in MAIL -> setOf(Clue.Kind.EMAIL)
             CODE.containsMatchIn(words) -> setOf(Clue.Kind.CODE)
             kind == NUMBER -> if (CALL.containsMatchIn(words)) setOf(Clue.Kind.PHONE) else emptySet()
-            // To whom a mail goes is the user's own choice.
+            // Any other code is one to log in, or a voucher.
+            SOME_CODE.containsMatchIn(words) || TO.containsMatchIn(words) || TO_ALONE.matches(plain(spot.said)) -> emptySet()
             OTHER.containsMatchIn(words) -> emptySet()
             MAILED.containsMatchIn(words) -> setOf(Clue.Kind.EMAIL)
             CALL.containsMatchIn(words) -> setOf(Clue.Kind.PHONE)
@@ -61,10 +73,13 @@ object Fit {
     private fun words(any: String) = Regex("(?<![a-z])(?:$any)(?![a-z])")
     private val CAMEL = Regex("(?<=[a-z])(?=[A-Z])")
     private val BAR = words("url|url bar|location bar|address bar|omnibox|search or type|web address|dia chi web")
-    private val CODE = words("booking|reservation|confirmation|pnr|reference|tracking|order (?:number|no|id|code)|ma dat cho|ma don(?: hang)?|ma ve|ma van don|so ve")
+    private val CODE = words("booking|reservation|confirmation (?:number|no)|pnr|reference|tracking|order (?:number|no|id|code)|ma dat cho|ma don(?: hang)?|ma ve|ma van don|so ve")
+    private val SOME_CODE = words("codes?|ma")
+    private val TO = words("recipients?|nguoi nhan")
+    private val TO_ALONE = Regex("to|cc|bcc|den|toi")
     private val MAILED = words("e ?mail")
     private val CALL = words("phone|mobile|tel|telephone|so dien thoai|sdt|dien thoai")
-    private val OTHER = words("(?:first|last|full|middle|your|display) name|surname|ho (?:va )?ten|amount|price|so tien|birthday|date of birth|ngay sinh|recipients?|nguoi nhan|subject|tieu de|zip|postal code")
+    private val OTHER = words("(?:first|last|full|middle|your|display) name|surname|ho (?:va )?ten|amount|price|so tien|birthday|date of birth|ngay sinh|subject|tieu de|zip|postal code")
 
     private const val CLASS = 0xf
     private const val VARIATION = 0xff0
