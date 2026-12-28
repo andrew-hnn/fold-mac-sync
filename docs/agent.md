@@ -143,7 +143,8 @@ more than a day. Code writes the answer from the list. Agent never opens a mail,
 
 On the Fold (Dec 26) Gmail opens with the iCloud account. A row ends with "at 15:44" or "on 25 Dec". Searching for days seems to be ignored
 there, so the inbox is the usual way. For the last two days Agent starts there, without a search. "Mails from yesterday" took 50 seconds before that. How far back that gets isn't known yet. When Agent can't read any row it says so, and doesn't say
-that there are no mails.
+that there are no mails. It also says when it didn't get further back, when the list jumped, when a word has more hits than the
+three pages it reads, and when Gemma gave no answer about which mails fit. Adverts are left out.
 
 ## Services
 Agent is an MCP client for servers that the user adds in Setup, under Services (`mcp/`). It looks things up, changes something only after a yes, and has no code or
