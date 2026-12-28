@@ -44,6 +44,11 @@ interface IPhoneService {
     /** Runs one with JSON arguments and returns its JSON result. */
     String call(String app, String id, String arguments) = 12;
 
+    /** Lets changed() hear the real screen too. False when that would pause the user's accessibility services. */
+    boolean follow() = 13;
+    /** The real screen as screen() gives it, or nothing while an app in front protects its window, as banks and private tabs do. */
+    byte[] unprotected() = 14;
+
     /** Turns a setting, the name of a Switch, on or off. */
     void turn(String setting, boolean on) = 20;
     /** 1 when that setting is on, 0 when it is off, -1 when the phone doesn't say. */

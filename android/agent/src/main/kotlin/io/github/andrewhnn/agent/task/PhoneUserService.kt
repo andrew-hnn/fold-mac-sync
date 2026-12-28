@@ -13,6 +13,7 @@ import android.graphics.Region
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
@@ -25,6 +26,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dalvik.system.PathClassLoader
 import io.github.andrewhnn.agent.IPhoneService
+import io.github.andrewhnn.agent.recall.Nearby
+import io.github.andrewhnn.agent.recall.Protected
 import io.github.andrewhnn.agent.Switch
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CompletableFuture
@@ -125,10 +128,18 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
 
     private fun bounds(n: AccessibilityNodeInfo) = Rect().also(n::getBoundsInScreen)
 
-    private fun read(n: AccessibilityNodeInfo): Node {
+    /**
+     * [near] leaves out the parts of a web page that aren't on the screen. A long article has thousands of them, and each is a question to the browser.
+     * Only inside a web page ([web]), because of the Compose holders below.
+     */
+    private fun read(n: AccessibilityNodeInfo, near: Near? = null, web: Boolean = false): Node {
+        val page = web || near != null && n.className?.toString() == "android.webkit.WebView"
         val b = bounds(n)
         // Some Compose holders call themselves invisible while the button inside is visible, such as Grab's "Add to Basket".
         val seen = n.isVisibleToUser
+        if (near != null && page && !web) near.view = b
+        // The web page itself is named by its title, which needn't be on the screen.
+        if (near != null && page) near.letters = (near.letters ?: 0) + if (web && seen) n.text?.length ?: 0 else 0
         return Node(
             app = n.packageName?.toString().orEmpty(),
             text = if (seen) (n.text?.takeIf { it.isNotBlank() } ?: n.contentDescription ?: "").toString() else "",
@@ -142,7 +153,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             button = n.className?.let { it.endsWith("Button") && !it.endsWith("RadioButton") && !it.endsWith("ToggleButton") } == true,
             choice = n.className?.let { it.endsWith("RadioButton") || it.endsWith("CheckedTextView") } == true,
             // In the order they are drawn, so the last one is on top.
-            children = children(n).sortedBy { it.drawingOrder }.map(::read),
+            children = (if (near != null && page) nearby(n, near.view).filter { it.isVisibleToUser } else children(n)).sortedBy { it.drawingOrder }.map { read(it, near, page) },
         )
     }
 
@@ -389,6 +400,51 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         }
     }
 
+    @Synchronized
+    override fun follow(): Boolean {
+        automation
+        if (suppressesServices) return false
+        listen()
+        return true
+    }
+
+    override fun unprotected(): ByteArray = try {
+        changes.read(HiddenScreen.REAL)
+        fun protects() = Protected.on(run(listOf("dumpsys", "window", "windows")))
+        // Asked again afterwards, because another window can have come up during the reading.
+        if (protects()) ByteArray(0) else Packed.pack(near().json().toString()).takeUnless { protects() } ?: ByteArray(0)
+    } catch (e: Exception) { error("The screen can't be read: $e") }
+
+    /** [letters] is how much visible text the web page has, or null without one. [view] is where it is on the screen. */
+    private class Near { var letters: Int? = null; var view = Rect() }
+
+    /** The children of [n], without most of those that are off the screen when there are many. */
+    private fun nearby(n: AccessibilityNodeInfo, view: Rect): List<AccessibilityNodeInfo> {
+        val got = HashMap<Int, AccessibilityNodeInfo?>()
+        // Without what is inside it, which Android would otherwise fetch as well.
+        fun child(i: Int) = got.getOrPut(i) { n.getChild(i, 0) }
+        val parts = Nearby.parts(n.childCount) { i ->
+            val c = child(i)
+            val b = c?.let(::bounds)
+            // The browser cuts what is above or below at the edge of the page, so a height can be negative.
+            if (c == null || b == null) null else if (c.isVisibleToUser) 0 else if (b.left >= b.right) null else if (b.bottom <= view.top) -1 else if (b.top >= view.bottom) 1 else null
+        }
+        if (parts == null && got.isNotEmpty()) Log.i("AgentProbe", "A long page doesn't say where its parts are, so all ${n.childCount} are read")
+        return parts?.mapNotNull(::child) ?: children(n)
+    }
+
+    /** The page without what is off the screen. */
+    private fun near(): Node {
+        // Android keeps what it once read, and after scrolling a web page that can still say what was visible before.
+        if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
+        val near = Near()
+        val page = read(root(), near)
+        if ((near.letters ?: return page) >= FEW_LETTERS) return page
+        // A part that is called invisible can still hold visible ones. Slower, but better than missing the page.
+        Log.i("AgentProbe", "Hardly any text near the screen, so all of the page is read")
+        return read(root())
+    }
+
     private val shell = ShellFunctions()
     // Only the commands that Switch has, whatever the caller sends.
     override fun turn(setting: String, on: Boolean) {
@@ -504,6 +560,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     private companion object {
         const val SHELL = "com.android.shell"
         const val IME_HIDE = 2
+        const val FEW_LETTERS = 20
         /** Makes the hidden screen about 411 dp wide, as on most phones. */
         const val DENSITY = 420
         /**

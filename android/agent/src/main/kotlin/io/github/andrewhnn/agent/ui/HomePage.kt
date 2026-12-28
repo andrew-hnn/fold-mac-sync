@@ -56,6 +56,8 @@ interface HomeActions : TaskActions {
     fun openWatch(watch: Watching)
     fun stopWatching()
     fun stopAsking()
+    fun recall()
+    fun chat()
     fun about()
     fun setup()
 }
@@ -67,13 +69,15 @@ fun HomePage(home: Home, on: HomeActions, modifier: Modifier = Modifier, today: 
     var text by rememberSaveable { mutableStateOf("") }
     Column(modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(16.dp)) {
         PageTitle("Today") {
+            RoundButton(Icons.Recall, "Memory", on::recall)
+            RoundButton(Icons.Chat, "Chat", on::chat)
             RoundButton(Icons.Person, "About you", on::about)
             RoundButton(Icons.Setup, "Setup", on::setup)
         }
         LazyColumn(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)), contentPadding = PaddingValues(bottom = 8.dp)) {
             home.work?.let { item("work") { WorkCard(it, on, Modifier.padding(bottom = 16.dp), onClick = on::showWork) } }
             if (home.asking) item("asking") {
-                Group(modifier = Modifier.padding(bottom = 16.dp)) { Line("Asking Gemini", "The answer appears here", Icons.Cloud) { Pill("Stop", on::stopAsking, kind = Kind.SOFT) } }
+                Group(modifier = Modifier.padding(bottom = 16.dp)) { Line("Asking Gemini", "The answer appears in the chat", Icons.Cloud, onClick = on::chat) { Pill("Stop", on::stopAsking, kind = Kind.SOFT) } }
             }
             if (home.watching.isNotEmpty()) item("watching") { Watches(home.watching, on) }
             home.entries?.let { entries ->
