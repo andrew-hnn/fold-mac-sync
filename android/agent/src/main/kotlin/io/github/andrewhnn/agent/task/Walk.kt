@@ -864,8 +864,8 @@ Form: {"wants": <text>, "ids": [<numbers>], "states": <text>, "match": "same" or
         return finish(answer)
     }
 
-    /** The lines that can hold an answer. A search field only says what was typed into it, which is the question itself. */
-    private fun facts(s: Screen) = s.rows().filterNot { it.typed.isNotEmpty() && (Guard.searches(it.text) || Wish.has(plan.goal, it.typed)) }
+    /** The lines that can hold an answer. A search field only says what was typed into it, which is the question itself, and so do the searches before. */
+    private fun facts(s: Screen) = s.rows().filterNot { it.typed.isNotEmpty() && (Guard.searches(it.text) || Wish.has(plan.goal, it.typed)) || EARLIER.matches(it.text) }
 
     /** How many lines of the page were searched, and the ones that count for a question about all of it. */
     private var searched = 0
@@ -1038,6 +1038,8 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
         }
         /** How many things a search found, which says nothing about them. */
         private val RESULTS = Regex("(?iu)(?:\\d+ )?(?:search )?(?:results?|kết quả)(?: tìm kiếm)?(?: ?[(:]? ?\\d+\\)?)?")
+        /** An earlier search in a list of them, with its button to take it out: "battery | Delete battery". */
+        private val EARLIER = Regex("(?iu)(.+) \\| (?:delete|remove|clear|xo[áa]|x[óo]a|gỡ)(?: \\1)")
         /** An amount without a number. */
         private val NONE = Regex("(?iu)(?<!\\p{L})(?:no|not|none|never|nothing|unlimited|full|empty|forever|always|không|chưa|hết|đầy|luôn)(?!\\p{L})")
         private val AMOUNT = Regex("(?iu)(?<!\\p{L})(?:how (?:much|many|long|far)|bao nhiêu|bao lâu|bao xa|mấy)(?!\\p{L})")

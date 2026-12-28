@@ -322,6 +322,9 @@ class WalkTest {
         }, {}).answerOn(page)
         assertEquals("86 GB used of 256 GB", on("how much storage is used"))
         assertEquals("Device care, new suggestions here; 86 GB used of 256 GB", on("what is said about storage"))
+        // Earlier searches stand there with a button to take them out.
+        val before = listOf("storage", "the most storage").flatMapIndexed { i, q -> listOf(Node("app", q, "", 0, 100 * i, 800, 100 * i + 100, tappable = true), Node("app", "", "Delete $q", 800, 100 * i, 1000, 100 * i + 100, tappable = true)) }
+        assertEquals(null, Walk(plan(Plan.Kind.LOOKUP, "which apps use the most storage", """{"thing":"storage"}"""), { _, _, _ -> """{"ids":[1,2],"match":"same"}""" }, {}).answerOn(Screen.of(Node("app", right = 1000, bottom = 2000, children = before))))
         // A page's name is no amount, and how much a search found is no answer.
         fun only(goal: String, vararg lines: String) = Walk(plan(Plan.Kind.LOOKUP, goal, """{"thing":"storage"}"""), { _, _, _ -> """{"ids":[1],"match":"same"}""" }, {}).answerOn(screen(*lines))
         assertEquals(null, only("how much storage is left", "Device care, new suggestions here", "Storage"))
