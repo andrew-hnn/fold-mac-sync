@@ -12,9 +12,15 @@ import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.util.Log
 import io.github.andrewhnn.agent.task.HiddenScreen
+import io.github.andrewhnn.agent.task.Phone as Shell
 import io.github.andrewhnn.agent.task.Pick
 import io.github.andrewhnn.agent.task.Purpose
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.time.LocalTime
 
 /** Carries out a [Command]. Calls stop at the dialer, so the user makes the call. */
@@ -94,6 +100,8 @@ object Actions {
                 start(ctx, Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)))
                 "Ready to call $name"
             }
+            // Needs the shell, see set().
+            is Command.Set -> null
             is Command.Flashlight -> {
                 val cameras = ctx.getSystemService(CameraManager::class.java)
                 cameras.cameraIdList.firstOrNull { cameras.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }?.let {
@@ -103,6 +111,21 @@ object Actions {
             }
         }
     } catch (_: ActivityNotFoundException) { null }
+
+    /** Sets or reads one of the phone's settings without opening a page. Null when the phone didn't take it, and then the page in Settings can still do it. */
+    suspend fun set(ctx: Context, command: Command.Set): String? = withContext(Dispatchers.IO) {
+        val name = command.switch.name
+        try {
+            Shell.use(ctx) { phone ->
+                command.on?.let { phone.turn(name, it) }
+                val wanted = command.on?.let { if (it) 1 else 0 }
+                var now = phone.state(name)
+                // Some radios take a second or two.
+                for (i in 1..12) { if (wanted == null || now == wanted) break; delay(250); now = phone.state(name) }
+                if (now < 0 || wanted != null && now != wanted) null else "${command.switch.label} is ${if (now == 1) "on" else "off"}"
+            }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("AgentProbe", "$name couldn't be set directly", e); null }
+    }
 
     private fun start(ctx: Context, intent: Intent) = ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 

@@ -103,7 +103,7 @@ object Services {
 
     fun lookup(ctx: Context, service: Service, ask: Ask, say: (String) -> Unit): Lookup {
         val client = lazy { client(ctx, service).apply { start() } }
-        return Lookup(service.name, service.tools, service.requests, service.own, { tool, arguments -> client.value.call(tool, arguments) }, ask, say)
+        return Lookup(service.name, service.tools, service.requests, service.own, { tool, arguments -> client.value.call(tool, arguments) }, ask, say, me = { access(ctx, service.id)?.let(OAuth::subject).orEmpty() })
     }
 
     fun change(ctx: Context, service: Service, ask: Ask, confirm: (String) -> Boolean, say: (String) -> Unit): Change {

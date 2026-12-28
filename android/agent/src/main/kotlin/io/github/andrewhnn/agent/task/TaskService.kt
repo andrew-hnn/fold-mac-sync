@@ -14,13 +14,16 @@ import androidx.core.content.ContextCompat
 import com.google.ai.edge.litertlm.Engine
 import io.github.andrewhnn.agent.Actions
 import io.github.andrewhnn.agent.Calendar
+import io.github.andrewhnn.agent.Commands
 import io.github.andrewhnn.agent.Agy
 import io.github.andrewhnn.agent.GEMINI as AGY_MODEL
 import io.github.andrewhnn.agent.Gemma
+import io.github.andrewhnn.agent.Hearing
 import io.github.andrewhnn.agent.History
 import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.MainActivity
 import io.github.andrewhnn.agent.Profile
+import io.github.andrewhnn.agent.Speech
 import io.github.andrewhnn.agent.Translate
 import io.github.andrewhnn.agent.mcp.Change
 import io.github.andrewhnn.agent.mcp.Finder
@@ -29,6 +32,7 @@ import io.github.andrewhnn.agent.mcp.Services
 import io.github.andrewhnn.agent.mcp.SignInNeeded
 import io.github.andrewhnn.agent.mcp.Topics
 import io.github.andrewhnn.agent.pages
+import io.github.andrewhnn.agent.savedClips
 import io.github.andrewhnn.agent.task.watch.Watch
 import io.github.andrewhnn.agent.task.watch.WatchService
 import kotlinx.coroutines.CompletableDeferred
@@ -141,11 +145,12 @@ class TaskService : Service() {
         handing = false
         val saved = intent?.getStringExtra(PAGES)
         val words = intent?.getStringExtra(WORDS)
+        val clips = intent?.getBooleanExtra(CLIPS, false) ?: false
         old?.cancel()
         job = scope.launch {
             // It closes its app first.
             old?.join()
-            val result = try { if (words != null) "Done.".also { translate(words) } else if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else byService(goal, coroutineContext.job) ?: byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
+            val result = try { if (clips) "Done.".also { hear() } else if (words != null) "Done.".also { translate(words) } else if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else bySetting(goal) ?: byService(goal, coroutineContext.job) ?: byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
             if (stopped) return@launch // Another task can be running by now.
             say(result)
             Work.update { it.copy(outcome = Outcome.of(result), ask = null) }
@@ -160,6 +165,20 @@ class TaskService : Service() {
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    /** What the speech recogniser and Gemma make of each saved recording, and how long both take. */
+    private suspend fun hear() {
+        val apps = Actions.apps(this)
+        val voices = Speech.voices(this) {}
+        Work.update { it.copy(outcome = Outcome.Answer("Done.")) } // Gemma only listens while no task runs.
+        for ((i, wav) in savedClips(this).withIndex()) {
+            say("Recording ${i + 1}")
+            val texts = mutableListOf<List<String>>()
+            val quick = runCatching { Hearing.understand(this, wav, apps, Hearing.hints(this, apps), voices, ::say, texts = texts) }.getOrNull()
+            say("Together: ${quick?.command}, ${quick?.text}")
+            if (quick?.whole != true) say("Command: ${runCatching { Hearing.byGemma(this, wav, apps, texts, ::say) }.getOrElse { say("Failed: ${it.message}"); null }?.command}")
+        }
     }
 
     private suspend fun translate(lines: String) {
@@ -186,6 +205,13 @@ class TaskService : Service() {
         Work.update { it.copy(plan = emptyList(), at = 0, options = emptyList()) }
         step("Gemma didn't find it, so Gemini looks")
         return askGemini(goal, AGY_MODEL)
+    }
+
+    /** Sets or reads one of the phone's settings without its page. Null for any other goal, and when the phone didn't take it. */
+    private suspend fun bySetting(goal: String): String? {
+        val command = Commands.setting(goal) ?: return null
+        Phone.problem()?.let { return it }
+        return Actions.set(this, command)?.let { "Answer: $it." }
     }
 
     /**
@@ -467,13 +493,16 @@ class TaskService : Service() {
             // One that never began would keep this scope open.
             suspend fun loaded() { if (load.isActive) load.join() else load.cancel() }
             val planned = async {
-                val plan = Plan.make(goal, label, Profile.sorted(this@TaskService, ask), ask)
-                // These always have questions, so it loads while the app opens, which takes about as long.
-                if (plan.kind != Plan.Kind.RIDE && plan.kind != Plan.Kind.ORDER) load.start()
+                // The same words again needn't be read again. This way has no kind, see [Trail.key].
+                val plan = Trails.plan(this@TaskService, trailId(Plan.Kind.OTHER, goal, packageName, label), goal)?.also { say("The same request as before") }
+                    ?: Plan.make(goal, label, Profile.sorted(this@TaskService, ask), ask)
+                val trail = Trails.get(this@TaskService, trailId(plan.kind, goal, packageName, label, plan.filled.optString("vehicle")))
+                // These always have questions, so it loads while the app opens, which takes about as long. Only a way that is known can do without.
+                if (plan.kind == Plan.Kind.LOOKUP || plan.kind == Plan.Kind.OTHER && !trail.known) load.start()
                 toEvent(plan, ask)
                 say("Task: ${plan.kind}, at most ${plan.maxPrice()}, form ${plan.filled}")
                 // Without thinking, a small model loses its way when it has to plan and act at once.
-                plan to if (thinking == 0) Walk(plan, ask, ::say, Meaning(Translate)) else null
+                plan to if (thinking == 0) Walk(plan, ask, ::say, Meaning(Translate), trail) else null
             }
             fun known(s: Screen) = planned.isCompleted && runCatching { planned.getCompleted().second?.knows(s) }.getOrNull() == true
             try {
@@ -481,8 +510,11 @@ class TaskService : Service() {
                     try {
                         val (plan, walk) = planned.await()
                         plan.onStep = ::progress
-                        step("Working in $label")
-                        if (walk != null) walk.run(packageName, hands).let { Done(it, walk.acts, walk.options, plan.kind, walk.lost) }
+                        step(if (walk?.trail?.known == true) "Working in $label, the way I know" else "Working in $label")
+                        if (walk != null) walk.run(packageName, hands).let {
+                            learn(trailId(plan.kind, goal, packageName, label, plan.filled.optString("vehicle")), walk.trail.after(it, walk.lost), plan)
+                            Done(it, walk.acts, walk.options, plan.kind, walk.lost)
+                        }
                         else Done(Task(about, packageName, hands, plan, { rules, situation -> Gemma.decide(engine(), rules, situation, thinking = thinking) }, ::say).run())
                         // Before the app waits for the user, which can take minutes. Never while the model still works.
                     } finally { if (planned.isCompleted) { loaded(); close() } }
@@ -493,6 +525,16 @@ class TaskService : Service() {
                 close()
             }
         }
+    }
+
+    private fun trailId(kind: Plan.Kind, goal: String, app: String, label: String, vehicle: String = "") = Trails.mark(this)(Trail.key(kind, goal, app, label, vehicle))
+
+    /** Remembers the [steps] of a task that ended right, see [Trail.after]. */
+    private fun learn(id: String, steps: List<Step>?, plan: Plan? = null) {
+        if (stopped) return
+        val known = Trails.set(this, id, steps, plan)
+        if (steps != null) say(if (known) "Remembered a way of ${steps.size} steps" else "No way to remember")
+        Work.update { it.copy(trail = if (known) id else "") }
     }
 
     /** agy gets the whole task and the phone tools. Google's terms don't allow using it as a bare model for our own loop. */
@@ -520,6 +562,8 @@ class TaskService : Service() {
             }
             val reply = runCatching { JSONObject(r.out) }.getOrNull()
             say("Gemini took ${r.ms} ms in all, exit ${r.code}. ${r.err.take(300)}")
+            // Next time Gemma goes the way that Gemini found. Rides and orders have steps of their own, which Gemini's taps don't tell.
+            if (tools.kind == Plan.Kind.LOOKUP || tools.kind == Plan.Kind.OTHER) tools.ended?.takeIf(Trail::right)?.let { learn(trailId(tools.kind, goal, packageName, label), Trail.of(tools.acts, Trails.mark(this))) }
             Done(tools.ended ?: reply?.optString("response")?.ifBlank { null } ?: "Gemini gave no answer. ${reply?.optString("error").orEmpty()}", tools.acts, tools.options, tools.kind)
         }
     }
@@ -557,7 +601,7 @@ class TaskService : Service() {
 
     private fun say(line: String) {
         // It can hold an address, so only a test shows it: adb shell setprop log.tag.AgentProbe DEBUG
-        if (Log.isLoggable("AgentProbe", Log.DEBUG)) Log.i("AgentProbe", line)
+        if (Log.isLoggable("AgentProbe", Log.DEBUG)) Log.i("AgentProbe", if (line.startsWith("Answer:") && own(this, Work.now.value.goal)) "Answer:" + UNSEEN.replace(line.removePrefix("Answer:"), "x") else line)
         mutable.value = line
     }
 
@@ -614,6 +658,8 @@ class TaskService : Service() {
         private const val PAGES = "pages"
         /** Only translates these lines, for tests: `--es words "Chọn điểm đón|mì xào"`. */
         private const val WORDS = "words"
+        /** Hears the saved recordings instead of doing a task, and carries out nothing. For tests. */
+        private const val CLIPS = "clips"
         private const val THINKING = "thinking"
         private const val NOTIFICATION = 2
 
@@ -632,6 +678,9 @@ class TaskService : Service() {
         /** Whether tasks run on a hidden display. */
         fun hidden(ctx: Context) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).getBoolean("hidden", true)
         fun setHidden(ctx: Context, on: Boolean) = ctx.getSharedPreferences("tasks", MODE_PRIVATE).edit().putBoolean("hidden", on).apply()
+
+        /** The words of an answer from the calendar, mails, photos or a service. They stay out of the log, also in a test, while its numbers show whether it is right. */
+        private val UNSEEN = Regex("\\p{L}+")
 
         /** Whether [goal] stays on the phone, whatever happens: it is about the calendar or the user's photos or mails, or names an app of [Actions.personal]. */
         fun here(ctx: Context, goal: String): Boolean = own(ctx, goal) || Actions.appsIn(ctx, goal).any { Actions.personal(ctx, it.second) }

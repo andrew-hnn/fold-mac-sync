@@ -276,6 +276,41 @@ class WalkTest {
     @Test fun joinsPages() = assertEquals(listOf("Head", "1", "a", "2", "a", "Menu", "3", "a"),
         Walk.joined(listOf(listOf("Head", "1", "a", "2", "a", "Menu"), listOf("Head", "2", "a", "3", "a", "Menu"))))
 
+    @Test fun aQuestionNeverSwitches() {
+        fun row(name: String, top: Int, on: Boolean) = Node("app", name, "", 0, top, 1000, top + 100, tappable = true, children = listOf(Node("app", "", "", 800, top, 900, top + 100, tappable = true, on = on, switch = true)))
+        fun page(on: Boolean) = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(row(if (on) "On, Switch, Show on Apps screen" else "Off, Switch, Show on Apps screen", 0, on), row("Wi-Fi", 100, on), Node("app", "About", "", 0, 200, 1000, 300, tappable = true))))
+        val (named, plain, about) = page(false).items.filter { it.x < 700 }
+        assertEquals(listOf(true, true, false), listOf(named, plain, about).map(Guard::changes))
+        assertEquals(listOf(false, false, true), listOf(named, plain, about).map { Guard.taps(it, page(false), Plan.Kind.LOOKUP) })
+        // A row that says it is a switch is one for every task. The other one can open a page.
+        assertEquals(listOf(false, true, true), listOf(named, plain, about).map { Guard.taps(it, page(false), Plan.Kind.OTHER) })
+        assertEquals("Show on Apps screen", Wish.name(named))
+        assertEquals(listOf(false, true), page(true).items.filter { it.label == "Wi-Fi" }.let { listOf(Guard.switched(it[0], page(true)), Guard.switched(plain, page(true))) })
+        // The model called this one something to do.
+        val other = Ask { _, _, _ -> """{"kind":"other"}""" }
+        for (goal in listOf("is Do not disturb on", "Is my Wi-Fi off?", "do I have any alarms", "Wi-Fi có bật không?")) assertEquals(goal, Plan.Kind.LOOKUP, Plan.make(goal, "Settings", emptyList(), other).kind)
+        for (goal in listOf("turn on Wi-Fi", "do not disturb on", "bật Wi-Fi được không", "can you turn off Bluetooth")) assertEquals(goal, Plan.Kind.OTHER, Plan.make(goal, "Settings", emptyList(), other).kind)
+        // Its own row, with a switch that can be tapped by itself, is the last tap, or done already.
+        fun turn(goal: String, on: Boolean) = Walk(plan(Plan.Kind.OTHER, goal, """{"thing":"Wi-Fi"}"""), { _, _, _ -> error("no question needed") }, {}).choose(page(on))
+        assertEquals(Walk.Move.End("Ready: Wi-Fi. Tap \"Wi-Fi\" yourself."), turn("turn on Wi-Fi", false))
+        assertEquals(Walk.Move.End("Done: Wi-Fi is on."), turn("turn on Wi-Fi", true))
+        assertEquals(Walk.Move.End("Done: Wi-Fi is off."), turn("turn off Wi-Fi", false))
+        assertEquals("Do not disturb", Plan.make("is Do not disturb on", "Settings", emptyList(), other).wish.what)
+    }
+
+    @Test fun readsASwitchByItsName() {
+        fun row(name: String, top: Int, on: Boolean, inner: String = "") = Node("app", name, "", 0, top, 1000, top + 100, tappable = true, children = listOf(Node("app", inner, "", 800, top, 900, top + 100, tappable = true, on = on, switch = true, spoken = true)))
+        val page = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(row("Do not disturb", 0, false, "Do not disturb"), row("Sleeping", 100, true), row("Wi-Fi, Some Net", 200, true), row("Bluetooth", 300, false))))
+        fun asked(goal: String) = Plan.make(goal, "Settings", emptyList()) { _, _, _ -> """{"kind":"other"}""" }.let { Walk(it, { _, _, _ -> error("no question needed") }, {}).choose(page) }
+        assertEquals(Walk.Move.End("Answer: Do not disturb is off."), asked("is Do not disturb on"))
+        assertEquals(Walk.Move.End("Answer: Wi-Fi is on."), asked("is my Wi-Fi on?"))
+        assertEquals(Walk.Move.End("Answer: Bluetooth đang tắt."), asked("Bluetooth có bật không?"))
+        assertEquals("Bluetooth", Plan.make("Bluetooth có bật không?", "Settings", emptyList()) { _, _, _ -> """{"kind":"lookup"}""" }.wish.thing)
+        // A line with a state isn't only a way to another page.
+        assertEquals(listOf(false, false, false, false), page.rows().map { it.menu })
+        assertEquals(listOf(null, null, null, "hotspot"), listOf("what is on today", "which alarms are on", "is my 7:00 alarm on", "is the hotspot off?").map(Wish::state))
+    }
+
     @Test fun onlyLooks() {
         val rows = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(Node("app", "Wi-Fi", "", 0, 0, 1000, 100, tappable = true, children = listOf(Node("app", "", "", 800, 0, 900, 100, switch = true))),
             Node("app", "Battery", "", 0, 100, 1000, 200, tappable = true), Node("app", "Message", "", 0, 200, 1000, 300, field = true), Node("app", "Search", "", 0, 300, 1000, 400, field = true))))

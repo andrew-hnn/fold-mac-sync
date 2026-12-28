@@ -370,7 +370,7 @@ private fun agy(ctx: Context, say: (String) -> Unit) {
 }
 
 /** WAV clips pushed to the app's files/test folder, in name order. */
-private fun savedClips(ctx: Context): List<ByteArray> =
+internal fun savedClips(ctx: Context): List<ByteArray> =
     File(ctx.getExternalFilesDir(null), "test").listFiles { f -> f.name.endsWith(".wav") }.orEmpty()
         .sortedBy { it.name }.map { it.readBytes() }.ifEmpty { error("No WAV files in the test folder") }
 
