@@ -63,7 +63,8 @@ card means that the user has to act, and nothing else uses it.
 `recall/` remembers what was on the screen and shows what fits it later. It is off until the user turns it on. Android System Intelligence, which
 does this on Pixels, is closed to other apps, so suggestions come as a quiet notification that asks for a chip in the status bar.
 - `RecallService` waits for the real screen to change and settle, then reads its text through Shizuku, at most once in 4 seconds, and up to 30 on a page
-  that takes long to read. Of a web page it only reads what is on the screen: a very long article took 0.4 to 5.7 s a reading before that. It
+  that takes long to read. Of a web page it only reads what is on the screen, and `Nearby` finds that without
+  asking the browser for each of thousands of paragraphs, which took 7 s on a page of 5,000 lines. It
   stops while the phone is locked, warm or under 20 % battery. Text and no pictures: it is smaller, and Gemma can't read pictures on the NPU.
 - `Private` and `Protected` decide what is never kept: banks, wallets, password apps, private tabs, login pages, card numbers and codes,
   also when the name and the code stand on two lines. A bank's site in a browser counts as well (`Private.Sites` goes by the address), and so does the Secure Folder.
