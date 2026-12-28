@@ -2,6 +2,7 @@ package io.github.andrewhnn.agent.assistant
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import android.service.voice.VoiceInteractionSession
@@ -13,8 +14,6 @@ import android.view.WindowManager.LayoutParams
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
@@ -39,9 +38,8 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
     override val savedStateRegistry: SavedStateRegistry get() = saved.savedStateRegistry
     override val onBackPressedDispatcher = OnBackPressedDispatcher { hide() }
 
-    /** Counts the times the card was opened, so that each one starts over. 0 while it is closed. */
-    private val opened = mutableIntStateOf(0)
-    private var times = 0
+    /** The card, while it is open. Each opening gets a view of its own and starts from nothing. */
+    private var card: ComposeView? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -57,13 +55,23 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
             onBackPressedDispatcher.setOnBackInvokedDispatcher(it.onBackInvokedDispatcher)
             seeThrough(it)
         }
-        return ComposeView(context).apply {
-            setContent {
-                val time = opened.intValue
-                // Each time in the colours that the phone has then.
-                if (time > 0) key(time) { PhoneTheme { AskSheet(remember { Chat.begin() }, null, ::hide, ::hide, askPermission = null) } }
-            }
+        return View(context)
+    }
+
+    private fun open() {
+        shut()
+        card = ComposeView(context).also {
+            // In the colours that the phone has now.
+            it.setContent { PhoneTheme { AskSheet(remember { Chat.begin() }, null, ::hide, ::hide, askPermission = null) } }
+            setContentView(it)
         }
+    }
+
+    private fun shut() {
+        card?.disposeComposition() ?: return
+        card = null
+        // Left in the window, it would start again by itself the next time Android lays the window out, and listen unseen.
+        setContentView(View(context))
     }
 
     /** Agent draws behind the status and navigation bars. Without the flag Android paints both black, and with its own colours it paints a strip. */
@@ -92,21 +100,27 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         // Someone else could be holding a locked phone.
-        if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return hide()
+        if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) { shut(); return hide() }
         registry.currentState = Lifecycle.State.RESUMED
         window.window?.let(::readable)
-        opened.intValue = ++times
+        open()
         window.window?.decorView?.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (card != null) window.window?.let(::readable)
     }
 
     /** Also when another app or the lock screen covers the card, so that it never listens unseen. */
     override fun onHide() {
         super.onHide()
-        opened.intValue = 0
         registry.currentState = Lifecycle.State.CREATED
+        shut()
     }
 
     override fun onDestroy() {
+        shut()
         registry.currentState = Lifecycle.State.DESTROYED
         super.onDestroy()
     }
