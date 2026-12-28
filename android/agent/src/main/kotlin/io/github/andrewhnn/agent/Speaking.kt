@@ -38,6 +38,7 @@ object Speaking {
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
-        Speaking.load(this)
+        // The shell user's process can't read Agent's settings. It has no use for them, and keeps the usual words.
+        runCatching { Speaking.load(this) }
     }
 }
