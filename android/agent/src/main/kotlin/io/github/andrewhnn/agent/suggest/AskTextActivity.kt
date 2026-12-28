@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import io.github.andrewhnn.agent.MainActivity
 import io.github.andrewhnn.agent.backGesture
+import io.github.andrewhnn.agent.chat.Request
 import io.github.andrewhnn.agent.task.Event
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.ui.LEAVE_MS
@@ -84,7 +85,7 @@ class AskTextActivity : ComponentActivity() {
             override fun close() { leaving = true }
             override fun calendar() { event?.let { add(it, text) } }
             override fun ride() {
-                place?.let { MainActivity.request = Picks.ride(it) } ?: return
+                place?.let { MainActivity.request = Request(Picks.ride(it), ready = true) } ?: return
                 startActivity(Intent(this@AskTextActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(MainActivity.PAGE, MainActivity.HOME))
                 finish()
             }
