@@ -84,4 +84,10 @@ class EarsTest {
         assertNull(Ears.read("""{"heard": "the request as it was spoken", "setting": "Wi-Fi", "state": "on"}""", emptyList()))
         assertNull(Ears.read("I hear nothing", emptyList()))
     }
+
+    @Test fun laterIsNotNow() {
+        for ((a, b) in listOf("turn off wifi" to "tắt wifi tối nay", "turn off wifi tomorrow morning" to "tắt wifi", "turn on airplane mode" to "bật máy bay sáng mai", "turn off bluetooth later" to "tắt bluetooth"))
+            assertEquals("$a / $b", null, Ears.together(listOf(listOf(a), listOf(b)))?.command)
+        assertEquals(Command.Set(Switch.DARK, true), Ears.together(listOf(listOf("turn on"), listOf("chế độ tối")))?.command)
+    }
 }

@@ -452,4 +452,29 @@ Some text with `lib_call`.
             assertTrue(runCatching { OAuth.safe("http://example.com") }.isFailure)
         }
     }
+
+    @Test fun doorsByAnyKind() {
+        fun guarded(name: String, domain: String) = Thing.read("- names: $name\n  domain: $domain").single().guarded
+        for (name in listOf("Cổng chính", "Front Door Lock", "Open gate", "Khoá cửa")) for (domain in listOf("switch", "script", "button")) assertEquals("$name $domain", true, guarded(name, domain))
+        for ((name, domain) in listOf("Garage light" to "switch", "Front door" to "light", "Clock" to "switch", "Rèm cửa sổ" to "cover", "Blocks" to "scene")) assertEquals(name, false, guarded(name, domain))
+        assertEquals(true, Thing.opens("unlock_front_door"))
+    }
+
+    @Test fun toolsThatChanged() {
+        fun tool(name: String, reads: Boolean, fields: String = "{}") = Tool(name, "", JSONObject("{\"properties\": $fields}"), reads)
+        val before = listOf(tool("get", true), tool("set", false))
+        assertEquals(true, Tool.same(before, listOf(tool("get", true, """{"new": {}}"""), tool("set", false)), "get"))
+        assertEquals(false, Tool.same(before, listOf(tool("get", false)), "get"))
+        assertEquals(false, Tool.same(before, listOf(tool("get", true)), "set"))
+        assertEquals(false, Tool.same(before, listOf(tool("set", false, """{"all": {}}""")), "set"))
+    }
+
+    @Test fun namesInAnySpelling() {
+        val names = Names("how many lessons did linh miss") { _, _, _ -> """{"names": ["Linh"]}""" }
+        assertEquals("how many lessons did NAME1 miss", names.hidden)
+        assertEquals(true, names.sure)
+        assertEquals(false, Names("how many lessons did linh miss") { _, _, _ -> """{"names": ["Lan"]}""" }.sure)
+        assertEquals("NAME1 has how many lessons left", Names("Linh has how many lessons left") { _, _, _ -> """{"names": []}""" }.hidden)
+        assertEquals("Show NAME1 for today", Names("Show Linh for today") { _, _, _ -> """{"names": []}""" }.hidden)
+    }
 }
