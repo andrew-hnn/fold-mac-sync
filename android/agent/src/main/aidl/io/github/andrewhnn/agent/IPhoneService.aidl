@@ -44,6 +44,11 @@ interface IPhoneService {
     /** Runs one with JSON arguments and returns its JSON result. */
     String call(String app, String id, String arguments) = 12;
 
+    /** Turns a setting, the name of a Switch, on or off. */
+    void turn(String setting, boolean on) = 20;
+    /** 1 when that setting is on, 0 when it is off, -1 when the phone doesn't say. */
+    int state(String setting) = 21;
+
     /** Shizuku calls this to end the process. */
     void destroy() = 16777114;
 }

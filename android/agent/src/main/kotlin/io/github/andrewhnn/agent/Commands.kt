@@ -11,6 +11,8 @@ sealed interface Command {
     data class Alarm(val hour: Int, val minute: Int, val tomorrow: Boolean = false) : Command
     data class Call(val name: String) : Command
     data class Flashlight(val on: Boolean) : Command
+    /** Turns a setting [on] or off, or only says how it is when [on] is null. */
+    data class Set(val switch: Switch, val on: Boolean?) : Command
 }
 
 /**
@@ -21,6 +23,7 @@ object Commands {
     fun match(text: String, apps: Collection<String>): Command? {
         val s = normalize(text)
         light(s)?.let { return it }
+        switch(s)?.let { return it }
         timer(s)?.let { return it }
         alarm(s)?.let { return it }
         OPEN.matchEntire(s)?.let { m -> app(m.groupValues[1], apps)?.let { return Command.OpenApp(it) } }
@@ -41,6 +44,37 @@ object Commands {
         LIGHT_OFF.matches(s) -> Command.Flashlight(false)
         else -> null
     }
+
+    // Switches
+
+    /** The simple command in [text] that sets or reads one setting, for a request that didn't come through [match]. */
+    fun setting(text: String): Command.Set? = switch(normalize(text))
+
+    private const val MY = "(?:giúp tôi |giúp mình |giùm )?(?:the |my |phone s )*"
+    private const val PLACE = "(?: (?:on|of) (?:my|the|this) phone| (?:trên|của) (?:điện thoại|máy)(?: này| của tôi| của mình)?)?"
+    // "Mở" also opens a page, but "mở wifi" is how people turn it on.
+    private val SETS = Switch.entries.map { switch ->
+        val name = "$MY(?:${switch.words})(?: mode)?"
+        Triple(switch,
+            Regex("(?:turn on|switch on|switch to|enable|activate|bật|mở|kích hoạt) $name(?: on| lên)?$PLACE|(?:turn|switch|put) $name on$PLACE|(?:put|set) (?:the |my )?phone (?:in|into|on|to) $name"),
+            Regex("(?:turn off|switch off|disable|deactivate|tắt|ngắt) $name(?: off)?$PLACE|(?:turn|switch) $name off$PLACE"))
+    }
+    private val STATES = Switch.entries.map { switch ->
+        val name = "$MY(?:${switch.words})(?: mode)?"
+        switch to Regex("(?:check (?:if |whether )?)?(?:is )?$name$PLACE(?: is)?(?: currently| still)?(?: turned| switched)? (?:on|off|enabled|disabled|active)$PLACE(?: or (?:not|on|off))?(?: right now| now)?|" +
+            "$name$PLACE (?:(?:có )?(?:đang )?(?:được )?(?:bật|tắt|mở)(?: hay)? (?:không|chưa|tắt|bật)|có (?:bật|tắt|mở) không)|có (?:đang )?(?:bật|tắt|mở) $name$PLACE (?:không|chưa)")
+    }
+    /** A state without a question, such as "bluetooth off", is a wish for that state. */
+    private val SHORT = Regex("(?!(?:is|check) ).* (on|off)")
+
+    private fun switch(s: String): Command.Set? {
+        if (LIGHT_MODE.matches(s)) return Command.Set(Switch.DARK, false)
+        for ((switch, on, off) in SETS) if (on.matches(s)) return Command.Set(switch, true) else if (off.matches(s)) return Command.Set(switch, false)
+        val asked = STATES.firstOrNull { it.second.matches(s) }?.first ?: return null
+        val short = SHORT.matchEntire(s)?.takeIf { " is " !in s && " or " !in s && Regex("$MY(?:${asked.words})(?: mode)? (?:on|off)").matches(s) }
+        return Command.Set(asked, short?.let { it.groupValues[1] == "on" })
+    }
+    private val LIGHT_MODE = Regex("(?:turn on|switch on|switch to|enable|bật|chuyển sang) $MY(?:light (?:mode|theme)|(?:chế độ|giao diện|nền) sáng)")
 
     // Timers
 

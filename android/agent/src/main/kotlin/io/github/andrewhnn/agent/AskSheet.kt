@@ -59,6 +59,8 @@ private class Asker(
         private set
     private var job: Job? = null
     @Volatile private var enough = false
+    /** A setting that the phone didn't take directly. The page in Settings can still do it. */
+    private var refused: String? = null
     private val prefs = ctx.getSharedPreferences("ask", Context.MODE_PRIVATE)
 
     override fun speak() {
@@ -89,7 +91,16 @@ private class Asker(
         if (command == null) task(text) else act(text, command)
     }
 
-    private fun act(text: String, command: Command) {
+    private suspend fun act(text: String, command: Command) {
+        if (command is Command.Set) {
+            // Without Shizuku, this and the way through Settings both have to wait for it.
+            when {
+                !Phone.running() -> trouble(text, Missing.SHIZUKU, "Start Shizuku first", "I need it to change the phone’s settings, and it stops when the phone restarts.", "Open Shizuku")
+                Phone.problem() != null -> trouble(text, Missing.PERMISSION, "Allow screen control", "I need it to change the phone’s settings.", "Allow")
+                else -> Actions.set(ctx, command)?.let { done(text, it, stay = true) } ?: also { refused = text; task(text) }
+            }
+            return
+        }
         if (command is Command.Call && !granted(Manifest.permission.READ_CONTACTS)) {
             // The overlay can't ask, so Agent's own page goes on with it.
             askPermission?.invoke(Manifest.permission.READ_CONTACTS) { call(text, command) } ?: open(MainActivity.HOME, text)
@@ -154,7 +165,8 @@ private class Asker(
         run {
             val text = now.text.trim()
             // A correction can have made it a simple command.
-            withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }?.let { return@run act(text, it) }
+            // One that the phone didn't take directly came back here, and goes through Settings now.
+            withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }?.takeIf { it !is Command.Set || text != refused }?.let { return@run act(text, it) }
             if (now.service != null) return@run if (Gemma.npuReady(ctx)) begin(text) else trouble(text, Missing.PERSON, "I can’t do this one yet", "Gemma reads what ${now.service} says, and it isn’t installed for this phone’s chip.", "Try again")
             if (now.calendar || Plan.saysRide(text) && Agenda.event(text)) {
                 val go = { if (now.calendar) begin(text) else start(text, now) }

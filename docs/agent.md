@@ -59,6 +59,12 @@ card means that the user has to act, and nothing else uses it.
   "Hello Agent" 37 of 40 with 1 false, "Hey Agent" 25 to 29 of 40 with 16 to 24 false, so that one is left out. With more noise, 45 of 80 for
   the first two. It heard none of the few clips from a Vietnamese voice. Real voices and battery use are untested.
 
+## Settings that can be on or off
+Battery saver, Wi-Fi, Bluetooth, Do not disturb, dark mode, airplane mode, mobile data, location, auto-rotate and NFC are set and read
+directly (`Switch`), without a model and without opening Settings. `Commands` knows their names in English and Vietnamese, and the whole
+request has to fit: "turn off Wi-Fi at 10 pm" still goes to the model. The shell user runs a fixed command for each, through Shizuku. Code
+reads the setting again before it says that it is on or off. When the phone didn't take it, the request goes through Settings as before.
+
 ## Working inside other apps
 `task/` gives Gemma a goal and no steps for the app. Each round it gets the goal, its last actions and the current screen as a
 numbered list, and chooses one action. It also says what it expects to see, so a wrong turn shows up in the next round.
