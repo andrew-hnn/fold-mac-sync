@@ -17,6 +17,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Searching the user's own screenshots, when they allow it. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <!-- Declared so that "Select photos" doesn't look like all of them. Then the screenshots that aren't selected would count as deleted. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <!-- The memory of the screen goes on after a restart. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Our own apps (same signing key) may use the model service. -->
     <permission android:name="io.github.andrewhnn.agent.permission.USE_MODELS" android:protectionLevel="signature" />
     <queries>
@@ -63,6 +67,12 @@
         <service android:name=".task.watch.WatchService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Watches an app for a change the user asked about, with a Stop button" />
         </service>
+        <receiver android:name=".recall.RecallStart" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <service android:name=".recall.RecallService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Remembers the text on the screen on the phone, when the user has turned it on, with a Stop button" />
         </service>

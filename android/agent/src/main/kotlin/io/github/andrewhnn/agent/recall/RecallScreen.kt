@@ -1,11 +1,13 @@
 package io.github.andrewhnn.agent.recall
 
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,25 +45,31 @@ fun RecallScreen(onBack: () -> Unit, modifier: Modifier) {
     var asked by rememberSaveable { mutableStateOf("") }
     /** Goes up when the memory has changed. */
     var turn by remember { mutableIntStateOf(0) }
-    var recall by remember { mutableStateOf(Recall(on = Memory.wanted(ctx), screenshots = Screenshots.allowed(ctx))) }
+    var recall by remember { mutableStateOf(Recall(on = Memory.wanted(ctx), screenshots = Screenshots.on(ctx))) }
 
-    val images = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { turn++ }
+    val images = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        // After two refusals Android doesn't ask any more.
+        if (ok) Memory.wantPictures(ctx, true) else ctx.go(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)))
+        turn++
+    }
     val notices = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     LaunchedEffect(recall.screenshots) {
         try { Screenshots.scan(ctx) { scope.launch { turn++ } } } catch (e: CancellationException) { throw e } catch (_: Exception) {}
         turn++
     }
-    LaunchedEffect(asked, turn) {
+    // The notification can turn it off as well.
+    LaunchedEffect(asked, turn, state) {
         // While the user types, and while many screenshots come in.
         delay(200)
         recall = withContext(Dispatchers.IO) {
             val memory = Memory.of(ctx)
+            memory.tidy()
             val search = Search.of(asked)
             val pages = if (asked.isBlank()) memory.find(Search(emptyList())) else memory.find(search)
-            val out = Memory.leftOut(ctx).map { it to name(ctx, it) }.sortedBy { it.second }
+            val out = Memory.leftOut(ctx).map { it to Memory.name(ctx, it) }.sortedBy { it.second }
             val before = recall.found.orEmpty().associateBy { it.id }
-            recall.copy(on = Memory.wanted(ctx), screenshots = Screenshots.allowed(ctx), size = memory.size(), leftOut = out,
+            recall.copy(on = Memory.wanted(ctx), screenshots = Screenshots.on(ctx), size = memory.size(), leftOut = out,
                 found = pages.map { m -> found(ctx, m, if (asked.isBlank()) "" else search.line(m), before[m.id]) })
         }
     }
@@ -73,7 +81,19 @@ fun RecallScreen(onBack: () -> Unit, modifier: Modifier) {
             RecallService.set(ctx, on)
             recall = recall.copy(on = on)
         }
-        override fun screenshots() = images.launch(Screenshots.PERMISSION)
+        override fun screenshots(on: Boolean) {
+            if (on && !Screenshots.allowed(ctx)) return images.launch(Screenshots.PERMISSION)
+            Memory.wantPictures(ctx, on)
+            turn++
+        }
+        override fun choose(open: Boolean) { scope.launch {
+            val apps = if (!open) null else withContext(Dispatchers.IO) {
+                val out = Memory.leftOut(ctx)
+                ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0).map { it.activityInfo.packageName }.distinct()
+                    .map { it to Memory.name(ctx, it) }.filter { (app, name) -> app !in out && !Private.app(app, name) }.sortedBy { plain(it.second) }
+            }
+            recall = recall.copy(apps = apps)
+        } }
         override fun search(text: String) { asked = text }
         override fun open(found: Found) { scope.launch {
             val m = withContext(Dispatchers.IO) { Memory.of(ctx).get(found.id) } ?: return@launch
@@ -87,15 +107,22 @@ fun RecallScreen(onBack: () -> Unit, modifier: Modifier) {
             Use.Kind.OPEN -> ctx.go(Intent(Intent.ACTION_VIEW, Uri.parse(use.text)))
         }
         override fun forget(found: Found) = change { Memory.of(ctx).forget(found.id) }
-        override fun leaveOut(app: String, out: Boolean) = change { Memory.leaveOut(ctx, app, out) }
+        override fun leaveOut(app: String, out: Boolean) = change {
+            Memory.leaveOut(ctx, app, out)
+            if (out) recall = recall.copy(apps = recall.apps?.filter { it.first != app })
+        }
         override fun forgetAll() = change { Memory.of(ctx).forgetAll() }
-        private fun change(block: () -> Unit) { scope.launch { withContext(Dispatchers.IO) { block() }; turn++ } }
+        private fun change(block: () -> Unit) { scope.launch { withContext(Dispatchers.IO) { block() }; RecallService.hush(ctx); turn++ } }
     }
-    RecallPage(recall.copy(asked = asked, news = if (recall.on) state.news else ""), on, onBack, modifier)
+    RecallPage(recall.copy(asked = asked, news = when {
+        !recall.on -> ""
+        state.news.isEmpty() && !ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled() -> "Pages are kept, but suggestions can’t show while Agent’s notifications are off."
+        else -> state.news
+    }), on, onBack, modifier)
 }
 
 private suspend fun found(ctx: Context, m: Moment, line: String, before: Found?): Found {
-    val uses = m.lines.flatMap(Clue::of).distinct().take(6).mapNotNull { c ->
+    val uses = Clue.all(m.lines).take(6).mapNotNull { c ->
         when (c.kind) {
             Clue.Kind.PHONE -> Use("Call ${c.text}", c.text, Use.Kind.CALL)
             Clue.Kind.LINK -> Use("Open ${Uri.parse(c.text).host ?: "link"}", c.text, Use.Kind.OPEN)
@@ -108,5 +135,4 @@ private suspend fun found(ctx: Context, m: Moment, line: String, before: Found?)
         before?.picture ?: m.picture?.let { Screenshots.small(ctx, it)?.asImageBitmap() }, m.picture != null, if (m.picture == null) m.app else "")
 }
 
-private fun name(ctx: Context, app: String) = runCatching { ctx.packageManager.getApplicationInfo(app, 0).loadLabel(ctx.packageManager).toString() }.getOrDefault(app)
 private fun Context.go(intent: Intent) { try { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: ActivityNotFoundException) {} }
