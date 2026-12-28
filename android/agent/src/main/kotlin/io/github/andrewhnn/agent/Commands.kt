@@ -23,7 +23,7 @@ object Commands {
     fun match(text: String, apps: Collection<String>): Command? {
         val s = normalize(text)
         light(s)?.let { return it }
-        switch(s)?.let { return it }
+        Words.now.command(s)?.let { return it }
         timer(s)?.let { return it }
         alarm(s)?.let { return it }
         OPEN.matchEntire(s)?.let { m -> app(m.groupValues[1], apps)?.let { return Command.OpenApp(it) } }
@@ -45,67 +45,8 @@ object Commands {
         else -> null
     }
 
-    // Switches
-
-    /** The simple command in [text] that sets or reads one setting, for a request that didn't come through [match]. */
-    fun setting(text: String): Command.Set? = switch(normalize(text))
-
-    private const val MY = "(?:giúp tôi |giúp mình |giùm )?(?:the |my |phone s )*"
-    private const val PLACE = "(?: (?:on|of) (?:my|the|this) phone| (?:trên|của) (?:điện thoại|máy)(?: này| của tôi| của mình)?)?"
-    // "Mở" also opens a page, but "mở wifi" is how people turn it on. Verbs and names of both languages go together: "turn on tiết kiệm pin".
-    private val SETS = Switch.entries.map { switch ->
-        val name = "$MY(?:${switch.words})(?: mode)?"
-        Triple(switch,
-            either("(?:turn on|switch on|switch to|enable|activate|bật|mở|kích hoạt) $name(?: on| lên)?$PLACE|(?:turn|switch|put) $name on$PLACE|(?:put|set) (?:the |my )?phone (?:in|into|on|to) $name"),
-            either("(?:turn off|switch off|disable|deactivate|tắt|ngắt) $name(?: off)?$PLACE|(?:turn|switch) $name off$PLACE"))
-    }
-    private val STATES = Switch.entries.map { switch ->
-        val name = "$MY(?:${switch.words})(?: mode)?"
-        switch to either("(?:check (?:if |whether )?)?(?:is )?$name$PLACE(?: is)?(?: currently| still)?(?: turned| switched)? (?:on|off|enabled|disabled|active)$PLACE(?: or (?:not|on|off))?(?: right now| now)?|" +
-            "$name$PLACE (?:(?:có )?(?:đang )?(?:được )?(?:bật|tắt|mở|on|off)(?: hay)? (?:không|chưa|tắt|bật)|có (?:bật|tắt|mở|on|off) không)|có (?:đang )?(?:bật|tắt|mở) $name$PLACE (?:không|chưa)")
-    }
-    /** The [pattern] as it is, or typed without any accents. */
-    private fun either(pattern: String) = Regex("(?:$pattern)|(?:${plain(pattern)})")
-    /** A state without a question, such as "bluetooth off", is a wish for that state. */
-    private val SHORT = Regex("(?!(?:is|check) ).* (on|off)")
-
-    private fun switch(s: String): Command.Set? {
-        if (LIGHT_MODE.matches(s)) return Command.Set(Switch.DARK, false)
-        for ((switch, on, off) in SETS) if (on.matches(s)) return Command.Set(switch, true) else if (off.matches(s)) return Command.Set(switch, false)
-        val asked = STATES.firstOrNull { it.second.matches(s) }?.first ?: return null
-        val short = SHORT.matchEntire(s)?.takeIf { " is " !in s && " or " !in s && Regex("$MY(?:${asked.words})(?: mode)? (?:on|off)").matches(s) }
-        return Command.Set(asked, short?.let { it.groupValues[1] == "on" })
-    }
-    /** Whether [text] is only a name and a state, such as "bluetooth off". Typed that is a wish. Spoken, it can be all that is left of a question. */
-    fun bare(text: String) = normalize(text).let { s -> BARE.matches(s) && !s.startsWith("is ") }
-
-    /** The command from two halves of a sentence, heard by a recogniser each: [first] with the verb or the question, [second] with the name. */
-    fun halves(first: String, second: String): Command.Set? {
-        val name = normalize(second).replace(STATE, "")
-        if (NAMED.none { it.matches(name) }) return null
-        val verb = normalize(first).replace(" it", "")
-        return if (VERB.matches(verb)) switch("$verb $name") else if (ASKED.matches(verb)) switch("is $name on") else null
-    }
-
-    /** [text] without the names of settings. */
-    fun unnamed(text: String) = NAMES.replace(normalize(text), " ")
-
-    /** Whether [text] has a verb that turns something on, one that turns it off, or null for neither or both. */
-    fun wish(text: String): Boolean? = normalize(text).let { s -> if (asks(text)) null else (TO_ON.containsMatchIn(s) to TO_OFF.containsMatchIn(s)).let { (on, off) -> if (on == off) null else on } }
-    fun asks(text: String) = ASKING.containsMatchIn(normalize(text))
-
-    private val NAMED = Switch.entries.map { either("$MY(?:${it.words})(?: mode)?") }
-    private val NAMES = Regex("(?<![\\p{L}])(?:${Switch.entries.joinToString("|") { it.words }})(?: mode)?(?![\\p{L}])")
-    private val BARE = Switch.entries.joinToString("|") { it.words }.let { either("$MY(?:$it)(?: mode)? (?:on|off)") }
-    // "Ổn" is how a Vietnamese recogniser hears "on".
-    private val STATE = Regex(" (?:on|off|ổn|ôn|ốp)$")
-    private val VERB = Regex("(?:turn|switch) (?:on|off)|enable|disable|activate|deactivate|bật|mở|kích hoạt|tắt|ngắt")
-    private val ASKED = Regex("is(?: on| off)?|check if(?: on| off)?")
-    private val TO_ON = Regex("(?<![\\p{L}])(?:(?:turn|switch|put)(?: [\\p{L}]+){0,4} on|enable|activate|bật|mở|kích hoạt)(?![\\p{L}])")
-    private val TO_OFF = Regex("(?<![\\p{L}])(?:(?:turn|switch)(?: [\\p{L}]+){0,4} off|disable|deactivate|tắt|ngắt)(?![\\p{L}])")
-    private val ASKING = Regex("^(?:is|are|check)(?![\\p{L}])|(?<![\\p{L}])(?:không|chưa)(?: (?:vậy|nhỉ|ta))?$")
-
-    private val LIGHT_MODE = Regex("(?:turn on|switch on|switch to|enable|bật|chuyển sang) $MY(?:light (?:mode|theme)|(?:chế độ|giao diện|nền) sáng)")
+    /** The simple command in [text] that sets or reads one setting. The words for it are in the [Dictionary]. */
+    fun setting(text: String): Command.Set? = Words.now.command(normalize(text))
 
     // Timers
 
@@ -181,7 +122,7 @@ object Commands {
         return labels.filter { distance(key(it), key) <= allowed }.singleOrNull()
     }
 
-    private fun plain(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}"), "").replace('đ', 'd')
+    internal fun plain(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}"), "").replace('đ', 'd')
     private fun words(s: String) = plain(s).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
     private fun key(s: String) = words(s).joinToString("")
 

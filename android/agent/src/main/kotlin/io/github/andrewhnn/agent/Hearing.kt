@@ -18,7 +18,7 @@ object Hearing {
      */
     suspend fun understand(ctx: Context, wav: ByteArray, apps: List<String>, hints: List<String>, voices: List<Speech.Voice>, say: (String) -> Unit = {}, all: Boolean = false, texts: MutableList<List<String>> = mutableListOf()): Heard? {
         var found: Heard? = null
-        for (voice in voices.sortedByDescending { it.language == last }) {
+        for (voice in voices.filter { it.language.substringBefore('-') in Speaking.languages(ctx) }.ifEmpty { voices }.sortedByDescending { it.language == last }) {
             val t0 = System.currentTimeMillis()
             val heard = Speech.recognize(ctx, wav, voice, hints)
             val match = heard.firstNotNullOfOrNull { text -> Commands.match(text, apps)?.let { Heard(text, it) } }
@@ -53,6 +53,6 @@ object Hearing {
     /** What the recogniser should listen for: app and contact names, alone and in the usual phrases. They stay on the phone. */
     fun hints(ctx: Context, apps: List<String>): List<String> {
         val people = Actions.people(ctx)
-        return Switch.HINTS + apps + people + apps.flatMap { listOf("mở $it", "open $it") } + people.flatMap { listOf("gọi cho $it", "call $it") }
+        return Words.now.hints + apps + people + apps.flatMap { listOf("mở $it", "open $it") } + people.flatMap { listOf("gọi cho $it", "call $it") }
     }
 }

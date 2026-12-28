@@ -61,9 +61,13 @@ card means that the user has to act, and nothing else uses it.
 
 ## Settings that can be on or off
 Battery saver, Wi-Fi, Bluetooth, Do not disturb, dark mode, airplane mode, mobile data, location, auto-rotate and NFC are set and read
-directly (`Switch`), without a model and without opening Settings. `Commands` knows their names in English and Vietnamese, and the whole
-request has to fit: "turn off Wi-Fi at 10 pm" still goes to the model. The shell user runs a fixed command for each, through Shizuku. Code
+directly (`Switch`), without a model and without opening Settings. The shell user runs a fixed command for each, through Shizuku. Code
 reads the setting again before it says that it is on or off. When the phone didn't take it, the request goes through Settings as before.
+
+The words are in one file for each language (`resources/words`), and `Dictionary` looks a request up as a whole. The names of settings become "_",
+words that say nothing go, and what is left has to be in a file: "turn on tiết kiệm pin" is "turn on _", and of "turn off Wi-Fi at 10 pm" too much is left, so
+that still goes to the model. In Setup the user chooses the languages they speak, and adds their own names for settings (`Speaking`). Each
+language is one more recogniser that hears every spoken setting, and its file is used for typed requests too.
 
 ## Working inside other apps
 `task/` gives Gemma a goal and no steps for the app. Each round it gets the goal, its last actions and the current screen as a
