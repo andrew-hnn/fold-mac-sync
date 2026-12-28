@@ -132,11 +132,13 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
      * [near] leaves out the parts of a web page that aren't on the screen. A long article has thousands of them, and each is a question to the browser.
      * Only inside a web page ([web]), because of the Compose holders below.
      */
-    private fun read(n: AccessibilityNodeInfo, near: Boolean = false, web: Boolean = false): Node {
-        val page = web || near && n.className?.toString() == "android.webkit.WebView"
+    private fun read(n: AccessibilityNodeInfo, near: Near? = null, web: Boolean = false): Node {
+        val page = web || near != null && n.className?.toString() == "android.webkit.WebView"
         val b = bounds(n)
         // Some Compose holders call themselves invisible while the button inside is visible, such as Grab's "Add to Basket".
         val seen = n.isVisibleToUser
+        // The web page itself is named by its title, which needn't be on the screen.
+        if (near != null && page) near.letters = (near.letters ?: 0) + if (web && seen) n.text?.length ?: 0 else 0
         return Node(
             app = n.packageName?.toString().orEmpty(),
             text = if (seen) (n.text?.takeIf { it.isNotBlank() } ?: n.contentDescription ?: "").toString() else "",
@@ -150,7 +152,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             button = n.className?.let { it.endsWith("Button") && !it.endsWith("RadioButton") && !it.endsWith("ToggleButton") } == true,
             choice = n.className?.let { it.endsWith("RadioButton") || it.endsWith("CheckedTextView") } == true,
             // In the order they are drawn, so the last one is on top.
-            children = children(n).filter { !near || !page || it.isVisibleToUser }.sortedBy { it.drawingOrder }.map { read(it, near, page) },
+            children = children(n).filter { near == null || !page || it.isVisibleToUser }.sortedBy { it.drawingOrder }.map { read(it, near, page) },
         )
     }
 
@@ -394,7 +396,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         changes.read(HiddenScreen.REAL)
         fun protects() = Protected.on(run(listOf("dumpsys", "window", "windows")))
         // Asked again afterwards, because another window can have come up during the reading.
-        if (protects()) ByteArray(0) else Packed.pack(read(root(), near = true).json().toString()).takeUnless { protects() } ?: ByteArray(0)
+        if (protects()) ByteArray(0) else Packed.pack(near().json().toString()).takeUnless { protects() } ?: ByteArray(0)
     } catch (e: Exception) { error("The screen can't be read: $e") }
 
     /** Everything that happened on any display, for [field] to wait on. */
@@ -453,6 +455,21 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         val (field, all) = found.singleOrNull() ?: (null to "")
         field != null && set(field, all) && (1..10).any { Thread.sleep(100); field.refresh() && field.text?.toString()?.trim() == all.trim() }
     } catch (e: Exception) { error("Typing failed: $e") }
+
+    /** [letters] is how much visible text the web page has, or null without one. */
+    private class Near { var letters: Int? = null }
+
+    /** The page without what is off the screen. */
+    private fun near(): Node {
+        // Android keeps what it once read, and after scrolling a web page that can still say what was visible before.
+        if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
+        val near = Near()
+        val page = read(root(), near)
+        if ((near.letters ?: return page) >= FEW_LETTERS) return page
+        // A part that is called invisible can still hold visible ones. Slower, but better than missing the page.
+        Log.i("AgentProbe", "Hardly any text near the screen, so all of the page is read")
+        return read(root())
+    }
 
     private val shell = ShellFunctions()
     // Only the commands that Switch has, whatever the caller sends.
@@ -573,6 +590,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         const val CURSOR_MS = 250L
         /** Only [field] waits for these. They don't mean that the page has changed. */
         const val FIELD_EVENTS = AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED
+        const val FEW_LETTERS = 20
         /** Makes the hidden screen about 411 dp wide, as on most phones. */
         const val DENSITY = 420
         /**
