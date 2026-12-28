@@ -53,6 +53,7 @@ enum class Purpose(private val apps: Regex) {
         /** The whole request, so that a word such as "location" or "battery" in another one doesn't count. */
         private val SETTING = Regex("(?:is|are) (?:my |the )?(?:$SET) (?:turned |switched |still )?(?:on|off|enabled|disabled|active)|(?:turn|switch) (?:on|off) (?:my |the )?(?:$SET)|(?:turn|switch) (?:my |the )?(?:$SET) (?:on|off)|" +
             "(?:(?:what's|what is) (?:my|the)|(?:check|show|how much|how full is|which)(?: me)?(?: my| the)?) (?:$SET)(?: (?:left|do i have(?: left)?|is left|am i on|is it))?|" +
+            "(?:what|which) (?:(?:$SET)|version of (?:android|one ui)) (?:is (?:this|it|running)|do i (?:have|use)|am i (?:on|using|running))|đây là (?:$SET) (?:gì|nào|mấy|bao nhiêu)|" +
             "(?:$SET) (?:đang |có đang |có )?(?:bật|tắt)(?: (?:không|chưa|hay tắt))?|(?:bật|tắt) (?:$SET)(?: (?:lên|đi))?|(?:xem |kiểm tra )?(?:$SET) (?:còn |là |đang là )?(?:bao nhiêu|mấy|gì)")
 
         private val DEVICE = Regex("(?i)(?<![\\p{L}\\p{N}])(?:(?:my|this|your|our) (?:own |new |old )?phone(?:['’]s)?(?! (?:app|number))|điện thoại (?:của (?:tôi|mình|tớ|em|anh|chị)|này|tôi|mình))(?![\\p{L}\\p{N}])")
