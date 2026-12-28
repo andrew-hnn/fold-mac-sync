@@ -160,8 +160,8 @@ Write texts in the language of the request."""
      * fill the context. The answer has to fit [shape], a JSON schema, when there is one. Forcing it takes over a second longer on
      * the NPU and answers no better, so it is only forced when the free answer doesn't fit.
      */
-    fun decide(engine: Engine, rules: String, situation: String, shape: String? = null, thinking: Int = 0, pictures: List<ByteArray> = emptyList(), clips: List<ByteArray> = emptyList()): String {
-        val media = pictures.map { Content.ImageBytes(it) } + clips.map { Content.AudioBytes(it) }
+    fun decide(engine: Engine, rules: String, situation: String, shape: String? = null, thinking: Int = 0, pictures: List<ByteArray> = emptyList()): String {
+        val media = pictures.map { Content.ImageBytes(it) }
         val free = turn(engine, rules, situation, null, thinking, media)
         if (shape == null || !shapes || Shape.fits(free, shape)) return free
         Log.i("AgentProbe", "The answer doesn't fit, so it is asked again with a schema")
@@ -171,6 +171,9 @@ Write texts in the language of the request."""
             free
         }
     }
+
+    /** One answer about a recording. It isn't asked again for its shape, because listening twice takes twice as long. */
+    fun hear(engine: Engine, rules: String, situation: String, wav: ByteArray): String = turn(engine, rules, situation, null, 0, listOf(Content.AudioBytes(wav)))
 
     /** False once the library refused three schemas in a row, so that the next questions don't try again. */
     @Volatile private var shapes = true

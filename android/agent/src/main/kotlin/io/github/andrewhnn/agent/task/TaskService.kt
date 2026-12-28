@@ -176,8 +176,10 @@ class TaskService : Service() {
         Work.update { it.copy(outcome = Outcome.Answer("Done.")) } // Gemma only listens while no task runs.
         for ((i, wav) in savedClips(this).withIndex()) {
             say("Recording ${i + 1}")
-            val quick = runCatching { Hearing.understand(this, wav, apps, Hearing.hints(this, apps), voices, ::say) }.getOrNull()
-            if (quick?.command == null) say("Command: ${runCatching { Hearing.byGemma(this, wav, apps, ::say) }.getOrElse { say("Failed: ${it.message}"); null }?.command}")
+            val texts = mutableListOf<List<String>>()
+            val quick = runCatching { Hearing.understand(this, wav, apps, Hearing.hints(this, apps), voices, ::say, texts = texts) }.getOrNull()
+            say("Together: ${quick?.command}, ${quick?.text}")
+            if (quick?.whole != true) say("Command: ${runCatching { Hearing.byGemma(this, wav, apps, texts, ::say) }.getOrElse { say("Failed: ${it.message}"); null }?.command}")
         }
     }
 

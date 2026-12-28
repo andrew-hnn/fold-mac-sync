@@ -3,36 +3,64 @@ package io.github.andrewhnn.agent
 import io.github.andrewhnn.agent.task.Plan
 import io.github.andrewhnn.agent.task.Shape
 
-/** The words of a recorded request, and the simple command in them, if there is one. */
-class Heard(val text: String, val command: Command?)
+/** The words of a recorded request, and the simple command in them, if there is one. [whole] is true when nobody needs to listen again. */
+class Heard(val text: String, val command: Command?, val whole: Boolean = command != null)
 
 /**
- * Gemma hears a request that the speech recogniser couldn't make a command of. Each recogniser knows one language, so half of "turn on
- * tiết kiệm pin" comes out garbled in both. Gemma writes down the words, and also names the setting, in case a word is a little off.
+ * Puts together what several listeners heard of one recording. Each speech recogniser knows one language. Of "turn on tiết kiệm pin" one hears
+ * "turn on" and the other "tiết kiệm pin", and of "turn off Wi-Fi at ten pm" one of them can lose the time without a trace. So a
+ * setting is only switched when no listener heard more than that. Gemma listens last, when the recognisers' words don't make a command.
  */
 object Ears {
+    /** The setting that was meant, from the texts of each listener, the likeliest first. Null when it is none, or nobody can tell. */
+    fun together(heard: List<List<String>>): Heard? {
+        val best = heard.mapNotNull { it.firstOrNull() }
+        val full = heard.flatten().firstNotNullOfOrNull { t -> Commands.setting(t)?.takeUnless { Commands.bare(t) }?.let { Heard(t, it) } }
+        if (full != null) {
+            val meant = full.command as Command.Set
+            val more = best.filter { more(it) || Commands.setting(it).let { other -> other != null && !Commands.bare(it) && other != meant } }
+            // The one who heard more is right, and then it isn't a simple command.
+            return if (meant.on == null || more.isEmpty()) full else Heard(more.maxBy { it.length }, null, whole = true)
+        }
+        if (best.any(::more)) return null
+        for (a in best) for (b in best) if (a !== b) Commands.halves(a, b)?.let { return Heard("$a $b", it) }
+        return null
+    }
+
+    /** Whether [text] has a time, a condition or a second wish next to the name of a setting. */
+    private fun more(text: String) = MORE.containsMatchIn(Commands.unnamed(text))
+    private val MORE = Regex("\\d|(?<![\\p{L}])(?:and|then|when|if|unless|until|after|before|at|in|for|my|every|because|why|how|don t|và|rồi|khi|nếu|lúc|giờ|phút|sau|trước|đến|tới|trong|mỗi|tại sao|vì|not|never|đừng|settings?|cài đặt|page|trang|app)(?![\\p{L}])")
+
     private const val NONE = "none"
     private const val ASK = "ask"
 
-    val RULES = """You hear one spoken request to a phone. The speaker mixes Vietnamese and English, often in one sentence.
-- heard (text): every word, in the order and the language in which it was said. Vietnamese words have their accents.
-- setting (one of the names): the phone's own setting that the request switches or asks about. "$NONE" for every other request.
+    val RULES = """You write down one spoken request to a phone. The speaker mixes Vietnamese and English in one sentence.
+- heard (text): the request as it was spoken, from its first word to its last.
+- setting (one of the names): the phone's own setting that the request switches or asks about, or "$NONE" for every other request. The names are ${Switch.entries.joinToString { "\"${it.label}\"" }}.
 - state (one of the names): "on" or "off" is what the setting should become. "$ASK" is for a question about how it is now. "$NONE" goes with every other request.
-The settings are: ${Switch.entries.joinToString { it.label }}."""
-    val SHAPE = Shape.all("heard" to Shape.TEXT, "setting" to Shape.names(Switch.entries.map { it.label } + NONE), "state" to Shape.names(listOf("on", "off", ASK, NONE)))
+Reply with one JSON object that has these three fields."""
 
-    /** What Gemma's [answer] says. The fixed patterns come first, because they read the words more reliably. Null when nothing was heard. */
-    fun read(answer: String, apps: Collection<String>): Heard? {
+    /** What the recognisers heard helps Gemma with the words that it can't make out. */
+    fun situation(heard: List<String>) = "The request is in the recording." +
+        if (heard.isEmpty()) "" else "\nTwo listeners who each know one language caught parts of it: ${heard.joinToString(" / ") { "\"$it\"" }}."
+
+    /** What Gemma's [answer] says, next to what the recognisers [heard]. Null when it holds no words. */
+    fun read(answer: String, apps: Collection<String>, heard: List<List<String>> = emptyList()): Heard? {
         val said = Plan.json(answer) ?: return null
-        val text = said.optString("heard").trim().ifEmpty { return null }
-        Commands.match(text, apps)?.let { return Heard(text, it) }
+        // It sometimes copies its instructions instead of listening.
+        val text = said.optString("heard").trim().takeUnless { it.isEmpty() || RULES.contains(it, ignoreCase = true) && it.split(' ').size > 3 } ?: return null
+        together(listOf(listOf(text)) + heard)?.let { return Heard(text, it.command) }
+        Commands.match(text, apps)?.takeIf { it !is Command.Set }?.let { return Heard(text, it) }
+        // A name that is a little off still counts, but the wish itself has to be there. Gemma guesses "on" when it missed the verb.
         val switch = Switch.entries.firstOrNull { it.label.equals(said.optString("setting").trim(), ignoreCase = true) }
         val state = said.optString("state").trim().lowercase()
-        // A time, a condition or a second wish would be lost.
-        if (switch == null || state !in listOf("on", "off", ASK) || MORE.containsMatchIn(text) || text.split(' ').size > WORDS) return Heard(text, null)
-        return Heard(text, Command.Set(switch, when (state) { "on" -> true; "off" -> false; else -> null }))
+        val fits = switch != null && (heard.mapNotNull { it.firstOrNull() } + text).none(::more) && text.split(' ').size <= WORDS && when (state) {
+            "on" -> Commands.wish(text) == true
+            "off" -> Commands.wish(text) == false
+            ASK -> Commands.asks(text)
+            else -> false
+        }
+        return Heard(text, if (fits) Command.Set(switch!!, when (state) { "on" -> true; "off" -> false; else -> null }) else null)
     }
-
     private const val WORDS = 9
-    private val MORE = Regex("(?i)\\d|[,;]|(?<![\\p{L}])(?:and|then|when|if|unless|until|after|before|at|in|for|every|because|why|how|và|rồi|khi|nếu|lúc|sau|trước|đến|tới|trong|mỗi|tại sao|vì|not|never|đừng(?! làm phiền)|settings|cài đặt|page|trang|app)(?![\\p{L}])")
 }
