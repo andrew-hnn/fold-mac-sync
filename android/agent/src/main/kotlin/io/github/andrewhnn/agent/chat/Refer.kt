@@ -146,6 +146,17 @@ object Refer {
     /** Whether [text] seems to need what was said before it. */
     fun leans(text: String): Boolean = plain(text).let { said -> POINTS.containsMatchIn(said) || STARTS.containsMatchIn(said) || BARE.matches(said) }
 
+    /**
+     * Whether [text] goes back to a private answer when it comes right after one. It is wider than [leans]: "how long will that take?", and a question that names nothing, such as "who's coming?".
+     * One too many only means that Agent asks for a whole question.
+     */
+    fun back(text: String): Boolean = leans(text) || THAT.containsMatchIn(plain(text)) || OPENS.containsMatchIn(plain(text)) && terms(text).map { it.lowercase() }.count { it.length > 1 && it !in LITTLE } <= 1
+    private val THAT = words("it|that|this|đó|này|ấy|đấy")
+    private val OPENS = Regex("^(?:who|whom|whose|when|where|which|how (?:long|far|many|much)|what time|ai|khi nào|bao giờ|mấy giờ|ở đâu|bao lâu|bao xa|bao nhiêu)(?!\\p{L})")
+
+    /** [request], which Gemma made of [text] after the private answer [last]. Gemma often leaves "how long does it last?" as it is, so code decides that Gemini doesn't get it. */
+    fun guarded(request: Request, text: String, last: Work): Request = if (back(text) || echoes(text, last)) request.copy(phone = true) else request
+
     /** Whether [text] can be about the [last] answer although nothing in it points back, such as "who's coming?" after a look at the calendar. */
     fun near(text: String, last: Work) = terms(text).size <= 4 || echoes(text, last)
     /** Whether [text] has a word that the user can only have from the [last] answer. */

@@ -115,7 +115,8 @@ object Chat {
         // Gemini knows its own turns, so what follows them there needs no reading.
         val last = turns.last().work
         val leans = Refer.leans(text)
-        val near = last != null && (last.local || TaskService.own(ctx, last.goal)) && !whole(text) && Refer.near(text, last)
+        val private = last != null && (last.local || TaskService.own(ctx, last.goal))
+        val near = private && !whole(text) && (Refer.near(text, last!!) || Refer.back(text))
         if (!leans && !near || last == null && !whole(text)) return@withContext alone
         val unread = if (last == null) alone else alone.copy(phone = true)
         if (busy() || !Gemma.npuReady(ctx)) return@withContext unread
@@ -124,7 +125,7 @@ object Chat {
             catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("AgentProbe", "The follow-up couldn't be read", e); return@withContext unread }
         ensureActive()
         if (Plan.json(answer)?.optString("request").isNullOrBlank()) return@withContext unread
-        Refer.read(answer, text, turns) { TaskService.here(ctx, it) }.let { if (it.text == text && last != null && near && Refer.echoes(text, last)) unread else it }.also {
+        Refer.read(answer, text, turns) { TaskService.here(ctx, it) }.let { if (private) Refer.guarded(it, text, last!!) else it }.also {
             if (Log.isLoggable("AgentProbe", Log.DEBUG)) Log.i("AgentProbe", "A follow-up of ${text.length} characters became ${it.text.length}, local ${it.local}, phone ${it.phone}")
         }
     }
@@ -266,9 +267,12 @@ This conversation started on ${Plan.now(LocalDateTime.now())}."""
             var began = 0L
             withTimeoutOrNull(START_MS) { Work.now.first { it.began != before && it.goal == goal } }
                 ?.let { ran -> began = ran.began } ?: return@launch end(app, id) { it.copy(outcome = Outcome.Failed("The task didn’t start.")) }
+            var outcome: Outcome? = null
             Work.now.first { work ->
                 val ours = work.began == began
                 if (ours) show(work)
+                // The app of a finished task can stay open for hours, and Android can close Agent before the turn ends.
+                if (ours && work.outcome != null && work.outcome != outcome) { outcome = work.outcome; withContext(Dispatchers.IO) { store(app) } }
                 !ours || work.outcome != null && work.ask == null && !work.parked
             }
             end(app, id) { it.copy(outcome = it.outcome ?: Outcome.STOPPED, ask = null, parked = false) }
@@ -314,6 +318,8 @@ This conversation started on ${Plan.now(LocalDateTime.now())}."""
     }
 
     @Synchronized private fun change(id: Long, how: (Turn) -> Turn) { talks?.let { set(it.change(id, how)) } }
+
+    @Synchronized private fun store(ctx: Context) { load(ctx); save(ctx) }
 
     /** Whether it worked. */
     @Synchronized private fun save(ctx: Context): Boolean {
