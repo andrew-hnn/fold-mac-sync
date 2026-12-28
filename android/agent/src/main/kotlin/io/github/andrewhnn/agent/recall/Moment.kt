@@ -12,11 +12,24 @@ data class Moment(
         (title == before.title || lines.count { it in before.lines.toSet() } * 3 >= lines.size)
 
     /** Both readings of one page as one. The newest lines win when there is no room for all. */
-    fun after(before: Moment) = copy(id = before.id, title = before.title, lines = (before.lines + lines).distinct().takeLast(MOST_LINES))
+    fun after(before: Moment): Moment {
+        // A countdown is one line, not a new one every second.
+        val clocks = lines.filter { CLOCK.containsMatchIn(it) }.map(::still).toSet()
+        val all = (before.lines.filter { it in lines || !CLOCK.containsMatchIn(it) || still(it) !in clocks } + lines).distinct()
+        // The beginning of a long page says what it is.
+        val kept = if (all.size <= MOST_KEPT) all else all.take(FIRST) + all.drop(FIRST).takeLast(MOST_KEPT - FIRST)
+        return copy(id = before.id, title = before.title, lines = kept)
+    }
+
+    private fun still(line: String) = line.replace(CLOCK, ":")
 
     companion object {
         private const val SAME_VISIT = 10 * 60_000L
         const val MOST_LINES = 200
+        /** After scrolling. */
+        const val MOST_KEPT = 600
+        private const val FIRST = 40
+        private val CLOCK = Regex("\\d{1,2}(?::\\d{2}){1,2}")
         private const val LONGEST = 400
 
         /** What is worth keeping of a page: what stands on it, without its menus and without what the user is typing. */

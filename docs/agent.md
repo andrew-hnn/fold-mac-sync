@@ -71,23 +71,27 @@ user has to act, and only it and the step that runs now use that colour.
 `recall/` remembers what was on the screen and shows what fits it later. It is off until the user turns it on. Android System Intelligence, which
 does this on Pixels, is closed to other apps, so suggestions come as a quiet notification that asks for a chip in the status bar.
 - `RecallService` waits for the real screen to change and settle, then reads its text through Shizuku, at most once in 4 seconds, and up to 30 on a page
-  that takes long to read. Of a web page it only reads what is on the screen: a very long article took 0.4 to 5.7 s a reading before that. It
+  that takes long to read. Of a web page it only reads what is on the screen, and `Nearby` finds that without
+  asking the browser for each of thousands of paragraphs, which took 7 s on a page of 5,000 lines. It
   stops while the phone is locked, warm or under 20 % battery. Text and no pictures: it is smaller, and Gemma can't read pictures on the NPU.
-- `Private` and `Protected` decide what is never kept: banks, wallets, password apps, private tabs, login pages, card numbers and codes.
+- `Private` and `Protected` decide what is never kept: banks, wallets, password apps, private tabs, login pages, card numbers and codes,
+  also when the name and the code stand on two lines. A bank's site in a browser counts as well (`Private.Sites` goes by the address), and so does the Secure Folder.
   The shell can read a window that blocks screenshots, so `unprotected()` looks for that mark in `dumpsys window` before and after each reading.
   When it can't tell, nothing is kept.
-- `Memory` is a SQLite database with full-text search in Agent's own folder. Pages go after 30 days. Nothing of it is logged or given to
+- `Memory` is a SQLite database with full-text search in Agent's own folder. Pages go after 30 days, checked every hour and when Memory opens. Nothing of it is logged or given to
   Gemini. The user can leave an app out, forget a page, or forget everything.
 - `Cues` picks a suggestion with plain code, so no model runs in the background. The page in front and an earlier one from another app must share
   a code, a number, an address or a full name that few pages have, and the earlier page must have a detail near it that isn't on the
   screen already. Each detail is suggested once a day, and at most one a minute.
 - `Screenshots` reads the user's own screenshots with ML Kit, whose model is in the app. The pictures stay on the phone; ML Kit may send
-  Google usage and performance figures. These are kept as they are, also those of private apps, because the user took them. Card numbers and codes are still left out.
+  Google usage and performance figures. They have their own switch. The app is in the name of a Samsung screenshot, so those of private apps and of apps the user left out aren't opened.
+  A forgotten one isn't read again. A cropped or renamed picture of a bank can't be told apart, except by its text.
 - `Recollect` answers questions such as "what was the address I saw yesterday?", in the chat and from the card. It needs a sign that the user saw it,
   because "I read that coffee is bad" is for Gemini. Code works out the days (`Past`), finds the pages and takes the lines around the words. Gemma
   picks those that answer, and the answer names the app and time. A question about a whole day gets a list, without a model. The answer
   stays in the chat and the history when the page is forgotten.
 - Untested on the phone: these questions, and a real protected window.
+- `RecallStart` starts it again after a restart of the phone. Shizuku still has to be started by hand, and the notification says so.
 - Private tabs were skipped on the phone (One UI prints the flags as a bare number, `0x2000` is the mark). Untested: battery use, and how often suggestions are useful.
   A `uiautomator` test over adb can't run at the same time.
 
@@ -101,12 +105,14 @@ to show over other apps.
   and how many letters are in it. What the user typed doesn't leave that process.
 - When the field is empty and stands still, `Chips` reads the page in the same way as the memory does, with the same private apps, pages and
   protected windows. `Cues` then looks for an earlier page that belongs to it. No model runs, and nothing leaves the phone.
-- `Fit` decides what a field takes. Passwords, log-in codes, cards, accounts, user names and address bars take nothing, a booking code field
+- `Fit` decides what a field takes. Passwords, log-in codes, vouchers, cards, accounts, identity papers, user names and address bars take nothing, a booking code field
   takes only codes, a phone field only phone numbers.
-- The chip lies inside the field, on the right. A tap types it through `PhoneUserService.fill`, which checks once more that the field is still
-  empty and in the same app, and never presses Enter. Undo stays for 5 seconds. Holding the chip shows where it is from, and can forget
+- The chip lies inside the field, on the right. A tap types it through `PhoneUserService.fill`, which checks once more that it is the same
+  field and still empty, looks whether the app kept the text, and never presses Enter. Undo stays for 5 seconds, and leaves alone what the
+  user has changed since. A tap in the first 0.4 s doesn't count. Holding the chip shows where it is from, and can forget
   that page or turn suggestions off in this app.
-- It goes away when the user types, when the field loses the cursor or the keyboard closes, and while Agent works on a task. What was
+- It goes away when the user types, when the field loses the cursor or the keyboard closes, and while Agent works on a task. When the page around
+  it changes, such as to another chat, it goes too with the next reading, which can take some seconds. What was
   taken or refused isn't suggested again for a day. While a chip is there, the memory's own notification stays away.
 - Android draws such windows below the keyboard, so a chip can't lie over it.
 
@@ -116,15 +122,20 @@ Any app can open it with any text, so nothing happens before a tap.
   request in Agent, which the user starts.
 - A question, or another wording of the user's own text (politer, shorter, English), goes to Gemini with the selected text and nothing else
   of the page. No chat or history keeps it (`Aside`).
-- What replaces the user's text goes back to the app the way Android means it. A browser puts it only in the place of the last word, so there
-  `PhoneUserService.replace` writes it into the field, or Agent copies it and says so.
+- What replaces the user's text goes back to the app the way Android means it. A web page puts it only in the place of the last word, so there
+  `PhoneUserService.replace` writes it into the field. When the text stands there twice, or the field has links or pictures, Agent copies the
+  new wording and says so.
+- A selected password, code or card number, or text from a private app, gets a warning before anything goes to Google.
 
 Tested on the Fold (Dec 28, made-up pages in Chrome): the first chip came 1.0 to 2.0 s after the tap, inside the field, and typing, Undo, the
 card with the source and going away all worked. Password and OTP fields got none. A page with a password field anywhere on it gets no
 suggestions at all, because the memory doesn't read such pages. With the page still, Agent and its shell process used 1.6 % of a core each.
 "Ask Agent" stands last in the text menu. The calendar form was right, and a question took 7 s. Not tested since the fix: moving from one
-field to another (the next chip came after 4 to 5 s) and replacing text in a browser. Untested: fields of native apps, and folding while a
-chip is there.
+field to another (the next chip came after 4 to 5 s) and replacing text in a browser. Untested: fields of native apps, folding while a chip
+is there, and the fixes that came from the list of edge cases in PR 45.
+
+Known limits: a chip can lie over an app's own icon in its field, and others see it when the user shares the screen. In two windows of one
+browser the page can be read from the other window.
 
 ## Settings that can be on or off
 Battery saver, Wi-Fi, Bluetooth, Do not disturb, dark mode, airplane mode, mobile data, location, auto-rotate and NFC are set and read
@@ -269,8 +280,10 @@ document how its lock screen picks widgets. Its Weather app has category `0x2000
 does too. A test app marked this way was in the editor's list on the Fold6 (One UI 9, Android 17). An update of One UI can break it.
 
 It says "Class", "Meeting" or "Event" and when that starts. Names and places are off by default (Setup, Lock screen), because anyone can read a
-lock screen. Code reads the calendar, and no model sees it. The always-on display can keep an old picture for hours, so there is no countdown.
-Nothing wakes the phone: a change in the calendar starts a job, and the alarm for the next event waits until the phone is on.
+lock screen, and links to calls never show. Code reads the calendar, and no model sees it. The always-on display can keep an old picture for a
+while, so there is no countdown. It looks a week ahead. An event that is still running, or a whole day, shows when nothing else comes first.
+A change in the calendar starts a job. Otherwise the phone wakes for a moment 10 to 20 minutes after an event starts, and at midnight. In deep
+sleep that can be an hour later.
 
 Not tried on the phone yet: how the three sizes look, whether the colour follows the clock, and the tap that opens the calendar.
 

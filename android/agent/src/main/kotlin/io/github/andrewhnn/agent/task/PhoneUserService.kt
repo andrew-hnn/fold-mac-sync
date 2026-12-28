@@ -26,6 +26,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dalvik.system.PathClassLoader
 import io.github.andrewhnn.agent.IPhoneService
+import io.github.andrewhnn.agent.recall.Nearby
 import io.github.andrewhnn.agent.Switch
 import io.github.andrewhnn.agent.recall.Protected
 import io.github.andrewhnn.agent.suggest.Picks
@@ -138,6 +139,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         val b = bounds(n)
         // Some Compose holders call themselves invisible while the button inside is visible, such as Grab's "Add to Basket".
         val seen = n.isVisibleToUser
+        if (near != null && page && !web) near.view = b
         // The web page itself is named by its title, which needn't be on the screen.
         if (near != null && page) near.letters = (near.letters ?: 0) + if (web && seen) n.text?.length ?: 0 else 0
         return Node(
@@ -153,7 +155,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             button = n.className?.let { it.endsWith("Button") && !it.endsWith("RadioButton") && !it.endsWith("ToggleButton") } == true,
             choice = n.className?.let { it.endsWith("RadioButton") || it.endsWith("CheckedTextView") } == true,
             // In the order they are drawn, so the last one is on top.
-            children = children(n).filter { near == null || !page || it.isVisibleToUser }.sortedBy { it.drawingOrder }.map { read(it, near, page) },
+            children = (if (near != null && page) nearby(n, near.view).filter { it.isVisibleToUser } else children(n)).sortedBy { it.drawingOrder }.map { read(it, near, page) },
         )
     }
 
@@ -427,7 +429,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             val end = SystemClock.uptimeMillis() + ms
             while (true) {
                 val count = synchronized(events) { events.count }
-                val now = spot()?.json()?.toString().orEmpty()
+                val now = focused()?.let(::spot)?.json()?.toString().orEmpty()
                 val left = end - SystemClock.uptimeMillis()
                 if (now != before || left <= 0) return now
                 // A video changes the screen all the time. Without a field there is no hurry.
@@ -451,32 +453,68 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
 
     private fun content(n: AccessibilityNodeInfo) = if (n.isShowingHintText) "" else n.text?.toString().orEmpty().trim()
 
-    private fun spot(): Spot? = focused()?.let { n ->
+    private fun spot(n: AccessibilityNodeInfo): Spot {
         val b = bounds(n)
         val said = listOfNotNull(n.hintText, n.contentDescription, n.labeledBy?.text, n.text.takeIf { n.isShowingHintText }).joinToString(" ")
-        Spot(n.packageName?.toString().orEmpty(), n.viewIdResourceName?.substringAfter('/').orEmpty(), said, b.left, b.top, b.right, b.bottom, if (n.isPassword) 0 else content(n).length, n.isPassword, n.inputType)
+        val keys = windows(HiddenScreen.REAL).firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }?.let { w -> Rect().also(w::getBoundsInScreen).top } ?: 0
+        // Its hash code is made of the window and the place in the app that it stands for.
+        return Spot(n.packageName?.toString().orEmpty(), n.viewIdResourceName?.substringAfter('/').orEmpty(), said, b.left, b.top, b.right, b.bottom, if (n.isPassword) 0 else content(n).length, n.isPassword, n.inputType, n.hashCode(), keys)
     }
 
-    override fun fill(app: String, was: String, text: String): Boolean = try {
+    /** What the app made of the text that [fill] put in last. */
+    private var made = ""
+
+    override fun fill(spot: String, was: String, text: String): Boolean = try {
         val field = focused()
-        field != null && field.packageName?.toString() == app && !field.isPassword && content(field) == was.trim() &&
-            set(field, text)
+        val now = field?.let(::content).orEmpty()
+        val free = if (was.isEmpty()) now.isEmpty() else now.isNotEmpty() && (now == made || Picks.alike(now, was))
+        // An app can say yes and keep nothing.
+        field != null && !field.isPassword && Spot.of(spot)?.let { spot(field).same(it) } == true && free && set(field, text) &&
+            (1..20).any { Thread.sleep(100); field.refresh() && content(field).isEmpty() == text.isEmpty() }.also { made = content(field) }
     } catch (e: Exception) { error("Typing failed: $e") }
 
     private fun set(field: AccessibilityNodeInfo, text: String) =
         field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
 
-    override fun replace(app: String, was: String, text: String): Boolean = try {
-        fun fields(n: AccessibilityNodeInfo): List<AccessibilityNodeInfo> =
-            (if (writes(n) && !n.isPassword && n.isVisibleToUser) listOf(n) else emptyList()) + (0 until n.childCount).mapNotNull { n.getChild(it) }.flatMap(::fields)
-        val found = windows(HiddenScreen.REAL).mapNotNull { it.root }.filter { it.packageName?.toString() == app }.flatMap(::fields)
-            .mapNotNull { f -> f.refresh(); Picks.swap(f.text?.toString().orEmpty(), was, text)?.let { f to it } }
-        val (field, all) = found.singleOrNull() ?: (null to "")
-        field != null && set(field, all) && (1..10).any { Thread.sleep(100); field.refresh() && field.text?.toString()?.trim() == all.trim() }
+    override fun replace(app: String, was: String, text: String): Int = try {
+        var pages = false
+        /** All fields that hold [was], and whether they are part of a web page. */
+        fun fields(n: AccessibilityNodeInfo, web: Boolean): List<Pair<AccessibilityNodeInfo, Boolean>> {
+            val page = web || n.className?.toString() == "android.webkit.WebView"
+            if (page) pages = true
+            val own = writes(n) && !n.isPassword && n.isVisibleToUser && n.refresh() && was in n.text?.toString().orEmpty()
+            return (if (own) listOf(n to page) else emptyList()) + (0 until n.childCount).mapNotNull { n.getChild(it) }.flatMap { fields(it, page) }
+        }
+        val found = windows(HiddenScreen.REAL).mapNotNull { it.root }.filter { it.packageName?.toString() == app }.flatMap { fields(it, false) }
+        val (field, web) = found.singleOrNull() ?: (null to found.any { it.second })
+        val all = field?.let { Picks.swap(it.text.toString(), was, text) }
+        fun same(a: String, b: String) = a.replace(SPACES, " ").trim() == b.replace(SPACES, " ").trim()
+        when {
+            if (found.isEmpty()) !pages else !web -> 2
+            // A field with parts holds links, pictures or bold words, and those would be lost.
+            field == null || all == null || field.childCount > 0 -> 0
+            set(field, all) && (1..10).any { Thread.sleep(100); field.refresh() && same(field.text?.toString().orEmpty(), all) } -> 1
+            else -> 0
+        }
     } catch (e: Exception) { error("Typing failed: $e") }
 
-    /** [letters] is how much visible text the web page has, or null without one. */
-    private class Near { var letters: Int? = null }
+    /** [letters] is how much visible text the web page has, or null without one. [view] is where it is on the screen. */
+    private class Near { var letters: Int? = null; var view = Rect() }
+
+    /** The children of [n], without most of those that are off the screen when there are many. */
+    private fun nearby(n: AccessibilityNodeInfo, view: Rect): List<AccessibilityNodeInfo> {
+        val got = HashMap<Int, AccessibilityNodeInfo?>()
+        // Without what is inside it, which Android would otherwise fetch as well.
+        fun child(i: Int) = got.getOrPut(i) { n.getChild(i, 0) }
+        val parts = Nearby.parts(n.childCount) { i ->
+            val c = child(i)
+            val b = c?.let(::bounds)
+            // The browser cuts what is above or below at the edge of the page, so a height can be negative.
+            if (c == null || b == null) null else if (c.isVisibleToUser) 0 else if (b.left >= b.right) null else if (b.bottom <= view.top) -1 else if (b.top >= view.bottom) 1 else null
+        }
+        if (parts == null && got.isNotEmpty()) Log.i("AgentProbe", "A long page doesn't say where its parts are, so all ${n.childCount} are read")
+        return parts?.mapNotNull(::child) ?: children(n)
+    }
 
     /** The page without what is off the screen. */
     private fun near(): Node {
@@ -607,6 +645,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         const val IME_HIDE = 2
         /** An event can come before the page says so itself. So while there is a field, it is looked at this often anyway. */
         const val CURSOR_MS = 250L
+        val SPACES = Regex("[\\s\u00a0]+")
         /** Only [field] waits for these. They don't mean that the page has changed. */
         const val FIELD_EVENTS = AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED
         const val FEW_LETTERS = 20

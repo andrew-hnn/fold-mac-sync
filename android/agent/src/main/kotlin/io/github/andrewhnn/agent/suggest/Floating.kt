@@ -41,6 +41,8 @@ class Floating(ctx: Context, private val outside: (() -> Unit)? = null, content:
     val screen: Rect get() = manager.maximumWindowMetrics.bounds
     fun px(dp: Int) = (dp * window.resources.displayMetrics.density).toInt()
 
+    fun dp(px: Int) = (px / window.resources.displayMetrics.density).toInt()
+
     init {
         saved.performRestore(null)
         view.setViewTreeLifecycleOwner(this)

@@ -58,8 +58,7 @@ Each text is a few words copied from the request. A field that the request says 
          */
         fun read(goal: String, app: String, looks: Boolean): JSONObject? {
             if (NOT.containsMatchIn(goal)) return null
-            val said = goal.trim().trimEnd('?', '.', '!').replace(Regex("(?:^| )(?:on|in|from|with|using|trên|trong|ở|bằng) (?:the |my )?(?:app )?${Regex.escape(app)}(?: app)?(?![\\p{L}])", RegexOption.IGNORE_CASE), "")
-                .replace(POLITE, "").trim()
+            val said = without(goal, app)
             val (thing, wanted) = if (looks) ((IS.matchEntire(said) ?: LOOKS.matchEntire(said))?.groupValues?.get(1) ?: return null) to "" else
                 SWITCHES.firstNotNullOfOrNull { it.matchEntire(said) }?.let { it.groupValues[1] to "" } ?: SET.matchEntire(said)?.let { it.groupValues[1] to it.groupValues[2] } ?:
                 GET.matchEntire(said)?.let { it.groupValues[2] to it.groupValues[1] } ?: OPEN.matchEntire(said)?.let { it.groupValues[1] to "" } ?: return null
@@ -67,6 +66,12 @@ Each text is a few words copied from the request. A field that the request says 
             if (listOf(name, wanted).any { MORE.containsMatchIn(it) || words(it).size > 5 } || words(name).isEmpty() || words(name) == listOf("may") || Plan.days(name).any() || NUMBERS.containsMatchIn(name)) return null
             return JSONObject().put("thing", name).put("wanted", wanted.trim())
         }
+        /** [goal] without the name of the [app] and without "please". */
+        private fun without(goal: String, app: String) = goal.trim().trimEnd('?', '.', '!').replace(Regex("(?:^| )(?:on|in|from|with|using|trên|trong|ở|bằng) (?:the |my )?(?:app )?${Regex.escape(app)}(?: app)?(?![\\p{L}])", RegexOption.IGNORE_CASE), "")
+            .replace(POLITE, "").trim()
+        /** What to look for when the model named nothing that is in the [goal]: what it says, without the app and the words that begin a question. */
+        fun about(goal: String, app: String) = without(goal, app).replace(ASKING, "").trim().ifEmpty { goal.trim() }
+        private val ASKING = whole("^(?:(?:what|which|who|whose|where|when|why|how|much|many|is|are|do|does|did|the|my|i|have)(?:['’]s|['’]re)? )+")
         private fun whole(words: String) = Regex(words, RegexOption.IGNORE_CASE)
         private val POLITE = whole("^(?:(?:please|can you|could you|hey|hãy|giúp (?:tôi|mình|em)|làm ơn|cho (?:tôi|mình))[ ,]+)+|[ ,]+(?:please|for me|giúp (?:tôi|mình|em)|nhé|đi|với)$")
         private const val MY = "(?:(?:me|for me) )?(?:(?:the|my|a|an) )?"

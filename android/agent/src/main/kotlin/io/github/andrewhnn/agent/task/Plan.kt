@@ -204,6 +204,7 @@ class Plan(val kind: Kind, val goal: String) {
             // Or for the thing: "storage used, in Settings". The phone itself is no name to look for either, and neither is "this".
             val wanted = text(plan.filled, "wanted")
             if (wanted.isNotEmpty() && text(plan.filled, "thing").let { Wish.same(it, app) || PHONE.matches(it) }) plan.filled.put("thing", wanted).put("wanted", "")
+            if ((plan.kind == Kind.LOOKUP || plan.kind == Kind.OTHER) && !Wish.has(goal, text(plan.filled, "thing"))) plan.filled.put("thing", Wish.about(goal, app))
             return plan
         }
 

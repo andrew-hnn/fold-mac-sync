@@ -322,6 +322,11 @@ class WalkTest {
         }, {}).answerOn(page)
         assertEquals("86 GB used of 256 GB", on("how much storage is used"))
         assertEquals("Device care, new suggestions here; 86 GB used of 256 GB", on("what is said about storage"))
+        // A page's name is no amount, and how much a search found is no answer.
+        fun only(goal: String, vararg lines: String) = Walk(plan(Plan.Kind.LOOKUP, goal, """{"thing":"storage"}"""), { _, _, _ -> """{"ids":[1],"match":"same"}""" }, {}).answerOn(screen(*lines))
+        assertEquals(null, only("how much storage is left", "Device care, new suggestions here", "Storage"))
+        assertEquals("No storage in use", only("how much storage is used", "No storage in use", "Storage"))
+        assertEquals(listOf(null, null), listOf("Results (10)", "Kết quả tìm kiếm: 3").map { only("which apps use storage", it, "Apps") })
     }
 
     @Test fun onlyLooks() {
@@ -751,7 +756,10 @@ class WalkTest {
         fun thing(goal: String, form: String) = Plan.make(goal, "Settings", emptyList()) { rules, _, _ -> if ("what a request is about" in rules) """{"kind":"lookup"}""" else form }.filled.let { it.optString("thing") to it.optString("wanted") }
         assertEquals("Android version" to "", thing("what Android version is this", """{"thing":"this","wanted":"Android version"}"""))
         assertEquals("Android version" to "", thing("what Android version does my phone have", """{"thing":"phone","wanted":"Android version"}"""))
-        assertEquals("dung lượng còn trống" to "", thing("điện thoại của mình còn trống bao nhiêu", """{"thing":"điện thoại của mình","wanted":"dung lượng còn trống"}"""))
+        // The list only takes words from the request, so the model's own don't count.
+        assertEquals("điện thoại của mình còn trống bao nhiêu" to "", thing("điện thoại của mình còn trống bao nhiêu", """{"thing":"điện thoại của mình","wanted":"dung lượng còn trống"}"""))
+        // Nothing that the model named is in the request.
+        assertEquals("apps use the most battery" to "", thing("which apps use the most battery in Settings", """{"thing":"power consumption"}"""))
         assertEquals("phone number" to "carrier", thing("which carrier has my phone number", """{"thing":"phone number","wanted":"carrier"}"""))
     }
 

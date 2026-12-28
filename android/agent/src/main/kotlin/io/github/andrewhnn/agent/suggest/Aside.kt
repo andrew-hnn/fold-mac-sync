@@ -25,18 +25,23 @@ object Aside {
     private val mutable = MutableStateFlow(State())
     val state: StateFlow<State> = mutable.asStateFlow()
 
-    fun ask(ctx: Context, text: String, question: String) = start(ctx, asking(text, question, LocalDateTime.now()))
-    fun rewrite(ctx: Context, text: String, way: Way) = start(ctx, rewriting(text, way))
+    /** Both return the number that the answer gets in [state]. */
+    fun ask(ctx: Context, text: String, question: String): Long = start(ctx, asking(text, question, LocalDateTime.now()))
+    fun rewrite(ctx: Context, text: String, way: Way): Long = start(ctx, rewriting(text, way))
 
-    private fun start(ctx: Context, prompt: String) {
+    private fun start(ctx: Context, prompt: String): Long {
         val id = System.nanoTime()
         mutable.value = State(id, working = true)
         AgyService.aside(ctx, id, prompt)
+        return id
     }
 
-    fun stop(ctx: Context) { if (state.value.working) AgyService.stop(ctx) }
-    /** Forgets the answer. */
-    fun clear() { mutable.value = State() }
+    /** What the card with the answer [id] shows. Another card can have asked since, or Android has ended Agent in between. */
+    fun of(id: Long, now: State): State = if (id == 0L) State() else if (now.id == id) now else State(id, trouble = "This answer is gone. Please ask once more.")
+
+    fun stop(ctx: Context, id: Long) { if (state.value.let { it.id == id && it.working }) AgyService.stop(ctx, id) }
+    /** Forgets the answer [id]. */
+    @Synchronized fun clear(id: Long) { if (state.value.id == id) mutable.value = State() }
 
     fun wrote(id: Long, text: String, looking: Boolean) = change(id) { it.copy(text = text, looking = looking) }
     fun ended(id: Long, trouble: String?) = change(id) { it.copy(working = false, looking = false, trouble = trouble) }

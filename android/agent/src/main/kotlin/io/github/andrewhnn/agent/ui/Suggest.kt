@@ -28,16 +28,17 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/** The suggestion inside another app's empty text field, as high as its window. [marked] ones carry Agent's arrow. */
+/** The suggestion inside another app's empty text field, as high as its window. [marked] ones carry Agent's arrow. It gets no wider than [most]. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Chip(text: String, says: String, marked: Boolean, onClick: () -> Unit, onHold: () -> Unit) {
+fun Chip(text: String, says: String, marked: Boolean, onClick: () -> Unit, onHold: () -> Unit, most: Dp = 220.dp) {
     val look = LocalLook.current
     Row(
         // The edge keeps it apart from a field of the same colour.
-        Modifier.pop().fillMaxHeight().widthIn(max = 220.dp).clip(CircleShape).background(look.tone).border(1.dp, look.onTone.copy(alpha = .14f), CircleShape)
+        Modifier.pop().fillMaxHeight().widthIn(max = minOf(most, 220.dp)).clip(CircleShape).background(look.tone).border(1.dp, look.onTone.copy(alpha = .14f), CircleShape)
             .combinedClickable(role = Role.Button, onLongClickLabel = "Where this comes from", onLongClick = onHold, onClick = onClick)
             .padding(start = if (marked) 10.dp else 14.dp, end = 14.dp).semantics { contentDescription = says },
         Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
@@ -57,11 +58,12 @@ interface WhyActions {
     fun quiet()
 }
 
+/** It scrolls when it doesn't fit in [most]. */
 @Composable
-fun WhyCard(why: Why, on: WhyActions) {
+fun WhyCard(why: Why, on: WhyActions, most: Dp = 380.dp) {
     val look = LocalLook.current
     Column(
-        Modifier.pop().fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(look.card).border(1.dp, look.line, RoundedCornerShape(28.dp)).heightIn(max = 380.dp).verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.pop().fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(look.card).border(1.dp, look.line, RoundedCornerShape(28.dp)).heightIn(max = minOf(most, 380.dp)).verticalScroll(rememberScrollState()).padding(16.dp),
         Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.padding(horizontal = 4.dp)) {

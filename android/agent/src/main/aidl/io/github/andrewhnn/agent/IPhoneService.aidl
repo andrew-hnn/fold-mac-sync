@@ -51,11 +51,14 @@ interface IPhoneService {
 
     /** The text field with the cursor on the real screen while the keyboard is up, see Spot, or an empty text. Waits up to ms until that isn't before any more. Needs follow(). */
     String field(String before, int ms) = 15;
-    /** Replaces what is in that field, when it still is the one of app and holds just what it was. Never presses Enter. */
-    boolean fill(String app, String was, String text) = 16;
+    /** Replaces what is in that field, when it still is spot and holds just what it was. False when the app didn't take it. Never presses Enter. */
+    boolean fill(String spot, String was, String text) = 16;
 
-    /** Puts text in the place of was, in the one field of app on the real screen that has it once. False when there is no such field, or it kept the old text. */
-    boolean replace(String app, String was, String text) = 17;
+    /**
+     * Puts text in the place of was, in the one plain text field of a web page in app that has it once: 1 when that is done, 0 when it can't be.
+     * 2 when was stands outside a web page, where the app does it itself.
+     */
+    int replace(String app, String was, String text) = 17;
 
     /** Turns a setting, the name of a Switch, on or off. */
     void turn(String setting, boolean on) = 20;
