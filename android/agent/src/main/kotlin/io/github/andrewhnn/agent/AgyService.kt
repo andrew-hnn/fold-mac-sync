@@ -39,7 +39,11 @@ class AgyService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /** The newest start. Ending with an older one would leave the service running, and ending without one would take a new request along. */
+    private var latest = 0
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latest = startId
         if (intent?.action == STOP) {
             // Meant for one answer, and something else is running.
             if (intent.hasExtra(TURN) && job != null && intent.getLongExtra(TURN, 0) != running) return START_NOT_STICKY
@@ -84,17 +88,20 @@ class AgyService : Service() {
             // The answer is there already, so the user shouldn't wait for the rest.
             if (action == ASK && (failure != null || stopped)) Chat.ended(this, turn, null, null, if (stopped) "Stopped." else failure?.message ?: failure.toString())
             val signedIn = runCatching { Agy.signedIn(this) }.getOrDefault(false)
-            mutable.update {
-                it.copy(
-                    working = null, signInUrl = null, installed = Agy.installed(this), signedIn = signedIn,
-                    error = if (stopped) "Stopped." else failure?.let { e -> e.message ?: e.toString() },
-                )
+            // On the thread that also takes the next request, so that one finds either the old job or none.
+            mainExecutor.execute {
+                job = null
+                mutable.update {
+                    it.copy(
+                        working = null, signInUrl = null, installed = Agy.installed(this), signedIn = signedIn,
+                        error = if (stopped) "Stopped." else failure?.let { e -> e.message ?: e.toString() },
+                    )
+                }
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(latest)
+                // Last, because the user can ask for another wording as soon as this one is there.
+                if (action == ASIDE) Aside.ended(turn, if (stopped) "Stopped." else failure?.let { it.message ?: it.toString() } ?: trouble)
             }
-            job = null
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            // Last, because the user can ask for another wording as soon as this one is there.
-            if (action == ASIDE) Aside.ended(turn, if (stopped) "Stopped." else failure?.let { it.message ?: it.toString() } ?: trouble)
         }
         return START_NOT_STICKY
     }

@@ -9,7 +9,7 @@ import kotlinx.coroutines.ensureActive
  * that a search has, and taps nothing but the search and what closes a notice.
  */
 class AppSearch(private val hands: Hands, private val app: String, private val name: String, private val say: (String) -> Unit, private val settleMs: Long = SETTLE_MS,
-    /** How long the results have to stay the same before they count. */ private val quietMs: Long = settleMs / 2) {
+    /** How long a page of results has to stay the same before it counts. */ private val quietMs: (Screen) -> Long = { settleMs / 2 }) {
     /** What to tell the user after [run] gave null. */
     var failed = ""
         private set
@@ -66,7 +66,7 @@ class AppSearch(private val hands: Hands, private val app: String, private val n
             last = now
             val busy = screen.spins || screen.loading || screen.items.any { THINKS.containsMatchIn(it.label) }
             if (now != before && sure(screen)) return screen
-            if (!busy && time - since >= quietMs || time >= end)
+            if (!busy && time - since >= quietMs(screen) || time >= end)
                 return if (now == before) fail("I need you: $name didn't take the search. Open it and tap search on the keyboard.") else screen
             delay(CHECK_MS)
         }
@@ -85,7 +85,7 @@ class AppSearch(private val hands: Hands, private val app: String, private val n
         private val SEARCH = Regex("(?:search|tìm kiếm|tìm)(?: (?:(?:in|your) )?(?:(?:e-?)?mails?|photos?)| (?:trong )?(?:thư|email|ảnh))?|(?:ask|hỏi)(?: photos)?", RegexOption.IGNORE_CASE)
         private val WRITES = Regex("comment|message|caption|album|title|description|say something|compose|subject|bình luận|tin nhắn|chú thích|mô tả|tiêu đề|nói gì|soạn|chủ đề", RegexOption.IGNORE_CASE)
         private val THINKS = Regex("^(?:thinking|searching|looking|loading|finding|gathering|đang (?:tìm|nghĩ|tải|suy nghĩ))(?![\\p{L}])", RegexOption.IGNORE_CASE)
-        private val NONE = Regex("no (?:results|photos|matches|items|e?mails|messages)(?![\\p{L}])|(?:couldn['’]t|could not|didn['’]t|can['’]t) find|(?:doesn['’]t|does not|don['’]t|do not) (?:have|contain) any(?![\\p{L}])|nothing (?:found|in )|không (?:có|tìm thấy) (?:kết quả|ảnh|mục|hình|thư|email)|không tìm thấy", RegexOption.IGNORE_CASE)
+        private val NONE = Regex("no (?:results|photos|matches|items|e?mails|messages)(?![\\p{L}])|(?:couldn['’]t|could not|didn['’]t|can['’]t) find|there (?:are|were|is) no(?:t any)?(?![\\p{L}])|there (?:aren|weren|isn)['’]t any|(?:wasn['’]t|not|weren['’]t) able to find|unable to find|(?:doesn['’]t|does not|don['’]t|do not) (?:have|contain) any(?![\\p{L}])|nothing (?:found|in )|không (?:có|tìm thấy) (?:(?:bất (?:kỳ|kì|cứ)|bức|tấm|một|cái) )*(?:kết quả|ảnh|mục|hình|thư|email|video)|không (?:tìm|thể tìm) (?:thấy|được)", RegexOption.IGNORE_CASE)
 
         const val SETTLE_MS = 3_000L
         private const val STEPS = 10

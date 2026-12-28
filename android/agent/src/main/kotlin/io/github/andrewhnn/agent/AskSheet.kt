@@ -73,8 +73,6 @@ private class Asker(
     @Volatile private var enough = false
     /** A setting that the phone didn't take directly. The page in Settings can still do it. */
     private var refused: String? = null
-    /** The task that the user started from this card. */
-    private var began: String? = null
     private val prefs = ctx.getSharedPreferences("ask", Context.MODE_PRIVATE)
 
     override fun speak() {
@@ -133,11 +131,11 @@ private class Asker(
     /** Nothing is left to ask, and the chat shows what comes of it. */
     private fun rest() { if (stays) asking = Asking.Ready else onStarted() }
 
-    /** The task [goal] runs now. Out of sight it leaves the screen to this card. */
-    private fun started(goal: String) { began = goal; if (TaskService.hidden(ctx)) rest() else onStarted() }
+    /** A task runs now. Out of sight it leaves the screen to this card. */
+    private fun started() { if (TaskService.hidden(ctx)) rest() else onStarted() }
 
     /** Gets out of the way when the task needs the user's own screen, because Agent would tap on this card instead. */
-    fun makeWay(work: Work) { if (stays && work.goal == began && work.running && work.app.isNotEmpty() && work.route == Route.REAL) quit() }
+    fun makeWay(work: Work) { if (stays && work.running && work.app.isNotEmpty() && work.route == Route.REAL && Chat.all.value?.get(talk)?.turns.orEmpty().any { !it.done && it.work?.goal == work.goal }) quit() }
 
     private suspend fun act(text: String, command: Command) {
         if (command is Command.Set) {
@@ -246,11 +244,14 @@ private class Asker(
         }
     }
 
-    private fun begin(text: String) = withNotifications {
+    private fun begin(text: String) = if (Chat.busy()) busy(text) else withNotifications {
         Chat.follow(ctx, talk, asked(text), text, request.local)
         TaskService.begin(ctx, text, request.local)
-        started(text)
+        started()
     }
+
+    /** The request stays on the card, so that nothing is lost while another one runs. */
+    private fun busy(text: String) = trouble(text, Missing.BUSY, "I’m still working", "I do one thing at a time, and I’m on ${Chat.current()}. Stop that to start this one, or wait until it’s done.", "Stop it")
 
     private fun start(text: String, now: Asking.Task) {
         run {
@@ -291,6 +292,7 @@ private class Asker(
                 open(MainActivity.CHAT, now(text))
                 ctx.packageManager.getLaunchIntentForPackage(Phone.SHIZUKU)?.let(ctx::startActivity)
             }
+            Missing.BUSY -> { if (Chat.busy()) TaskService.stop(ctx); read(now(text).copy(ready = true)) }
             Missing.PERMISSION -> { task(text); Phone.askPermission() }
         }
     }
@@ -311,10 +313,9 @@ private class Asker(
     override fun stop() = TaskService.stop(ctx)
     override fun allow(yes: Boolean) = TaskService.answer(ctx, yes)
     override fun open(work: Work) { if (work.parked) TaskService.open(ctx) else Actions.run(ctx, Command.OpenApp(work.app)); quit() }
-    override fun answer(work: Work, answer: String, remember: Boolean) = Chat.answer(ctx, talk, work, answer, remember)?.let(::started) ?: Unit
+    override fun answer(work: Work, answer: String, remember: Boolean) = Chat.answer(ctx, talk, work, answer, remember)?.let { started() } ?: Unit
     override fun again(work: Work) { read(Request(work.goal, local = work.local, phone = work.local, ready = true)) }
     override fun afresh(work: Work) { Trails.forget(ctx, work.trail); again(work) }
-    override fun gemini(text: String) = Chat.ask(ctx, talk, text)
     override fun stopAsking() = Chat.stop(ctx, talk)
     override fun signIn() = open(MainActivity.SIGN_IN, null)
     override fun link(address: String) {

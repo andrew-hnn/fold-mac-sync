@@ -73,21 +73,24 @@ does this on Pixels, is closed to other apps, so suggestions come as a quiet not
 - `RecallService` waits for the real screen to change and settle, then reads its text through Shizuku, at most once in 4 seconds, and up to 30 on a page
   that takes long to read. Of a web page it only reads what is on the screen: a very long article took 0.4 to 5.7 s a reading before that. It
   stops while the phone is locked, warm or under 20 % battery. Text and no pictures: it is smaller, and Gemma can't read pictures on the NPU.
-- `Private` and `Protected` decide what is never kept: banks, wallets, password apps, private tabs, login pages, card numbers and codes.
+- `Private` and `Protected` decide what is never kept: banks, wallets, password apps, private tabs, login pages, card numbers and codes,
+  also when the name and the code stand on two lines. A bank's site in a browser counts as well (`Private.Sites` goes by the address), and so does the Secure Folder.
   The shell can read a window that blocks screenshots, so `unprotected()` looks for that mark in `dumpsys window` before and after each reading.
   When it can't tell, nothing is kept.
-- `Memory` is a SQLite database with full-text search in Agent's own folder. Pages go after 30 days. Nothing of it is logged or given to
+- `Memory` is a SQLite database with full-text search in Agent's own folder. Pages go after 30 days, checked every hour and when Memory opens. Nothing of it is logged or given to
   Gemini. The user can leave an app out, forget a page, or forget everything.
 - `Cues` picks a suggestion with plain code, so no model runs in the background. The page in front and an earlier one from another app must share
   a code, a number, an address or a full name that few pages have, and the earlier page must have a detail near it that isn't on the
   screen already. Each detail is suggested once a day, and at most one a minute.
 - `Screenshots` reads the user's own screenshots with ML Kit, whose model is in the app. The pictures stay on the phone; ML Kit may send
-  Google usage and performance figures. These are kept as they are, also those of private apps, because the user took them. Card numbers and codes are still left out.
+  Google usage and performance figures. They have their own switch. The app is in the name of a Samsung screenshot, so those of private apps and of apps the user left out aren't opened.
+  A forgotten one isn't read again. A cropped or renamed picture of a bank can't be told apart, except by its text.
 - `Recollect` answers questions such as "what was the address I saw yesterday?", in the chat and from the card. It needs a sign that the user saw it,
   because "I read that coffee is bad" is for Gemini. Code works out the days (`Past`), finds the pages and takes the lines around the words. Gemma
   picks those that answer, and the answer names the app and time. A question about a whole day gets a list, without a model. The answer
   stays in the chat and the history when the page is forgotten.
 - Untested on the phone: these questions, and a real protected window.
+- `RecallStart` starts it again after a restart of the phone. Shizuku still has to be started by hand, and the notification says so.
 - Private tabs were skipped on the phone (One UI prints the flags as a bare number, `0x2000` is the mark). Untested: battery use, and how often suggestions are useful.
   A `uiautomator` test over adb can't run at the same time.
 
@@ -223,19 +226,23 @@ Everything the user asks is a turn of a chat (`Talk`, kept by `Talks`), by voice
 - The card also closes when it has to: when it opened an app or a call, when a task needs the user's own screen (`Asker.makeWay`, because Agent would tap on the card), and when something
   needs a permission, which only Agent's page can ask for. That page then goes on with the same chat. A task or an answer of Gemini goes on without the card, and is in its chat afterwards.
 - A request from the first page begins a new chat too. A chat opened from the list goes on, with Gemini's conversation. The newest 400 turns are kept.
-- A spoken question can be misheard, so the first one of a chat goes to Gemini after a tap. Later ones and typed ones go at once.
+- A spoken question can be misheard, so it goes to Gemini after a tap, unless Gemini gave the last answer less than 30 minutes ago. Typed ones go at once.
+- What was stopped, or cut off because the user left, stays in its chat as "Stopped." and can be asked again. It takes the same way as a new message then, so a private one stays private.
+- Agent does one task at a time. A second one stays on the card, which names the running one and can stop it. A task or a watch that was cut off because Android closed Agent
+  or the phone restarted says so in its chat the next time Agent opens (`Turn.of`, `WatchService.lost`).
 
 ### Follow-ups
 A new request is first looked at alone, so simple commands take no longer than before. Only one that isn't a command is read as a follow-up (`Refer`):
-1. Code knows the usual ones: "turn it off again" and "is it still on" after a setting or the flashlight, "Bluetooth too", "again", another day, the answer to a question of Agent's, "the second one" from its
-   list. A spoken one counts only when no recogniser heard more than that, as with every setting (`Ears`). "Turn it off" acts at once only when the setting was the very last turn and
+1. Code knows the usual ones: "turn it off again" and "is it still on" after a setting or the flashlight, "Bluetooth too", "again", another day, the answer to a question of Agent's (free words only for 30 minutes), "the second one" from its
+   list. A spoken one counts only when no recogniser heard more than that or a "don't", as with every setting (`Ears`). "Turn it off" as the first words of a chat gets an answer of Agent's own. "Turn it off" acts at once only when the setting was the very last turn and
    less than 30 minutes ago (`Refer.JUST_MS`), because an old chat can be opened again; otherwise the card asks. "Turn it off at ten" gets an answer of Agent's own, that it can only switch right away, and doesn't go to Gemini.
 2. When the words point back ("there", "and Minh?", "the cheaper one") and the last turn was done on the phone, or the request is for the phone, Gemma reads the newest turns that fit in about
-   5,000 characters and writes one whole request. It has to load for that. What it wrote shows on the card or under the answer.
+   5,000 characters and writes one whole request. After a private answer it also reads short questions and ones with a word of that answer ("who's coming?", `Refer.near`). It has to load for that. What it wrote shows on the card or under the answer.
 
 Only the whole request goes on, never the chat. What repeats an action or comes from Gemma waits for a tap on the card, also when it is a simple command; only questions that Agent answers itself run at once.
 Gemini never gets what was only on the phone: code compares the words (`Refer.read`). Those that come from an answer of the phone, or from a private question, make the request `local`, and then Gemma works alone
-(`Work.local`, kept in the history too). A name that is a common word too, such as An, Long or Mai, only counts as known where it stands with a capital. A general question that goes back to the phone's own turns isn't sent; Agent says so and asks for a whole question. In a chat where the last answer is Gemini's, a general follow-up
+(`Work.local`, kept in the history too). A name that is a common word too, such as An, Long or Mai, only counts as known where it stands with a capital. A general question that goes back to the phone's own turns isn't sent; Agent says so and asks for a whole question. The same goes
+for a follow-up to one of the phone's turns that Gemma can't read, because it is busy, missing or fails. Turns that were stopped or failed before an answer don't count as the last one. In a chat where the last answer is Gemini's, a general follow-up
 goes to Gemini, which doesn't know what the phone answered before. None of this has run on a phone yet.
 
 ## Photos
@@ -259,7 +266,8 @@ more than a day. Code writes the answer from the list. Agent never opens a mail,
 
 On the Fold (Dec 26) Gmail opens with the iCloud account. A row ends with "at 15:44" or "on 25 Dec". Searching for days seems to be ignored
 there, so the inbox is the usual way. For the last two days Agent starts there, without a search. "Mails from yesterday" took 50 seconds before that. How far back that gets isn't known yet. When Agent can't read any row it says so, and doesn't say
-that there are no mails.
+that there are no mails. It also says when it didn't get further back, when the list jumped, when a word has more hits than the
+three pages it reads, and when Gemma gave no answer about which mails fit. Adverts are left out.
 
 ## The lock screen
 "Next event" is a widget for the row under the clock on Samsung's lock screen (`glance/`). It needs neither Good Lock nor Shizuku. Samsung doesn't
@@ -267,8 +275,10 @@ document how its lock screen picks widgets. Its Weather app has category `0x2000
 does too. A test app marked this way was in the editor's list on the Fold6 (One UI 9, Android 17). An update of One UI can break it.
 
 It says "Class", "Meeting" or "Event" and when that starts. Names and places are off by default (Setup, Lock screen), because anyone can read a
-lock screen. Code reads the calendar, and no model sees it. The always-on display can keep an old picture for hours, so there is no countdown.
-Nothing wakes the phone: a change in the calendar starts a job, and the alarm for the next event waits until the phone is on.
+lock screen, and links to calls never show. Code reads the calendar, and no model sees it. The always-on display can keep an old picture for a
+while, so there is no countdown. It looks a week ahead. An event that is still running, or a whole day, shows when nothing else comes first.
+A change in the calendar starts a job. Otherwise the phone wakes for a moment 10 to 20 minutes after an event starts, and at midnight. In deep
+sleep that can be an hour later.
 
 Not tried on the phone yet: how the three sizes look, whether the colour follows the clock, and the tap that opens the calendar.
 
@@ -278,6 +288,9 @@ wording for one service, because this repository is public. What a service can d
 - `McpClient` speaks Streamable HTTP, both with the `initialize` handshake and in the stateless form of 2026-07-28. `OAuth` signs in with PKCE in the
   browser and comes back to 127.0.0.1:47119, and asks for no scope that writes, unless the server doesn't
   name its scopes. `ConnectService` keeps Agent awake meanwhile. The tokens are encrypted with a key from Android's keystore.
+- What a tool may do is learned when the service is connected, and compared before the first call of each task. A tool that is gone, writes now, or takes other fields isn't
+  called, and the user connects the service again. A service whose sign-in ran out still counts as the one to ask, so its question isn't offered to Gemini.
+- Locks, doors, gates, alarms and valves are the user's, whatever the service calls them: a lock is often built in as a switch, a script or a button.
 - Who Agent is, in the order of MCP's specification (`OAuth.client`): a client ID that the user typed in, Agent's own web address (CIMD, when the
   server offers it and the page is online), registering (DCR), or asking the user for an ID. The page is `android/agent/web/client.json`, meant for
   `https://andrew-hnn.github.io/fold-mac-sync/agent/client.json`. Its address is the ID, so moving it means changing both.

@@ -80,12 +80,15 @@ class Names(goal: String, ask: Ask) {
 - A name is what a person, a class, a group, a place or a thing is called, also when it is written in small letters. Numbers of phones and accounts count too.
 - `names`: each name exactly as the question writes it. Empty when there are none.
 Shape: {"names": [<text>]}""", "Question: $goal", Shape.all("names" to Shape.TEXTS)))
-        sure = said?.optJSONArray("names") != null
-        val told = said?.optJSONArray("names").strings().map { it.trim() }.filter { it.length > 1 && it in goal }
+        val found = said?.optJSONArray("names").strings().map { it.trim() }.filter { it.isNotEmpty() }
+        // Gemma likes to write "linh" as "Linh". The question's own spelling is what has to go.
+        val told = found.mapNotNull { name -> goal.indexOf(name, ignoreCase = true).takeIf { it >= 0 }?.let { goal.substring(it, it + name.length) } }
+        // A name that isn't in the question as Gemma wrote it would still be in there.
+        sure = said?.optJSONArray("names") != null && told.size == found.size
         // Gemma can miss one. A capital inside a sentence, a long number or an address is hidden whatever it says.
-        val seen = (CAPITALS.findAll(goal).filter { it.range.first > 0 && !COMMON.matches(it.value) } + OTHER.findAll(goal)).map { it.value }
+        val seen = (CAPITALS.findAll(goal).map { if (it.range.first == 0) FIRST.replace(it.value, "") else it.value }.filter { it.isNotEmpty() && !COMMON.matches(it) } + OTHER.findAll(goal).map { it.value })
         names = (told + seen).distinct().sortedByDescending { it.length }
-        hidden = names.foldIndexed(goal) { i, text, name -> text.replace(name, "NAME${i + 1}") }
+        hidden = names.foldIndexed(goal) { i, text, name -> text.replace(Regex("(?<![\\p{L}\\p{N}])${Regex.escape(name)}(?=s?(?![\\p{L}\\p{N}]))", RegexOption.IGNORE_CASE), "NAME${i + 1}") }
     }
 
     fun restore(wanted: Wanted): Wanted {
@@ -97,6 +100,9 @@ Shape: {"names": [<text>]}""", "Question: $goal", Shape.all("names" to Shape.TEX
 
     private companion object {
         val CAPITALS = Regex("\\p{Lu}[\\p{L}\\p{N}]*(?: \\p{Lu}[\\p{L}\\p{N}]*)*")
+        /** How a question can begin. Any other first word may be a name. */
+        val FIRST = Regex("^(?:What|Which|Who|Whose|When|Where|Why|How|Is|Are|Was|Were|Do|Does|Did|Has|Have|Can|Could|Will|Would|Should|Show|List|Find|Tell|Give|Get|Look|Check|Count|Search|Any|All|The|My|I|In|On|At|For|From|Of|Please|Today|Tomorrow|Yesterday|This|Next|Last|" +
+            "Có|Cho|Hôm|Ngày|Tuần|Tháng|Khi|Lúc|Ai|Tôi|Mình|Em|Bao|Mấy|Xem|Tìm|Kiểm|Liệt|Danh|Lớp|Lịch|Sáng|Chiều|Tối|Mai|Trong|Những|Các|Số)(?![\\p{L}\\p{N}]) ?")
         val COMMON = Regex("I|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December")
         val OTHER = Regex("\\S+@\\S+|\\+?\\d[\\d .-]{6,}\\d")
     }

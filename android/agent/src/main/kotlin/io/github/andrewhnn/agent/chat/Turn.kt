@@ -24,6 +24,9 @@ data class Turn(
     val done: Boolean = false,
     val work: Work? = null,
 ) {
+    /** Something came of it. One that was stopped or failed before that tells nobody anything, and Gemini may never have seen it. */
+    val answered get() = done && (work != null || text.isNotEmpty())
+
     fun json(): JSONObject = JSONObject().put("id", id).put("asked", asked).put("text", text).put("trouble", trouble).put("done", done)
         .put("work", work?.let { Entry(id, it).json() })
 
@@ -71,6 +74,11 @@ data class Talks(val all: List<Talk> = emptyList()) {
 
     /** Changes the turn [id], in whichever chat it is. */
     fun change(id: Long, how: (Turn) -> Turn) = each { t -> if (t.turns.none { it.id == id }) t else t.copy(turns = t.turns.map { if (it.id == id) how(it) else it }) }
+    /** Says so where Agent's watching for one of the [goals] ended with Agent itself. Only the newest turn for a goal can be the one that still watched. */
+    fun unwatched(goals: Collection<String>): Talks = goals.fold(this) { talks, goal ->
+        val turn = talks.all.flatMap { it.turns }.filter { it.work?.goal == goal }.maxByOrNull { it.id }
+        if (turn?.work?.outcome !is Outcome.Answer) talks else talks.change(turn.id) { it.copy(work = it.work?.copy(outcome = Outcome.Failed("Agent was closed, so it stopped watching. Ask again to go on."))) }
+    }
     fun each(how: (Talk) -> Talk) = Talks(all.map(how))
 
     /** Adds [turn] to the chat [talk], which begins with it when it is new, or puts it in the place of the one with its id. */
@@ -90,8 +98,12 @@ data class Talks(val all: List<Talk> = emptyList()) {
 
     /** Takes in what was done before there were chats, each as one of its own. An entry was made when its request had ended, so its turn is older. */
     fun join(entries: List<Entry>): Talks {
-        val turns = all.flatMap { it.turns }
-        val alone = entries.filter { e -> turns.none { it.id <= e.time && (it.work?.goal ?: it.asked) == e.work.goal } }.map { e ->
+        // Each turn stands for one entry, which was made when it ended.
+        val turns = all.flatMap { it.turns }.toMutableList()
+        val alone = entries.sortedBy { it.time }.filter { e ->
+            val turn = turns.filter { it.id <= e.time && e.time - it.id <= LONGEST_MS && (it.work?.goal ?: it.asked) == e.work.goal }.maxByOrNull { it.id }
+            turn == null || !turns.remove(turn)
+        }.map { e ->
             // Only Gemini's answers in the chat were kept with their Markdown and without an app.
             val gemini = e.work.run { markdown && app.isEmpty() && steps.isEmpty() }
             Talk(e.time, listOf(Turn(e.time, e.work.goal, if (gemini) e.work.outcome?.text.orEmpty() else "", done = true, work = e.work.takeUnless { gemini })), touched = e.time)
@@ -108,12 +120,14 @@ data class Talks(val all: List<Talk> = emptyList()) {
     fun json(): JSONObject = JSONObject().put("talks", JSONArray(all.map { it.json() }))
 
     companion object {
+        /** A finished task waits for the user for up to 2 hours. */
+        private const val LONGEST_MS = 3 * 60 * 60_000L
         private const val MOST = 200
         private const val ALL = 400
 
         /** Also reads the files from before: the one with a session in use and earlier ones, and the one with a single chat. */
         fun of(o: JSONObject): Talks {
-            fun list(name: String) = o.optJSONArray(name)?.let { a -> List(a.length()) { Talk.of(a.getJSONObject(it)) } }.orEmpty()
+            fun list(name: String) = o.optJSONArray(name)?.let { a -> List(a.length()) { runCatching { Talk.of(a.getJSONObject(it)) }.getOrNull() }.filterNotNull() }.orEmpty()
             val all = if (o.has("turns")) listOf(Talk.of(o)) else listOfNotNull(o.optJSONObject("now")?.let(Talk::of)) + list("earlier") + list("talks")
             return Talks(all.filter { it.turns.isNotEmpty() })
         }

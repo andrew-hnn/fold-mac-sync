@@ -23,6 +23,8 @@ object Recollect {
     fun asks(goal: String, today: LocalDate = LocalDate.now()): Boolean {
         val said = Past.plain(goal)
         if (ELSE.containsMatchIn(said)) return false
+        // "The clinic I saw yesterday that said I should call" is still about the screen.
+        if (ADVICE.containsMatchIn(said) && !(THAT.containsMatchIn(said) && Past.of(goal, today) != null)) return false
         if (SHOT.containsMatchIn(said) || DID.containsMatchIn(said) || THAT.containsMatchIn(said) || VUA.containsMatchIn(said)) return true
         val past = Past.of(goal, today)
         val before = BEFORE.containsMatchIn(said) || past != null && past.last < today
@@ -100,8 +102,9 @@ object Recollect {
     private val READ = Past.words("(?<!cho )$ME (?:có )?(?:xem|đọc) (?:gì|những gì|cái gì)")
     private val BEFORE = Past.words(AGO)
     /** Something is to be done, or it is about how things work. */
-    private val ELSE = Past.words("how (?:do|to|can|does)|why|should|take (?:a|an|another)|send|share|delete|remove|edit|crop|record|remind|brightness|resolution|" +
-        "làm sao|làm thế nào|tại sao|vì sao|cách(?! đây)|chụp (?:một|cho|giúp|đi)|gửi|chia sẻ|xoá|xóa|sửa|nhắc|quay|độ sáng")
+    private val ELSE = Past.words("how (?:do|to|can|does)|take (?:a|an|another)|send|share|delete|remove|edit|crop|record|remind|brightness|resolution|" +
+        "làm sao|làm thế nào|cách(?! đây)|chụp (?:một|cho|giúp|đi)|gửi|chia sẻ|xoá|xóa|sửa|nhắc|quay|độ sáng")
+    private val ADVICE = Past.words("why|should|tại sao|vì sao")
     private val SIGNS = Past.words("(?:$SHOTS)|(?:on|in|from) (?:my|the) screen|(?:trên )?màn hình|$AGO|(?:did|have|had|was) i|(?:i|i've|i'd) (?:just |was |have |had |last )*(?:$SEEN)|$SEEN|open|visit|$ME (?:đã |vừa |mới |có )*(?:xem|thấy|đọc|mở)|xem|thấy|đọc|mở")
     private val NOISE = Past.words("page|pages|website|site|app|thing|things|something|anything|again|remember|called|tell|give|about|with|had|have|been|there|just|last|said|say|please|recently|đã|vừa|mới|trang|cái|những|các|gì|nhỉ|vậy|thế|lúc|hồi|hôm|đó|kia|mà|với|về|nói|nhớ|lại")
     private val KINDS = Past.words("address|name|price|cost|number|code|link|time|place|text|article|địa chỉ|tên|giá|số|mã|link|giờ|chỗ|bài|bài viết")

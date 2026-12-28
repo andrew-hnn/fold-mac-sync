@@ -37,6 +37,9 @@ class Past private constructor(val first: LocalDate, val last: LocalDate, val re
         fun plain(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFC).lowercase().replace('’', '\'').replace(Regex("\\s+"), " ").trim()
         fun words(any: String) = Regex("(?<![\\p{L}\\p{N}])(?:$any)(?![\\p{L}\\p{N}])")
 
+        /** The article, and not the name An. */
+        const val AN = "an(?= (?!(?:in|on|at|and|or|about|of|if|is|ở|hôm)(?![\\p{L}]))[aeiou])"
+
         private fun find(said: String, today: LocalDate): Pair<IntRange, Pair<LocalDate, LocalDate>>? =
             WAYS.firstNotNullOfOrNull { (words, days) ->
                 // A date that doesn't exist, such as 45/3, is no date.
@@ -88,7 +91,7 @@ class Past private constructor(val first: LocalDate, val last: LocalDate, val re
             // The day comes first, as everywhere in Agent.
             words("(\\d{1,2})[/.-](\\d{1,2})[/.-]($YEAR|\\d\\d)") to { g, t -> day(date(g[1], g[2].toInt(), g[3], t)) },
             words("(\\d{1,2})/(\\d{1,2})(?!/)") to { g, t -> day(date(g[1], g[2].toInt(), "", t)) },
-            words("(\\d{1,2}) tháng (\\d{1,2})(?:(?:,? năm |/| )($YEAR))?") to { g, t -> day(date(g[1], g[2].toInt(), g[3], t)) },
+            words("(\\d{1,2}) tháng (\\d{1,2})(?:(?:,? năm |/|,? )($YEAR))?") to { g, t -> day(date(g[1], g[2].toInt(), g[3], t)) },
             words("($MONTH) (\\d{1,2})(?:st|nd|rd|th)?(?![/:])(?:,? ($YEAR))?") to { g, t -> day(date(g[2], number(g[1]), g[3], t)) },
             words("(\\d{1,2})(?:st|nd|rd|th)? (?:of )?($MONTH)(?:,? ($YEAR))?") to { g, t -> day(date(g[1], number(g[2]), g[3], t)) },
             words("(?:the )?day before yesterday|hôm kia") to { _, t -> day(t.minusDays(2)) },
@@ -96,6 +99,9 @@ class Past private constructor(val first: LocalDate, val last: LocalDate, val re
             words("today(?:'s)?|tonight|this (?:morning|afternoon|evening)|hôm nay|(?:tối|sáng|trưa|chiều) nay") to { _, t -> day(t) },
             // "thứ ba tuần trước" is a Tuesday, not three weeks ago.
             words("($WEEKDAY) (?:of )?(?:last week|tuần (?:trước|rồi|vừa rồi))") to { g, t -> day(weekday(g[1], true, t)) },
+            words("(?:the )?(?:last|past) $N days|$N ngày (?:qua|gần đây|vừa qua)") to { g, t -> t.minusDays(ago(g[1].ifEmpty { g[2] })) to t },
+            words("(?:the )?(?:last|past) $N weeks|$N tuần (?:qua|gần đây|vừa qua)") to { g, t -> t.minusWeeks(ago(g[1].ifEmpty { g[2] })) to t },
+            words("(?:the )?past week") to { _, t -> t.minusDays(7) to t },
             words("$N (?:days? ago|(?:ngày|hôm) trước)|cách đây $N ngày") to { g, t -> day(t.minusDays(ago(g[1].ifEmpty { g[2] }))) },
             words("$N (?:weeks? ago|tuần trước)") to { g, t -> week(t.minusWeeks(ago(g[1]))) },
             words("$N (?:months? ago|tháng trước)") to { g, t -> month(YearMonth.from(t).minusMonths(ago(g[1]))) },

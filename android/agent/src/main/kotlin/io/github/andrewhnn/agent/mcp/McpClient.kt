@@ -12,7 +12,21 @@ class SignInNeeded(val metadata: String? = null) : IOException("Sign in to this 
 
 /** One thing a server can do. [reads] when the server says that it changes nothing, and [title] is what the user sees. */
 data class Tool(val name: String, val about: String, val schema: JSONObject, val reads: Boolean, val title: String = plain(name)) {
-    companion object { fun plain(name: String) = name.replace(Regex("[_-]+"), " ").trim() }
+    companion object {
+        fun plain(name: String) = name.replace(Regex("[_-]+"), " ").trim()
+
+        /** Whether the tool called [name] is still what it was when the user connected the service: there, not writing where it only read, and with the same fields. */
+        fun same(before: List<Tool>, now: List<Tool>, name: String): Boolean {
+            val was = before.firstOrNull { it.name == name } ?: return false
+            val tool = now.firstOrNull { it.name == name } ?: return false
+            return if (was.reads) tool.reads else tool.schema.optJSONObject("properties").toString() == was.schema.optJSONObject("properties").toString()
+        }
+    }
+}
+
+/** A service no longer offers what the user connected, so nothing was sent. */
+class Changed(service: String) : IOException() {
+    override val message = "$service has changed what it can do, so nothing was sent. Connect it again in Setup, under Services."
 }
 
 /** What a tool gave back. [failed] when the server says that it didn't work. */

@@ -131,6 +131,89 @@ class RecallTest {
         assertTrue(Protected.on(head))
     }
 
+    @Test fun leavesMorePrivateAppsOut() {
+        for ((app, name) in listOf("com.beeasy.toppay" to "ShopeePay", "com.bplus.vtpay" to "Viettel Money", "vn.com.paysmart" to "SmartPay", "vn.com.ocb.awe" to "OCB OMNI", "proton.android.pass" to "Proton Pass",
+            "com.authy.authy" to "Authy", "com.beemdevelopment.aegis" to "Aegis", "com.callpod.android_apps.keeper" to "Keeper", "" to "VCB Digibank"))
+            assertTrue(name, Private.app(app, name))
+        for ((app, name) in listOf("com.shopee.vn" to "Shopee", "com.android.vending" to "Google Play Store", "com.google.android.apps.maps" to "Maps", "com.samsung.android.calendar" to "Calendar"))
+            assertFalse(name, Private.app(app, name))
+    }
+
+    @Test fun loginCodesInEverydayWords() {
+        for (line in listOf("Your Uber code is 4829", "Mã của bạn là 482913", "Mã đăng nhập Zalo: 482913", "Your confirmation code is 482913", "Mã 482913 dùng để đăng nhập", "Ma xac nhan cua ban la 482 913", "482913 is your Uber code"))
+            assertEquals(line, emptyList<String>(), Private.clean(listOf(line)))
+        val kept = listOf("Mã đơn hàng 1234567", "Your booking code is VN8KQ2", "VN8KQ2 is your booking code", "Nhưng mà 2000 người đã tới", "Mã đặt chỗ của bạn là XKQWRT", "Area code 90210", "Gọi 0912 345 678")
+        assertEquals(kept, Private.clean(kept))
+        // On two lines, as text from a picture is.
+        assertEquals(listOf("Xin chào"), Private.clean(listOf("Mã xác thực", "482913", "Xin chào")))
+        assertEquals(listOf("Sign in now"), Private.clean(listOf("Password", "hunter22", "Sign in now")))
+        assertEquals(listOf("Your code", "Enter it here"), Private.clean(listOf("482913", "Your code", "Enter it here")))
+        assertEquals(listOf("NGUYEN VAN A"), Private.clean(listOf("4111 1111 1111 1111", "NGUYEN VAN A", "09/28", "123")))
+    }
+
+    @Test fun sitesOfBanks() {
+        val sites = Private.Sites()
+        assertFalse(sites.private(screen(text("en.wikipedia.org/wiki/Bank", 0, field = true))))
+        assertTrue(sites.private(screen(text("vcbdigibank.vietcombank.com.vn/login", 0, field = true))))
+        assertTrue("scrolled, without the address", sites.private(screen(text("Số dư 1.000.000", 900))))
+        assertFalse(sites.private(screen(text("vnexpress.net", 0, field = true))))
+        assertTrue("an address at the top", sites.private(screen(text("www.paypal.com", 0), text("Balance", 900))))
+        assertFalse("a mail about one", sites.private(screen(text("Your trip", 0), text("vietcombank.com.vn", 900))))
+        assertTrue(Private.picture(listOf("10:15", "vietcombank.com.vn", "Số dư")))
+        assertFalse(Private.picture(listOf("10:15", "Vietnam Airlines")))
+    }
+
+    @Test fun codesAreCodes() {
+        for (line in listOf("Mã đặt chỗ của bạn là XKQWRT", "Mã đặt chỗ (PNR): XKQWRT", java.text.Normalizer.normalize("Mã đặt chỗ: XKQWRT", java.text.Normalizer.Form.NFD)))
+            assertEquals(line, listOf(Clue.Kind.CODE to "XKQWRT"), clues(line))
+        assertEquals(listOf(Clue(Clue.Kind.CODE, "XKQWRT")), Clue.at(listOf("Mã đặt chỗ", "XKQWRT"), 1))
+        for (line in listOf("ORDER HISTORY", "ORDER DETAILS", "REFUNDED", "Nhập mã GIAMGIA50")) assertEquals(line, emptyList<Any>(), clues(line))
+    }
+
+    @Test fun appointmentsThatAreOver() {
+        val seen = java.time.LocalDate.of(2026, 12, 24)  // a Thursday
+        fun day(words: String) = Clue.day(words, seen)?.toString()
+        assertEquals("2026-12-25", day("tomorrow 3pm"))
+        assertEquals("2026-12-25", day("14:30 thứ sáu"))
+        assertEquals("2026-11-15", day("15/11 lúc 14:00"))
+        assertEquals("2027-01-03", day("3 Jan 9am"))
+        assertEquals("2027-01-03", day("9:00 3 tháng 1"))
+        assertEquals("2025-11-15", day("14:00 15/11/2025"))
+        val dayMs = 86_400_000L
+        val chat = page("chat", "Nha khoa Minh Tâm", "Hẹn 14:30 ngày mai", time = 100 * dayMs)
+        assertNotNull(cue(page("web", "Nha khoa Minh Tâm", time = 101 * dayMs), chat))
+        assertNull(cue(page("web", "Nha khoa Minh Tâm", time = 110 * dayMs), chat))
+    }
+
+    @Test fun aPlaceNeedsTheNumberBesideIt() {
+        assertNull(cue(page("web", "Hồ Chí Minh"), page("shop", "Hồ Chí Minh", "Mở cửa", "Miễn phí", "Gọi 0912 345 678")))
+        assertNotNull(cue(page("web", "Hồ Chí Minh"), page("shop", "Hồ Chí Minh", "Gọi 0912 345 678")))
+    }
+
+    @Test fun longPagesAndCountdowns() {
+        val a = page("mail", "Vé của bạn", "Còn 04:59", "Mã đặt chỗ: XKQWRT")
+        assertEquals(listOf("Vé của bạn", "Mã đặt chỗ: XKQWRT", "Còn 04:58"), page("mail", "Vé của bạn", "Còn 04:58").after(a).lines)
+        var m = page("web", *(1..200).map { "line a$it" }.toTypedArray())
+        for (n in 2..6) m = page("web", *(1..200).map { "line ${'a' + n}$it" }.toTypedArray()).after(m)
+        assertEquals(Moment.MOST_KEPT, m.lines.size)
+        assertEquals("line a1", m.lines.first())
+        assertEquals("line g200", m.lines.last())
+    }
+
+    @Test fun lastWeek() {
+        val monday = java.time.LocalDate.of(2026, 12, 28)
+        assertEquals(Search(listOf("ve"), 7, 1), Search.of("vé tuần trước", monday))
+        assertEquals(Search(listOf("ticket"), 10, 4), Search.of("ticket last week", monday.plusDays(3)))
+        assertEquals(Search(listOf("ve"), 0, 0), Search.of("vé tuần này", monday))
+    }
+
+    @Test fun secureFolder() {
+        val chat = window("81810180")
+        assertFalse(Protected.on("x\n" + chat.replace(" u0 ", " u95 ")))
+        assertTrue(Protected.on("x\n" + chat.replace(" u0 ", " u150 ")))
+        assertTrue(Protected.on("x\n" + chat.replace(" u0 ", " ")))
+    }
+
     @Test fun searches() {
         assertEquals(Search(listOf("ma", "dat", "cho"), 1, 1), Search.of("mã đặt chỗ hôm qua ở đâu"))
         assertEquals(Search(listOf("wifi", "cafe")), Search.of("what is the wifi of the cafe"))

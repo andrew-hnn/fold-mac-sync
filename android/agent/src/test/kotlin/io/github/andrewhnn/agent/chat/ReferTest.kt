@@ -221,6 +221,38 @@ class ReferTest {
         assertTrue(Refer.spoken(listOf(listOf("turn it off")), listOf(saver), now)!!.sure)
     }
 
+    @Test fun `a lost not, or two hearings of one verb, changes nothing`() {
+        for (heard in listOf(listOf(listOf("turn it off"), listOf("don't turn it off")), listOf(listOf("tắt nó đi"), listOf("đừng tắt nó")), listOf(listOf("turn it up again", "turn it off again")), listOf(listOf("turn it off", "turn it off at ten"))))
+            assertNull("$heard", Refer.spoken(heard, listOf(saver), now)?.command)
+    }
+
+    @Test fun `it means nothing at the start of a chat`() {
+        for (s in listOf("turn it off again", "Turn that on", "tắt nó đi")) assertNotNull(s, Refer.nothing(s)?.answer)
+        for (s in listOf("turn off battery saver", "why is it hot?", "and tomorrow?")) assertNull(s, Refer.nothing(s))
+    }
+
+    @Test fun `an old question isn't answered by something new`() {
+        val asked = did("bike to school on Grab", "I need you: Which address?", "Grab")
+        assertNotNull(Refer.code("12 Lê Lợi", listOf(asked), { false }, { false }, { false }, asked.id + Refer.JUST_MS))
+        assertNull(Refer.code("best pho in District 1", listOf(asked), { false }, { false }, { false }, asked.id + Refer.JUST_MS + 1))
+    }
+
+    @Test fun `a question can be about a private answer without pointing at it`() {
+        val calendar = did("what do I have on Friday", "Fri 1 Jan, 14:00: Interview, Vincom").work!!
+        assertTrue(Refer.near("who's coming?", calendar))
+        assertTrue(Refer.echoes("how long does the interview last?", calendar))
+        // Friday is the user's own word.
+        assertFalse(Refer.near("why is the day after Thursday called Friday?", calendar))
+    }
+
+    @Test fun `a turn that nothing came of counts for nothing`() {
+        assertFalse(Turn(1, "who is it with?", trouble = "Stopped.", done = true).answered)
+        assertFalse(Turn(1, "who is it with?", reading = true).answered)
+        assertTrue(gemini("why?", "Because.").answered && saver.answered)
+        // Also after Android closed Agent while it was read.
+        assertFalse(Turn.of(JSONObject(Turn(1, "who is it with?", reading = true).json().toString())).answered)
+    }
+
     // Chats
 
     @Test fun `each call is a chat of its own, and what follows stays in it`() {
@@ -283,6 +315,23 @@ class ReferTest {
         assertEquals("**Because.**", talks.get(900)!!.turns.single().run { assertNull(work); text })
         assertTrue(talks.get(400)!!.turns.single().work!!.local)
         assertNotNull(talks.get(490))
+    }
+
+    @Test fun `the same request at another time is kept, and a damaged chat takes no other with it`() {
+        val day = 24 * 60 * 60_000L
+        val talks = Talks().add(Turn(500, "timer", done = true, work = Work("timer")), 1, 500).join(listOf(Entry(7 * day, Work("timer")), Entry(510, Work("timer"))))
+        assertEquals(listOf(7 * day, 1L), talks.all.map { it.id })
+        val file = talks.json().apply { getJSONArray("talks").put(1, JSONObject("""{"id":3}""")) }
+        assertEquals(listOf(7 * day), Talks.of(file).all.map { it.id })
+    }
+
+    @Test fun `a watch that ended with Agent says so, and only there`() {
+        fun watch(id: Long, outcome: Outcome) = Turn(id, "tell me", done = true, work = Work("watch", outcome = outcome))
+        val talks = Talks().add(watch(1, Outcome.Answer("Watching Grab for you.")), 1, 1).add(watch(5, Outcome.Answer("Watching Grab for you.")), 5, 5)
+        val after = talks.unwatched(listOf("watch", "another"))
+        assertTrue(after.get(5)!!.turns[0].work!!.outcome is Outcome.Failed)
+        assertEquals(talks.get(1), after.get(1))
+        assertEquals(after, after.unwatched(listOf("watch")))
     }
 
     @Test fun `the oldest chats go first`() {

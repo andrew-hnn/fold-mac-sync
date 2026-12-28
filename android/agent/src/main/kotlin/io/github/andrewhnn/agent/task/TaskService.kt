@@ -25,6 +25,7 @@ import io.github.andrewhnn.agent.Profile
 import io.github.andrewhnn.agent.Speech
 import io.github.andrewhnn.agent.Translate
 import io.github.andrewhnn.agent.mcp.Change
+import io.github.andrewhnn.agent.mcp.Changed
 import io.github.andrewhnn.agent.mcp.Finder
 import io.github.andrewhnn.agent.mcp.Names
 import io.github.andrewhnn.agent.mcp.Services
@@ -80,6 +81,8 @@ class TaskService : Service() {
     @Volatile private var waiting = false
     /** The user tapped Stop, and [Work] may belong to the next task. */
     @Volatile private var stopped = false
+    /** How many changes in a service went out so far, because stopping doesn't take them back. */
+    @Volatile private var sent: String? = null
     /** The user swiped the notification away. */
     @Volatile private var dismissed = false
     private val answers = Channel<Boolean>(Channel.CONFLATED)
@@ -107,7 +110,7 @@ class TaskService : Service() {
                 stopped = true
                 tools?.stop()
                 // Stopping while the finished app waits doesn't undo its result.
-                Work.update { it.copy(outcome = it.outcome?.takeIf { _ -> it.parked } ?: Outcome.STOPPED, ask = null, parked = false) }
+                Work.update { it.copy(outcome = it.outcome?.takeIf { _ -> it.parked } ?: Outcome.STOPPED, ask = null, parked = false, steps = it.steps + listOfNotNull(sent)) }
             }
             stopSelf()
             return START_NOT_STICKY
@@ -131,7 +134,7 @@ class TaskService : Service() {
         // A finished app that waits on the hidden display makes room: the new task can be the answer to its question.
         val old = job?.takeIf { waiting || ended }
         val fresh = job == null || old != null
-        if (fresh) { waiting = false; ended = false; dismissed = false; Work.update { Work(goal, local = intent?.getBooleanExtra(LOCAL, false) ?: false) } }
+        if (fresh) { waiting = false; ended = false; dismissed = false; Work.update { Work(goal, local = intent?.getBooleanExtra(LOCAL, false) ?: false, began = System.nanoTime()) } }
         startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         if (!fresh) return START_NOT_STICKY
         while (opened.tryReceive().isSuccess) { /* A tap on Open was for the last task. */ }
@@ -142,6 +145,7 @@ class TaskService : Service() {
         quiet = intent?.getBooleanExtra(QUIET, false) ?: false
         fallback = intent?.getBooleanExtra(FALLBACK, false) ?: false
         handing = false
+        sent = null
         val saved = intent?.getStringExtra(PAGES)
         val words = intent?.getStringExtra(WORDS)
         val clips = intent?.getBooleanExtra(CLIPS, false) ?: false
@@ -224,13 +228,18 @@ class TaskService : Service() {
         var loaded = lazy { Gemma.openNpu(this, small = true) }
         val ask = Ask { rules, situation, shape -> check(!stopped); Gemma.decide(loaded.value.engine, rules, situation, shape) }
         val close = { if (loaded.isInitialized()) loaded.value.engine.close() }
+        var asked = fitting[0]
         try {
+            if (fitting.none { it.connected }) throw SignInNeeded()
             if (!Gemma.npuReady(this)) return "Reading what ${fitting[0].name} says needs Gemma, which isn't on this phone."
+            var out: io.github.andrewhnn.agent.mcp.Service? = null
             for (service in fitting) {
+                if (!service.connected) { out = out ?: service; continue }
+                asked = service
                 step("Asking ${service.name}")
-                val lookup = Services.lookup(this, service, ask, ::say)
+                val lookup = Services.lookup(this, service, ask, ::say, { stopped })
                 // Gemma isn't needed any more after the user's yes, which can take a while.
-                val change = if (service.changes) Services.change(this, service, ask, { text -> close(); loaded = lazy { Gemma.openNpu(this, small = true) }; runBlocking(task) { confirm(text) } }, ::say) else null
+                val change = if (service.changes) Services.change(this, service, ask, { text -> close(); loaded = lazy { Gemma.openNpu(this, small = true) }; runBlocking(task) { confirm(text) } }, ::say, { stopped }) { i, all -> sent = "$i of $all changes had been sent by then" } else null
                 val ways = listOf(lookup::answer) + listOfNotNull(change).map { it::make }
                 for (way in if (Change.question(goal)) ways else ways.reversed()) way(goal)?.let { return it }
                 if (!service.gemini || Work.now.value.local || !Agy.signedIn(this) || stopped) continue
@@ -241,7 +250,7 @@ class TaskService : Service() {
                 loaded = lazy { Gemma.openNpu(this, small = true) }
                 step("Gemini looks for the right request")
                 val client = Services.client(this, service).apply { start() }
-                val finder = Finder(service.tools) { tool, arguments -> client.call(tool, arguments) }
+                val finder = Finder(service.tools) { tool, arguments -> check(!stopped); client.call(tool, arguments) }
                 val r = McpServer(finder).use { server ->
                     Agy.withPhone(this, server.url, server.token) { check(!stopped); Agy.run(this, 120, "-p", Finder.prompt(service.name, names.hidden, "${Plan.now()}, ${java.time.OffsetDateTime.now().offset}"), "--output-format", "json", "--model", AGY_MODEL) { agy = it } }
                 }
@@ -250,11 +259,12 @@ class TaskService : Service() {
                 step("Asking ${service.name}")
                 return lookup.run(goal, names.restore(wanted))
             }
+            out?.let { asked = it; throw SignInNeeded() }
             // Another way can still fit, such as the calendar. A question for the service by name is only for it.
             val named = fitting.firstOrNull { Topics.fit(goal, it.name, "") } ?: return null.also { Work.update { it.copy(app = "") } }
             return "Answer: ${named.name} has nothing ready that fits." +
                 if (!named.changes && Change.offered(named.tools).isNotEmpty()) " For a change, turn on \"Let Agent change things\" for it in Setup, under Services." else ""
-        } catch (e: SignInNeeded) { return "Sign in to ${fitting[0].name} again, in Setup under Services." } finally { close() }
+        } catch (e: SignInNeeded) { return "Sign in to ${asked.name} again, in Setup under Services." } catch (e: Changed) { return e.message } finally { close() }
     }
 
     /** Answers a question about what was on the screen, from what Agent remembers of it. That stays on the phone. Null for any other goal. */
@@ -326,14 +336,14 @@ class TaskService : Service() {
         if (Watch.asked(goal) || !Gemma.npuReady(this) || Phone.problem() != null) return null
         val app = Actions.appIn(this, goal)?.second
         return Phone.use(this) { phone ->
-            val functions = try { Functions(phone.functions(), !quiet, phone::call) } catch (e: Exception) { say("${e.message}"); return@use null }
+            val functions = try { Functions(phone.functions(), !quiet) { a, b, c -> check(!stopped); phone.call(a, b, c) } } catch (e: Exception) { say("${e.message}"); return@use null }
             if (FunctionMatch.choose(goal, FunctionRoute.offers(functions, app, learned), app != null, learned::trust) == FunctionMatch.Choice.Screen) return@use null
             Work.update { it.copy(route = Route.FUNCTION) }
             step("Looking for a way without the screen")
             // Only loaded for a question.
             val loaded = lazy { Gemma.openNpu(this, small = true) }
             try {
-                FunctionRoute(functions, { rules, situation, shape -> Gemma.decide(loaded.value.engine, rules, situation, shape) }, ::confirm, ::say, learned).run(goal, app, ::label)
+                FunctionRoute(functions, { rules, situation, shape -> check(!stopped); Gemma.decide(loaded.value.engine, rules, situation, shape) }, ::confirm, ::say, learned).run(goal, app, ::label)
             } finally { if (loaded.isInitialized()) loaded.value.engine.close() }
         }
     }
@@ -553,7 +563,7 @@ class TaskService : Service() {
         val (label, packageName) = Actions.appFor(this, goal) ?: return "Name the app in your request, for example \"trên Grab\"."
         Phone.problem()?.let { return it }
         // Whoever started it.
-        if (Work.now.value.local || Actions.personal(this, packageName) || here(this, goal)) return "What $label shows stays on this phone, so Gemini doesn't work in it."
+        if (here(this, goal) || !Actions.open(this, packageName)) return "What $label shows stays on this phone, so Gemini doesn't work in it."
         if (!Agy.signedIn(this)) return "Sign in to Gemini in Agent first."
         // So that Gemini only gets the lines that fit. The model is gone again before agy starts.
         if (Profile.unsorted(this) && Gemma.npuReady(this)) runCatching {

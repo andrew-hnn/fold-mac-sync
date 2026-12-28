@@ -27,31 +27,38 @@ import kotlin.coroutines.resumeWithException
 object Screenshots {
     const val PERMISSION = Manifest.permission.READ_MEDIA_IMAGES
     fun allowed(ctx: Context) = ctx.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED
+    fun on(ctx: Context) = Memory.wantsPictures(ctx) && allowed(ctx)
 
     private class Picture(val uri: String, val time: Long, val name: String)
     private val lock = Mutex()
 
     /** Reads the pictures that are new, the newest first, and forgets those that were deleted. Does nothing while it runs already. */
     suspend fun scan(ctx: Context, onRead: () -> Unit = {}) {
-        if (!allowed(ctx) || !lock.tryLock()) return
+        if (!on(ctx) || !lock.tryLock()) return
         try {
             withContext(Dispatchers.IO) {
                 val memory = Memory.of(ctx)
                 val there = list(ctx) ?: return@withContext
                 val known = memory.pictures()
                 (known - there.map { it.uri }.toSet()).takeIf { it.isNotEmpty() }?.let(memory::forgetPictures)
-                val new = there.filter { it.uri !in known }
+                // Samsung puts the app in the name, so a picture of a private app isn't even opened.
+                fun open(p: Picture) = Moment.app(p.name).let { name -> !Private.app("", name) && Memory.leftOut(ctx).none { plain(Memory.name(ctx, it)) == plain(name) } }
+                val new = there.filter { it.uri !in known && open(it) }
                 if (new.isEmpty()) return@withContext
                 TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).use { reader ->
                     for (p in new) {
                         currentCoroutineContext().ensureActive()
+                        val stamp = memory.stamp
+                        if (!on(ctx)) return@withContext
                         if (ctx.getSystemService(PowerManager::class.java).currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE) return@withContext
                         val text = try {
                             val image = InputImage.fromFilePath(ctx, Uri.parse(p.uri))
                             suspendCancellableCoroutine<Text> { c -> reader.process(image).addOnSuccessListener { c.resume(it) }.addOnFailureListener { c.resumeWithException(it) } }
                         } catch (e: java.io.IOException) { Log.w("AgentRecall", "A screenshot can't be opened"); continue }
                         catch (e: com.google.mlkit.common.MlKitException) { Log.w("AgentRecall", "A screenshot can't be read, code ${e.errorCode}"); continue }
-                        memory.keep(Moment.of(p.uri, Moment.app(p.name), p.time, text.textBlocks.flatMap { b -> b.lines.map { it.text } }))
+                        val lines = text.textBlocks.flatMap { b -> b.lines.map { it.text } }
+                        if (Private.picture(lines)) { memory.skip(p.uri); continue }
+                        memory.keep(Moment.of(p.uri, Moment.app(p.name), p.time, lines), stamp) { on(ctx) && open(p) }
                         onRead()
                     }
                 }
