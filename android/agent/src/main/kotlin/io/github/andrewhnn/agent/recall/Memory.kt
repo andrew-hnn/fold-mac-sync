@@ -43,8 +43,10 @@ class Memory private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "memory.d
      */
     fun keep(m: Moment, stamp: Int, allowed: () -> Boolean): Moment? = change { db ->
         if (stamp != forgets.get() || !allowed()) return@change null
-        val before = if (m.picture != null) null else read(db.rawQuery("SELECT * FROM moment WHERE picture IS NULL AND app = ? ORDER BY time DESC LIMIT 1", arrayOf(m.app))).firstOrNull()
-        val now = if (before != null && m.continues(before)) m.after(before) else m
+        val last = if (m.picture != null) emptyList() else read(db.rawQuery("SELECT * FROM moment WHERE picture IS NULL AND app = ? ORDER BY time DESC LIMIT 5", arrayOf(m.app)))
+        // The title bar of a page that was loading can be older, when another tab was read meanwhile.
+        val before = last.firstOrNull()?.takeIf(m::continues) ?: last.firstOrNull(m::completes)
+        val now = if (before != null) m.after(before) else m
         if (now.id != 0L && now.lines == before?.lines) return@change before
         val row = ContentValues().apply {
             put("time", now.time); put("app", now.app); put("label", now.label); put("title", now.title); put("text", now.lines.joinToString("\n")); put("picture", now.picture)
