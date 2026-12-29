@@ -22,6 +22,7 @@ import io.github.andrewhnn.agent.Hearing
 import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.MainActivity
 import io.github.andrewhnn.agent.Profile
+import io.github.andrewhnn.agent.Players
 import io.github.andrewhnn.agent.Speech
 import io.github.andrewhnn.agent.Translate
 import io.github.andrewhnn.agent.mcp.Change
@@ -153,7 +154,7 @@ class TaskService : Service() {
         job = scope.launch {
             // It closes its app first.
             old?.join()
-            val result = try { if (clips) "Done.".also { hear() } else if (words != null) "Done.".also { translate(words) } else if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else bySetting(goal) ?: byMemory(goal) ?: byService(goal, coroutineContext.job) ?: byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
+            val result = try { if (clips) "Done.".also { hear() } else if (words != null) "Done.".also { translate(words) } else if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else bySetting(goal) ?: byMusic(goal) ?: byMemory(goal) ?: byService(goal, coroutineContext.job) ?: byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
             if (stopped) return@launch // Another task can be running by now.
             say(result)
             Work.update { it.copy(outcome = Outcome.of(result), ask = null) }
@@ -215,6 +216,9 @@ class TaskService : Service() {
         Phone.problem()?.let { return it }
         return Actions.set(this, command)?.let { "Answer: $it." }
     }
+
+    /** Plays something or steers the player that runs. The card does that itself, so this is for phone tests. */
+    private suspend fun byMusic(goal: String): String? = Players.run(this, Commands.match(goal, Actions.apps(this)) ?: return null)?.let { "Answer: ${it.text}" }
 
     /**
      * Answers a question from one of the user's services. Gemma, on the phone, chooses the look-up and reads the result. Where the service has

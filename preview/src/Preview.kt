@@ -101,5 +101,11 @@ fun main() {
   p("trouble") { Call(emptyList(), Asking.Trouble(ride, "Start Shizuku first", "It lets me work inside other apps, and it stops when the phone restarts.", "Open Shizuku", Missing.SHIZUKU)) }
   p("pick") { Box(Modifier.fillMaxSize()) { App(); Rising(false, {}) { Melting(false) { PickCard(Picked("Họp nhóm thứ Sáu lúc 15:00 ở Highlands Phạm Ngọc Thạch", event = "Friday, 15:00", place = "Highlands Phạm Ngọc Thạch"), none<PickActions>(), Modifier.padding(20.dp)) } } } }
   p("pickown") { Box(Modifier.fillMaxSize()) { App(); Rising(false, {}) { Melting(true) { PickCard(Picked("em xin nghỉ hôm nay", own = true, ways = listOf("More polite","Shorter","Fix mistakes"), way = "More polite", working = true), none<PickActions>(), Modifier.padding(20.dp)) } } } }
+  p("bigsetup", big = 1.6f, w = 340) { Page { SetupPage(set, sa, {}, {}) } }
+  p("bigpart", big = 1.6f, w = 340) { Page { SetupPartPage(SetupPart.APPS, set.copy(players = listOf("Cider", "Spotify")), sa, {}) } }
+  p("bigcard", big = 1.6f, w = 340) { Call(emptyList(), Asking.Task(ride, "Grab", first = true)) }
+  p("biglisten", big = 1.6f, w = 340) { Call(emptyList(), Asking.Listening(.7f)) }
+  p("bigtrouble", big = 1.6f, w = 340) { Call(emptyList(), Asking.Trouble(ride, "Start Shizuku first", "It lets me work inside other apps, and it stops when the phone restarts.", "Open Shizuku", Missing.SHIZUKU)) }
+  p("land", h = 360, w = 800) { Call(emptyList(), Asking.Task(ride, "Grab", first = true)) }
   println("ok")
 }

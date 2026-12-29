@@ -27,6 +27,25 @@ object Ears {
         return null
     }
 
+    /**
+     * What to do with music that one recogniser [found], after all of them [heard] it. When one caught a time or a second wish, its words count, and they
+     * are no simple command. When two would play different things, one of them wrote a name in the wrong language, so nothing plays until Gemma or the user has said which.
+     */
+    fun music(found: Heard, heard: List<List<String>>, apps: Collection<String>): Heard {
+        heard.mapNotNull { it.firstOrNull() }.firstOrNull(Music::later)?.let { return Heard(it, null, whole = true) }
+        val names = heard.mapNotNull { texts -> texts.firstNotNullOfOrNull { Commands.match(it, apps) as? Command.Play } }.distinctBy { Commands.plain(it.what) to it.on }
+        fun vague(command: Command?) = command == Command.Control(Media.RESUME) || command is Command.Play && command.what.isEmpty() && command.on == null
+        // The recogniser of the other language drops a name that it doesn't know, and "play" is left.
+        val named = names.filterNot(::vague)
+        val unsure = Heard(found.text, null)
+        if (named.size > 1) return unsure
+        if (vague(found.command)) {
+            named.singleOrNull()?.let { name -> return Heard(heard.firstNotNullOf { texts -> texts.firstOrNull { Commands.match(it, apps) == name } }, name) }
+            return if (heard.any { t -> (t.firstOrNull() ?: "").split(' ').size > found.text.split(' ').size + 1 && t.none { vague(Commands.match(it, apps)) } }) unsure else found
+        }
+        return if (found.command !is Command.Play && named.isNotEmpty()) unsure else found
+    }
+
     /** Whether [text] has a time, a condition or a second wish next to the name of a setting. */
     fun more(text: String) = Words.now.more(Commands.normalize(text))
     /** "Bluetooth off" typed is a wish. Spoken, it can be all that is left of a question. */

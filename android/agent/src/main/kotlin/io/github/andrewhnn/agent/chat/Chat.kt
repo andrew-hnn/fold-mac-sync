@@ -225,8 +225,9 @@ object Chat {
         if (command is Command.Set && Phone.problem() != null) return false
         // To its end, so that the chat never says "Stopped." about something that was done.
         return withContext(NonCancellable) {
-            val answer = (if (command is Command.Set) Actions.set(ctx, command) else Actions.run(ctx, command)) ?: return@withContext false
-            did(ctx, talk, asked, Work(goal, outcome = Outcome.Answer(answer)), id)
+            val answer = Actions.carryOut(ctx, command) ?: return@withContext false
+            did(ctx, talk, asked, Work(goal, outcome = Outcome.Answer(answer.text)), id)
+            if (answer.quiet) Voice.silence()
             true
         }
     }

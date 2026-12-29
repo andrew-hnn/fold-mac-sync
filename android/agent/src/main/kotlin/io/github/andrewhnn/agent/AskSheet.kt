@@ -117,7 +117,7 @@ private class Asker(
      * Whether Agent knows what to do with [text]: it names an app, is a question that Agent answers itself, or one for the web. "Turn on TikTok pin" doesn't
      * count, because that is how a recogniser hears a setting in the other language.
      */
-    private fun clear(text: String, turns: List<Turn>) = searching || !SWITCHES.containsMatchIn(text) && (Web.asked(text) || Web.needs(text) || turns.isNotEmpty() && Refer.leans(text) || Actions.appIn(ctx, text) != null || TaskService.own(ctx, text) || TaskService.choices(ctx, text) != null || Plan.saysRide(text) || Watch.asked(text))
+    private fun clear(text: String, turns: List<Turn>) = searching || !SWITCHES.containsMatchIn(text) && Commands.match(text, emptyList()).let { it !is Command.Play && it !is Command.Control } && (Web.asked(text) || Web.needs(text) || turns.isNotEmpty() && Refer.leans(text) || Actions.appIn(ctx, text) != null || TaskService.own(ctx, text) || TaskService.choices(ctx, text) != null || Plan.saysRide(text) || Watch.asked(text))
 
     override fun send(text: String, web: Boolean) {
         Voice.typed()
@@ -165,9 +165,9 @@ private class Asker(
             askPermission?.invoke(Manifest.permission.READ_CONTACTS) { run { call(text, command) } } ?: open(MainActivity.CHAT, now(text))
             return
         }
-        val did = Actions.run(ctx, command)
+        val did = Actions.carryOut(ctx, command)
         when {
-            did != null -> done(text, did, opened = command is Command.OpenApp)
+            did != null -> done(text, did.text, did.opened, did.quiet)
             command is Command.Call -> call(text, command)
             else -> task(text)
         }
@@ -179,11 +179,12 @@ private class Asker(
         else trouble(text, Missing.PERSON, "I can’t see your contacts", "Allow contacts for Agent in Setup, so it knows who to call.", "Try again")
     }
 
-    private suspend fun done(text: String, did: String, opened: Boolean = false) {
+    private suspend fun done(text: String, did: String, opened: Boolean = false, quiet: Boolean = false) {
         val own = asked(text)
         Chat.did(ctx.applicationContext, talk, own, Work(text, outcome = Outcome.Answer(did), local = request.local))
         // What was opened is behind this card.
-        if (opened) { Voice.silence(); onClose() } else rest()
+        if (opened || quiet) Voice.silence()
+        if (opened) onClose() else rest()
     }
 
     /** The user's own words for [text]. One that they corrected is their own. */

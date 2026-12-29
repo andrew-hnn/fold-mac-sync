@@ -164,6 +164,21 @@ words that say nothing go, and what is left has to be in a file: "turn on tiết
 that still goes to the model. In Setup the user chooses the languages they speak, and adds their own names for settings (`Speaking`). Each
 language is one more recogniser that hears every spoken setting, and its file is used for typed requests too.
 
+## Music
+Simple commands play something new or steer the player that runs, in Vietnamese, English or both (`Music`), without a model:
+- "Play X" goes to the usual player, which the user can change in Setup, or to the app that the request names. Cider is the default when it's installed, because it starts out of sight:
+  Agent calls its app function `playMusic` through Shizuku, and Cider answers with a sentence about what it plays. It looks for a playlist among the user's own first. Any other player, and Cider without
+  Shizuku, gets Android's request to search and play (`MEDIA_PLAY_FROM_SEARCH`) and comes to the front. Agent then only says what it asked for, because the app doesn't answer.
+  Behind the lock screen, or once the user has left Agent (`Front`), Android would block that without a word, so Agent says so instead.
+- "Play music" goes on in the usual player, or starts it. "Resume" goes on with what was heard last, also when that was a video.
+- Pause, resume, next and previous are the keys of a headset, which Android gives to the player that was heard last. Agent looks whether it worked before it says so.
+- "What's playing" reads Android's list of players through Shizuku (`Session`), never the work profile's, and never into the log. The volume is that of music and videos. Android 17 can ignore a change from an app without
+  a visible page, so Agent reads it again and then lets the shell set it.
+
+A request with a time, a condition or a second wish ("play lofi for 30 minutes", "and turn off the lights") isn't half done: it goes on as before. "Mở" and "bật" open many things, so with them the
+request has to name a kind of music or a music app. Every recogniser hears a spoken name. When two of them would play different things, Gemma listens too, or the card asks.
+What was started, paused or made louder isn't read aloud. Not on a phone yet.
+
 ## Working inside other apps
 `task/` gives Gemma a goal and no steps for the app. Each round it gets the goal, its last actions and the current screen as a
 numbered list, and chooses one action. It also says what it expects to see, so a wrong turn shows up in the next round.

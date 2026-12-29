@@ -43,6 +43,9 @@ data class Setup(
     val reader: Int = 0,
     /** The volume is at zero, so a sample can't be heard. */
     val silent: Boolean = false,
+    /** The apps that play music on request, and which of them is the usual one. */
+    val players: List<String> = emptyList(),
+    val player: Int = 0,
     val voice: Boolean? = null,
     /** How the download of the voice stands, empty when there is none. */
     val voiceNews: String = "",
@@ -73,6 +76,7 @@ interface SetupActions {
     fun words()
     fun aloud(choice: Int)
     fun reader(choice: Int)
+    fun player(choice: Int)
     fun voice()
     fun screenControl()
     fun hidden(on: Boolean)
@@ -203,14 +207,21 @@ fun SetupPartPage(part: SetupPart, setup: Setup, on: SetupActions, onBack: () ->
                     }
                     WhoGetsWhat()
                 }
-                SetupPart.APPS -> Group {
-                    Line("Screen control", if (setup.shizukuRuns) "Uses Shizuku" else "Start Shizuku first. A restart of the phone turns it off.") {
-                        State(setup.screenControl, "On", if (setup.shizukuRuns) "Allow" else "Open", on::screenControl)
+                SetupPart.APPS -> {
+                    Group {
+                        Line("Screen control", if (setup.shizukuRuns) "Uses Shizuku" else "Start Shizuku first. A restart of the phone turns it off.") {
+                            State(setup.screenControl, "On", if (setup.shizukuRuns) "Allow" else "Open", on::screenControl)
+                        }
+                        Line("Gemini", "Works in the app for you. Google gets the text on that app’s screens, which can include your address.") {
+                            State(setup.gemini, "Signed in", if (setup.geminiBusy) "Continue" else "Sign in", on::gemini)
+                        }
+                        Line("Work out of sight", "Shows the app when it’s ready for you") { Toggle(setup.hidden, on::hidden) }
                     }
-                    Line("Gemini", "Works in the app for you. Google gets the text on that app’s screens, which can include your address.") {
-                        State(setup.gemini, "Signed in", if (setup.geminiBusy) "Continue" else "Sign in", on::gemini)
+                    if (setup.players.size > 1) Group("Playing music") {
+                        setup.players.forEachIndexed { i, title ->
+                            Line(title, if (setup.player == i) "Plays when you name no app" else "", onClick = { on.player(i) }, selected = setup.player == i) { if (setup.player == i) Icon(Icons.Check, null, Modifier.size(22.dp), tint = LocalLook.current.main) }
+                        }
                     }
-                    Line("Work out of sight", "Shows the app when it’s ready for you") { Toggle(setup.hidden, on::hidden) }
                 }
                 SetupPart.KEY -> Group {
                     Line("Assistant app", "Hold the side key to talk to Agent, over any app. It takes Gemini’s place there.") { State(setup.assistant, "On", "Choose", on::assistant) }
