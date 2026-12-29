@@ -37,8 +37,8 @@ class Page private constructor(val app: String, val label: String, val address: 
             if (app.isBlank() || Private.system(app) || lines.none { it.isNotBlank() }) return null
             val uri = uri(address)
             val host = uri?.host.orEmpty().lowercase().trimEnd('.')
-            // Without an address, the one in the address bar still tells a bank.
-            val shown = if (browser && host.isEmpty()) lines.map { it.trim() }.firstOrNull { ' ' !in it && '.' in it && uri(it)?.host != null }?.let { uri(it)?.host } else null
+            // Android can give no address, or the one of a site inside the page. The address bar still tells a bank.
+            val shown = if (browser) lines.map { it.trim() }.firstOrNull { ' ' !in it && '.' in it && uri(it)?.host != null }?.let { uri(it)?.host } else null
             // The strictest site decides for all the text.
             val hosts = sites.map { it.substringAfter("://").substringBefore('/').substringBefore(':').lowercase().trimEnd('.') } + host + shown.orEmpty().lowercase()
             if (secret || Private.app(app, label) || hosts.any { Private.app("", it) || money.containsMatchIn(it) } || lines.any { balance.matches(plain(it)) } || Private.picture(listOf(address, title) + lines) || login.containsMatchIn(plain(title)) ||
@@ -77,9 +77,9 @@ class Page private constructor(val app: String, val label: String, val address: 
         val body = StringBuilder()
         fun append(line: String): Boolean {
             val more = (if (body.isEmpty()) "" else "\n") + line.replace(marker, " ").replace('\u0000', ' ')
+            if (cost(more) > room || more.encodeToByteArray().size > bytes) return false
             room -= cost(more)
             bytes -= more.encodeToByteArray().size
-            if (room < 0 || bytes < 0) return false
             body.append(more)
             return true
         }
@@ -91,6 +91,19 @@ class Page private constructor(val app: String, val label: String, val address: 
         uri(address)?.host?.let { append("Site: $it") }
         val before = body.length
         val whole = lines.all(::append)
+        // Some apps give a whole page as one line. The longest start of it that fits is found by halves.
+        if (body.length == before) {
+            val line = lines.first()
+            var fits = 0
+            var over = line.length + 1
+            while (over - fits > 1) {
+                val half = (fits + over) / 2
+                val more = "\n" + line.take(half)
+                if (cost(more) <= room && more.encodeToByteArray().size <= bytes) fits = half else over = half
+            }
+            if (fits > 0 && line[fits - 1].isHighSurrogate()) fits--
+            if (fits > 0) append(line.take(fits))
+        }
         return Reading(start + body + end, !whole, body.length == before)
     }
 }

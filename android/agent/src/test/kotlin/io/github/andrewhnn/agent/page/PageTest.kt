@@ -66,11 +66,15 @@ class PageTest {
         for (it in listOf("Inbox", "Inbox (12)", "Inbox • 3 unread", "Compose email", "Hộp thư đến 3", "Soạn thư")) assertEquals(it, Kind.PHONE, web("https://portal.example.org", it).kind)
         assertEquals(Kind.OPEN, web("https://portal.example.org", "How to reach inbox zero").kind)
         for (it in listOf("portal.example.org/inbox", "portal.example.org?_mbox=INBOX", "portal.example.org/inbox?next=https://example.org", "https://www.portal.example.org/#/inbox")) assertEquals(it, Kind.PHONE, web("https://portal.example.org", it).kind)
-        for (it in listOf("other.example.org/inbox", "portal.example.org/news")) assertEquals(it, Kind.OPEN, web("https://portal.example.org", it).kind)
+        // The first address is the one in the address bar. A later one is a link.
+        assertEquals(Kind.PHONE, web("https://ads.example.org", "other.example.org/inbox").kind)
+        for (it in listOf("other.example.org/inbox", "portal.example.org/news"))
+            assertEquals(it, Kind.OPEN, Page.read("com.android.chrome", "Chrome", listOf("portal.example.org", it), "https://portal.example.org", browser = true)!!.kind)
         for (it in listOf("Inbox", "Inbox (3) - Portal", "Portal | Hộp thư đến"))
             assertEquals(it, Kind.PHONE, Page.read("com.android.chrome", "Chrome", listOf("Hello"), "https://portal.example.org", it, browser = true)!!.kind)
         assertEquals(Kind.PRIVATE, web("", "secure.chase.com/account").kind)
         assertEquals(Kind.PHONE, web("", "news.example.org").kind)
+        assertEquals(Kind.PRIVATE, web("https://ads.example.org", "chase.com").kind)
         val login = List(30) { "Line $it" } + "Sign in"
         assertEquals(Kind.PRIVATE, Page.read("example", "Example", login, account = true)!!.kind)
         assertEquals(Kind.OPEN, Page.read("example", "Example", login)!!.kind)
@@ -122,6 +126,11 @@ class PageTest {
         assertEquals(90000, part.prompt.substringAfter('\n').substringAfter('\n').substringBefore("\nEND").encodeToByteArray().size)
         assertTrue(part.answer("Answer").contains("only the first part"))
         assertFalse(part.prompt.any { it.isSurrogate() })
+        val single = "One long line. ".repeat(4000)
+        for (it in listOf(Page.read("example", "News", listOf(single))!!.gemini("Read")!!, Page.read("example", "Chat", listOf(single))!!.phone("Read", "")!!)) {
+            assertTrue(it.cut && !it.empty)
+            assertTrue(it.prompt.contains(single.take(5000)))
+        }
         val phone = Page.read("example", "Chat", List(300) { "tiếng Việt" })!!
         assertTrue(phone.phone("Read", "old ".repeat(400))!!.cut)
         assertFalse(phone.phone("Read", "")!!.cut)
