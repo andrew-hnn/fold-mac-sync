@@ -90,6 +90,15 @@ class PicturesTest {
         assertTrue(Page.read("com.android.chrome", "Chrome", emptyList(), browser = true, inspect = true)!!.picture)
     }
 
+    /** Android gave the address of a frame, and the address bar has the mail folder. */
+    @Test fun mailAroundAnotherSite() {
+        for (shown in listOf("example.org/mail?view=thread", "https://example.org/#/mail?view=thread", "www.example.org/inbox")) {
+            val page = Page.read("com.android.chrome", "Chrome", listOf(shown, "A letter to read"), "https://frame.example.net", browser = true, sites = setOf("frame.example.net"), inspect = true)!!
+            assertEquals(shown, Kind.PHONE, page.kind)
+            assertFalse(shown, page.picture)
+        }
+    }
+
     @Test fun oneQuestionAtATime() {
         val opening = Opening(1, 0, true)
         opening.deliver(Page.read("reader", "Reader", listOf("News"))!!)
