@@ -107,8 +107,9 @@ fun HomePage(home: Home, on: HomeActions, modifier: Modifier = Modifier, hour: I
 fun Greeting(hour: Int, use: (String) -> Unit, modifier: Modifier = Modifier, now: @Composable () -> Unit = {}) {
     val look = LocalLook.current
     BoxWithConstraints(modifier) {
-        Column(Modifier.scrolls().padding(vertical = EDGE).heightIn(min = (maxHeight - EDGE * 2).coerceAtLeast(0.dp)), Arrangement.SpaceBetween) {
-            Column(Modifier.padding(start = 8.dp, top = maxHeight / 10, bottom = 32.dp).appear(), Arrangement.spacedBy(16.dp)) {
+        val high = maxHeight
+        Column(Modifier.scrolls().padding(vertical = EDGE).heightIn(min = (high - EDGE * 2).coerceAtLeast(0.dp)), Arrangement.SpaceBetween) {
+            Column(Modifier.padding(start = 8.dp, top = high / 10, bottom = 32.dp).appear(), Arrangement.spacedBy(16.dp)) {
                 Icon(Icons.Pointer, null, Modifier.size(32.dp), tint = look.main)
                 Words((if (hour in 5..11) "Good morning." else if (hour in 12..17) "Good afternoon." else "Good evening.") + "\nWhat do you need?", Type.greeting, modifier = Modifier.semantics { heading() })
                 Words("General questions go to Gemini, so Google gets those. It doesn’t get your calendar, photos or mails.", Type.small, look.soft)
