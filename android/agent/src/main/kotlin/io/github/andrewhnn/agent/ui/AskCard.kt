@@ -1,16 +1,12 @@
 package io.github.andrewhnn.agent.ui
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
@@ -31,22 +26,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.andrewhnn.agent.chat.Turn
 import io.github.andrewhnn.agent.task.Purpose
 import io.github.andrewhnn.agent.task.Work
-import kotlin.math.PI
-import kotlin.math.sin
 
 /** Where a spoken or typed request stands, before it becomes a task. */
 sealed interface Asking {
@@ -94,8 +86,8 @@ interface AskActions {
 /** The card for a new request, at the bottom of whatever is on the screen. It grows and shrinks with what it asks. */
 @Composable
 fun AskCard(asking: Asking, on: AskActions, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(LocalLook.current.card).padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 20.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
-        Swap(asking, key = { it::class }) { Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(18.dp)) { Asked(it, on) } }
+    Box(modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
+        Swap(asking, key = { it::class }) { Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(20.dp)) { Asked(it, on) } }
     }
 }
 
@@ -106,19 +98,18 @@ fun AskCard(asking: Asking, on: AskActions, modifier: Modifier = Modifier) {
 @Composable
 fun ChatCard(turns: List<Turn>, now: Work, asking: Asking, on: AskActions, turn: TurnActions, modifier: Modifier = Modifier, heard: Long? = null) {
     if (turns.isEmpty()) return AskCard(if (asking == Asking.Ready) Asking.Thinking else asking, on, modifier)
-    val look = LocalLook.current
     val list = rememberLazyListState()
     LaunchedEffect(turns.last().id) { list.animateScrollToItem(0) }
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(look.ground).animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()).padding(12.dp), Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.padding(start = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            Words("Agent", Type.heading, modifier = Modifier.weight(1f).semantics { heading() })
-            RoundButton(Icons.Chat, "Open this chat in Agent", on::whole)
+    Column(modifier.fillMaxWidth().animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())) {
+        Row(Modifier.align(Alignment.End).padding(bottom = 20.dp), Arrangement.spacedBy(8.dp)) {
+            RoundButton(Icons.Whole, "Open this chat in Agent", on::whole)
             RoundButton(Icons.Close, "Close", on::quit)
         }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 460.dp).clip(RoundedCornerShape(24.dp)), list, PaddingValues(vertical = 8.dp), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.Bottom)) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 460.dp).fading(), list, contentPadding = PaddingValues(vertical = EDGE), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(28.dp, Alignment.Bottom)) {
             items(turns.asReversed(), key = { it.id }) { TurnRow(it, now, turn, Modifier.animateItem(placementSpec = null), heard = it.id == heard) }
         }
-        Swap(asking, key = { it::class }) { step ->
+        // With the free edge of the list this makes 24 dp.
+        Swap(asking, Modifier.padding(top = 8.dp), key = { it::class }) { step ->
             if (step == Asking.Ready) {
                 var text by rememberSaveable { mutableStateOf("") }
                 Composer(text, { text = it }, "Ask on", turns.any { !it.done && it.work == null }, on::send, on::speak, on::stopAsking)
@@ -132,26 +123,26 @@ private fun Asked(asking: Asking, on: AskActions) {
     val look = LocalLook.current
     when (asking) {
         is Asking.Listening -> {
-            Words("I’m listening", Type.heading, modifier = Modifier.semantics { heading() })
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                RoundButton(Icons.Close, "Cancel", on::close, back = look.pane)
-                Bars(asking.level, Modifier.weight(1f))
+            Words("I’m listening", Type.lead.copy(fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center), modifier = Modifier.fillMaxWidth().semantics { heading() })
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                RoundButton(Icons.Close, "Cancel", on::close, back = Color.Transparent)
+                Squiggle(Modifier.weight(1f), asking.level)
                 RoundButton(Icons.Check, "Send now", on::enough, 56.dp, main = true)
             }
         }
         Asking.Thinking -> {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Busy(40.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Words("One moment", Type.heading, modifier = Modifier.semantics { heading() })
+                Squiggle(Modifier.width(120.dp))
             }
-            Pill("Cancel", on::close, Modifier.fillMaxWidth(), Kind.PLAIN)
+            Pill("Cancel", on::close, Modifier.fillMaxWidth(), Kind.PAGE)
         }
         is Asking.Task -> {
             Said(asking.text, on::edit)
             val choices = asking.choices
             when {
                 choices != null -> {
-                    Group(choices.first.question) { for (app in choices.second) Line(app, back = look.pane, onClick = { if (!asking.checking) on.choose(app) }) { Icon(Icons.Next, null, Modifier.size(18.dp), tint = look.soft) } }
+                    Group(choices.first.question) { for (app in choices.second) Line(app, back = look.glass, onClick = { if (!asking.checking) on.choose(app) }) { Icon(Icons.Next, null, Modifier.size(18.dp), tint = look.soft) } }
                     Words(if (asking.here) "What the app shows stays on this phone." else if (asking.local) "I work in it on this phone first. Only if Gemini has to take over, Google gets the text on the app’s screens and your About you." else "Gemini works in it. Google gets the text on the app’s screens and your About you.", color = look.soft)
                 }
                 asking.simple -> Words("Is this what you mean? I do it on this phone when you tap Start.", color = look.soft)
@@ -167,9 +158,9 @@ private fun Asked(asking: Asking, on: AskActions) {
                 asking.first -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Words((if (asking.local) "I work in ${asking.app} on this phone first. If I can’t find the way, Gemini takes over" else "Gemini does this one in ${asking.app}. It taps and types for you") + ", and you still place every order. ${if (asking.local) "Google then gets" else "Google gets"}:", color = look.soft)
                     Group {
-                        Line("What you asked", back = look.pane)
-                        Line("The text on ${asking.app}’s screens", "This can include your address", back = look.pane)
-                        Line("Your About you", back = look.pane)
+                        Line("What you asked", back = look.glass)
+                        Line("The text on ${asking.app}’s screens", "This can include your address", back = look.glass)
+                        Line("Your About you", back = look.glass)
                     }
                 }
                 else -> Words((if (asking.local) "I try this on the phone first. Only if Gemini has to take over, Google gets the text" else "Gemini does this one. Google gets the text") + " on ${asking.app}’s screens, which can include your address, and your About you." +
@@ -184,7 +175,7 @@ private fun Asked(asking: Asking, on: AskActions) {
             if (searches) { if (general) Pill("Ask without a search", on::askGemini, Modifier.fillMaxWidth(), Kind.SOFT, ready) else if (choices == null) Pill("Start on this phone", on::start, Modifier.fillMaxWidth(), Kind.SOFT, ready) }
             else if (asking.search) Pill(if (general) "Search the web" else "Search the web instead", on::searchWeb, Modifier.fillMaxWidth(), Kind.SOFT, ready)
             Buttons {
-                Pill("Cancel", on::close, Modifier.weight(1f), Kind.PLAIN)
+                Pill("Cancel", on::close, Modifier.weight(1f), Kind.PAGE)
                 // A tap on an app starts it.
                 if (searches) Pill("Search the web", on::searchWeb, Modifier.weight(1f), enabled = ready)
                 else if (choices != null) {} else if (general) Pill("Ask Gemini", on::askGemini, Modifier.weight(1f), enabled = ready && !asking.kept)
@@ -200,7 +191,7 @@ private fun Asked(asking: Asking, on: AskActions) {
                 Words(asking.why, color = look.soft)
             }
             Buttons {
-                Pill("Not now", on::close, Modifier.weight(1f), Kind.PLAIN)
+                Pill("Not now", on::close, Modifier.weight(1f), Kind.PAGE)
                 Pill(asking.fix, { on.fix(asking.kind) }, Modifier.weight(1f))
             }
         }
@@ -216,23 +207,3 @@ private fun Said(text: String, onText: (String) -> Unit) {
         textStyle = LocalTextStyle.current.merge(Type.said).copy(color = look.ink), cursorBrush = SolidColor(look.main), maxLines = 6,
     )
 }
-
-/** Moves with the user's voice, so they see that they are heard. A slow wave goes through it while nobody speaks. */
-@Composable
-private fun Bars(level: Float, modifier: Modifier) {
-    val now by animateFloatAsState(level, MaterialTheme.motionScheme.fastSpatialSpec())
-    val wave by round(1_600)
-    val color = LocalLook.current.main
-    Canvas(modifier.height(48.dp)) {
-        val wide = 5.dp.toPx()
-        val step = wide + 4.dp.toPx()
-        val left = (size.width - step * BARS.size + 4.dp.toPx()) / 2
-        BARS.forEachIndexed { i, tall ->
-            val calm = (1 + sin(2 * PI * (wave - i / BARS.size.toFloat())).toFloat()) / 2
-            val high = (6 + 6 * calm + 34 * tall * now.coerceIn(0f, 1f)).dp.toPx()
-            drawRoundRect(color, Offset(left + i * step, (size.height - high) / 2), Size(wide, high), CornerRadius(wide / 2))
-        }
-    }
-}
-
-private val BARS = listOf(.3f, .5f, .8f, .6f, 1f, .75f, .45f, .9f, .65f, .35f, .55f, .8f, .4f, .25f)
