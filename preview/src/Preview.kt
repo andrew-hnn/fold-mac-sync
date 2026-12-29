@@ -57,8 +57,8 @@ val sky = Turn(at(0,20,50), "why does the sky turn red at sunset?", "Because sun
     Box(Modifier.size(72.dp).clip(RoundedCornerShape(16.dp)).background(c(k.toLong()))); Column { Text(n, color = c(0x1E1E1B), fontWeight = FontWeight.SemiBold); Text(p, color = c(0x5C5C57)) } } }
 val aon = none<AskActions>()
 @Composable fun Over(a: Asking, leaving: Boolean = false) = Box(Modifier.fillMaxSize().background(c(0xDDE6EC))) { App(); Rising(leaving, {}) { Melting(true) { AskCard(a, aon, Modifier.padding(20.dp)) } } }
-@Composable fun Wide(h: Home, side: @Composable (Modifier) -> Unit) = Page { Row(Modifier.fillMaxSize()) { HomePage(h, on, Modifier.width(396.dp), today)
-  Box(Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp).clip(RoundedCornerShape(28.dp)).background(LocalLook.current.pane)) { side(Modifier.padding(vertical = 20.dp, horizontal = 8.dp)) } } }
+@Composable fun Wide(h: Home, side: @Composable (Modifier) -> Unit) = Page(Glow.START) { Row(Modifier.fillMaxSize()) { ChatsPage(h, on, null, Modifier.width(396.dp), today)
+  Box(Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp).clip(RoundedCornerShape(28.dp)).background(LocalLook.current.glass.copy(alpha=.5f))) { side(Modifier.padding(vertical = 20.dp, horizontal = 8.dp)) } } }
 @Composable fun Call(turns: List<Turn>, a: Asking, w: Work = Work()) = Box(Modifier.fillMaxSize().background(c(0xDDE6EC))) { App(); Rising(false, {}) { Melting(true) { ChatCard(turns, w, a, aon, on, Modifier.padding(20.dp)) } } }
 fun save(name: String, i: Image) = File("/tmp/shots/$name.jpg").writeBytes(i.encodeToData(EncodedImageFormat.JPEG, 82)!!.bytes)
 /** [times] in ms, side by side. [step] is told each time before it is drawn. Frames are drawn every 16 ms, as on a phone. */
@@ -78,13 +78,23 @@ fun pair(name: String, h: Int = 800, w: Int = 380, big: Float = 1f, c: @Composab
 fun main() {
   File("/tmp/shots").mkdirs()
   val set = Setup(mic = true, contacts = false, calendar = true, notifications = true, vietnamese = true, english = true, speaks = setOf("vi","en"), voice = true, shizukuRuns = true, screenControl = true, gemini = true, model = true, assistant = true, wake = false, history = true, services = listOf("Springboard"))
-  val asks = Talk(9, listOf(sky.copy(id = 1), Turn(2, "and why is it blue at noon?", "At noon the light comes from above, so its way through the air is short.", done = false)))
-  pair("home") { Page { HomePage(Home(run, false, emptyList(), chats), on, today = today) } }
-  pair("new") { Page { ChatPage(null, Work(), on, {}, "", {}) } }
-  pair("chat") { Page { ChatPage(asks, Work(), on, {}, "", {}) } }
-  pair("card1") { Call(emptyList(), Asking.Listening(.7f)) }
-  pair("card2") { Call(listOf(sky), Asking.Ready) }
-  pair("setup") { Page { SetupPage(set, none<SetupActions>(), {}) } }
-  film("setuplong", listOf(1500), h = 2600) { Page { SetupPage(set, none<SetupActions>(), {}) } }
+  val asks = Talk(9, listOf(sky.copy(id = 1), Turn(2, "and why is it blue at noon?", "", done = false)))
+  val sa = none<SetupActions>()
+  val only = System.getenv("ONLY").orEmpty().split(",").filter { it.isNotEmpty() }
+  fun p(name: String, h: Int = 800, w: Int = 380, big: Float = 1f, c: @Composable () -> Unit) { if (only.isEmpty() || only.any { name.startsWith(it) }) pair(name, h, w, big, c) }
+  p("home") { Page(Glow.START) { HomePage(Home(run, false, emptyList(), chats), on, hour = 20) } }
+  p("start") { Page(Glow.START) { HomePage(Home(null, false, emptyList(), chats), on, hour = 9) } }
+  p("list") { Page(Glow.LIST) { ChatsPage(Home(null, false, emptyList(), chats), on, {}, today = today) } }
+  p("chat") { Page(Glow.CHAT, true) { ChatPage(asks, Work(), on, {}, "", {}) } }
+  p("chat2") { Page(Glow.CHAT) { ChatPage(Talk(8, listOf(saver, turn(5, ready, ride))), ready, on, {}, "", {}) } }
+  p("card1") { Call(emptyList(), Asking.Listening(.7f)) }
+  p("card2") { Call(listOf(sky), Asking.Ready) }
+  p("card3") { Call(emptyList(), Asking.Task(ride, "Grab", first = true)) }
+  p("card4") { Call(emptyList(), Asking.Thinking) }
+  p("card5", h = 420) { Call(listOf(sky, sky.copy(id = 3)), Asking.Ready) }
+  p("about") { Page { AboutPage("Cà phê: sữa đá", 800, {}, {}) } }
+  p("bighome", big = 1.6f) { Page(Glow.START) { HomePage(Home(run, true, watch, chats), on, hour = 20) } }
+  p("wide", 760, 860) { Wide(Home(run, false, watch, chats, true, 3)) { ChatPage(asks, Work(), on, null, "", {}, it) } }
+  p("setup") { Page { SetupPage(set, sa, {}) } }
   println("ok")
 }

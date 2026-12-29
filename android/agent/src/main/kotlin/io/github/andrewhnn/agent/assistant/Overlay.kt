@@ -11,12 +11,17 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.Window
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
@@ -28,7 +33,9 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.andrewhnn.agent.AskSheet
 import io.github.andrewhnn.agent.chat.Chat
+import io.github.andrewhnn.agent.ui.LocalBlurred
 import io.github.andrewhnn.agent.ui.PhoneTheme
+import java.util.function.Consumer
 
 /**
  * The card in Android's own assistant window. Each time it opens a new chat begins, which ends when it closes. It lies over the app in front without pausing it, unlike an activity. Android has no
@@ -57,8 +64,18 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
             it.decorView.setViewTreeOnBackPressedDispatcherOwner(this)
             onBackPressedDispatcher.setOnBackInvokedDispatcher(it.onBackInvokedDispatcher)
             seeThrough(it)
+            it.addFlags(LayoutParams.FLAG_BLUR_BEHIND)
         }
+        // It is told at once how things stand, and again with each change.
+        context.getSystemService(WindowManager::class.java).addCrossWindowBlurEnabledListener(blur)
         return View(context)
+    }
+
+    /** Whether Android blurs the app behind. It doesn't in battery saver, or when the user turned blurs off. */
+    private var blurred by mutableStateOf(false)
+    private val blur = Consumer<Boolean> { on ->
+        blurred = on
+        window.window?.let { it.attributes = it.attributes.apply { blurBehindRadius = if (on) (BLUR_DP * context.resources.displayMetrics.density).toInt() else 0 } }
     }
 
     private fun open() {
@@ -69,7 +86,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         view.setContent {
             LaunchedEffect(Unit) { repeat(2) { withFrameNanos {} }; seen = true }
             // In the colours that the phone has now.
-            PhoneTheme { AskSheet(remember { Chat.begin() }, null, web = false, ::hide, ::hide, askPermission = null) }
+            PhoneTheme { CompositionLocalProvider(LocalBlurred provides blurred) { AskSheet(remember { Chat.begin() }, null, web = false, ::hide, ::hide, askPermission = null) } }
         }
         setContentView(view)
         wake(view, WAKES) { seen }
@@ -161,6 +178,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
 
     override fun onDestroy() {
         shut()
+        context.getSystemService(WindowManager::class.java).removeCrossWindowBlurEnabledListener(blur)
         registry.currentState = Lifecycle.State.DESTROYED
         super.onDestroy()
     }
@@ -170,5 +188,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         const val LOOK_MS = 500L
         /** At least three seconds, far more than the first frame takes. */
         const val WAKES = 60
+        /** Enough that the app behind is out of focus, and little enough to stay light work for the phone. */
+        const val BLUR_DP = 10
     }
 }

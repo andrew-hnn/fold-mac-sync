@@ -7,10 +7,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,6 +34,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.andrewhnn.agent.chat.Talk
 import io.github.andrewhnn.agent.chat.Turn
@@ -36,11 +47,12 @@ import io.github.andrewhnn.agent.task.Work
 import io.github.andrewhnn.agent.task.watch.Watching
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** What Agent's first page shows. */
+/** What Agent's first page and the list of chats show. */
 data class Home(
     /** The task that runs or waits for the user, or null. */
     val work: Work? = null,
@@ -65,6 +77,8 @@ interface HomeActions : TaskActions {
     fun showAsking()
     fun show(talk: Talk)
     fun new()
+    /** Shows the list of chats. */
+    fun chats()
     fun openWatch(watch: Watching)
     fun stopWatching()
     /** Ends the answer that Gemini is writing, in whichever chat it is. */
@@ -74,38 +88,99 @@ interface HomeActions : TaskActions {
     fun setup()
 }
 
-/** The first page: what needs the user, a place to begin a new chat, and the chats before. */
+/** The first page: a place to ask, with what needs the user or runs above it. The chats are one tap away. [hour] is the hour of the day. */
 @Composable
-fun HomePage(home: Home, on: HomeActions, modifier: Modifier = Modifier, today: LocalDate = LocalDate.now()) {
-    val look = LocalLook.current
+fun HomePage(home: Home, on: HomeActions, modifier: Modifier = Modifier, hour: Int = LocalTime.now().hour) {
     var text by rememberSaveable { mutableStateOf("") }
-    Column(modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(16.dp)) {
-        PageTitle("Chats") {
-            RoundButton(Icons.Recall, "Memory", on::recall)
-            RoundButton(Icons.Person, "About you", on::about)
+    Column(modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+            RoundButton(Icons.List, "Chats", on::chats)
             RoundButton(Icons.Setup, "Setup", on::setup)
-            if (home.beside) RoundButton(Icons.New, "New chat", on::new)
         }
-        LazyColumn(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)), contentPadding = PaddingValues(bottom = 8.dp)) {
-            home.work?.let { item("work") { WorkCard(it, on, Modifier.animateItem().padding(bottom = 16.dp), onClick = on::showWork) } }
-            if (home.asking) item("asking") {
-                Group(modifier = Modifier.animateItem().padding(bottom = 16.dp)) { Line("Asking Gemini", "The answer appears in the chat", onClick = on::showAsking) { Busy(); Pill("Stop", on::stopGemini, kind = Kind.SOFT) } }
+        Greeting(hour, { text = it }, Modifier.weight(1f)) { Now(home, on) }
+        Composer(text, { text = it }, "Ask or tell Agent", false, on::ask, on::speak, {})
+    }
+}
+
+/** Says hello at the top, and offers two examples at the bottom, under what is going on [now]. A tap puts an example in the field. With little room it scrolls. */
+@Composable
+fun Greeting(hour: Int, use: (String) -> Unit, modifier: Modifier = Modifier, now: @Composable () -> Unit = {}) {
+    val look = LocalLook.current
+    BoxWithConstraints(modifier) {
+        Column(Modifier.scrolls().padding(vertical = EDGE).heightIn(min = (maxHeight - EDGE * 2).coerceAtLeast(0.dp)), Arrangement.SpaceBetween) {
+            Column(Modifier.padding(start = 8.dp, top = maxHeight / 10, bottom = 32.dp).appear(), Arrangement.spacedBy(16.dp)) {
+                Icon(Icons.Pointer, null, Modifier.size(32.dp), tint = look.main)
+                Words((if (hour in 5..11) "Good morning." else if (hour in 12..17) "Good afternoon." else "Good evening.") + "\nWhat do you need?", Type.greeting, modifier = Modifier.semantics { heading() })
+                Words("General questions go to Gemini, so Google gets those. It doesn’t get your calendar, photos or mails.", Type.small, look.soft)
             }
-            if (home.watching.isNotEmpty()) item("watching") { Watches(home.watching, on, Modifier.animateItem()) }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                now()
+                Example("ngày mai mình có lịch gì?", Icons.Calendar, 1, use)
+                Example("find a normal bike to school on Grab", Icons.App, 2, use)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Example(ask: String, icon: ImageVector, index: Int, use: (String) -> Unit) {
+    val look = LocalLook.current
+    Row(
+        Modifier.appear(index).clip(RoundedCornerShape(24.dp)).background(look.glass).clickable { use(ask) }.heightIn(min = 48.dp).padding(horizontal = 20.dp, vertical = 12.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(20.dp), tint = look.main)
+        Words(ask)
+    }
+}
+
+/** The task that runs, the question that Gemini has, and the apps Agent looks at. */
+@Composable
+private fun Now(home: Home, on: HomeActions) {
+    home.work?.let { WorkCard(it, on, onClick = on::showWork) }
+    if (home.asking) Group { Line("Asking Gemini", "The answer appears in the chat", onClick = on::showAsking) { Pill("Stop", on::stopGemini, kind = Kind.SOFT) } }
+    if (home.watching.isNotEmpty()) Watches(home.watching, on)
+}
+
+/** All chats, the newest first, and the way to the other pages. Beside an open chat, on the big screen, it also shows what is going on, and has no [onBack]. */
+@Composable
+fun ChatsPage(home: Home, on: HomeActions, onBack: (() -> Unit)?, modifier: Modifier = Modifier, today: LocalDate = LocalDate.now()) {
+    val look = LocalLook.current
+    Column(modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
+        PageTitle("Chats", onBack) { RoundButton(Icons.New, "New chat", on::new) }
+        LazyColumn(Modifier.weight(1f).fading(), contentPadding = PaddingValues(vertical = EDGE)) {
+            if (home.beside && (home.work != null || home.asking || home.watching.isNotEmpty())) item("now") { Column(Modifier.animateItem().padding(bottom = 28.dp), Arrangement.spacedBy(16.dp)) { Now(home, on) } }
             home.chats?.let { chats ->
-                if (chats.isEmpty() && !home.beside) item("empty") { Examples(Modifier.animateItem().appear()) { text = it } }
+                if (chats.isEmpty()) item("empty") { Words("Your chats will be here. They stay on this phone.", color = look.soft, modifier = Modifier.animateItem().padding(horizontal = 20.dp, vertical = 12.dp)) }
                 itemsIndexed(chats, key = { _, t -> t.id }) { i, talk ->
                     val day = talk.touched.day()
                     val first = i == 0 || chats[i - 1].touched.day() != day
                     val last = i == chats.lastIndex || chats[i + 1].touched.day() != day
                     Column(Modifier.animateItem().then(if (i < 12) Modifier.appear(i) else Modifier)) {
-                        if (first) Words(day.name(today), Type.strong, look.soft, Modifier.padding(start = 16.dp, top = if (i == 0) 0.dp else 20.dp, bottom = 6.dp))
+                        if (first) Words(day.name(today), Type.small.copy(fontWeight = FontWeight.SemiBold), look.soft, Modifier.padding(start = 20.dp, top = if (i == 0) 0.dp else 28.dp, bottom = 10.dp).semantics { heading() })
                         ChatRow(talk, talk.id == home.selected, first, last) { on.show(talk) }
                     }
                 }
             }
         }
-        if (!home.beside) Composer(text, { text = it }, "Ask or tell Agent", false, on::ask, on::speak, {})
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
+            Way("Memory", Icons.Recall, on::recall)
+            Way("About you", Icons.Person, on::about)
+            Way("Setup", Icons.Setup, on::setup)
+        }
+    }
+}
+
+/** The way to another page, one of three side by side. */
+@Composable
+private fun RowScope.Way(name: String, icon: ImageVector, onClick: () -> Unit) {
+    val look = LocalLook.current
+    Column(
+        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(24.dp)).background(look.glass).clickable(role = Role.Button, onClick = onClick).heightIn(min = 76.dp).padding(horizontal = 8.dp, vertical = 14.dp),
+        Arrangement.spacedBy(6.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, null, Modifier.size(22.dp), tint = look.main)
+        Words(name, Type.small.copy(fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
     }
 }
 
@@ -118,11 +193,11 @@ private fun ChatRow(talk: Talk, selected: Boolean, first: Boolean, last: Boolean
     val pressed by touch.collectIsPressedAsState()
     val top = corner(first || selected || pressed)
     val bottom = corner(last || selected || pressed)
-    val back by animateColorAsState(if (selected) look.tone else look.card, MaterialTheme.motionScheme.defaultEffectsSpec())
+    val back by animateColorAsState(if (selected) look.tone else look.glass, MaterialTheme.motionScheme.defaultEffectsSpec())
     Row(
         Modifier.padding(bottom = if (last) 0.dp else 2.dp).fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(back)
-            .clickable(touch, LocalIndication.current, onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
-        Arrangement.spacedBy(14.dp),
+            .clickable(touch, LocalIndication.current, onClick = onClick).padding(horizontal = 20.dp, vertical = 16.dp),
+        Arrangement.spacedBy(16.dp),
     ) {
         val soft = if (selected) look.onTone else look.soft
         if (turn.done) Icon(turn.icon(), null, Modifier.size(22.dp), tint = when {
@@ -131,7 +206,7 @@ private fun ChatRow(talk: Talk, selected: Boolean, first: Boolean, last: Boolean
             selected -> look.onTone
             else -> look.main
         }) else Busy(22.dp)
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
             Words(talk.turns.first().asked, Type.strong, maxLines = 2)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Words(turn.result(), Type.small, soft, Modifier.weight(1f), maxLines = 2)
@@ -160,24 +235,13 @@ private fun Turn.icon(): ImageVector = when {
 
 /** The apps Agent looks at for the user. */
 @Composable
-private fun Watches(watching: List<Watching>, on: HomeActions, modifier: Modifier) = Group("Watching", modifier.padding(bottom = 16.dp)) {
+private fun Watches(watching: List<Watching>, on: HomeActions) = Group("Watching") {
     for (w in watching) {
         val until = TIME.format(Instant.ofEpochMilli(w.endsAt).atZone(ZoneId.systemDefault()))
         if (w.found) Line("Found it in ${w.app}", w.goal, Icons.Eye, LocalLook.current.tone) { Pill("Open", { on.openWatch(w) }) }
         else Line(w.goal, "${w.app}, until $until", Icons.Eye)
     }
     Line("Only while the screen is on", "It never taps anything") { Pill(if (watching.size > 1) "Stop all" else "Stop", on::stopWatching, kind = Kind.SOFT) }
-}
-
-/** Shown before anything was asked. A tap puts the example in the field. */
-@Composable
-private fun Examples(modifier: Modifier, use: (String) -> Unit) = Group("Try one of these", modifier) {
-    for ((ask, what) in listOf(
-        "mở Spotify" to "Opens an app",
-        "hẹn giờ 20 phút" to "Sets a timer or an alarm",
-        "find a normal bike to school on Grab" to "Works in the app, and leaves the last tap to you",
-        "báo cho tôi khi xe máy về nhà trên Grab dưới 45k" to "Watches an app for a change",
-    )) Line(ask, what, onClick = { use(ask) })
 }
 
 private val TIME = DateTimeFormatter.ofPattern("HH:mm")
