@@ -59,6 +59,10 @@ class PageTest {
         assertEquals(Kind.PRIVATE, web("https://my.example.org", "Số dư khả dụng: 1.000.000 đ").kind)
         assertEquals(Kind.OPEN, web("https://purchase.com").kind)
         assertEquals(Kind.PHONE, web("https://portal.example.org/inbox").kind)
+        for (it in listOf("#/inbox", "#inbox", "#/mail/42?read=1", "?_task=mail&_mbox=INBOX")) assertEquals(it, Kind.PHONE, web("https://portal.example.org/$it").kind)
+        for (it in listOf("#pricing", "?utm_medium=mail", "?q=email")) assertEquals(it, Kind.OPEN, web("https://portal.example.org/$it").kind)
+        for (it in listOf("Username", "user_id", "Tên đăng nhập")) assertTrue(it, Page.account(it))
+        for (it in listOf("Email address", "Search", "")) assertFalse(it, Page.account(it))
         val login = List(30) { "Line $it" } + "Sign in"
         assertEquals(Kind.PRIVATE, Page.read("example", "Example", login, account = true)!!.kind)
         assertEquals(Kind.OPEN, Page.read("example", "Example", login)!!.kind)

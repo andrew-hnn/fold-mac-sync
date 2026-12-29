@@ -23,6 +23,8 @@ internal fun AssistState.read(ctx: Context, since: Long): Pair<Page?, Boolean> {
     val label = runCatching { pm.getApplicationInfo(app, 0).loadLabel(pm).toString() }.getOrDefault(app)
     // Not even its text is looked at.
     if (Private.app(app, label)) return Page.read(app, label, listOf(label), secret = true) to false
+    // Android gives no text of a window that forbids screenshots, such as a private tab.
+    if (windows.any { it.rootViewNode.isAssistBlocked }) return Page.read(app, label, listOf(label), secret = true) to false
     var address = assistContent?.webUri?.toString().orEmpty()
     var secret = false
     var account = false
@@ -36,7 +38,8 @@ internal fun AssistState.read(ctx: Context, since: Long): Pair<Page?, Boolean> {
             secret = true
             return
         }
-        if (node.autofillHints?.any { it.contains("username", true) } == true) account = true
+        if (node.autofillHints?.any { it.contains("username", true) } == true || Page.account(node.hint.orEmpty()) ||
+            node.htmlInfo?.attributes?.any { it.first?.lowercase() in setOf("name", "id", "autocomplete", "placeholder") && Page.account(it.second.orEmpty()) } == true) account = true
         if (Guard.check(node.hint.orEmpty(), true)) secret = true
         if (address.isBlank()) node.webDomain?.let { address = (node.webScheme ?: "https") + "://" + it }
         val own = listOfNotNull(node.text, node.contentDescription).flatMap { it.lines() }.map { it.trim() }.filter { it.isNotBlank() }.toSet()

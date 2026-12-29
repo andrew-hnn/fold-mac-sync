@@ -16,6 +16,11 @@ class Page private constructor(val app: String, val label: String, val address: 
         private val money = Regex("(^|[.])(?:chase|citi|wellsfargo|capitalone|americanexpress|schwab|fidelity|barclays|natwest|lloyds|monzo|starling|santander|nationwide|anz|commbank|westpac|nab|dbs|ocbc|maybank|n26|ing|stripe)[.](?:com?|co[.][a-z]{2}|com[.][a-z]{2}|[a-z]{2})$")
         private val balance = Regex("(?:your )?(?:available|account|current|total) balance(?: .*\\d.*)?|so du(?: (?:kha dung|tai khoan|hien tai))?(?: .*\\d.*)?")
         private val inbox = Regex("/(?:inbox|mail|webmail|email|messages?|chats?|calendar)(?:/|$)")
+        private val folder = Regex("(?:^|&)(?!utm_)[^&=]*=(?:inbox|mail)(?:&|$)")
+        private val username = Regex("user[ _-]?(?:name|id)|login|ten dang nhap")
+
+        /** Whether a field with this hint or name asks who signs in. An email field can be for a newsletter. */
+        fun account(field: String) = username.matches(plain(field).trim())
 
         fun read(app: String, label: String, lines: List<String>, address: String = "", title: String = "", personal: Boolean = false, browser: Boolean = false, secret: Boolean = false, account: Boolean = false): Page? {
             if (app.isBlank() || Private.system(app) || lines.none { it.isNotBlank() }) return null
@@ -27,7 +32,9 @@ class Page private constructor(val app: String, val label: String, val address: 
                 return Page("", label, "", "", emptyList(), Kind.PRIVATE, false)
             val web = browser || address.isNotBlank() || Regex("chrome|browser|firefox|brave|sbrowser|edge|opera").containsMatchIn(app.lowercase())
             val phone = personal || personalApp.containsMatchIn(app.lowercase()) || personalApp.containsMatchIn(plain(label)) || web && host.isEmpty() ||
-                personalSite.containsMatchIn(host) || inbox.containsMatchIn(uri?.path.orEmpty().lowercase())
+                personalSite.containsMatchIn(host) || inbox.containsMatchIn(uri?.path.orEmpty().lowercase()) ||
+                // A mail site can keep the folder behind the # or the ?.
+                inbox.containsMatchIn("/" + uri?.fragment.orEmpty().lowercase().substringBefore('?')) || folder.containsMatchIn(uri?.query.orEmpty().lowercase())
             val clean = Private.clean(lines).filter { it.isNotBlank() }
             if (clean.isEmpty()) return null
             return Page(app, label, address, title.takeUnless { Private.has(it) || '/' in it && ' ' !in it }.orEmpty(), clean, if (phone) Kind.PHONE else Kind.OPEN, web)
