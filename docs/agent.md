@@ -250,6 +250,20 @@ for a follow-up to one of the phone's turns that Gemma can't read, because it is
 private answer code alone decides (`Refer.guarded`): a question with "it" or "that", one that names nothing ("who's coming?") and one with a word of that answer never go to Gemini, whatever Gemma wrote. Turns that were stopped or failed before an answer don't count as the last one. In a chat where the last answer is Gemini's, a general follow-up
 goes to Gemini, which doesn't know what the phone answered before. None of this has run on a phone yet.
 
+### Reading answers aloud
+`voice/` reads the answers of a chat aloud, on the phone, so it may read the private ones too. Setup has the choice: always, only when the user spoke
+(the default), or never (`Aloud`). It is about the last request of a chat: one that was typed after a spoken one gets no voice.
+- `Voice` follows the chat that is on the screen (`ReadAloud`). It is quiet as soon as the chat is out of sight, Agent listens, the user asks something new,
+  headphones are pulled out, or a call or another app takes the sound. An answer that comes within 30 seconds after the chat moved from the card to Agent's own page is still read.
+- `Script` cuts the answer into sentences while Gemini still writes, and leaves out Markdown, code, addresses and emoji. `Speaker` makes the next sentence while `Player` plays one.
+- `Numbers` writes numbers, times, dates, prices and units as Vietnamese or English words, because the model can't read digits.
+- The model is KorvaTTS (99M parameters, int8, 111 MB) with the voice Gia Bảo, run by sherpa-onnx as a Supertonic 3 model with 5 steps. Its weights are Apache 2.0, but a
+  part of its training data is for research and education only, so its files are neither in the app nor hosted by us: push the seven files that `VoiceModel` names
+  to `/sdcard/Android/data/io.github.andrewhnn.agent/files/voice/`. Without them Agent only shows its answers.
+- Compared with Supertonic 3, DongLao-TTS and VieNeu-TTS v3 on a computer with 13 texts and a speech recogniser as the listener: 0 % wrong words in Vietnamese, 3.6 % in English
+  and 4.5 % in mixed sentences, with only four short sentences each. On two threads of an Intel i3 a second of speech took 0.28 s.
+- Test: `am start -n io.github.andrewhnn.agent/.Probe --es probe voice --es text "..."` saves the sound as `test/voice.wav` and says how long it took. It plays nothing.
+
 ## Photos
 "Photos of me on December 10" goes to the search inside Google Photos, which knows the user's faces and places. Google removed
 whole-library search from its API for other apps, and Photos' only app function opens a page. So Agent opens Photos on the hidden

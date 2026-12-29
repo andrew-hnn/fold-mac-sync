@@ -24,24 +24,28 @@ object Speaker {
 
     suspend fun say(ctx: Context, line: String): Sound = one.withLock {
         currentCoroutineContext().ensureActive()
-        open(ctx).generateWithConfigAndCallback(line, GenerationConfig(sid = VOICE, speed = SPEED, numSteps = STEPS, extra = mapOf("lang" to Language.of(line)))) { 1 }
-            .let { Sound(it.samples, it.sampleRate) }
+        // It reads English and mixed sentences best as Vietnamese too.
+        val how = GenerationConfig(sid = VOICE, speed = SPEED, numSteps = STEPS, extra = mapOf("lang" to "vi"))
+        open(ctx).generateWithConfigAndCallback(Numbers.words(line, Language.vietnamese(line)), how) { 1 }.let { Sound(it.samples, it.sampleRate) }
     }
 
     suspend fun release() = one.withLock { model?.release(); model = null }
 
     private fun open(ctx: Context) = model ?: OfflineTts(config = OfflineTtsConfig(model = OfflineTtsModelConfig(
-        supertonic = VoiceModel.files(ctx).let { file ->
-            OfflineTtsSupertonicModelConfig(
-                durationPredictor = file("duration_predictor.int8.onnx"), textEncoder = file("text_encoder.int8.onnx"), vectorEstimator = file("vector_estimator.int8.onnx"),
-                vocoder = file("vocoder.int8.onnx"), ttsJson = file("tts.json"), unicodeIndexer = file("unicode_indexer.bin"), voiceStyle = file("voice.bin"),
-            )
-        },
+        // KorvaTTS is built like Supertonic 3, so sherpa-onnx runs it as one.
+        supertonic = OfflineTtsSupertonicModelConfig(
+            durationPredictor = path(ctx, VoiceModel.DURATION), textEncoder = path(ctx, VoiceModel.TEXT), vectorEstimator = path(ctx, VoiceModel.VECTOR), vocoder = path(ctx, VoiceModel.VOCODER),
+            ttsJson = path(ctx, VoiceModel.SETTINGS), unicodeIndexer = path(ctx, VoiceModel.LETTERS), voiceStyle = path(ctx, VoiceModel.VOICES),
+        ),
         numThreads = THREADS,
     ))).also { model = it }
 
-    private const val VOICE = 0
+    private fun path(ctx: Context, name: String) = VoiceModel.file(ctx, name).path
+
+    /** Gia Bảo. */
+    private const val VOICE = 1
     private const val SPEED = 1.05f
-    private const val STEPS = 8
-    private const val THREADS = 4
+    private const val STEPS = 5
+    /** More didn't make it faster on a computer. */
+    private const val THREADS = 2
 }

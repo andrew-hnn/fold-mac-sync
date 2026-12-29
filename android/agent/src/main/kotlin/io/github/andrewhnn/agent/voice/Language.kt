@@ -1,9 +1,8 @@
 package io.github.andrewhnn.agent.voice
 
-/** Which language the voice reads a sentence in. */
+/** Tells a Vietnamese sentence from an English one, by the letters that only Vietnamese has. One that mixes them counts as Vietnamese. */
 object Language {
-    fun of(line: String) = if (MARKS.containsMatchIn(line)) "vi" else "en"
+    fun vietnamese(line: String) = MARKS.containsMatchIn(line)
 
-    /** The letters that only Vietnamese has, among the languages that Agent speaks. */
     private val MARKS = Regex("[ăâđêôơưàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ]", RegexOption.IGNORE_CASE)
 }
