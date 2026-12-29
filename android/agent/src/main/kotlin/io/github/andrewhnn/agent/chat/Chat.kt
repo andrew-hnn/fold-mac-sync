@@ -331,8 +331,8 @@ object Chat {
     private val pages = ConcurrentHashMap<Long, Opening>()
     private val held = mutableMapOf<String, Long>()
     private val cleaning = Mutex()
-    /** The copy of an earlier page may still turn up. */
-    private var late = false
+    /** The page question that may take back its note, because no earlier page still waits for its copy. Another one can still hear from agy after it has ended. */
+    private var noting: Long? = null
 
     fun page(id: Long) = pages[id]?.page?.value
     fun usingPage(id: Long) = pages.containsKey(id)
@@ -344,7 +344,7 @@ object Chat {
         val there = Agy.conversations(ctx) ?: error("agy's folder can't be read")
         set(old.swept(there).noted(there, conversation))
         if (!save(ctx)) { set(old); return false }
-        late = old.before != null
+        noting = turn.takeIf { old.before == null }
         val opening = pages[turn]
         if (conversation != null && opening != null && !opening.closed) held[conversation] = opening.talk
         return true
@@ -358,6 +358,7 @@ object Chat {
     }
 
     @Synchronized fun mark(ctx: Context, turn: Long, id: String) {
+        val late = turn != noting
         if (id in held && talks?.before?.let { late && id in it } != false) return
         val opening = pages[turn]
         if (opening != null) held[id] = opening.talk
