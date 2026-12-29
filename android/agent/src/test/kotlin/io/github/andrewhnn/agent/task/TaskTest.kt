@@ -27,6 +27,24 @@ class TaskTest {
         assertNull(why(node(200, 300, "Change password", tappable = true)))
     }
 
+    @Test fun beginsAgainOnlyWhenScreenControlWasLostAndNothingWasDone() {
+        class DeadObjectException : Exception()
+        fun run(acted: Boolean = false, back: Boolean = true, vararg ends: () -> String): Pair<String, Int> {
+            var runs = 0
+            return kotlinx.coroutines.runBlocking { surviving({ acted }, { back }, { it == "Off" }) { ends[runs++]() } } to runs
+        }
+        val dead = { throw DeadObjectException() }
+        assertEquals("Answer: 5" to 2, run(ends = arrayOf(dead, { "Answer: 5" })))
+        assertEquals("Answer: 5" to 2, run(ends = arrayOf({ throw IllegalStateException("x", DeadObjectException()) }, { "Answer: 5" })))
+        assertEquals("Answer: 5" to 2, run(ends = arrayOf({ LOST }, { "Answer: 5" })))
+        assertEquals("Answer: 5" to 2, run(ends = arrayOf({ "Off" }, { "Answer: 5" })))
+        assertEquals(LOST to 1, run(acted = true, ends = arrayOf(dead)))
+        assertEquals(LOST to 1, run(back = false, ends = arrayOf(dead)))
+        assertEquals(LOST to 2, run(ends = arrayOf(dead, dead)))
+        assertEquals("Failed: no" to 1, run(ends = arrayOf({ error("no") })))
+        assertTrue(Outcome.of(LOST) is Outcome.Failed)
+    }
+
     @Test fun readsTheScreenAsAList() {
         val root = node(0, 2000, tappable = true, inside = arrayOf(
             node(0, 100, "Tìm món", field = true),

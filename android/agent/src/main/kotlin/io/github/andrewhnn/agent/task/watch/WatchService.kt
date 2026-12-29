@@ -23,6 +23,7 @@ import io.github.andrewhnn.agent.R
 import io.github.andrewhnn.agent.task.DisplayHands
 import io.github.andrewhnn.agent.task.Guard
 import io.github.andrewhnn.agent.task.LOST
+import io.github.andrewhnn.agent.task.lost
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.task.read
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +59,9 @@ class WatchService : Service() {
         /** How often in a row the browser hid its page. */
         var hidden = 0
         var reads = 0
+
+        /** Begins with a new display. What the watch has seen so far stays. */
+        fun again() { display = -1; outline = null; started = false; misses = 0; hidden = 0; reads = 0 }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -123,8 +127,15 @@ class WatchService : Service() {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Watching failed", e)
-            watches.values.forEach { tell(it.id, "Stopped watching ${it.label}", e.message ?: e.toString(), it.watch.app) }
-            watches.clear()
+            phone = null
+            // The hidden displays went with Shizuku. What was found is told, and the rest is opened again when it is back.
+            if (lost(e)) {
+                for (w in watches.values.toList()) if (w.found) { if (watches.remove(w.id, w)) tell(w.id, "Found it in ${w.label}", "Tap to open the app.", w.watch.app) } else w.again()
+                if (watches.isNotEmpty() && !Phone.back(BACK_MS)) { watches.values.forEach { tell(it.id, "Stopped watching ${it.label}", LOST, it.watch.app) }; watches.clear() }
+            } else {
+                watches.values.forEach { tell(it.id, "Stopped watching ${it.label}", e.message ?: e.toString(), it.watch.app) }
+                watches.clear()
+            }
             refresh()
         } finally {
             phone = null
@@ -303,6 +314,8 @@ class WatchService : Service() {
 
     companion object {
         private const val TAG = "AgentWatch"
+        /** The user can stay in a banking app for a while. */
+        private const val BACK_MS = 10 * 60_000L
         private const val GOALS = "goals"
         private const val START = "start"
         private const val OPEN = "open"
