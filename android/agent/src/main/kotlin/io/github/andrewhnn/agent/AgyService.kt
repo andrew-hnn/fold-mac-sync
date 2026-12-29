@@ -168,13 +168,15 @@ class AgyService : Service() {
             if (conversation == null) emptyArray() else arrayOf("--conversation", conversation)
         val r = Agy.alone {
             check(!stopped)
-            if (pageTurn != null) check(Chat.note(this, pageTurn, conversation)) { FULL }
-            Agy.run(this, 300, *args, onLine = {
+            val unsent = pageTurn?.let { checkNotNull(Chat.note(this, it, conversation)) { FULL } }
+            var started = false
+            try { Agy.run(this, 300, *args, onLine = {
                 val changed = stream.read(it)
                 if (pageTurn != null) stream.conversation?.let { id -> Chat.mark(this, pageTurn, id) }
                 else if (TOOL in it) say("Tool: ${it.substringAfter(TOOL).take(40)}")
                 if (changed) wrote(stream)
-            }) { process = it; if (stopped) it.destroy() }.also { if (pageTurn != null) Chat.sweep(this) }
+            }) { started = true; process = it; if (stopped) it.destroy() }.also { if (pageTurn != null) Chat.sweep(this) }
+            } finally { if (!started) unsent?.invoke() }
         }
         if (pageTurn == null) say("Ended after ${r.ms} ms, exit ${r.code}, stopped $stopped, conversation ${stream.conversation}, searched ${stream.searched}, error ${stream.error}. ${r.err.take(500)}")
         val whole = stream.text.isNotBlank() && stream.error == null && r.code == 0

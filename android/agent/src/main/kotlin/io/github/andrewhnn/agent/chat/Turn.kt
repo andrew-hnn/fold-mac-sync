@@ -86,6 +86,8 @@ data class Talks(val all: List<Talk> = emptyList(), val clean: Set<String> = emp
      * An older note that still waits stays, because its conversation can come late.
      */
     fun noted(there: Set<String>, conversation: String?) = copy(before = before ?: there, clean = clean + setOfNotNull(conversation))
+    /** The page never went out, so its conversation is as good as in [old], from before the note. */
+    fun unsent(old: Talks, conversation: String?) = copy(before = old.before, clean = if (conversation == null || conversation in old.clean) clean else clean - conversation)
     /** agy has said that the page is in the conversation [id]. With [late] the note belongs to another page, whose copy has not turned up, so it stays. */
     fun known(id: String, late: Boolean) = copy(before = if (late) before?.plus(id) else null, clean = clean + id)
     /** After a page went out and agy never said where to: every conversation of those [there] that has begun since and that no chat uses has to go. The note stays, because it can't tell whether the right one is among them. */

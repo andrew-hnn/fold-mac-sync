@@ -158,6 +158,10 @@ class ChatTest {
     @Test fun `a conversation that gets a page is noted by its id`() {
         val noted = Talks().noted(setOf("old"), "old")
         assertEquals(setOf("old"), noted.clean)
+        // agy didn't start, so the conversation never got the page.
+        assertEquals(Talks(), noted.unsent(Talks(), "old"))
+        val marked = Talks(clean = setOf("old"), before = setOf("a"))
+        assertEquals(marked, marked.noted(setOf("old"), "old").unsent(marked, "old"))
         val known = noted.known("page", late = false)
         assertEquals(setOf("old", "page"), known.clean)
         assertNull(known.before)

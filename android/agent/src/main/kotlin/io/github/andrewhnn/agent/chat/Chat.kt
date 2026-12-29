@@ -338,16 +338,20 @@ object Chat {
     fun usingPage(id: Long) = pages.containsKey(id)
     @Synchronized fun marked(id: String?) = id != null && talks?.clean?.contains(id) == true
 
-    /** Notes on disk that a page is about to go to agy, so that its copy also goes when Agent is killed meanwhile. False when that can't be written: then the page must not go. */
-    @Synchronized fun note(ctx: Context, turn: Long, conversation: String?): Boolean {
+    /** Notes on disk that a page is about to go to agy, so that its copy also goes when Agent is killed meanwhile. Null when that can't be written: then the page must not go. What it returns takes the note back, for when agy didn't even start. */
+    @Synchronized fun note(ctx: Context, turn: Long, conversation: String?): (() -> Unit)? {
         val old = load(ctx)
         val there = Agy.conversations(ctx) ?: error("agy's folder can't be read")
         set(old.swept(there).noted(there, conversation))
-        if (!save(ctx)) { set(old); return false }
+        if (!save(ctx)) { set(old); return null }
         noting = turn.takeIf { old.before == null }
         val opening = pages[turn]
         if (conversation != null && opening != null && !opening.closed) held[conversation] = opening.talk
-        return true
+        return { synchronized(this) {
+            set(talks!!.unsent(old, conversation))
+            if (!marked(conversation)) held.remove(conversation)
+            save(ctx)
+        } }
     }
 
     /** Finds the copy of a page that agy never gave the id of. Call it when no question to agy is running, because its conversation isn't in a chat yet. */
