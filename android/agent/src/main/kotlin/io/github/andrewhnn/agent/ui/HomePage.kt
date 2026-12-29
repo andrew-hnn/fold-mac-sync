@@ -55,10 +55,10 @@ data class Home(
 )
 
 interface HomeActions : TaskActions {
-    /** A request that was typed. It begins a new chat. */
-    fun ask(text: String)
+    /** A request that was typed. It begins a new chat. With [web] it is a web search. */
+    fun ask(text: String, web: Boolean)
     /** Listens for the first request of a new chat. */
-    fun speak()
+    fun speak(web: Boolean)
     /** Opens the chat with the task that runs. */
     fun showWork()
     /** Opens the chat that waits for Gemini. */
@@ -147,7 +147,7 @@ private val Turn.failed get() = work?.outcome is Outcome.Failed || work == null 
 private fun Turn.result() = when {
     work != null -> work.result().ifEmpty { "Working" }
     text.isNotEmpty() -> Markdown.plain(text).lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" · ")
-    else -> trouble ?: "Gemini is thinking"
+    else -> trouble ?: if (web && !reading) "Gemini is searching the web" else "Gemini is thinking"
 }
 private fun Turn.icon(): ImageVector = when {
     stopped -> Icons.Stop

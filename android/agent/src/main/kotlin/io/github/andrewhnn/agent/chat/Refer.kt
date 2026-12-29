@@ -28,6 +28,8 @@ data class Request(
     val command: Command? = null,
     /** What Agent says itself, because it can't do this and nobody else can either. */
     val answer: String? = null,
+    /** The user picked a web search for it, or said so. */
+    val web: Boolean = false,
 ) {
     /** The same for spoken words that [Refer.spoken] didn't take: a recogniser can have dropped a part, so a setting waits for the user's tap. */
     fun aloud() = if (command == null) this else copy(sure = false)

@@ -165,6 +165,8 @@ private fun Pages(intent: Intent) {
     var shown by rememberSaveable { mutableStateOf<Long?>(null) }
     /** The card for a new request. The words are null when it listens. */
     var asking by rememberSaveable { mutableStateOf(false) }
+    /** Whether what it hears is a web search. */
+    var searching by rememberSaveable { mutableStateOf(false) }
     var typed by rememberSaveable(stateSaver = REQUEST) { mutableStateOf<Request?>(null) }
     var request by rememberSaveable(stateSaver = REQUEST) { mutableStateOf<Request?>(null) }
 
@@ -196,9 +198,10 @@ private fun Pages(intent: Intent) {
 
     val on = object : HomeActions, ChatActions {
         private fun open(talk: Long) { chat = talk; shown = null; page = MainActivity.CHAT }
-        override fun ask(text: String) { open(Chat.begin()); send(text) }
+        override fun ask(text: String, web: Boolean) { open(Chat.begin()); send(text, web) }
         private fun ask(what: Request) { typed = what; asking = true }
-        override fun speak() {
+        override fun speak(web: Boolean) {
+            searching = web
             // On the first page it is for a new chat, which opens once something was said.
             if (page == MainActivity.HOME && !wide) chat = Chat.begin()
             typed = null
@@ -220,14 +223,14 @@ private fun Pages(intent: Intent) {
         override fun stopAsking() { Voice.hush(); Chat.stop(ctx, chat) }
         override fun hush() = Voice.hush()
         override fun recall() { page = MainActivity.RECALL }
-        override fun send(text: String) {
+        override fun send(text: String, web: Boolean) {
             val talk = chat
             Voice.typed()
             // So that the chat also stays open on the small screen, when the phone is folded.
             page = MainActivity.CHAT
             // The card would come up over another chat when the user left this one meanwhile.
-            scope.launch { Chat.send(ctx, talk, text)?.let {
-                if (chat == talk) ask(it) else withContext(Dispatchers.IO) { Chat.keep(ctx, talk, text, "This still needs your tap.") }
+            scope.launch { Chat.send(ctx, talk, text, web = web)?.let {
+                if (chat == talk) ask(it) else withContext(Dispatchers.IO) { Chat.keep(ctx, talk, text, "This still needs your tap.", web = it.web) }
             } }
         }
         override fun signIn() { page = MainActivity.SIGN_IN }
@@ -314,7 +317,7 @@ private fun Pages(intent: Intent) {
         }
         if (asking) {
             key(chat, typed) { AskSheet(
-                chat, typed, onClose = { asking = false }, onStarted = { asking = false; page = MainActivity.CHAT },
+                chat, typed, searching, onClose = { asking = false }, onStarted = { asking = false; page = MainActivity.CHAT },
                 askPermission = { name, next -> then = next; permission.launch(name) },
             ) }
         }
@@ -322,7 +325,7 @@ private fun Pages(intent: Intent) {
 }
 
 /** Keeps a request while Android recreates the page. A setting that it names is found again from its words. */
-private val REQUEST = listSaver<Request?, Any>({ r -> if (r == null) emptyList() else listOf(r.text, r.asked, r.sure, r.local, r.phone, r.ready) }, { l -> if (l.isEmpty()) null else Request(l[0] as String, l[1] as String, l[2] as Boolean, l[3] as Boolean, l[4] as Boolean, l[5] as Boolean) })
+private val REQUEST = listSaver<Request?, Any>({ r -> if (r == null) emptyList() else listOf(r.text, r.asked, r.sure, r.local, r.phone, r.ready, r.web) }, { l -> if (l.isEmpty()) null else Request(l[0] as String, l[1] as String, l[2] as Boolean, l[3] as Boolean, l[4] as Boolean, l[5] as Boolean, web = l[6] as Boolean) })
 
 /** What Setup found the last time, so that its page is right from the start. */
 private var lastSetup = Setup()

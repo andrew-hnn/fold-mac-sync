@@ -55,6 +55,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -87,13 +89,13 @@ fun Pill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, kind
     ) { Text(label, style = LocalTextStyle.current.merge(Type.strong), textAlign = TextAlign.Center) }
 }
 
-/** A round button that gets square corners while it is pressed. Another [icon] grows in the place of the one before. */
+/** A round button that gets square corners while it is pressed. Another [icon] grows in the place of the one before. With [on] it stays pressed in, or not. */
 @Composable
-fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit, size: Dp = 48.dp, main: Boolean = false, back: Color = LocalLook.current.card) {
+fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit, size: Dp = 48.dp, main: Boolean = false, back: Color = LocalLook.current.card, on: Boolean? = null) {
     val look = LocalLook.current
-    val fill = if (main) look.main else back
-    val ink = if (main) look.onMain else look.ink
-    FilledIconButton(onClick, IconButtonDefaults.shapes(), Modifier.size(size), colors = IconButtonDefaults.filledIconButtonColors(fill, ink)) {
+    val fill = if (main) look.main else if (on == true) look.tone else back
+    val ink = if (main) look.onMain else if (on == true) look.onTone else look.ink
+    FilledIconButton(onClick, IconButtonDefaults.shapes(), Modifier.size(size).semantics { if (on != null) toggleableState = ToggleableState(on) }, colors = IconButtonDefaults.filledIconButtonColors(fill, ink)) {
         Swap(icon to label) { (icon, label) -> Icon(icon, label, Modifier.size(if (size > 56.dp) 26.dp else 22.dp)) }
     }
 }

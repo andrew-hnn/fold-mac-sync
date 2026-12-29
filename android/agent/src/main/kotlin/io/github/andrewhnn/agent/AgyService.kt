@@ -80,7 +80,7 @@ class AgyService : Service() {
                 check(!stopped)
                 when (action) {
                     SIGN_IN -> signIn()
-                    ASK -> ask(turn, question, conversation)
+                    ASK -> ask(turn, question, conversation, intent?.getBooleanExtra(WEB, false) == true)
                     ASIDE -> trouble = gemini(question, null) { Aside.wrote(turn, it.text, it.looking) }.second
                 }
             }.exceptionOrNull()
@@ -138,17 +138,17 @@ class AgyService : Service() {
     }
 
     /** Asks Gemini and shows the answer in the chat while it is being written. Without a [turn] it is a phone test, which leaves nothing in the chat. */
-    private fun ask(turn: Long, question: String, conversation: String?) {
+    private fun ask(turn: Long, question: String, conversation: String?, web: Boolean) {
         var first = true
         val t0 = SystemClock.elapsedRealtime()
-        val (stream, trouble) = gemini(Chat.prompt(question, conversation), conversation) {
+        val (stream, trouble) = gemini(Chat.prompt(question, conversation, web), conversation) {
             if (it.looking) say("Looking something up after ${SystemClock.elapsedRealtime() - t0} ms")
             else if (first && it.text.isNotEmpty()) { first = false; say("First words after ${SystemClock.elapsedRealtime() - t0} ms") }
             Chat.wrote(turn, it.text, it.looking)
         }
         say("Answer: ${stream.text}")
         if (stopped) return
-        Chat.ended(this, turn, stream.text.ifBlank { null }, stream.conversation, trouble)
+        Chat.ended(this, turn, stream.text.ifBlank { null }, stream.conversation, trouble, stream.searched)
     }
 
     /** One run of agy, without the phone tools. Returns what it wrote, and what went wrong or null. */
@@ -158,9 +158,9 @@ class AgyService : Service() {
         val args = arrayOf("-p", prompt, "--output-format", "stream-json", "--model", GEMINI) +
             if (conversation == null) emptyArray() else arrayOf("--conversation", conversation)
         val r = Agy.alone {
-            Agy.run(this, 300, *args, onLine = { if (stream.read(it)) wrote(stream) }) { process = it }
+            Agy.run(this, 300, *args, onLine = { if (TOOL in it) say("Tool: ${it.substringAfter(TOOL).take(40)}"); if (stream.read(it)) wrote(stream) }) { process = it }
         }
-        say("Ended after ${r.ms} ms, exit ${r.code}, stopped $stopped, conversation ${stream.conversation}, error ${stream.error}. ${r.err.take(500)}")
+        say("Ended after ${r.ms} ms, exit ${r.code}, stopped $stopped, conversation ${stream.conversation}, searched ${stream.searched}, error ${stream.error}. ${r.err.take(500)}")
         val whole = stream.text.isNotBlank() && stream.error == null && r.code == 0
         val trouble = when {
             whole -> null
@@ -198,6 +198,8 @@ class AgyService : Service() {
         private const val STOP = "stop"
         private const val TURN = "turn"
         private const val QUESTION = "question"
+        private const val WEB = "web"
+        private const val TOOL = "\"tool_name\":"
         private const val CONVERSATION = "conversation"
         /** What a question gets for an answer when nobody is signed in. */
         const val SIGNED_OUT = "Sign in to Gemini first."
@@ -217,9 +219,9 @@ class AgyService : Service() {
 
         fun install(ctx: Context) = send(ctx, INSTALL)
         fun signIn(ctx: Context) = send(ctx, SIGN_IN)
-        /** Sends the [question] of one turn of the chat, which gets the answer. [conversation] is the one to go on with, or null for a new one. */
-        fun ask(ctx: Context, turn: Long, question: String, conversation: String?) = send(ctx, ASK) {
-            putExtra(TURN, turn).putExtra(QUESTION, question).putExtra(CONVERSATION, conversation)
+        /** Sends the [question] of one turn of the chat, which gets the answer. [conversation] is the one to go on with, or null for a new one. With [web] Gemini has to search the web. */
+        fun ask(ctx: Context, turn: Long, question: String, conversation: String?, web: Boolean) = send(ctx, ASK) {
+            putExtra(TURN, turn).putExtra(QUESTION, question).putExtra(CONVERSATION, conversation).putExtra(WEB, web)
         }
         /** Runs [prompt] outside the chat, for [Aside] number [id]. */
         fun aside(ctx: Context, id: Long, prompt: String) = send(ctx, ASIDE) { putExtra(TURN, id).putExtra(QUESTION, prompt) }
