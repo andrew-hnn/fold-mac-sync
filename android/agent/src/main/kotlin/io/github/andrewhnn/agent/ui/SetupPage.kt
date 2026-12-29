@@ -155,7 +155,7 @@ private fun Setup.speechSummary(): String {
 private fun AlmostReady(why: String, button: String, onClick: () -> Unit, news: String = "") {
     val look = LocalLook.current
     Column(Modifier.fillMaxWidth().background(look.panel, RoundedCornerShape(28.dp)).padding(24.dp), Arrangement.spacedBy(12.dp)) {
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Words("Almost ready", Type.heading, look.onGlow, Modifier.semantics { heading() })
             Words(why, color = look.onGlow)
             if (news.isNotEmpty()) Words(news, color = look.onGlow)

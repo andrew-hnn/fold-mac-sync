@@ -208,13 +208,14 @@ fun Rising(leaving: Boolean, onOutside: () -> Unit, pull: Pull? = null, content:
  * Its gradients sway while something is [moving].
  */
 @Composable
-fun Melting(moving: Boolean, fade: Dp = 130.dp, content: @Composable () -> Unit) {
+fun Melting(moving: Boolean, fade: Dp = 150.dp, content: @Composable () -> Unit) {
     val look = LocalLook.current
     var above by remember { mutableIntStateOf(0) }
     Box(Modifier.fillMaxWidth(), Alignment.BottomCenter) {
         Box(Modifier.matchParentSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
             drawContent()
-            val solid = above + 60.dp.toPx()
+            // Solid where the words begin, so nothing of the app shows through them, also without blur.
+            val solid = above + 24.dp.toPx()
             drawRect(Brush.verticalGradient(0f to Color.Transparent, .1f to Color.Black.copy(alpha = .06f), .3f to Color.Black.copy(alpha = .34f), .5f to Color.Black.copy(alpha = .7f), .68f to Color.Black.copy(alpha = .92f), 1f to Color.Black, endY = solid), blendMode = BlendMode.DstIn)
         }.background(look.ground).glow(Glow.CARD, moving))
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
