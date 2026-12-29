@@ -106,7 +106,7 @@ fun Composer(text: String, onText: (String) -> Unit, hint: String, waiting: Bool
     var ending by remember { mutableStateOf(false) }
     LaunchedEffect(waiting) { if (waiting) ending = true else { delay(1_000); ending = false } }
     val send = { if (text.isNotBlank() && !waiting) { onSend(text.trim(), web); onText(""); web = false } }
-    Row(modifier.clip(RoundedCornerShape(32.dp)).background(LocalLook.current.glass).padding(8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+    Row(modifier.clip(RoundedCornerShape(32.dp)).background(LocalLook.current.glass).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
         RoundButton(Icons.Web, "Search the web", { web = !web }, back = Color.Transparent, on = web)
         Field(text, onText, if (web) "Search the web" else hint, Modifier.weight(1f), Color.Transparent, onDone = send)
         val (icon, label, act) = when {
