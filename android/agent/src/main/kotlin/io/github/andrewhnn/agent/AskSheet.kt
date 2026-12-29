@@ -332,7 +332,8 @@ private class Asker(
             // Comes back as the same one after the sign-in.
             request = now(text).copy(web = web)
             if (!signedIn()) return@run trouble(text, Missing.SIGN_IN, "Sign in to Gemini first", "It answers questions like this one.", "Sign in")
-            val card = opening?.takeIf { !without && it.attached && it.page.value?.kind == PageKind.OPEN && (it.consent || now.page != null) }
+            // Only from a card that said so. The others promise that Google gets the question alone.
+            val card = opening?.takeIf { !without && now.page != null && it.attached && it.page.value?.kind == PageKind.OPEN }
             if (card != null) card.consent = true
             withNotifications { Chat.ask(ctx, talk, text, web, opening = card); rest() }
         }
