@@ -20,7 +20,8 @@ object Pages {
     /** Something that was read before, or something to do with the page. "Does this page say when they open?" is still a question. */
     private val other = Regex("\\b(?:yesterday|last week|did i (?:read|see)|hom qua|tuan truoc|fix|(?:and|then|va|roi) (?:send|save|share|gui|luu))\\b" +
         "|^(?:(?:please|can you|could you|hay|giup toi) )*(?:send|save|share|email|play|turn|open|close|tat|mo|gui|luu|dong)\\b")
-    private val bare = Regex("(?:.* )?(?:(?:summari[sz]e|translate|explain|read) (?:this|that|it)(?: (?:to|into|in) [a-z]+)?|what (?:does (?:this|that|it) (?:say|mean)|is this)|whats this|whats (?:this|it) about|(?:tom tat|dich|giai thich|doc) (?:cai )?nay(?: sang tieng [a-z]+)?|cai nay (?:la|noi) gi)(?: please| nhe| giup toi)?")
+    /** Only polite words can stand before it. "Can my employer read this?" is about something else. */
+    private val bare = Regex("(?:(?:please|can you|could you|will you|hey|hi|ok|so|and|but|now|then|quickly|briefly|hay|giup toi|ban|oi|a) )*(?:(?:summari[sz]e|translate|explain|read) (?:this|that|it)(?: (?:to|into|in) [a-z]+)?|what (?:does (?:this|that|it) (?:say|mean)|is this)|whats this|whats (?:this|it) about|(?:tom tat|dich|giai thich|doc) (?:cai )?nay(?: sang tieng [a-z]+)?|cai nay (?:la|noi) gi)(?: please| nhe| giup toi)?")
 
     fun explicit(text: String) = plain(text).let { named.containsMatchIn(it) && question.containsMatchIn(it) && !other.containsMatchIn(it) }
     fun asks(text: String) = explicit(text) || bare.matches(plain(text))

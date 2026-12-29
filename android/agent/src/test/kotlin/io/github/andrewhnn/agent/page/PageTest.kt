@@ -71,6 +71,8 @@ class PageTest {
         assertEquals(Kind.PRIVATE, Page.read("example", "Example", List(30) { "Line $it" } + "Sign in to continue", account = true)!!.kind)
         for (it in listOf("Try again", "again")) assertTrue(it, Refer.again(it))
         assertFalse(Refer.again("What does it say again about prices?"))
+        for (it in listOf("Can my employer read this?", "Who else can read this?")) assertFalse(it, Pages.asks(it))
+        for (it in listOf("Can you read this?", "Please summarize this")) assertTrue(it, Pages.asks(it))
     }
 
     @Test fun personal() {
