@@ -214,6 +214,7 @@ class AgyService : Service() {
             whole -> null
             stream.text.isBlank() && !Agy.signedIn(this) -> SIGNED_OUT
             r.code == -1 -> "Gemini took longer than 5 minutes."
+            !looked.get() -> BLIND
             pageTurn != null -> "Gemini couldn’t finish this answer."
             else -> stream.error ?: "Gemini gave no whole answer (exit ${r.code})."
         }

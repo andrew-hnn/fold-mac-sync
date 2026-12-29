@@ -90,6 +90,26 @@ class PicturesTest {
         assertTrue(Page.read("com.android.chrome", "Chrome", emptyList(), browser = true, inspect = true)!!.picture)
     }
 
+    /** Browsers allow more signs in an address than Java does. */
+    @Test fun oddAddresses() {
+        fun page(address: String) = Page.read("com.android.chrome", "Chrome", emptyList(), address, browser = true, inspect = true)!!
+        for (address in listOf("https://chase.com/accounts/[123]", "https://user@www.chase.com:443/a|b", "chase.com/{id}", "https://a_b.chase.com/x", "https://chase.com/100%"))
+            assertEquals(address, Kind.PRIVATE, page(address).kind)
+        for (address in listOf("https://portal.example.org/inbox/[1]", "https://portal.example.org/a^b#/mail", "https://portal.example.org/?a=[1]&_task=mail"))
+            assertFalse(address, page(address).picture)
+        assertTrue(page("https://example.org/photos/[1]").picture)
+        assertEquals("one that the address bar shows", Kind.PRIVATE, Page.read("com.android.chrome", "Chrome", listOf("chase.com/accounts/[123]", "Welcome back"), "https://frame.example.net", browser = true)!!.kind)
+    }
+
+    @Test fun latePicture() {
+        val opening = Opening(1, 0, true)
+        opening.deliver(null)
+        assertEquals(Opening.LATE, opening.why())
+        opening.screenshot(null)
+        assertEquals(Opening.NOTHING, opening.why())
+        assertEquals("There’s no page on the home screen.", Opening(1, 0, true).also { it.deliver(null, home = true) }.why())
+    }
+
     /** Android gave the address of a frame, and the address bar has the mail folder. */
     @Test fun mailAroundAnotherSite() {
         for (shown in listOf("example.org/mail?view=thread", "https://example.org/#/mail?view=thread", "www.example.org/inbox")) {

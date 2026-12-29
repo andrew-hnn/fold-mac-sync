@@ -26,10 +26,20 @@ class Page private constructor(val app: String, val label: String, val address: 
 
         /** Only at the start: a query can hold another address. */
         private val scheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*://")
-        private fun uri(address: String) = runCatching { URI(if (scheme.containsMatchIn(address)) address else "https://$address") }.getOrNull()
+        private class Address(val host: String?, val path: String?, val query: String?, val fragment: String?)
+        private val parts = Regex("^[^:/?#]+://([^/?#]*)([^?#]*)(?:[?]([^#]*))?(?:#(.*))?$", RegexOption.DOT_MATCHES_ALL)
+        private val name = Regex("(?:[\\p{L}\\p{N}_-]+[.])+(?:\\p{L}{2,}|xn--[a-z0-9-]+)[.]?", RegexOption.IGNORE_CASE)
+
+        /** Browsers allow signs that Java's own URI doesn't, such as a bracket in the path. They must not hide whose page it is. */
+        private fun uri(address: String): Address? {
+            val whole = if (scheme.containsMatchIn(address)) address else "https://$address"
+            runCatching { URI(whole) }.getOrNull()?.takeIf { it.host != null }?.let { return Address(it.host, it.path, it.query, it.fragment) }
+            val (site, path, query, fragment) = parts.find(whole)?.destructured ?: return null
+            return Address(site.substringAfterLast('@').substringBefore(':').takeIf(name::matches), path, query, fragment)
+        }
 
         /** Whether it's a folder of a mail site, which can also be behind the # or the ?. */
-        private fun folder(uri: URI?, sites: List<String>? = null) = uri != null && (sites == null || sites.any { uri.host.orEmpty().lowercase().trimEnd('.').removePrefix("www.") == it.removePrefix("www.") }) &&
+        private fun folder(uri: Address?, sites: List<String>? = null) = uri != null && (sites == null || sites.any { uri.host.orEmpty().lowercase().trimEnd('.').removePrefix("www.") == it.removePrefix("www.") }) &&
             (inbox.containsMatchIn(uri.path.orEmpty().lowercase()) || inbox.containsMatchIn("/" + uri.fragment.orEmpty().lowercase().substringBefore('?')) ||
                 folder.containsMatchIn(uri.query.orEmpty().lowercase()))
 

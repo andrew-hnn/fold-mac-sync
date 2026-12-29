@@ -36,7 +36,9 @@ class Opening(val talk: Long, val since: Long, val enabled: Boolean) {
     }
 
     private val ready = MutableStateFlow(!enabled)
-    var missing = "This app didn’t give Agent any text or picture."
+    var missing = NOTHING
+    /** Why there is nothing to answer from. */
+    fun why() = if (enabled && !received && missing == NOTHING) LATE else missing
     @Volatile var closed = false
         private set
     val chosen = MutableStateFlow(false)
@@ -91,10 +93,9 @@ class Opening(val talk: Long, val since: Long, val enabled: Boolean) {
 
     /** [picture] says whether the question needs the picture, once the text is there. */
     suspend fun await(picture: () -> Boolean) {
-        withTimeoutOrNull(1500) {
-            ready.first { it }
-            if (picture()) settled.first { it }
-        }
+        withTimeoutOrNull(1500) { ready.first { it } }
+        // A picture can take longer than the text.
+        if (picture()) withTimeoutOrNull(4000) { settled.first { it } }
     }
 
     fun close() {
@@ -105,5 +106,10 @@ class Opening(val talk: Long, val since: Long, val enabled: Boolean) {
         settled.value = true
         page.value = null
         ready.value = true
+    }
+
+    companion object {
+        const val NOTHING = "This app didn’t give Agent any text or picture."
+        const val LATE = "Android hasn’t given Agent the picture of this screen yet. Ask again."
     }
 }
