@@ -143,7 +143,9 @@ class ChatTest {
         assertEquals(noted, noted.swept(setOf("old", "other")))
         val swept = noted.swept(setOf("old", "other", "page"))
         assertEquals(setOf("page"), swept.clean)
-        assertNull(swept.before)
+        assertEquals(swept, again(swept).swept(setOf("old", "other", "page")))
+        // It goes on looking, because the one it found can be another one.
+        assertEquals(setOf("page", "late"), swept.swept(setOf("old", "other", "page", "late")).clean)
         // A chat that began meanwhile keeps its conversation.
         val both = noted.copy(all = noted.all + Talk(2, listOf(Turn(2, "weather", done = true)), "chat"))
         assertEquals(setOf("page"), both.swept(setOf("old", "other", "chat", "page")).clean)
@@ -156,8 +158,12 @@ class ChatTest {
     @Test fun `a conversation that gets a page is noted by its id`() {
         val noted = Talks().noted(setOf("old"), "old")
         assertEquals(setOf("old"), noted.clean)
-        val known = noted.known("page")
+        val known = noted.known("page", late = false)
         assertEquals(setOf("old", "page"), known.clean)
         assertNull(known.before)
+        // The copy of an earlier page turns up after this one.
+        val late = noted.known("page", late = true)
+        assertEquals(setOf("old", "page"), late.before)
+        assertEquals(setOf("old", "page", "first"), late.swept(setOf("old", "page", "first")).clean)
     }
 }

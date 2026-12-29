@@ -331,6 +331,8 @@ object Chat {
     private val pages = ConcurrentHashMap<Long, Opening>()
     private val held = mutableMapOf<String, Long>()
     private val cleaning = Mutex()
+    /** The copy of an earlier page may still turn up. */
+    private var late = false
 
     fun page(id: Long) = pages[id]?.page?.value
     fun usingPage(id: Long) = pages.containsKey(id)
@@ -339,8 +341,10 @@ object Chat {
     /** Notes on disk that a page is about to go to agy, so that its copy also goes when Agent is killed meanwhile. False when that can't be written: then the page must not go. */
     @Synchronized fun note(ctx: Context, turn: Long, conversation: String?): Boolean {
         val old = load(ctx)
-        set(old.noted(Agy.conversations(ctx) ?: error("agy's folder can't be read"), conversation))
+        val there = Agy.conversations(ctx) ?: error("agy's folder can't be read")
+        set(old.swept(there).noted(there, conversation))
         if (!save(ctx)) { set(old); return false }
+        late = old.before != null
         val opening = pages[turn]
         if (conversation != null && opening != null && !opening.closed) held[conversation] = opening.talk
         return true
@@ -354,10 +358,10 @@ object Chat {
     }
 
     @Synchronized fun mark(ctx: Context, turn: Long, id: String) {
-        if (id in held && talks?.before == null) return
+        if (id in held && talks?.before?.let { late && id in it } != false) return
         val opening = pages[turn]
         if (opening != null) held[id] = opening.talk
-        set(talks!!.known(id))
+        set(talks!!.known(id, late))
         // When this fails, the note from before the question is still on disk.
         save(ctx)
         // agy can say it after the question has ended. Then nothing uses the conversation any more.

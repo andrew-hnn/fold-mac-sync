@@ -86,12 +86,12 @@ data class Talks(val all: List<Talk> = emptyList(), val clean: Set<String> = emp
      * An older note that still waits stays, because its conversation can come late.
      */
     fun noted(there: Set<String>, conversation: String?) = copy(before = before ?: there, clean = clean + setOfNotNull(conversation))
-    /** agy has said that the page is in the conversation [id]. */
-    fun known(id: String) = copy(before = null, clean = clean + id)
-    /** After a page went out and agy never said where to: every conversation of those [there] that has begun since and that no chat uses has to go. The note stays when there is none yet. */
+    /** agy has said that the page is in the conversation [id]. With [late] the copy of an earlier page has still not turned up, so the note stays for that one. */
+    fun known(id: String, late: Boolean) = copy(before = if (late) before?.plus(id) else null, clean = clean + id)
+    /** After a page went out and agy never said where to: every conversation of those [there] that has begun since and that no chat uses has to go. The note stays, because it can't tell whether the right one is among them. */
     fun swept(there: Set<String>): Talks {
         val lost = there - (before ?: return this) - clean - all.mapNotNull { it.conversation }.toSet()
-        return if (lost.isEmpty()) this else copy(before = null, clean = clean + lost)
+        return copy(before = before + lost, clean = clean + lost)
     }
 
     /** Changes the turn [id], in whichever chat it is. */
