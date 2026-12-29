@@ -1,5 +1,6 @@
 package io.github.andrewhnn.agent.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -17,7 +19,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 /** What is ready on this phone. Null means it isn't known yet. */
@@ -82,66 +87,170 @@ interface SetupActions {
     fun suggest()
 }
 
+/** The parts of Setup that have their own page here. */
+enum class SetupPart(val title: String) {
+    SPEECH("Speaking and listening"), ACCESS("What Agent may use"), APPS("Working in apps"), KEY("Side key and “Okay Agent”"), PHONE("This phone")
+}
+
+/** The first thing still needed and the way to each setting. */
 @Composable
-fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun SetupPage(setup: Setup, on: SetupActions, open: (SetupPart) -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
         PageTitle("Setup", onBack)
+        Column(Modifier.weight(1f).scrolls().padding(vertical = EDGE), Arrangement.spacedBy(12.dp)) {
+            val speechFirst = setup.mic && setup.vietnamese == false && setup.english == false
+            when {
+                !setup.mic -> AlmostReady("Allow the microphone so Agent can hear you.", "Allow microphone", on::mic)
+                speechFirst -> AlmostReady("Download Vietnamese so Agent can turn your speech into text.", "Download Vietnamese", on::vietnamese, setup.speechNews)
+                !setup.shizukuRuns -> AlmostReady("Start Shizuku so Agent can control the screen.", "Open Shizuku", on::screenControl)
+                !setup.screenControl -> AlmostReady("Allow screen control so Agent can tap and type in apps for you.", "Allow screen control", on::screenControl)
+                !setup.gemini -> AlmostReady("Sign in to Gemini so Agent can work in apps for you.", if (setup.geminiBusy) "Continue" else "Sign in", on::gemini)
+                !setup.contacts -> AlmostReady("Allow contacts, so Agent knows who to call. Names stay on this phone.", "Allow contacts", on::contacts)
+                !setup.calendar -> AlmostReady("Allow the calendar so Agent can answer questions about your day. It’s only read, on this phone.", "Allow calendar", on::calendar)
+                !setup.notifications -> AlmostReady("Allow notifications so you can see Agent’s steps and stop it.", "Allow notifications", on::notifications)
+            }
+            Group {
+                val speech = if (!speechFirst && setup.vietnamese != true && setup.speechNews.isNotEmpty()) setup.speechNews else setup.speechSummary()
+                val allowed = listOfNotNull("microphone".takeIf { setup.mic }, "contacts".takeIf { setup.contacts }, "calendar".takeIf { setup.calendar }, "notifications".takeIf { setup.notifications })
+                    .joinToString(", ").replaceFirstChar { it.uppercase() }.ifEmpty { "Nothing is allowed yet" }
+                val control = if (!setup.shizukuRuns) "Shizuku off" else if (setup.screenControl) "Screen control on" else "Screen control off"
+                val gemini = if (setup.gemini) "Gemini signed in" else "Gemini signed out"
+                val key = when {
+                    !setup.assistant -> "Agent isn’t the assistant"
+                    !setup.mic -> "Side key on, microphone off"
+                    setup.wake -> "Side key and wake words on"
+                    else -> "Side key on, “Okay Agent” off"
+                }
+                val services = setup.services.joinToString(", ").ifEmpty { "Ask Springboard, Notion and others directly, over MCP" }
+                val phone = if (setup.history) "Lock screen, Gemma, chats, tests" else "Lock screen, Gemma, tests"
+                SetupLink(SetupPart.SPEECH.title, speech, Icons.Mic) { open(SetupPart.SPEECH) }
+                SetupLink(SetupPart.ACCESS.title, allowed, Icons.Lock) { open(SetupPart.ACCESS) }
+                SetupLink(SetupPart.APPS.title, "$control, $gemini", Icons.App) { open(SetupPart.APPS) }
+                SetupLink(SetupPart.KEY.title, key, Icons.Side) { open(SetupPart.KEY) }
+                SetupLink("In other apps", "Suggestions, “Ask Agent” on text", Icons.Text, on::suggest)
+                SetupLink("Services", services, Icons.Plug, on::services)
+                SetupLink(SetupPart.PHONE.title, phone, Icons.Phone) { open(SetupPart.PHONE) }
+            }
+        }
+    }
+}
+
+/** Only languages that are both chosen and available can be used. */
+private fun Setup.speechSummary(): String {
+    if (vietnamese == null || english == null) return "Checking languages…"
+    if (!vietnamese && !english) return "Speech needs a download"
+    val vi = vietnamese && "vi" in speaks
+    val en = english && "en" in speaks
+    val languages = when {
+        vi && en -> "Vietnamese and English"
+        vi -> "Vietnamese"
+        en -> "English"
+        else -> return "Choose a language"
+    }
+    return if (voice == true && !voiceBusy && !silent && aloud in 0..1) "$languages, read aloud" else languages
+}
+
+/** One step the user can take without opening a settings page. */
+@Composable
+private fun AlmostReady(why: String, button: String, onClick: () -> Unit, news: String = "") {
+    val look = LocalLook.current
+    Column(Modifier.fillMaxWidth().background(look.panel, RoundedCornerShape(28.dp)).padding(24.dp), Arrangement.spacedBy(12.dp)) {
+        Column {
+            Words("Almost ready", Type.heading, look.onGlow, Modifier.semantics { heading() })
+            Words(why, color = look.onGlow)
+            if (news.isNotEmpty()) Words(news, color = look.onGlow)
+        }
+        Pill(button, onClick, kind = Kind.PAGE)
+    }
+}
+
+/** A summary that opens the page where the user can change it. */
+@Composable
+private fun SetupLink(title: String, detail: String, icon: ImageVector, onClick: () -> Unit) =
+    Line(title, detail, icon, onClick = onClick) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = LocalLook.current.soft) }
+
+/** The settings for one part of Setup. */
+@Composable
+fun SetupPartPage(part: SetupPart, setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
+        PageTitle(part.title, onBack)
         Column(Modifier.weight(1f).scrolls().padding(vertical = EDGE), Arrangement.spacedBy(28.dp)) {
-            Group("Apps, timers and calls") {
-                Line("Microphone", if (setup.wake) "Listens for “Okay Agent” while the phone is unlocked" else "Listens only when you ask") { State(setup.mic, "On", "Allow", on::mic) }
-                Line("Vietnamese", setup.speechNews.ifEmpty { "Speech to text on this phone" }) { if (setup.vietnamese != false) Speaks("vi", setup, on) else State(false, "Ready", "Download", on::vietnamese) }
-                Line("English", if (setup.english == false) "Download it in Android’s speech settings" else "Speech to text on this phone") { if (setup.english != false) Speaks("en", setup, on) }
-                Line("Your words", "Your own names for the phone’s settings", onClick = on::words) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = LocalLook.current.soft) }
-                Line("Contacts", "So it knows who you mean. Names stay on this phone.") { State(setup.contacts, "On", "Allow", on::contacts) }
-                Line("Calendar", "Answers questions about your day, and finds the place of an event. It’s only read, on this phone.") { State(setup.calendar, "On", "Allow", on::calendar) }
-            }
-            Group("Reading answers aloud") {
-                Line("Voice", setup.voiceNews.ifEmpty { if (setup.voice == true) "Vietnamese and English, on this phone" else "Vietnamese and English, on this phone. About 144 MB." }) { State(setup.voice.takeIf { !setup.voiceBusy }, "Ready", "Download", on::voice) }
-                if (setup.voice == true) ALOUD.forEachIndexed { i, (title, detail) ->
-                    Line(title, detail, onClick = { on.aloud(i) }, selected = setup.aloud == i) { if (setup.aloud == i) Icon(Icons.Check, null, Modifier.size(22.dp), tint = LocalLook.current.main) }
+            when (part) {
+                SetupPart.SPEECH -> {
+                    Group {
+                        Line("Vietnamese", setup.speechNews.ifEmpty { "Speech to text on this phone" }) { if (setup.vietnamese != false) Speaks("vi", setup, on) else State(false, "Ready", "Download", on::vietnamese) }
+                        Line("English", if (setup.english == false) "Download it in Android’s speech settings" else "Speech to text on this phone") { if (setup.english != false) Speaks("en", setup, on) }
+                        Line("Your words", "Your own names for the phone’s settings", onClick = on::words) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = LocalLook.current.soft) }
+                    }
+                    Group("Reading answers aloud") {
+                        Line("Voice", setup.voiceNews.ifEmpty { if (setup.voice == true) "Vietnamese and English, on this phone" else "Vietnamese and English, on this phone. About 144 MB." }) { State(setup.voice.takeIf { !setup.voiceBusy }, "Ready", "Download", on::voice) }
+                        if (setup.voice == true) ALOUD.forEachIndexed { i, (title, detail) ->
+                            Line(title, detail, onClick = { on.aloud(i) }, selected = setup.aloud == i) { if (setup.aloud == i) Icon(Icons.Check, null, Modifier.size(22.dp), tint = LocalLook.current.main) }
+                        }
+                    }
+                    if (setup.voice == true) Group("Agent’s voice") {
+                        READERS.forEachIndexed { i, (title, detail) ->
+                            Line(title, "$detail. " + if (setup.silent) "Turn the volume up to hear it." else "Tap to hear it.", onClick = { on.reader(i) }, selected = setup.reader == i) { if (setup.reader == i) Icon(Icons.Check, null, Modifier.size(22.dp), tint = LocalLook.current.main) }
+                        }
+                    }
+                }
+                SetupPart.ACCESS -> {
+                    Group {
+                        Line("Microphone", if (setup.wake) "Listens for “Okay Agent” while the phone is unlocked" else "Listens only when you ask") { State(setup.mic, "On", "Allow", on::mic) }
+                        Line("Contacts", "So it knows who you mean. Names stay on this phone.") { State(setup.contacts, "On", "Allow", on::contacts) }
+                        Line("Calendar", "Answers questions about your day, and finds the place of an event. It’s only read, on this phone.") { State(setup.calendar, "On", "Allow", on::calendar) }
+                        Line("Notifications", "Show the steps and a Stop button") { State(setup.notifications, "On", "Allow", on::notifications) }
+                    }
+                    WhoGetsWhat()
+                }
+                SetupPart.APPS -> Group {
+                    Line("Screen control", if (setup.shizukuRuns) "Uses Shizuku" else "Start Shizuku first. A restart of the phone turns it off.") {
+                        State(setup.screenControl, "On", if (setup.shizukuRuns) "Allow" else "Open", on::screenControl)
+                    }
+                    Line("Gemini", "Works in the app for you. Google gets the text on that app’s screens, which can include your address.") {
+                        State(setup.gemini, "Signed in", if (setup.geminiBusy) "Continue" else "Sign in", on::gemini)
+                    }
+                    Line("Work out of sight", "Shows the app when it’s ready for you") { Toggle(setup.hidden, on::hidden) }
+                }
+                SetupPart.KEY -> Group {
+                    Line("Assistant app", "Hold the side key to talk to Agent, over any app. It takes Gemini’s place there.") { State(setup.assistant, "On", "Choose", on::assistant) }
+                    Line("“Okay Agent”", if (setup.assistant) "Or “Hello Agent”. Listens while the phone is unlocked, with the green microphone dot, and uses some battery." else "Choose Agent as the assistant app first") {
+                        if (setup.assistant) Toggle(setup.wake, on::wake)
+                    }
+                }
+                SetupPart.PHONE -> {
+                    Group("Lock screen") {
+                        Line("Show names and places", if (!setup.calendar) "For Agent’s “Next event” widget. Allow the calendar first." else if (setup.names) "Anyone who sees your lock screen can read them" else "“Next event” only says “Class”, “Meeting” or “Event”, and when") {
+                            if (setup.calendar) Toggle(setup.names, on::names)
+                        }
+                    }
+                    Group {
+                        Line("Gemma on this phone", setup.modelNews.ifEmpty { "3.5 GB. For recaps, and for watching an app without Gemini." }) { State(setup.model.takeIf { setup.modelNews.isEmpty() }, "Ready", "Download", on::model) }
+                        var sure by remember { mutableStateOf(false) }
+                        if (setup.history) Line(if (sure) "Clear all chats?" else "Chats", if (sure) "This can’t be undone" else "Kept on this phone only. Clearing it also forgets the ways through apps that Agent learned.") {
+                            if (sure) Pill("Keep", { sure = false }, kind = Kind.PLAIN)
+                            Pill("Clear", { if (sure) on.clearHistory(); sure = !sure }, kind = Kind.SOFT)
+                        }
+                        Line("Model tests", "Saved clips, speed and memory", onClick = on::tests) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = LocalLook.current.soft) }
+                    }
                 }
             }
-            if (setup.voice == true) Group("Agent’s voice") {
-                READERS.forEachIndexed { i, (title, detail) ->
-                    Line(title, "$detail. " + if (setup.silent) "Turn the volume up to hear it." else "Tap to hear it.", onClick = { on.reader(i) }, selected = setup.reader == i) { if (setup.reader == i) Icon(Icons.Check, null, Modifier.size(22.dp), tint = LocalLook.current.main) }
-                }
-            }
-            Group("Working inside other apps") {
-                Line("Screen control", if (setup.shizukuRuns) "Uses Shizuku" else "Start Shizuku first. A restart of the phone turns it off.") {
-                    State(setup.screenControl, "On", if (setup.shizukuRuns) "Allow" else "Open", on::screenControl)
-                }
-                Line("Gemini", "Works in the app for you. Google gets the text on that app’s screens, which can include your address.") {
-                    State(setup.gemini, "Signed in", if (setup.geminiBusy) "Continue" else "Sign in", on::gemini)
-                }
-                Line("Work out of sight", "Shows the app when it’s ready for you") { Toggle(setup.hidden, on::hidden) }
-                Line("Notifications", "Show the steps and a Stop button") { State(setup.notifications, "On", "Allow", on::notifications) }
-            }
-            Group("While you use other apps") {
-                Line("In other apps", "Suggestions in text fields, and “Ask Agent” on selected text", onClick = on::suggest) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = LocalLook.current.soft) }
-            }
-            Group("Services") {
-                Line("Services", setup.services.joinToString(", ").ifEmpty { "Ask Springboard, Notion and others directly, over MCP" }, onClick = on::services) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = LocalLook.current.soft) }
-            }
-            Group("Optional") {
-                Line("Assistant app", "Hold the side key to talk to Agent, over any app. It takes Gemini’s place there.") { State(setup.assistant, "On", "Choose", on::assistant) }
-                Line("“Okay Agent”", if (setup.assistant) "Or “Hello Agent”. Listens while the phone is unlocked, with the green microphone dot, and uses some battery." else "Choose Agent as the assistant app first") {
-                    if (setup.assistant) Toggle(setup.wake, on::wake)
-                }
-                Line("Gemma on this phone", setup.modelNews.ifEmpty { "3.5 GB. For recaps, and for watching an app without Gemini." }) { State(setup.model.takeIf { setup.modelNews.isEmpty() }, "Ready", "Download", on::model) }
-            }
-            Group("Lock screen") {
-                Line("Show names and places", if (!setup.calendar) "For Agent’s “Next event” widget. Allow the calendar first." else if (setup.names) "Anyone who sees your lock screen can read them" else "“Next event” only says “Class”, “Meeting” or “Event”, and when") {
-                    if (setup.calendar) Toggle(setup.names, on::names)
-                }
-            }
-            Group("This phone") {
-                var sure by remember { mutableStateOf(false) }
-                if (setup.history) Line(if (sure) "Clear all chats?" else "Chats", if (sure) "This can’t be undone" else "Kept on this phone only. Clearing it also forgets the ways through apps that Agent learned.") {
-                    if (sure) Pill("Keep", { sure = false }, kind = Kind.PLAIN)
-                    Pill("Clear", { if (sure) on.clearHistory(); sure = !sure }, kind = Kind.SOFT)
-                }
-                Line("Model tests", "Saved clips, speed and memory", onClick = on::tests) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = LocalLook.current.soft) }
-            }
+        }
+    }
+}
+
+/** What stays on this phone and what goes to Google. */
+@Composable
+private fun WhoGetsWhat() {
+    Card {
+        for ((icon, what) in listOf(
+            Icons.Cloud to "Gemini answers general questions, so Google gets those messages.",
+            Icons.Web to "It searches the web for news, prices, the weather and opening hours. For anything else, tap the globe first.",
+            Icons.Phone to "Agent itself does timers and calls, and looks in your calendar, photos and mails. Gemini doesn’t get those.",
+            Icons.Chat to "Ask on with “and tomorrow?” or “turn it off again”. Each time you call Agent up, a new chat begins, and it lasts until you close it.",
+        )) Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Icon(icon, null, Modifier.size(22.dp), tint = LocalLook.current.main)
+            Words(what, modifier = Modifier.weight(1f))
         }
     }
 }
