@@ -116,6 +116,9 @@ class Changes(private val clock: () -> Long, private val sleep: (Long) -> Unit =
     /** Call before reading the screen, so that what changes during the reading still counts. */
     @Synchronized fun read(display: Int) = state(display).run { seen = count }
 
+    /** Nothing has moved for [SETTLE]. */
+    @Synchronized fun still(display: Int) = clock() - state(display).last >= SETTLE
+
     @Synchronized fun forget(display: Int) { displays.remove(display) }
 
     /** A change counts when the display has been still for [SETTLE], or after [LONGEST] on a page that never is. */

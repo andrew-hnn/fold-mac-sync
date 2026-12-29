@@ -129,34 +129,40 @@ class RecallService : Service() {
 
     private suspend fun pages(phone: IPhoneService) {
         var misses = 0
+        var again = false
         while (true) {
             currentCoroutineContext().ensureActive()
             val why = pause()
             tell(State(why.orEmpty(), running = true))
             if (why != null) { delay(5_000); continue }
-            if (phone.changed(0, WAIT_MS) != IPhoneService.CHANGED) continue
+            if (!again && phone.changed(0, WAIT_MS) != IPhoneService.CHANGED) continue
+            again = false
             val start = SystemClock.elapsedRealtime()
-            try { look(phone); misses = 0 } catch (e: IllegalStateException) {
+            try { again = look(phone); misses = 0 } catch (e: IllegalStateException) {
                 // Between two pages there can be nothing to read.
                 if (e is CancellationException || ++misses >= 10) throw e
             }
+            if (again) { delay(AGAIN_SOON_MS); continue }
             // A page that takes long to read is read less often.
             delay(((SystemClock.elapsedRealtime() - start) * 10).coerceIn(GAP_MS, LONGEST_GAP_MS))
         }
     }
 
-    private fun look(phone: IPhoneService) {
+    /** True when the page is worth another look soon. */
+    private fun look(phone: IPhoneService): Boolean {
         val memory = Memory.of(this)
         val stamp = memory.stamp
-        val page = read(this, phone).page ?: return
-        if (pause() != null) return
+        val got = read(this, phone)
+        val page = got.page ?: return got.again
+        if (pause() != null) return false
         // The user can have turned it off meanwhile.
-        val kept = memory.keep(page, stamp) { Memory.wanted(this) && page.app !in Memory.leftOut(this) } ?: return
+        val kept = memory.keep(page, stamp) { Memory.wanted(this) && page.app !in Memory.leftOut(this) } ?: return false
         chips.turned()
         // One suggestion at a time, and the one in the text field is nearer.
-        if (chips.showing) return
+        if (chips.showing) return false
         // Only what is on the screen now counts, not all that was on the page before.
         suggest(page.copy(id = kept.id), memory)
+        return false
     }
 
     private fun suggest(now: Moment, memory: Memory) {
@@ -226,14 +232,15 @@ class RecallService : Service() {
     /** [news] is why nothing is kept at the moment, or empty. */
     data class State(val news: String = "", val running: Boolean = false)
 
-    /** One reading: the [page] when it may be kept, and else [why] not. [secrets]: it speaks of a password or a code. */
-    class Reading(val why: String, val page: Moment? = null, val secrets: Boolean = false)
+    /** One reading: the [page] when it may be kept, and else [why] not. [secrets]: it speaks of a password or a code. [again]: it is moving or loading, so look again soon. */
+    class Reading(val why: String, val page: Moment? = null, val secrets: Boolean = false, val again: Boolean = false)
 
     companion object {
         /** Reads the page in front and decides whether it may be kept. Keeps nothing itself. */
         fun read(ctx: Context, phone: IPhoneService): Reading {
             val read = phone.unprotected()
             if (read.isEmpty()) return Reading("protected window")
+            if (read.size == 1) return Reading("nothing on the screen yet", again = true)
             val screen = Screen.of(Node.parse(JSONObject(Packed.open(read))))
             if (screen.app.isEmpty() || screen.loading) return Reading("still loading")
             val label = Memory.name(ctx, screen.app)
@@ -261,6 +268,7 @@ class RecallService : Service() {
         private const val WAIT_MS = 5_000
         /** At most one reading in this time, on a page that never stands still. */
         private const val GAP_MS = 4_000L
+        private const val AGAIN_SOON_MS = 500L
         private const val LONGEST_GAP_MS = 30_000L
         private const val TIDY_MS = 3_600_000L
         private const val BETWEEN_MS = 60_000L

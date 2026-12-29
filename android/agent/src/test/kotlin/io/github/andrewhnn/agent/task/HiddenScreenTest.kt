@@ -120,6 +120,15 @@ class HiddenScreenTest {
         assertEquals(IPhoneService.SAME, changes.await(7, 500) { false })
     }
 
+    @Test fun isStillAMomentAfterTheLastChange() {
+        now = 1_000
+        touch()
+        now += 100
+        assertEquals(false, changes.still(7))
+        now += 400
+        assertEquals(true, changes.still(7))
+    }
+
     @Test fun aGoneDisplayIsToldAtOnce() {
         assertEquals(IPhoneService.GONE, changes.await(7, 5_000) { true })
         assertEquals(0L, now)
