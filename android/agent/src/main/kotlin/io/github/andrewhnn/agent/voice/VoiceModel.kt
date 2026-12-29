@@ -13,8 +13,8 @@ object VoiceModel {
     const val MODEL = "donglao.gguf"
     const val DICTIONARY = "sea_g2p.bin"
     private val PARTS = listOf(
-        Part(MODEL, "", 1, ""),
-        Part(DICTIONARY, "", 1, ""),
+        Part(MODEL, "https://huggingface.co/DongLao/DongLao-TTS-v1-f16-gguf/resolve/1c81f6bbb61989c5628219f395fa309d72d463e0/student-f16.gguf", 81_035_584, "c90f1b21cc49ce8622fcc01000d8c4740ab64ab3f16e8751aefe4be00fde8c40"),
+        Part(DICTIONARY, "https://raw.githubusercontent.com/pnnbao97/sea-g2p/dae5ca83ea45f356c43bdb70a1bcd42e8729ff16/python/sea_g2p/sea_g2p.bin", 62_829_820, "4346e690d0711ebc5231e7a42c5c88aaf6e40377e894b4617c018fd81c6f4096"),
     )
 
     /** [news] is how the download stands, empty when there is none. */

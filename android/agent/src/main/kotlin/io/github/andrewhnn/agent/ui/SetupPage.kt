@@ -91,7 +91,7 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
                 Line("Calendar", "Answers questions about your day, and finds the place of an event. It’s only read, on this phone.") { State(setup.calendar, "On", "Allow", on::calendar) }
             }
             Group("Reading answers aloud") {
-                Line("Voice", setup.voiceNews.ifEmpty { if (setup.voice == true) "Vietnamese and English, on this phone" else "Vietnamese and English, on this phone. About 130 MB." }) { State(setup.voice.takeIf { !setup.voiceBusy }, "Ready", "Download", on::voice) }
+                Line("Voice", setup.voiceNews.ifEmpty { if (setup.voice == true) "Vietnamese and English, on this phone" else "Vietnamese and English, on this phone. About 144 MB." }) { State(setup.voice.takeIf { !setup.voiceBusy }, "Ready", "Download", on::voice) }
                 if (setup.voice == true) ALOUD.forEachIndexed { i, (title, detail) ->
                     Line(title, detail, onClick = { on.aloud(i) }, selected = setup.aloud == i) { if (setup.aloud == i) Icon(Icons.Check, null, Modifier.size(22.dp), tint = LocalLook.current.main) }
                 }

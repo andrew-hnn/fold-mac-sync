@@ -38,6 +38,7 @@ object Speaker {
         return model
     }
 
-    private const val VOICE = "bich-tinh.json"
+    private const val VOICE = "bich-tinh.f32"
+    /** It starts this many twice over, for its two halves. */
     private const val THREADS = 2
 }
