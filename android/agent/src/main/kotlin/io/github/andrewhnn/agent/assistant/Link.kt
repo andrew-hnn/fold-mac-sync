@@ -3,6 +3,7 @@ package io.github.andrewhnn.agent.assistant
 import android.app.role.RoleManager
 import android.content.Context
 import android.util.Log
+import android.widget.Toast
 import io.github.andrewhnn.agent.task.Phone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -11,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -19,29 +21,43 @@ import kotlinx.coroutines.withTimeoutOrNull
 object Link {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var mending: Deferred<Boolean>? = null
+    /** Whether the card opens once more after the repair closed it. Not when the user closed it. */
+    @Volatile private var again = false
 
     /**
-     * Whether the card can hear. Without the link it asks Android for a new one, which also closes the card, so [again] opens it once more.
-     * That goes on when the caller is cancelled. False when Shizuku isn't there for it, or it didn't work.
+     * Whether the card can hear. Without the link it asks Android for a new one, which also closes the card. For one that is [open] it goes on
+     * when the caller ends with it, and opens it once more. False when Shizuku isn't there for it, or it didn't work.
      */
-    suspend fun mend(ctx: Context, again: Boolean): Boolean {
+    suspend fun mend(ctx: Context, open: Boolean): Boolean {
         // When Android has just started Agent, the link comes a moment after the card.
         if (linked(SOON_MS)) return true
         val app = ctx.applicationContext
         if (!app.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT)) return false
-        val job = synchronized(this) { mending?.takeIf { it.isActive } ?: scope.async { relink(app) }.also { mending = it } }
-        if (again) scope.async { if (job.await()) AssistantService.show() }
-        return job.await()
+        return synchronized(this) {
+            if (open) again = true
+            mending?.takeIf { it.isActive } ?: scope.async { relink(app) }.also { mending = it }
+        }.await()
     }
 
-    private suspend fun relink(ctx: Context): Boolean = try {
+    /** The user closed the card. */
+    fun closed() { again = false }
+
+    private suspend fun relink(ctx: Context): Boolean {
         // After an update Shizuku needs a moment to find Agent again.
         withTimeoutOrNull(SHIZUKU_MS) { while (Phone.problem() != null) delay(LOOK_MS) }
-        if (!AssistantService.ready && Phone.problem() == null) Phone.use(ctx) { it.relink() }
-        linked(LINK_MS).also { Log.i(TAG, if (it) "Android has its link to the assistant again" else "Android still has no link to the assistant") }
-    } catch (e: CancellationException) { throw e } catch (e: Exception) {
-        Log.w(TAG, "The link to the assistant couldn't be made: ${e.javaClass.simpleName}")
-        false
+        if (AssistantService.ready) return true
+        if (Phone.problem() != null) return false
+        try { Phone.use(ctx) { it.relink() } } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            Log.w(TAG, "The link to the assistant couldn't be made: ${e.javaClass.simpleName}")
+        }
+        val mended = linked(LINK_MS)
+        Log.i(TAG, if (mended) "Android has its link to the assistant again" else "Android still has no link to the assistant")
+        if (again) {
+            again = false
+            // The card is gone by now, so it can't say it itself.
+            if (mended) AssistantService.show() else withContext(Dispatchers.Main) { Toast.makeText(ctx, "Agent can’t hear you from here now. Open Agent to speak.", Toast.LENGTH_LONG).show() }
+        }
+        return mended
     }
 
     private suspend fun linked(ms: Long) = withTimeoutOrNull(ms) { while (!AssistantService.ready) delay(LOOK_MS); true } == true

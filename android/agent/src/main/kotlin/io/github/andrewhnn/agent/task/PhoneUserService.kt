@@ -596,7 +596,10 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
     override fun loud(level: Int) { run(listOf("cmd", "media_session", "volume", "--stream", "3", "--set", "$level")) }
 
     // One command, so that the assistant is never left turned off when this process ends in between. The user's choice stays as it is.
-    override fun relink() { run(listOf("sh", "-c", "cmd voiceinteraction disable true; sleep 1; cmd voiceinteraction disable false")) }
+    override fun relink() {
+        val done = runCatching { run(listOf("sh", "-c", "cmd voiceinteraction disable true; sleep 1; cmd voiceinteraction disable false; echo linked")) }.getOrDefault("")
+        if ("linked" !in done) run(listOf("cmd", "voiceinteraction", "disable", "false"))
+    }
 
     override fun functions() = shell.list()
     override fun call(app: String, id: String, arguments: String) = shell.call(app, id, arguments)

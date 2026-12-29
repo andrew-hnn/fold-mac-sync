@@ -104,7 +104,7 @@ private class Asker(
         asking = if (linked) Asking.Listening() else Asking.Thinking
         run {
             if (!linked) {
-                if (!Link.mend(ctx, again = true)) return@run trouble("", Missing.LINK, "I can’t hear you here", "Android lost its link to Agent. You can speak on Agent’s own page.", "Open Agent")
+                if (!Link.mend(ctx, open = true)) return@run trouble("", Missing.LINK, "I can’t hear you here", "Android lost its link to Agent. You can speak on Agent’s own page.", "Open Agent")
                 asking = Asking.Listening()
             }
             val turns = withContext(Dispatchers.IO) { Chat.turns(ctx, talk) }

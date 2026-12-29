@@ -15,7 +15,7 @@ class Updated : BroadcastReceiver() {
         val done = goAsync()
         CoroutineScope(Dispatchers.Default).launch {
             // Android gives a receiver about ten seconds. The card looks once more when it opens.
-            try { withTimeoutOrNull(9_000) { Link.mend(ctx, again = false) } } finally { done.finish() }
+            try { withTimeoutOrNull(9_000) { Link.mend(ctx, open = false) } } finally { done.finish() }
         }
     }
 }
