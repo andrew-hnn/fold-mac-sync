@@ -59,11 +59,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -212,12 +209,13 @@ fun Melting(moving: Boolean, fade: Dp = 150.dp, content: @Composable () -> Unit)
     val look = LocalLook.current
     var above by remember { mutableIntStateOf(0) }
     Box(Modifier.fillMaxWidth(), Alignment.BottomCenter) {
-        Box(Modifier.matchParentSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
-            drawContent()
+        Box(Modifier.matchParentSize().drawBehind {
             // Solid where the words begin, so nothing of the app shows through them, also without blur.
             val solid = above + 24.dp.toPx()
-            drawRect(Brush.verticalGradient(0f to Color.Transparent, .1f to Color.Black.copy(alpha = .06f), .3f to Color.Black.copy(alpha = .34f), .5f to Color.Black.copy(alpha = .7f), .68f to Color.Black.copy(alpha = .92f), 1f to Color.Black, endY = solid), blendMode = BlendMode.DstIn)
-        }.background(look.ground).glow(Glow.CARD, moving))
+            fun part(alpha: Float) = look.ground.copy(alpha = alpha)
+            // Four steps and no layer to mask: a mask with six brought down a graphics driver.
+            drawRect(Brush.verticalGradient(0f to part(0f), .3f to part(.34f), .6f to part(.85f), 1f to part(1f), endY = solid))
+        }.glow(Glow.CARD, moving))
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.weight(1f, fill = false).height(fade).onSizeChanged { above = it.height })
             content()
