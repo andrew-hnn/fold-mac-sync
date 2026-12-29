@@ -204,7 +204,7 @@ private fun Pages(intent: Intent) {
         override fun stop() = TaskService.stop(ctx)
         override fun allow(yes: Boolean) = TaskService.answer(ctx, yes)
         override fun open(work: Work) { if (work.parked) TaskService.open(ctx) else Actions.run(ctx, Command.OpenApp(work.app)) }
-        override fun answer(work: Work, answer: String, remember: Boolean) { Voice.typed(); val talk = chats?.where(work)?.id ?: chat; Chat.answer(ctx, talk, work, answer, remember); open(talk) }
+        override fun answer(work: Work, answer: String, remember: Boolean) { Voice.hush(); val talk = chats?.where(work)?.id ?: chat; Chat.answer(ctx, talk, work, answer, remember); open(talk) }
         override fun showWork() { chats?.where(work)?.let { open(it.id) } ?: run { shown = null; page = MainActivity.TASK } }
         override fun showAsking() { chats?.all?.firstOrNull { it.waiting }?.let { open(it.id) } }
         override fun show(talk: Talk) = open(talk.id)

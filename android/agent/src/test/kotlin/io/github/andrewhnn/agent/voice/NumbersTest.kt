@@ -34,4 +34,35 @@ class NumbersTest {
         en("12345678901234567890", "one two three four five six seven eight nine zero one two three four five six seven eight nine zero")
         en("No numbers here", "No numbers here")
     }
+
+    private fun read(line: String, said: String, answer: String = line) = assertEquals(said, Numbers.read(line, Language.vietnamese(answer) ?: false))
+
+    @Test fun ranges() {
+        read("Mở cửa 9:00-10:30", "Mở cửa chín giờ đến mười giờ ba mươi")
+        read("Từ 8h-17h, hoặc 8 - 10h", "Từ tám giờ đến mười bảy giờ, hoặc tám đến mười giờ")
+        read("Open 9:00-17:30 or 7:45 AM – 9 AM", "Open nine o'clock to seventeen thirty or seven forty-five AM to nine AM")
+    }
+
+    @Test fun theWordsAroundANumberTellItsLanguage() {
+        read("It is 31°C in Đà Nẵng, with a 40% chance of rain.", "It is thirty-one degrees Celsius in Đà Nẵng, with a forty percent chance of rain.")
+        read("The café opens at 9:30 and costs $12.", "The café opens at nine thirty and costs twelve dollars.")
+        read("Wed 30 Dec, 09:00 to 10:30: Họp nhóm, at Quận 3", "Wed thirty Dec, nine o'clock to ten thirty: Họp nhóm, at Quận three")
+        read("Your next event is Họp phụ huynh at Trường Nguyễn Du at 9:30", "Your next event is Họp phụ huynh at Trường Nguyễn Du at nine thirty")
+        read("Mình đã bật battery saver, còn 35% pin", "Mình đã bật battery saver, còn ba mươi lăm phần trăm pin")
+        read("Pin: 35%", "Pin: ba mươi lăm phần trăm", answer = "Điện thoại của bạn:\n- Pin: 35%")
+        read("Trong 24h qua", "Trong hai mươi bốn giờ qua")
+    }
+
+    @Test fun fractionsAndDays() {
+        read("Thêm 1/2 muỗng cà phê muối", "Thêm một phần hai muỗng cà phê muối")
+        read("Quán được 8/10 điểm", "Quán được tám trên mười điểm")
+        read("Nghỉ ngày 1/2, ngày 25/12 ở đường 3/2", "Nghỉ ngày một tháng hai, ngày hai mươi lăm tháng mười hai ở đường ba tháng hai")
+        read("The add 1/2 cup and 3/4 of it, 8/10", "The add one half cup and three quarters of it, eight out of ten")
+    }
+
+    @Test fun phones() {
+        read("Gọi (028) 3822 1234", "Gọi không hai tám ba tám hai hai một hai ba bốn")
+        read("Hotline của quán 1900 6035", "Hotline của quán một chín không không sáu không ba năm")
+        read("Call it on +84 912 345 678", "Call it on plus eight four nine one two three four five six seven eight")
+    }
 }

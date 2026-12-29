@@ -22,11 +22,12 @@ object Speaker {
 
     suspend fun load(ctx: Context) = one.withLock { open(ctx); Unit }
 
+    /** [line] has its numbers in words, see [Numbers]. */
     suspend fun say(ctx: Context, line: String): Sound = one.withLock {
         currentCoroutineContext().ensureActive()
         // It reads English and mixed sentences best as Vietnamese too.
         val how = GenerationConfig(sid = VOICE, speed = SPEED, numSteps = STEPS, extra = mapOf("lang" to "vi"))
-        open(ctx).generateWithConfigAndCallback(Numbers.words(line, Language.vietnamese(line)), how) { 1 }.let { Sound(it.samples, it.sampleRate) }
+        open(ctx).generateWithConfigAndCallback(line, how) { 1 }.let { Sound(it.samples, it.sampleRate) }
     }
 
     suspend fun release() = one.withLock { model?.release(); model = null }

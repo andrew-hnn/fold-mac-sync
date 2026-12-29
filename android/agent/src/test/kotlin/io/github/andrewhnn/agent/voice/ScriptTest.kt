@@ -38,4 +38,13 @@ class ScriptTest {
         assertEquals(long, parts.joinToString(" "))
         assertEquals("a".repeat(500), Script.sentences("a".repeat(500)).joinToString(""))
     }
+
+    /** The same words can stand twice in an answer, and a bold span can hold two sentences. */
+    @Test fun saysEverySentenceInItsPlace() {
+        for (text in listOf("1. Quán Mây. Mở cửa đến 22 giờ. Có chỗ đậu xe.\n2. Quán Nắng. Mở cửa đến 22 giờ. Không có chỗ đậu xe.", "**Trời nắng. Rất nóng.** Mang nước. Xong.")) {
+            val script = Script()
+            val said = (1..text.length).flatMap { script.more(text.take(it), false) } + script.more(text, true)
+            assertEquals(Script.sentences(text), said)
+        }
+    }
 }

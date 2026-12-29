@@ -12,9 +12,10 @@ class Script {
         val all = sentences(text).let { if (done) it else it.dropLast(1) }
         var same = 0
         while (same < all.size && same < said.size && all[same] == said[same]) same++
-        // Gemini can replace what it wrote before a search, and the closing mark of a bold word changes a sentence that was said already.
-        val new = all.drop(same).filter { it !in said }
-        said += new
+        // Gemini can replace what it wrote before a search. What of it was said already isn't said again.
+        val heard = said.drop(same).toMutableList()
+        val new = all.drop(same).filter { !heard.remove(it) }
+        if (all.size > same) { said.clear(); said += all }
         return new
     }
 
@@ -47,7 +48,7 @@ class Script {
             return if (at <= 0) listOf(s) else listOf(s.substring(0, at + 1)) + shorten(s.substring(at + 1))
         }
 
-        private fun clean(s: String) = s.replace(ADDRESS, " ").replace(" · ", ", ").replace(PICTURE, " ").replace(EMPTY, " ").replace(Regex("\\s+"), " ").trim()
+        private fun clean(s: String) = s.replace("**", "").replace("`", "").replace(ADDRESS, " ").replace(" · ", ", ").replace(PICTURE, " ").replace(EMPTY, " ").replace(Regex("\\s+"), " ").trim()
 
         private const val LONG = 200
         private val END = Regex("[.!?…]+[\"”’)]*\\s+")

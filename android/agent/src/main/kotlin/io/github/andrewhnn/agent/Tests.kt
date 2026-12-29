@@ -53,6 +53,8 @@ import io.github.andrewhnn.agent.task.Screen
 import io.github.andrewhnn.agent.task.TaskService
 import io.github.andrewhnn.agent.task.Walk
 import io.github.andrewhnn.agent.task.Work
+import io.github.andrewhnn.agent.voice.Language
+import io.github.andrewhnn.agent.voice.Numbers
 import io.github.andrewhnn.agent.voice.Script
 import io.github.andrewhnn.agent.voice.Speaker
 import kotlinx.coroutines.Dispatchers
@@ -425,7 +427,7 @@ private suspend fun voice(ctx: Context, text: String, say: (String) -> Unit) {
     val t0 = System.currentTimeMillis()
     Speaker.load(ctx)
     say("Loaded in ${System.currentTimeMillis() - t0} ms")
-    val sounds = Script.sentences(text).map { line ->
+    val sounds = Script.sentences(text).map { Numbers.read(it, Language.vietnamese(text) ?: false) }.map { line ->
         val t1 = System.currentTimeMillis()
         Speaker.say(ctx, line).also { say("${line.length} characters: ${"%.1f".format(it.samples.size.toFloat() / it.rate)} s of sound in ${System.currentTimeMillis() - t1} ms") }
     }

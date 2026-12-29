@@ -256,11 +256,13 @@ goes to Gemini, which doesn't know what the phone answered before. None of this 
 
 ### Reading answers aloud
 `voice/` reads the answers of a chat aloud, on the phone, so it may read the private ones too. Setup has the choice: always, only when the user spoke
-(the default), or never (`Aloud`). It is about the last request of a chat: one that was typed after a spoken one gets no voice.
-- `Voice` follows the chat that is on the screen (`ReadAloud`). It is quiet as soon as the chat is out of sight, Agent listens, the user asks something new,
-  headphones are pulled out, or a call or another app takes the sound. An answer that comes within 30 seconds after the chat moved from the card to Agent's own page is still read.
+(the default), or never (`Aloud`). A request that was typed after a spoken one gets no voice, but an answer to Agent's own question goes on with the spoken request.
+- `Voice` follows the chat that is on the screen (`ReadAloud`). Its reading ends when the chat goes out of sight, Agent listens, the user asks something new or taps "Stop reading",
+  headphones are pulled out, or a call or another app takes the sound. An answer that is still to come isn't lost by that: answers wait for their turn, and one is still read
+  within 30 seconds after its chat went out of sight. From the card to Agent's own page, the reading goes on with the same sentence.
 - `Script` cuts the answer into sentences while Gemini still writes, and leaves out Markdown, code, addresses and emoji. `Speaker` makes the next sentence while `Player` plays one.
-- `Numbers` writes numbers, times, dates, prices and units as Vietnamese or English words, because the model can't read digits.
+- `Numbers` writes numbers, times, dates, prices and units as Vietnamese or English words, because the model can't read digits. `Language` picks one
+  by the words around the number, then by the sentence, then by the whole answer.
 - The model is KorvaTTS (99M parameters, int8, 111 MB) with the voice Gia Bảo, run by sherpa-onnx as a Supertonic 3 model with 5 steps. Its weights are Apache 2.0, but a
   part of its training data is for research and education only, so its files are neither in the app nor hosted by us: push the seven files that `VoiceModel` names
   to `/sdcard/Android/data/io.github.andrewhnn.agent/files/voice/`. Without them Agent only shows its answers.

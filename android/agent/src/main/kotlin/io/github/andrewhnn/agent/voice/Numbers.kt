@@ -5,11 +5,18 @@ class Numbers private constructor(private val vi: Boolean) {
     private fun say(line: String): String {
         var s = line
         fun each(pattern: Regex, how: (List<String>) -> String?) { s = pattern.replace(s) { m -> how(m.groupValues)?.let { " $it " } ?: m.value } }
-        each(PHONE) { (all) -> all.filter { it.isDigit() }.takeIf { it.length in 9..12 }?.let(::digits) }
+        each(PHONE) { (all) -> all.filter { it.isDigit() }.takeIf { it.length in 8..12 }?.let { (if (all[0] != '+') "" else if (vi) "cộng " else "plus ") + digits(it) } }
+        // "9:00-10:30", before its times become words.
+        s = TIMES.replace(s, if (vi) "$1 đến " else "$1 to ")
         each(TIME) { (_, h, m, half) -> if (h.toInt() > 24 || m.isNotEmpty() && m.toInt() > 59) null else time(h.toInt(), m.ifEmpty { "0" }.toInt(), half) }
         each(DAY) { (_, y, m, d) -> date(d.toInt(), m.toInt(), y) }
-        each(DATE) { (_, d, m, y) -> date(d.toInt(), m.toInt(), y) }
         each(ROUND_THE_CLOCK) { if (vi) "hai mươi bốn trên bảy" else "twenty-four seven" }
+        // "ngày 1/2" is a day, and "1/2 muỗng" a half.
+        s = DATE.replace(s) { m ->
+            val (d, n, y) = m.destructured
+            val day = y.isNotEmpty() || BEFORE_A_DAY.containsMatchIn(s.substring(0, m.range.first)) || d.toInt() > n.toInt()
+            " ${(if (day) date(d.toInt(), n.toInt(), y) else null) ?: part(d.toInt(), n.toInt())} "
+        }
         if (!vi) each(ORDINAL) { (_, n) -> ordinal(n.toLong()) }
         each(VERSION) { (all) -> all.split('.').takeIf { parts -> !grouped(all) && parts.size > 2 }?.joinToString(if (vi) " chấm " else " point ") { whole(it) } }
         // "5-10" is a range, and a minus stands before its number without another one in front.
@@ -28,10 +35,17 @@ class Numbers private constructor(private val vi: Boolean) {
     }
 
     private fun date(d: Int, m: Int, y: String): String? {
-        if (d !in 1..31 || m !in 1..12 || d == 24 && m == 7 && y.isEmpty()) return null
+        if (d !in 1..31 || m !in 1..12) return null
         if (vi) return "${whole(d)} tháng ${if (m == 4) "tư" else whole(m)}" + if (y.isEmpty()) "" else " năm ${whole(y)}"
-        if (y.isEmpty() && d < 13) return null
         return "the ${ordinal(d.toLong())} of ${MONTHS[m - 1]}" + if (y.isEmpty()) "" else " ${year(y.toInt())}"
+    }
+
+    /** A fraction, or a score such as 8/10. */
+    private fun part(a: Int, b: Int): String {
+        val score = a > b || b == 5 || b >= 10
+        if (vi) return "${whole(a)} ${if (score) "trên" else "phần"} ${whole(b)}"
+        if (score || b == 0) return "${whole(a)} out of ${whole(b)}"
+        return "${whole(a)} ${when (b) { 1 -> "whole"; 2 -> "half"; 4 -> "quarter"; else -> ordinal(b.toLong()) }}${if (a > 1) "s" else ""}"
     }
 
     private fun amount(dollar: String, n: String, size: String, unit: String): String {
@@ -115,6 +129,12 @@ class Numbers private constructor(private val vi: Boolean) {
     }
 
     companion object {
+        /** [line] with its numbers in the language of the words around them, or else of the sentence, or else of the whole answer, which is Vietnamese when [vi]. */
+        fun read(line: String, vi: Boolean): String {
+            val all = Language.vietnamese(line) ?: vi
+            return line.split(CLAUSE).joinToString(" ") { words(it, Language.vietnamese(it) ?: all) }
+        }
+
         fun words(line: String, vi: Boolean) = if (line.none { it.isDigit() || it == '%' || it == '&' }) line else Numbers(vi).say(line)
 
         private fun grouped(s: String) = Regex("\\d{1,3}(?:\\.\\d{3})+").matches(s)
@@ -135,10 +155,13 @@ class Numbers private constructor(private val vi: Boolean) {
 
         private const val ALONE = "(?<![\\p{L}\\d.,/:-])"
         private const val END = "(?![\\p{L}\\d])"
-        private val PHONE = Regex("(?<![\\d.,/:-])(?:\\+\\d|0\\d)\\d(?:[ .-]?\\d){6,9}(?!\\d)")
+        private val CLAUSE = Regex("(?<=[,;:]) ")
+        private val TIMES = Regex("(\\d(?:h(?:\\d{2})?)?(?:\\s?[AaPp]\\.?[Mm]\\.?)?)\\s?[-–]\\s?(?=\\d{1,2}(?::\\d{2}|h(?:\\d{2})?$END|\\s?[AaPp]\\.?[Mm]))")
+        private val BEFORE_A_DAY = Regex("(?:ngày|sáng|trưa|chiều|tối|nhật|thứ \\p{L}+|mùng|đường|lễ|on|by|due|until|from|day)\\s+$", RegexOption.IGNORE_CASE)
+        private val PHONE = Regex("(?<![\\d.,/:-])\\(0\\d{1,3}\\)(?:[ .-]?\\d){7,8}(?!\\d)|(?<![\\d.,/:-])1[89]00(?:[ .-]?\\d){4,6}(?![\\d.,])|(?<![\\d.,/:-])(?:\\+\\d|0\\d)\\d(?:[ .-]?\\d){6,9}(?!\\d)")
         private val TIME = Regex("$ALONE(\\d{1,2})(?::|h(?=\\d\\d|$END))(\\d{2})?(?::\\d{2})?$END(?:\\s?([AaPp]\\.?[Mm]\\b\\.?))?")
         private val DAY = Regex("$ALONE(\\d{4})-(\\d{2})-(\\d{2})$END")
-        private val DATE = Regex("$ALONE(\\d{1,2})/(\\d{1,2})(?:/(\\d{4}))?(?![\\d/])")
+        private val DATE = Regex("$ALONE(\\d{1,3})/(\\d{1,3})(?:/(\\d{4}))?(?![\\d/])")
         private val ROUND_THE_CLOCK = Regex("${ALONE}24/7$END")
         private val ORDINAL = Regex("$ALONE(\\d{1,6})(?:st|nd|rd|th)$END")
         private val VERSION = Regex("(?<![\\d.,])\\d+(?:\\.\\d+){2,}(?!\\d)")

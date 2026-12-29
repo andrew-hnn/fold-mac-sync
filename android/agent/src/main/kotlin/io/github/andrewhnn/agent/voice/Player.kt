@@ -24,9 +24,9 @@ object Player {
 
     /**
      * Plays [sounds] to their end. Other sound gets quieter meanwhile. A call, another app that starts to play, and headphones that are pulled
-     * out end it, because the answer can be private. [onStart] is called when the first one is heard.
+     * out end it, because the answer can be private. [onStart] is called when the first one is heard, and [onNext] when another one begins.
      */
-    suspend fun play(ctx: Context, sounds: ReceiveChannel<Sound>, onStart: () -> Unit) {
+    suspend fun play(ctx: Context, sounds: ReceiveChannel<Sound>, onStart: () -> Unit, onNext: () -> Unit) {
         val first = sounds.receiveCatching().getOrNull() ?: return
         currentCoroutineContext().ensureActive()
         val audio = ctx.getSystemService(AudioManager::class.java)
@@ -59,7 +59,11 @@ object Player {
                 sent += samples.size
             }
             put(first.samples)
-            for (sound in sounds) { put(FloatArray(rate * PAUSE_MS / 1_000)); put(sound.samples) }
+            for (sound in sounds) {
+                put(FloatArray(rate * PAUSE_MS / 1_000))
+                onNext()
+                put(sound.samples)
+            }
             // Android only plays a full buffer, so silence pushes the last words out.
             val end = sent
             put(FloatArray(room / Float.SIZE_BYTES))

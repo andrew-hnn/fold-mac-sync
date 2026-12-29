@@ -177,7 +177,7 @@ private class Asker(
         val own = asked(text)
         Chat.did(ctx.applicationContext, talk, own, Work(text, outcome = Outcome.Answer(did), local = request.local))
         // What was opened is behind this card.
-        if (opened) { Voice.hush(); onClose() } else rest()
+        if (opened) { Voice.silence(); onClose() } else rest()
     }
 
     /** The user's own words for [text]. One that they corrected is their own. */
@@ -310,7 +310,7 @@ private class Asker(
         if (stays && Chat.all.value?.get(talk) != null && asking != Asking.Ready) { halt(); asking = Asking.Ready } else quit()
     }
     override fun quit() { halt(); onClose() }
-    override fun whole() = open(MainActivity.CHAT, null)
+    override fun whole() { Voice.move(); open(MainActivity.CHAT, null) }
     fun halt() { job?.cancel() }
     /** Agent never listens when its card is out of sight. */
     fun left() { if (asking is Asking.Listening) quit() }
@@ -320,7 +320,7 @@ private class Asker(
     override fun stop() = TaskService.stop(ctx)
     override fun allow(yes: Boolean) = TaskService.answer(ctx, yes)
     override fun open(work: Work) { if (work.parked) TaskService.open(ctx) else Actions.run(ctx, Command.OpenApp(work.app)); quit() }
-    override fun answer(work: Work, answer: String, remember: Boolean) = Voice.typed().let { Chat.answer(ctx, talk, work, answer, remember)?.let { started() } ?: Unit }
+    override fun answer(work: Work, answer: String, remember: Boolean) = Voice.hush().let { Chat.answer(ctx, talk, work, answer, remember)?.let { started() } ?: Unit }
     override fun again(work: Work) { Voice.typed(); read(Request(work.goal, local = work.local, phone = work.local, ready = true)) }
     override fun afresh(work: Work) { Trails.refuse(ctx, work.trail); again(work) }
     override fun stopAsking() { Voice.hush(); Chat.stop(ctx, talk) }
