@@ -61,6 +61,10 @@ colour (tertiary) means that the user has to act, and only it and the step that 
 - `Overlay` shows `AskSheet` in Android's assistant window, so the app underneath keeps running. It asks for a see-through navigation
   bar itself, because Android otherwise paints it black there. That window can't ask for permissions; what needs one goes on in
   `MainActivity`. It doesn't open over the lock screen.
+- Only Android's link to `AssistantService` gives the card the microphone. An update of Agent ended that link on the Fold (One UI 9, Dec 30):
+  Android bound the service, stopped it once more for the same update, and never tried again. The card still opened but heard silence
+  ("silencing record" in the log, `mService=null` in `dumpsys voiceinteraction`). `Link` finds that out after each update and before the card
+  listens, and has the shell user make Android link again. Without Shizuku the card says so and offers Agent's own page.
 - `SpeechRelay` exists because Android requires a speech service from an assistant and may make it the phone's default for other apps. It
   passes requests on to Android's recogniser on the phone.
 - `WakeService` listens for "Okay Agent" and "Hello Agent". It is off until the user turns it on in Setup, and only listens while the phone

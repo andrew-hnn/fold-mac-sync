@@ -72,6 +72,9 @@ interface IPhoneService {
     /** Sets the volume of music and videos to one of the phone's levels. */
     void loud(int level) = 23;
 
+    /** Has Android end its link to the assistant app and make a new one. Closes the assistant's card. */
+    void relink() = 24;
+
     /** Shizuku calls this to end the process. */
     void destroy() = 16777114;
 }
