@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Agent" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+    </style>
+    <!-- A card over another app. -->
+    <style name="Agent.Over">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+    </style>
+    <!-- Look.ground, for the moment before the first page is drawn. Android makes it from the wallpaper. -->
+    <color name="ground">@android:color/system_neutral1_50</color>
+</resources>

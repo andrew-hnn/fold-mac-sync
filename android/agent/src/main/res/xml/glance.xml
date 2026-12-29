@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 0x2000 is Samsung's lock screen. Style 2 is one colour. The sizes add up: 1 is one cell, 2 is two, 8 is wider. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:description="@string/glance_about"
+    android:initialLayout="@layout/glance"
+    android:minWidth="110dp"
+    android:minHeight="40dp"
+    android:previewLayout="@layout/glance_preview"
+    android:resizeMode="none"
+    android:targetCellWidth="2"
+    android:targetCellHeight="1"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="0x2000"
+    app:monotonePreviewLayoutMedium="@layout/glance_preview"
+    app:monotonePreviewLayoutSmall="@layout/glance_preview"
+    app:previewLayoutTiny="@layout/glance_preview"
+    app:targetHost="0x6"
+    app:widgetSize="0xb"
+    app:widgetStyle="0x2" />

@@ -1,0 +1,85 @@
+# How people say it in English. "_" is the name of a setting, "[x]" can be left out, "a|b" is either of two words. Hyphens are spaces here.
+[on]
+turn|switch on _
+turn|switch|put _ on
+switch to _
+enable|activate _
+put|set phone in|into|on|to _
+[off]
+turn|switch off _
+turn|switch _ off
+disable|deactivate _
+[ask]
+is _ on|off|enabled|disabled|active [or] [not|on|off]
+check [if|whether] _ [is] on|off
+check [if|whether] is _ on|off
+_ is on|off
+# Typed, this is a wish. Spoken, it can be all that is left of a question.
+[state on]
+_ on
+[state off]
+_ off
+# Says nothing about the wish.
+[skip]
+the
+my
+mode
+phone s
+it
+turned
+switched
+currently
+still
+now
+right now
+on|of my|the|this phone
+# Heard next to a setting, there is more to the request than a switch.
+[more]
+and|then|when|if|unless|until|after|before|at|in|for|every|because|why|how|not|never
+tonight|tomorrow|today|later|soon|morning|afternoon|evening|night|noon|midnight|weekend|week
+monday|tuesday|wednesday|thursday|friday|saturday|sunday
+don t
+settings
+page
+app
+[BATTERY]
+battery saver
+battery saving
+power saver
+power saving
+low power
+[WIFI]
+wi fi
+wifi
+[BLUETOOTH]
+bluetooth
+blue tooth
+[DISTURB]
+do not disturb
+don t disturb
+dnd
+[DARK]
+dark mode
+dark theme
+dark
+[not DARK]
+light mode
+light theme
+[PLANE]
+airplane mode
+aeroplane mode
+flight mode
+[DATA]
+mobile data
+cellular data
+[LOCATION]
+location
+location service|services
+gps
+[ROTATE]
+auto rotate
+auto rotation
+autorotate
+screen rotation
+[NFC]
+nfc

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Samsung's lock screen reads from a widget. Samsung doesn't document it. Names and values are those of its own Weather app on One UI 9. -->
+<resources>
+    <attr name="targetHost" format="integer" />
+    <attr name="widgetStyle" format="integer" />
+    <attr name="widgetSize" format="integer" />
+    <attr name="allowMultipleSizes" format="boolean" />
+    <attr name="initialLayoutTiny" format="reference" />
+    <attr name="initialLayoutSmall" format="reference" />
+    <attr name="initialLayoutMedium" format="reference" />
+    <attr name="previewLayoutTiny" format="reference" />
+    <attr name="previewLayoutSmall" format="reference" />
+    <attr name="previewLayoutMedium" format="reference" />
+    <attr name="monotonePreviewLayoutSmall" format="reference" />
+    <attr name="monotonePreviewLayoutMedium" format="reference" />
+    <string name="glance_label">Next event</string>
+    <string name="glance_about">Your next class or event, from the calendar</string>
+</resources>
