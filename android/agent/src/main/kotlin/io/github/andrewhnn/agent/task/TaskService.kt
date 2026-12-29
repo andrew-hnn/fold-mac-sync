@@ -18,6 +18,7 @@ import io.github.andrewhnn.agent.Commands
 import io.github.andrewhnn.agent.Agy
 import io.github.andrewhnn.agent.GEMINI as AGY_MODEL
 import io.github.andrewhnn.agent.Gemma
+import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.Hearing
 import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.MainActivity
@@ -154,6 +155,7 @@ class TaskService : Service() {
         job = scope.launch {
             // It closes its app first.
             old?.join()
+            Chat.beforeTask()
             val result = try { if (clips) "Done.".also { hear() } else if (words != null) "Done.".also { translate(words) } else if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else bySetting(goal) ?: byMusic(goal) ?: byMemory(goal) ?: byService(goal, coroutineContext.job) ?: byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } } catch (e: Exception) { currentCoroutineContext().ensureActive(); if (e.message == LOST) LOST else "Failed: ${e.message ?: e}" }
             if (stopped) return@launch // Another task can be running by now.
             say(result)

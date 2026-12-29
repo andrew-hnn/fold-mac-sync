@@ -149,10 +149,12 @@ object Guard {
     /** A ride and an order fill in their own fields, never over what the user wrote. Anywhere else a field can save or send at once, so only a search is typed. */
     fun types(item: Screen.Item, kind: Plan.Kind) = !usersOwn(item) && (searches(item) || !item.draft && (kind == Plan.Kind.RIDE || kind == Plan.Kind.ORDER))
 
+    fun check(line: String, field: Boolean) = CHECK.containsMatchIn(line) || field && ONCE.containsMatchIn(line)
+
     /** A login or a security check, or null. */
     fun locked(screen: Screen): String? = when {
         screen.secret -> "The app asks for a password on this page. Only you can do that."
-        screen.items.any { CHECK.containsMatchIn(it.label) || it.field && ONCE.containsMatchIn(it.label) } -> "The app shows a security check on this page, such as a code. Only you can do that."
+        screen.items.any { check(it.label, it.field) } -> "The app shows a security check on this page, such as a code. Only you can do that."
         else -> null
     }
 

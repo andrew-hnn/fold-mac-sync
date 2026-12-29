@@ -72,10 +72,14 @@ data class Talk(val id: Long, val turns: List<Turn> = emptyList(), val conversat
 }
 
 /** Every chat, the one used last first. None is empty: a chat begins with its first turn. */
-data class Talks(val all: List<Talk> = emptyList()) {
+data class Talks(val all: List<Talk> = emptyList(), val clean: Set<String> = emptySet()) {
     fun get(id: Long) = all.firstOrNull { it.id == id }
     /** The chat with the turn [turn]. */
     fun with(turn: Long) = all.firstOrNull { t -> t.turns.any { it.id == turn } }
+
+    /** The old conversation already has the page. Leaving it out needs a fresh one. */
+    fun resume(talk: Long, attached: Boolean) = get(talk)?.conversation?.takeUnless { !attached && it in clean }
+    fun forget(ids: Set<String>) = each { if (it.conversation in ids) it.copy(conversation = null) else it }
 
     /** Changes the turn [id], in whichever chat it is. */
     fun change(id: Long, how: (Turn) -> Turn) = each { t -> if (t.turns.none { it.id == id }) t else t.copy(turns = t.turns.map { if (it.id == id) how(it) else it }) }
@@ -84,19 +88,19 @@ data class Talks(val all: List<Talk> = emptyList()) {
         val turn = talks.all.flatMap { it.turns }.filter { it.work?.goal == goal }.maxByOrNull { it.id }
         if (turn?.work?.outcome !is Outcome.Answer) talks else talks.change(turn.id) { it.copy(work = it.work?.copy(outcome = Outcome.Failed("Agent was closed, so it stopped watching. Ask again to go on."))) }
     }
-    fun each(how: (Talk) -> Talk) = Talks(all.map(how))
+    fun each(how: (Talk) -> Talk) = copy(all = all.map(how))
 
     /** Adds [turn] to the chat [talk], which begins with it when it is new, or puts it in the place of the one with its id. */
     fun add(turn: Turn, talk: Long, time: Long): Talks {
         if (with(turn.id) != null) return change(turn.id) { turn }
         val before = get(talk) ?: Talk(talk)
-        return Talks(listOf(before.copy(turns = (before.turns + turn).takeLast(MOST), touched = time)) + all.filter { it.id != talk }).trimmed()
+        return copy(all = listOf(before.copy(turns = (before.turns + turn).takeLast(MOST), touched = time)) + all.filter { it.id != talk }).trimmed()
     }
 
     /** Removes one turn, and its chat when nothing else is in it. */
     fun remove(turn: Long) = each { t -> t.copy(turns = t.turns.filter { it.id != turn }) }.trimmed()
     /** Removes a whole chat. */
-    fun drop(talk: Long) = Talks(all.filter { it.id != talk })
+    fun drop(talk: Long) = copy(all = all.filter { it.id != talk })
 
     /** The chat that [work] belongs to, which can have moved on a little since. */
     fun where(work: Work) = all.firstOrNull { t -> t.turns.any { it.work == work } } ?: all.firstOrNull { t -> t.turns.any { it.work?.goal == work.goal } }
@@ -113,16 +117,16 @@ data class Talks(val all: List<Talk> = emptyList()) {
             val gemini = e.work.run { markdown && app.isEmpty() && steps.isEmpty() }
             Talk(e.time, listOf(Turn(e.time, e.work.goal, if (gemini) e.work.outcome?.text.orEmpty() else "", done = true, work = e.work.takeUnless { gemini })), touched = e.time)
         }
-        return Talks((all + alone).sortedByDescending { it.touched }).trimmed()
+        return copy(all = (all + alone).sortedByDescending { it.touched }).trimmed()
     }
 
     /** The oldest go when there are too many. */
     private fun trimmed(): Talks {
         var room = ALL
-        return Talks(all.filter { it.turns.isNotEmpty() }.takeWhile { room -= it.turns.size; room >= 0 })
+        return copy(all = all.filter { it.turns.isNotEmpty() }.takeWhile { room -= it.turns.size; room >= 0 })
     }
 
-    fun json(): JSONObject = JSONObject().put("talks", JSONArray(all.map { it.json() }))
+    fun json(): JSONObject = JSONObject().put("clean", JSONArray(clean.toList())).put("talks", JSONArray(all.map { it.json() }))
 
     companion object {
         /** A finished task waits for the user for up to 2 hours. */
@@ -134,7 +138,8 @@ data class Talks(val all: List<Talk> = emptyList()) {
         fun of(o: JSONObject): Talks {
             fun list(name: String) = o.optJSONArray(name)?.let { a -> List(a.length()) { runCatching { Talk.of(a.getJSONObject(it)) }.getOrNull() }.filterNotNull() }.orEmpty()
             val all = if (o.has("turns")) listOf(Talk.of(o)) else listOfNotNull(o.optJSONObject("now")?.let(Talk::of)) + list("earlier") + list("talks")
-            return Talks(all.filter { it.turns.isNotEmpty() })
+            val clean = o.optJSONArray("clean")
+            return Talks(all.filter { it.turns.isNotEmpty() }, if (clean == null) emptySet() else List(clean.length()) { clean.getString(it) }.toSet())
         }
     }
 }

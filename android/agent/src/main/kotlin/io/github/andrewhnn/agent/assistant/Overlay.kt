@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.PowerManager
 import android.service.voice.VoiceInteractionSession
 import android.view.HapticFeedbackConstants
@@ -31,6 +32,13 @@ import io.github.andrewhnn.agent.AskSheet
 import io.github.andrewhnn.agent.Behind
 import io.github.andrewhnn.agent.Front
 import io.github.andrewhnn.agent.chat.Chat
+import io.github.andrewhnn.agent.page.Opening
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import io.github.andrewhnn.agent.ui.LocalBlurred
 import io.github.andrewhnn.agent.ui.PhoneTheme
 
@@ -76,7 +84,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         view.setContent {
             LaunchedEffect(Unit) { repeat(2) { withFrameNanos {} }; seen = true }
             // In the colours that the phone has now.
-            PhoneTheme { CompositionLocalProvider(LocalBlurred provides (behind?.blurred == true)) { AskSheet(remember { Chat.begin() }, null, web = false, ::hide, ::hide, askPermission = null) } }
+            PhoneTheme { CompositionLocalProvider(LocalBlurred provides (behind?.blurred == true)) { AskSheet(remember { opening.talk }, null, web = false, ::hide, ::hide, askPermission = null, opening = remember { opening }) } }
         }
         setContentView(view)
         wake(view, WAKES) { seen }
@@ -100,6 +108,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
 
     /** Ends the card at once. Android takes the window away a little later. */
     private fun close() {
+        forget()
         shut()
         hide()
     }
@@ -144,8 +153,51 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
     /** Only for a back that isn't a gesture. */
     override fun onBackPressed() = onBackPressedDispatcher.onBackPressed()
 
+    private var opening = Opening(0, 0, false)
+    private val assist = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var fallback: AssistState? = null
+    private var received = 0
+    private var focused = false
+
+    override fun onHandleAssist(state: AssistState) {
+        val current = opening
+        if (focused || !current.enabled || current.closed || !AssistantService.screen(context) || context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
+        received++
+        if (state.index == 0) fallback = state
+        val front = if (state.isFocused) state else if (received == state.count) fallback else null
+        if (front == null) return
+        focused = true
+        fallback = null
+        assist.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { front.read(context, current.since) }.getOrNull() }
+            if (AssistantService.screen(context) && !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
+                current.deliver(result?.first, result?.second == true)
+        }
+    }
+
+    private fun forget() {
+        fallback = null
+        if (!opening.closed) {
+            if (opening.talk != 0L) lastClose = SystemClock.uptimeMillis()
+            opening.close()
+            Chat.closed(context.applicationContext, opening.talk)
+        }
+    }
+
+    // The app can start taking the structure before this session gets onShow.
+    private var lastClose = 0L
+
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        forget()
+        received = 0
+        focused = false
+        runCatching { AssistantService.disabled(context, userDisabledShowContext) }
+        val on = AssistantService.screen(context)
+        val blocked = AssistantService.blocked(context)
+        opening = Opening(Chat.begin(), lastClose, on && !blocked)
+        if (!on) opening.missing = "Turn on “Use what’s on the screen” in Agent’s Setup."
+        else if (blocked) opening.missing = "Turn on “Use text from screen” in Android’s assistant settings."
         Front.card = true
         // Someone else could be holding a locked phone.
         if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return close()
@@ -162,6 +214,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
 
     /** Also when another app or the lock screen covers the card, so that it never listens unseen. */
     override fun onHide() {
+        forget()
         super.onHide()
         Front.card = false
         registry.currentState = Lifecycle.State.CREATED
@@ -170,6 +223,8 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
 
     override fun onDestroy() {
         shut()
+        forget()
+        assist.cancel()
         behind?.end()
         behind = null
         registry.currentState = Lifecycle.State.DESTROYED

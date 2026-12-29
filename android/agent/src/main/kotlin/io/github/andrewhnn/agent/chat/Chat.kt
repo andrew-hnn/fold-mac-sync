@@ -6,7 +6,11 @@ import android.content.pm.PackageManager
 import android.util.AtomicFile
 import android.util.Log
 import io.github.andrewhnn.agent.Actions
+import io.github.andrewhnn.agent.Agy
 import io.github.andrewhnn.agent.AgyService
+import io.github.andrewhnn.agent.page.Opening
+import io.github.andrewhnn.agent.page.Pages
+import io.github.andrewhnn.agent.page.Route
 import io.github.andrewhnn.agent.Calendar
 import io.github.andrewhnn.agent.Command
 import io.github.andrewhnn.agent.Commands
@@ -62,6 +66,8 @@ object Chat {
     /** Null until [load]. */
     val all: StateFlow<Talks?> = mutable.asStateFlow()
 
+    fun start(ctx: Context) { scope.launch(Dispatchers.IO) { load(ctx) } }
+
     /** A file that can't be read counts as empty. */
     @Synchronized fun load(ctx: Context): Talks {
         talks?.let { return it }
@@ -76,6 +82,7 @@ object Chat {
             }
         }
         WatchService.lost(ctx).takeIf { it.isNotEmpty() }?.let { set(talks!!.unwatched(it)); save(ctx) }
+        release(ctx)
         return talks!!
     }
 
@@ -92,7 +99,7 @@ object Chat {
     /** Forgets the one turn [turn]. */
     fun remove(ctx: Context, turn: Long) = alter(ctx) { it.remove(turn) }
     /** Forgets every chat, so that Gemini starts from nothing too. */
-    fun clear(ctx: Context) { all.value?.all?.forEach { stop(ctx, it.id) }; alter(ctx) { Talks() } }
+    fun clear(ctx: Context) { all.value?.all?.forEach { stop(ctx, it.id) }; alter(ctx) { it.copy(all = emptyList()) } }
 
     @Synchronized private fun alter(ctx: Context, how: (Talks) -> Talks) { load(ctx); set(how(talks!!)); val app = ctx.applicationContext; scope.launch(Dispatchers.IO) { save(app) } }
 
@@ -105,6 +112,9 @@ object Chat {
     private val reading = ConcurrentHashMap<Long, Job>()
     /** Two Gemmas don't fit in memory, so one follow-up waits for the other. */
     private val gemma = Mutex()
+
+    /** Work.now already says busy, so only a reader that started before the task can still have Gemma. */
+    suspend fun beforeTask() = gemma.withLock { Unit }
 
     /**
      * What a follow-up means after [all] that was asked before, for the card and the chat. Gemma only reads them when [text] seems to need it, and [onRead] is called before that,
@@ -131,7 +141,7 @@ object Chat {
         val unread = if (last == null) alone else alone.copy(phone = true)
         if (busy() || !Gemma.npuReady(ctx)) return@withContext unread
         onRead()
-        val answer = try { gemma.withLock { Gemma.openNpu(ctx, small = true).engine.use { engine -> ensureActive(); Gemma.decide(engine, Refer.RULES, Refer.situation(text, turns, Plan.now()), Refer.SHAPE) } } }
+        val answer = try { gemma.withLock { if (busy()) return@withContext unread; Gemma.openNpu(ctx, small = true).engine.use { engine -> ensureActive(); Gemma.decide(engine, Refer.RULES, Refer.situation(text, turns, Plan.now()), Refer.SHAPE) } } }
             catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("AgentProbe", "The follow-up couldn't be read", e); return@withContext unread }
         ensureActive()
         if (Plan.json(answer)?.optString("request").isNullOrBlank()) return@withContext unread
@@ -167,11 +177,11 @@ object Chat {
      * One that was [spoken] can be misheard. So a command in it only runs where [io.github.andrewhnn.agent.Hearing] found it, and Google only gets it without a tap when it follows an answer of Gemini's.
      * With [web] the user picked a web search. Then the words are never a command.
      */
-    suspend fun send(ctx: Context, talk: Long, text: String, spoken: Boolean = false, web: Boolean = false): Request? {
+    suspend fun send(ctx: Context, talk: Long, text: String, spoken: Boolean = false, web: Boolean = false, opening: Opening? = null): Request? {
         val id = fresh()
         val search = web || Web.asked(text)
         var shown = false
-        return try { route(ctx, talk, text, spoken, search, id) { shown = true } } catch (e: CancellationException) {
+        return try { route(ctx, talk, text, spoken, search, id, opening) { shown = true } } catch (e: CancellationException) {
             // The user stopped it, or left. What they asked stays, unless it was done already, or the user removed it from the chat.
             withContext(NonCancellable + Dispatchers.IO) { if (!shown || load(ctx).with(id) != null) keep(ctx, talk, text, "Stopped.", id, search) }
             currentCoroutineContext().ensureActive()
@@ -186,10 +196,43 @@ object Chat {
         add(ctx, talk, Turn(id, text, web = web, trouble = why, done = true))
     }
 
-    private suspend fun route(ctx: Context, talk: Long, text: String, spoken: Boolean, web: Boolean, id: Long, onShown: () -> Unit): Request? {
+    private suspend fun route(ctx: Context, talk: Long, text: String, spoken: Boolean, web: Boolean, id: Long, opening: Opening?, onShown: () -> Unit): Request? {
         val turns = withContext(Dispatchers.IO) { turns(ctx, talk) }
         val command = if (web) null else withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }
         if (command != null) return if (!spoken && simple(ctx, talk, text, text, command, id)) null else Request(text)
+        if (opening != null && (opening.attached || Pages.asks(text))) {
+            val answered = turns.filter { it.answered }
+            val other = withContext(Dispatchers.IO) {
+                val message = Pages.message(text) && !Watch.asked(text) && !Plan.saysRide(text) && !TaskService.calendar(ctx, text) && !TaskService.memory(ctx, text)
+                !web && (way(ctx, text, false) != Way.GEMINI && !message ||
+                    Refer.code(text, answered, { TaskService.own(ctx, it) }, { TaskService.calendar(ctx, it) }, { way(ctx, it, false) != Way.GEMINI }) != null)
+            }
+            if (!other && !web && (answered.isEmpty() || Pages.explicit(text))) opening.await()
+            val page = opening.page.value
+            when (Pages.route(text, page?.kind, opening.attached, opening.consent, answered.isNotEmpty(), web, other)) {
+                Route.USUAL -> Unit
+                Route.MISSING, Route.PRIVATE -> {
+                    val answer = if (page == null) opening.missing else "I don’t read pages of ${page.label}."
+                    did(ctx, talk, text, Work(text, outcome = Outcome.Answer(answer)), id)
+                    return null
+                }
+                Route.PHONE -> {
+                    opening.attached = true
+                    local(ctx, opening, text, id, turns)
+                    return null
+                }
+                Route.CONFIRM, Route.GEMINI -> {
+                    if (back(ctx, talk, text)) {
+                        did(ctx, talk, text, Work(text, local = true, outcome = Outcome.Failed(KEPT)), id)
+                        return null
+                    }
+                    opening.attached = true
+                    if (!opening.consent) return Request(text, ready = true, page = true)
+                    ask(ctx, talk, text, web || Web.needs(text) || Web.goesOn(text, answered.lastOrNull()), id, opening)
+                    return null
+                }
+            }
+        }
         val request = try { coroutineScope {
             reading[id] = coroutineContext.job
             understand(ctx, text, turns, web) { add(ctx, talk, Turn(id, text, web = web, reading = true)); onShown() }.let { if (spoken) it.aloud() else it }
@@ -241,8 +284,89 @@ object Chat {
         else if (TaskService.calendar(ctx, goal)) Calendar.allowed(ctx)
         else Phone.problem() == null && (TaskService.photos(ctx, goal) || Gemma.npuReady(ctx))
 
+    /** Keep the engine under the same lock as a follow-up. Only the answer goes in the chat. */
+    private fun local(ctx: Context, opening: Opening, text: String, id: Long, turns: List<Turn>) {
+        val app = ctx.applicationContext
+        val prior = turns.filter { it.id in opening.history && it.work?.outcome is Outcome.Answer }.takeLast(3)
+        opening.history.add(id)
+        scope.launch {
+            reading[id] = coroutineContext.job
+            try {
+                withContext(Dispatchers.IO) { add(app, opening.talk, Turn(id, text, reading = true)) }
+                val answer = withContext(Dispatchers.IO) {
+                    gemma.withLock {
+                        if (busy()) return@withLock "Gemma is busy on this phone. Try again when the task ends."
+                        if (!Gemma.npuReady(app)) return@withLock "Download Gemma in Setup to ask about this page on your phone."
+                        val earlier = prior.map { "User: ${it.asked}\nAnswer: ${it.work?.outcome?.text}" }
+                        val part = opening.page.value?.phone(text, earlier.joinToString("\n")) ?: return@withLock "The page has closed."
+                        if (part.empty) return@withLock "The first line is too long to read on this phone."
+                        Gemma.openNpu(app, small = true).engine.use {
+                            ensureActive()
+                            part.answer(Gemma.answer(it, emptyList(), part.prompt).ifBlank { "Gemma gave no answer." })
+                        }
+                    }
+                }
+                finishLocal(app, id, text, answer)
+            } catch (e: CancellationException) {
+                finishLocal(app, id, text, "Stopped.")
+            } catch (e: Exception) {
+                finishLocal(app, id, text, "Gemma couldn’t answer on this phone.")
+            } finally { reading.remove(id) }
+        }
+    }
+
+    private suspend fun finishLocal(ctx: Context, id: Long, text: String, answer: String) = withContext(NonCancellable + Dispatchers.IO) {
+        change(id) { it.copy(done = true, reading = false, work = Work(text, local = true, outcome = Outcome.Answer(answer))) }
+        store(ctx)
+    }
+
+    // The service looks up the opening by turn id. Closing it drops the page even if the service hasn't started.
+    private val pages = ConcurrentHashMap<Long, Opening>()
+    private val held = mutableMapOf<String, Long>()
+    private val cleaning = Mutex()
+
+    fun page(id: Long) = pages[id]?.page?.value
+    fun usingPage(id: Long) = pages.containsKey(id)
+    @Synchronized fun marked(id: String?) = id != null && talks?.clean?.contains(id) == true
+
+    @Synchronized fun mark(ctx: Context, turn: Long, id: String) {
+        val opening = pages[turn] ?: return
+        if (id in held) return
+        held[id] = opening.talk
+        set(talks!!.copy(clean = talks!!.clean + id))
+        save(ctx)
+    }
+
+    @Synchronized fun closed(ctx: Context, talk: Long) {
+        if (talk == 0L || talks == null) return
+        held.entries.removeAll { it.value == talk }
+        release(ctx)
+    }
+
+    /** Forget the id before another question can resume it. Retry failed removals on the next start. */
+    @Synchronized private fun release(ctx: Context) {
+        val state = talks ?: return
+        val ids = state.clean - held.keys
+        if (ids.isEmpty()) return
+        val next = state.forget(ids)
+        if (next != state) { set(next); scope.launch(Dispatchers.IO) { save(ctx) } }
+        if (pages.isNotEmpty()) return
+        val app = ctx.applicationContext
+        scope.launch(Dispatchers.IO) {
+            cleaning.withLock {
+                for (id in ids) {
+                    if (!marked(id)) continue
+                    if (runCatching { Agy.clean(app, id) }.getOrDefault(false)) synchronized(this@Chat) {
+                        set(talks!!.copy(clean = talks!!.clean - id))
+                        save(app)
+                    }
+                }
+            }
+        }
+    }
+
     /** Gives a question to Gemini, which knows its own earlier answers in this chat and nothing else of it. With [web] it has to search first. */
-    fun ask(ctx: Context, talk: Long, text: String, web: Boolean, id: Long = fresh()) {
+    fun ask(ctx: Context, talk: Long, text: String, web: Boolean, id: Long = fresh(), opening: Opening? = null) {
         val app = ctx.applicationContext
         scope.launch {
             val talks = withContext(Dispatchers.IO) { load(app) }
@@ -254,12 +378,14 @@ object Chat {
             withTimeoutOrNull(START_MS) { AgyService.state.first { it.working != AgyService.ASKING } }
             // The user can have stopped or removed it meanwhile.
             if (all.value?.with(id)?.turns?.none { it.id == id && !it.done } != false) return@launch
-            AgyService.ask(app, id, text, all.value?.get(talk)?.conversation, web)
+            val conversation = all.value?.resume(talk, opening != null)
+            if (opening != null) pages[id] = opening
+            AgyService.ask(app, id, text, conversation, web)
         }
     }
 
     /** What agy gets for [text]. A new conversation begins with the rules. */
-    fun prompt(text: String, conversation: String?, web: Boolean = false) = (if (conversation == null) rules() + "\n\n" else "") + (if (web) SEARCH + "\n\n" else "") + "Message: $text"
+    fun prompt(text: String, conversation: String?, web: Boolean = false, material: String? = null) = (if (conversation == null) rules() + "\n\n" else "") + (if (web) SEARCH + "\n\n" else "") + (material ?: "Message: $text")
     private const val SEARCH = "The next message needs the web. Search it before you answer, and name the source. When the search finds no answer, say so."
 
     private fun rules() = """You are the chat in Agent, an assistant app on the user's phone. Answer each message yourself, in its language, in a few short sentences or a short list.
@@ -275,13 +401,23 @@ This conversation started on ${Plan.now(LocalDateTime.now())}."""
         synchronized(this) {
             load(ctx)
             // The user may have removed it meanwhile.
-            val ours = talks!!.with(id) ?: return
+            val opening = pages.remove(id)
+            val failed = opening != null && (trouble != null || text == null)
+            val lost = text == null && trouble.orEmpty().contains("conversation", ignoreCase = true)
+            if (opening != null && opening.closed) held.entries.removeAll { it.value == opening.talk }
+            val ours = talks!!.with(id) ?: return release(ctx)
             set(talks!!.each { talk -> if (talk !== ours) talk else talk.copy(
                 // One that agy no longer has can't be gone on with, so the next question begins a new one.
-                conversation = if (text == null && trouble.orEmpty().contains("conversation", ignoreCase = true)) null else conversation ?: talk.conversation,
+                conversation = when {
+                    failed || lost -> null
+                    conversation != null -> conversation
+                    opening == null && marked(talk.conversation) -> null
+                    else -> talk.conversation
+                },
                 turns = talk.turns.map { if (it.id == id) it.copy(text = text ?: it.text, looking = false, searched = searched, trouble = trouble, done = true) else it },
             ) })
             save(ctx)
+            release(ctx)
         }
     }
 

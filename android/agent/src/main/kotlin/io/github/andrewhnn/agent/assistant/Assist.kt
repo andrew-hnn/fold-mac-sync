@@ -1,0 +1,56 @@
+package io.github.andrewhnn.agent.assistant
+
+import android.app.assist.AssistStructure.ViewNode
+import android.content.Context
+import android.service.voice.VoiceInteractionSession.AssistState
+import android.text.InputType
+import android.view.View
+import io.github.andrewhnn.agent.Actions
+import io.github.andrewhnn.agent.page.Page
+import io.github.andrewhnn.agent.recall.Private
+import io.github.andrewhnn.agent.task.Guard
+
+/** Even asking how many windows there are can wait for the other app. */
+internal fun AssistState.read(ctx: Context, since: Long): Pair<Page?, Boolean> {
+    val structure = assistStructure ?: return null to false
+    if (structure.acquisitionStartTime in 1L until since) return null to false
+    if (structure.isHomeActivity) return null to true
+    val windows = List(structure.windowNodeCount) { structure.getWindowNodeAt(it) }
+    val app = structure.activityComponent?.packageName ?: windows.firstNotNullOfOrNull { it.rootViewNode.idPackage?.takeUnless { name -> name == "android" } }
+        ?: windows.firstNotNullOfOrNull { it.title?.toString()?.takeIf { name -> '/' in name }?.substringBefore('/') } ?: return null to false
+    if (Private.system(app) || app == ctx.packageName) return null to app.contains("launcher")
+    val pm = ctx.packageManager
+    val label = runCatching { pm.getApplicationInfo(app, 0).loadLabel(pm).toString() }.getOrDefault(app)
+    // Not even its text is looked at.
+    if (Private.app(app, label)) return Page.read(app, label, listOf(label), secret = true) to false
+    var address = assistContent?.webUri?.toString().orEmpty()
+    var secret = false
+    var heading: String? = null
+    val lines = mutableListOf<String>()
+    fun visit(node: ViewNode, parents: Set<String>) {
+        if (node.visibility != View.VISIBLE || node.alpha <= 0f) return
+        val type = node.inputType and (InputType.TYPE_MASK_CLASS or InputType.TYPE_MASK_VARIATION)
+        if (type in passwords || node.autofillHints?.any { it.contains("password", true) } == true ||
+            node.htmlInfo?.attributes?.any { it.first.equals("type", true) && it.second.equals("password", true) } == true) {
+            secret = true
+            return
+        }
+        if (Guard.check(node.hint.orEmpty(), true)) secret = true
+        if (address.isBlank()) node.webDomain?.let { address = (node.webScheme ?: "https") + "://" + it }
+        val own = listOfNotNull(node.text, node.contentDescription).flatMap { it.lines() }.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        if (heading == null && node.htmlInfo?.tag.equals("h1", ignoreCase = true)) heading = own.firstOrNull()
+        lines.addAll(own - parents)
+        val seen = if (own.isEmpty()) parents else parents + own
+        repeat(node.childCount) { visit(node.getChildAt(it), seen) }
+    }
+    windows.forEach { visit(it.rootViewNode, emptySet()) }
+    val title = heading ?: windows.firstOrNull()?.title?.toString().orEmpty()
+    return Page.read(app, label, lines, address, title, Actions.personal(ctx, app), Actions.browser(ctx, app), secret) to false
+}
+
+private val passwords = setOf(
+    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+    InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
+)

@@ -30,6 +30,7 @@ data class Request(
     val answer: String? = null,
     /** The user picked a web search for it, or said so. */
     val web: Boolean = false,
+    val page: Boolean = false,
 ) {
     /** The same for spoken words that [Refer.spoken] didn't take: a recogniser can have dropped a part, so a setting waits for the user's tap. */
     fun aloud() = if (command == null) this else copy(sure = false)
