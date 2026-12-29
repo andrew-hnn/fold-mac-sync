@@ -490,7 +490,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         val all = field?.let { Picks.swap(it.text.toString(), was, text) }
         fun same(a: String, b: String) = a.replace(SPACES, " ").trim() == b.replace(SPACES, " ").trim()
         when {
-            found.isEmpty() && !pages -> 3
+            // The same words can stand in a browser's address bar while its page is hidden, so the field must have the cursor.
+            !pages && found.none { it.first.isFocused } -> 3
             found.isNotEmpty() && !web -> 2
             // A field with parts holds links, pictures or bold words, and those would be lost.
             field == null || all == null || field.childCount > 0 -> 0
