@@ -35,6 +35,9 @@ data class Setup(
     /** Which of [ALOUD] the user chose. */
     val aloud: Int = 1,
     val voice: Boolean? = null,
+    /** How the download of the voice stands, empty when there is none. */
+    val voiceNews: String = "",
+    val voiceBusy: Boolean = false,
     val shizukuRuns: Boolean = false,
     val screenControl: Boolean = false,
     val hidden: Boolean = true,
@@ -60,6 +63,7 @@ interface SetupActions {
     fun speaks(language: String, on: Boolean)
     fun words()
     fun aloud(choice: Int)
+    fun voice()
     fun screenControl()
     fun hidden(on: Boolean)
     fun gemini()
@@ -87,7 +91,7 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
                 Line("Calendar", "Answers questions about your day, and finds the place of an event. It’s only read, on this phone.") { State(setup.calendar, "On", "Allow", on::calendar) }
             }
             Group("Reading answers aloud") {
-                Line("Voice", if (setup.voice == false) "Its files aren’t on this phone yet" else "Vietnamese and English, on this phone") { if (setup.voice != false) Ready("Ready", known = setup.voice == true) }
+                Line("Voice", setup.voiceNews.ifEmpty { if (setup.voice == true) "Vietnamese and English, on this phone" else "Vietnamese and English, on this phone. About 130 MB." }) { State(setup.voice.takeIf { !setup.voiceBusy }, "Ready", "Download", on::voice) }
                 if (setup.voice == true) ALOUD.forEachIndexed { i, (title, detail) ->
                     Line(title, detail, onClick = { on.aloud(i) }, selected = setup.aloud == i) { if (setup.aloud == i) Icon(Icons.Check, null, Modifier.size(22.dp), tint = LocalLook.current.main) }
                 }

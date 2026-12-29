@@ -141,7 +141,7 @@ object Voice {
                     for (line in lines) {
                         // With the volume at zero nobody hears it, and it would only cost battery.
                         if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) break
-                        sounds.send(Speaker.say(ctx, line))
+                        Speaker.say(ctx, line)?.let { sounds.send(it) }
                     }
                     lines.cancel()
                     sounds.close()

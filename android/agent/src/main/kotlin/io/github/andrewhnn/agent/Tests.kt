@@ -427,9 +427,9 @@ private suspend fun voice(ctx: Context, text: String, say: (String) -> Unit) {
     val t0 = System.currentTimeMillis()
     Speaker.load(ctx)
     say("Loaded in ${System.currentTimeMillis() - t0} ms")
-    val sounds = Script.sentences(text).map { Numbers.read(it, Language.vietnamese(text) ?: false) }.map { line ->
+    val sounds = Script.sentences(text).map { Numbers.read(it, Language.vietnamese(text) ?: false) }.mapNotNull { line ->
         val t1 = System.currentTimeMillis()
-        Speaker.say(ctx, line).also { say("${line.length} characters: ${"%.1f".format(it.samples.size.toFloat() / it.rate)} s of sound in ${System.currentTimeMillis() - t1} ms") }
+        Speaker.say(ctx, line)?.also { say("${line.length} characters: ${"%.1f".format(it.samples.size.toFloat() / it.rate)} s of sound in ${System.currentTimeMillis() - t1} ms") }
     }
     say("Memory: ${Debug.getPss() / 1_024} MB")
     if (sounds.isNotEmpty()) com.k2fsa.sherpa.onnx.GeneratedAudio(sounds.flatMap { it.samples.asList() }.toFloatArray(), sounds[0].rate).save(File(ctx.getExternalFilesDir("test"), "voice.wav").path)
