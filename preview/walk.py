@@ -18,23 +18,19 @@ def tap(w):
     if p: sh('input tap %d %d'%p); time.sleep(4)
     return p
 def shot(n):
-    png=subprocess.run(['adb','exec-out','screencap','-p'],capture_output=True).stdout
-    open('/tmp/s.png','wb').write(png); i=Image.open('/tmp/s.png').convert('RGB'); i.resize((540,540*i.height//i.width)).save('/tmp/s.jpg',quality=78)
+    for _ in range(3):
+        r=subprocess.run(['adb','shell','screencap -p /sdcard/s.png'],capture_output=True,text=True); subprocess.run(['adb','pull','/sdcard/s.png','/tmp/s.png'],capture_output=True)
+        try: i=Image.open('/tmp/s.png').convert('RGB'); break
+        except Exception as e: print('NOSHOT',n,e,r.stdout[:200],r.stderr[:200],flush=True); time.sleep(3)
+    else: return
+    i.resize((540,540*i.height//i.width)).save('/tmp/s.jpg',quality=78)
     print('@@ '+n+'.jpg'); b=base64.b64encode(open('/tmp/s.jpg','rb').read()).decode()
-    for i in range(0,len(b),500): print(b[i:i+500])
+    for k in range(0,len(b),500): print(b[k:k+500])
     print('@@ end',flush=True)
 def says(n): print('SAYS',n,re.findall(r' text="([^"]+)"',tree()),flush=True)
 def main(page='home'): sh(f'am start -n {P}/.MainActivity --es page {page}'); time.sleep(8)
 sh(f'pm grant {P} android.permission.RECORD_AUDIO'); sh('logcat -c')
-main(); time.sleep(10); shot('e-home'); says('home')
-f=find('Ask or tell Agent',tree())
-if f: sh('input tap %d %d'%f); time.sleep(3); sh('input text olddraft'); time.sleep(2); tap('Search the web'); shot('e-draft'); sh('input keyevent 4'); time.sleep(2)
-tap('Chats'); says('chats'); shot('e-chats'); tap('New chat'); says('new chat, must not have olddraft'); shot('e-new')
-tap('Setup'); shot('e-setup'); says('setup')
-for w in ['Speaking and listening','What Agent may use','Working in apps','Side key and “Okay Agent”','This phone']:
-    if not find(w,tree()): sh('input swipe 500 1500 500 700 300'); time.sleep(2)
-    if tap(w): says(w); shot('e-'+w.split()[0].lower()); sh('input keyevent 4'); time.sleep(3)
-sh('input keyevent 4'); time.sleep(3); says('back home')
+main()
 sh('am start -a android.settings.SETTINGS'); time.sleep(6)
 sh(f'settings put secure voice_interaction_service {P}/{P}.assistant.AssistantService; settings put secure assistant {P}/{P}.assistant.AssistantService'); time.sleep(5)
 print(sh('dumpsys window | grep -i "blur" | head'))
