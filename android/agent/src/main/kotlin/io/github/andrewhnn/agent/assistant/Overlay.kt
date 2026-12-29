@@ -70,7 +70,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         view.setContent {
             LaunchedEffect(Unit) { repeat(2) { withFrameNanos {} }; seen = true }
             // In the colours that the phone has now.
-            PhoneTheme { AskSheet(remember { Chat.begin() }, null, ::hide, ::hide, askPermission = null) }
+            PhoneTheme { AskSheet(remember { Chat.begin() }, null, web = false, ::hide, ::hide, askPermission = null) }
         }
         setContentView(view)
         wake(view, WAKES) { seen }

@@ -13,8 +13,11 @@ import io.github.andrewhnn.agent.Commands
 import io.github.andrewhnn.agent.Entry
 import io.github.andrewhnn.agent.Gemma
 import io.github.andrewhnn.agent.Profile
+import io.github.andrewhnn.agent.task.Mails
 import io.github.andrewhnn.agent.task.Outcome
+import io.github.andrewhnn.agent.task.Past
 import io.github.andrewhnn.agent.task.Phone
+import io.github.andrewhnn.agent.task.Photos
 import io.github.andrewhnn.agent.task.Pick
 import io.github.andrewhnn.agent.task.Plan
 import io.github.andrewhnn.agent.task.TaskService
@@ -106,18 +109,24 @@ object Chat {
     /**
      * What a follow-up means after [all] that was asked before, for the card and the chat. Gemma only reads them when [text] seems to need it, and [onRead] is called before that,
      * because it takes some seconds. When Gemma can't read them, what follows an answer from the phone is marked as such, so that it doesn't go to Gemini.
+     * With [web] the user wants a search, and only what is private has another way.
      */
-    suspend fun understand(ctx: Context, text: String, all: List<Turn>, onRead: () -> Unit = {}): Request = withContext(Dispatchers.IO) {
+    suspend fun understand(ctx: Context, text: String, all: List<Turn>, web: Boolean = false, onRead: () -> Unit = {}): Request = read(ctx, text, all, web, onRead).copy(web = web)
+
+    private suspend fun read(ctx: Context, text: String, all: List<Turn>, web: Boolean, onRead: () -> Unit): Request = withContext(Dispatchers.IO) {
         val alone = Request(text, ready = true)
         val turns = all.filter { it.answered }
         if (turns.isEmpty()) return@withContext Refer.nothing(text) ?: alone
-        fun whole(goal: String) = way(ctx, goal) != Way.GEMINI
-        Refer.code(text, turns, { TaskService.own(ctx, it) }, { TaskService.calendar(ctx, it) }, ::whole)?.let { return@withContext it }
+        fun whole(goal: String) = way(ctx, goal, web) != Way.GEMINI
+        // A search is never the answer to a question of Agent's.
+        Refer.code(text, turns, { TaskService.own(ctx, it) }, { TaskService.calendar(ctx, it) }, { web || whole(it) })?.let { return@withContext it }
         // Gemini knows its own turns, so what follows them there needs no reading.
         val last = turns.last().work
         val leans = Refer.leans(text)
         val private = last != null && (last.local || TaskService.own(ctx, last.goal))
         val near = private && !whole(text) && (Refer.near(text, last!!) || Refer.back(text))
+        // It isn't the last answer, so nobody can tell for sure what is meant.
+        if (last == null && Refer.further(text, turns) { it.local || TaskService.own(ctx, it.goal) }) return@withContext alone.copy(phone = true)
         if (!leans && !near || last == null && !whole(text)) return@withContext alone
         val unread = if (last == null) alone else alone.copy(phone = true)
         if (busy() || !Gemma.npuReady(ctx)) return@withContext unread
@@ -131,48 +140,69 @@ object Chat {
         }
     }
 
-    private fun way(ctx: Context, goal: String) =
+    /**
+     * Whether [text] goes back to a private answer of the chat [talk], so that Google must not get it. For words that the user corrected on the card,
+     * which nobody has read as a follow-up.
+     */
+    suspend fun back(ctx: Context, talk: Long, text: String): Boolean = withContext(Dispatchers.IO) {
+        val turns = turns(ctx, talk).filter { it.answered }
+        fun private(work: Work) = work.local || TaskService.own(ctx, work.goal)
+        val last = turns.lastOrNull()?.work ?: return@withContext Refer.further(text, turns, ::private)
+        private(last) && (Refer.back(text) || Refer.echoes(text, last))
+    }
+
+    /** Whether [goal] asks for something of the user's own. Even with a search picked, they see on the card first what would go to Google. */
+    fun personal(ctx: Context, goal: String) = TaskService.here(ctx, goal) || Mails.asks(goal) || Photos.asks(goal) || MESSAGES.containsMatchIn(Past.plain(goal))
+    /** They are in many apps, so a question about them often names none. */
+    private val MESSAGES = Past.words("(?:my|unread) (?:new |last )?(?:messages?|texts?|chats?)|(?:messages?|texts?) from|tin nhắn (?:của|từ|với|mới)")
+
+    private fun way(ctx: Context, goal: String, web: Boolean) =
+        if (web) { if (personal(ctx, goal)) Way.APP else Way.GEMINI }
         // Several apps can do it, and the card asks which.
-        if (TaskService.choices(ctx, goal) != null) Way.APP
+        else if (TaskService.choices(ctx, goal) != null) Way.APP
         else Follow.way(goal, Actions.appFor(ctx, goal)?.first, TaskService.own(ctx, goal), Watch.asked(goal) || Plan.saysRide(goal))
 
     /**
      * Takes a message for the chat [talk]. Returns what needs the card for a new request, which asks for what is missing and says what Google gets, or null when there is nothing left to ask.
      * One that was [spoken] can be misheard. So a command in it only runs where [io.github.andrewhnn.agent.Hearing] found it, and Google only gets it without a tap when it follows an answer of Gemini's.
+     * With [web] the user picked a web search. Then the words are never a command.
      */
-    suspend fun send(ctx: Context, talk: Long, text: String, spoken: Boolean = false): Request? {
+    suspend fun send(ctx: Context, talk: Long, text: String, spoken: Boolean = false, web: Boolean = false): Request? {
         val id = fresh()
+        val search = web || Web.asked(text)
         var shown = false
-        return try { route(ctx, talk, text, spoken, id) { shown = true } } catch (e: CancellationException) {
+        return try { route(ctx, talk, text, spoken, search, id) { shown = true } } catch (e: CancellationException) {
             // The user stopped it, or left. What they asked stays, unless it was done already, or the user removed it from the chat.
-            withContext(NonCancellable + Dispatchers.IO) { if (!shown || load(ctx).with(id) != null) keep(ctx, talk, text, "Stopped.", id) }
+            withContext(NonCancellable + Dispatchers.IO) { if (!shown || load(ctx).with(id) != null) keep(ctx, talk, text, "Stopped.", id, search) }
             currentCoroutineContext().ensureActive()
             null
         }
     }
 
     /** Keeps a message that nothing came of, and [why]. The user can ask it again from there. */
-    @Synchronized fun keep(ctx: Context, talk: Long, text: String, why: String, id: Long = fresh()) {
+    @Synchronized fun keep(ctx: Context, talk: Long, text: String, why: String, id: Long = fresh(), web: Boolean = false) {
         load(ctx)
         if (talks!!.with(id)?.turns?.first { it.id == id }?.reading == false) return
-        add(ctx, talk, Turn(id, text, trouble = why, done = true))
+        add(ctx, talk, Turn(id, text, web = web, trouble = why, done = true))
     }
 
-    private suspend fun route(ctx: Context, talk: Long, text: String, spoken: Boolean, id: Long, onShown: () -> Unit): Request? {
+    private suspend fun route(ctx: Context, talk: Long, text: String, spoken: Boolean, web: Boolean, id: Long, onShown: () -> Unit): Request? {
         val turns = withContext(Dispatchers.IO) { turns(ctx, talk) }
-        val command = withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }
+        val command = if (web) null else withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }
         if (command != null) return if (!spoken && simple(ctx, talk, text, text, command, id)) null else Request(text)
         val request = try { coroutineScope {
             reading[id] = coroutineContext.job
-            understand(ctx, text, turns) { add(ctx, talk, Turn(id, text, reading = true)); onShown() }.let { if (spoken) it.aloud() else it }
+            understand(ctx, text, turns, web) { add(ctx, talk, Turn(id, text, web = web, reading = true)); onShown() }.let { if (spoken) it.aloud() else it }
         } } finally { reading.remove(id) }
         request.answer?.let { said -> withContext(Dispatchers.IO) { add(ctx, talk, Turn(id, text, done = true, work = Work(request.text, outcome = Outcome.Failed(said)))) }; return null }
         fun card() = request.also { undo(ctx, id) }
+        // What a search would be about is only known on the phone.
+        if (web && request.phone) { withContext(Dispatchers.IO) { add(ctx, talk, Turn(id, text, done = true, work = Work(request.text, outcome = Outcome.Failed(KEPT), local = true))) }; return null }
         request.command?.let { return if (request.sure && simple(ctx, talk, text, request.text, it, id)) null else card() }
         val goal = request.text
         // Gemma worked it out, so the user says yes first.
-        if (withContext(Dispatchers.IO) { Commands.match(goal, Actions.apps(ctx)) } != null) return card()
-        when (withContext(Dispatchers.IO) { way(ctx, goal) }) {
+        if (!web && withContext(Dispatchers.IO) { Commands.match(goal, Actions.apps(ctx)) } != null) return card()
+        when (withContext(Dispatchers.IO) { way(ctx, goal, web) }) {
             Way.APP -> return card()
             Way.OWN -> {
                 if (!withContext(Dispatchers.IO) { ready(ctx, goal) }) return card()
@@ -183,7 +213,7 @@ object Chat {
             // Gemini gets the user's own words, and knows its own turns. What is missing in them can only come from the phone, and stays there.
             Way.GEMINI -> if (request.phone) withContext(Dispatchers.IO) { add(ctx, talk, Turn(id, text, done = true, work = Work(goal, outcome = Outcome.Failed(KEPT), local = true))) }
                 else if (spoken && turns.lastOrNull { it.answered }.let { it == null || it.work != null || System.currentTimeMillis() - it.id > Refer.JUST_MS }) return card()
-                else ask(ctx, talk, text, id)
+                else ask(ctx, talk, text, web || Web.needs(text) || Web.goesOn(text, turns.lastOrNull { it.answered }), id)
         }
         return null
     }
@@ -211,25 +241,26 @@ object Chat {
         else if (TaskService.calendar(ctx, goal)) Calendar.allowed(ctx)
         else Phone.problem() == null && (TaskService.photos(ctx, goal) || Gemma.npuReady(ctx))
 
-    /** Gives a question to Gemini, which knows its own earlier answers in this chat and nothing else of it. */
-    fun ask(ctx: Context, talk: Long, text: String, id: Long = fresh()) {
+    /** Gives a question to Gemini, which knows its own earlier answers in this chat and nothing else of it. With [web] it has to search first. */
+    fun ask(ctx: Context, talk: Long, text: String, web: Boolean, id: Long = fresh()) {
         val app = ctx.applicationContext
         scope.launch {
             val talks = withContext(Dispatchers.IO) { load(app) }
             // It answers one question at a time, also when they are in two chats. Its own turn can be there already, from when the follow-up was read.
             val waiting = talks.all.any { t -> t.turns.any { !it.done && it.work == null && !it.reading && it.id != id } }
-            withContext(Dispatchers.IO) { add(app, talk, Turn(id, text, trouble = if (waiting) "Gemini is still answering. Ask again when it’s done." else null, done = waiting)) }
+            withContext(Dispatchers.IO) { add(app, talk, Turn(id, text, web = web, trouble = if (waiting) "Gemini is still answering. Ask again when it’s done." else null, done = waiting)) }
             if (waiting) return@launch
             // It still tidies up after its last answer.
             withTimeoutOrNull(START_MS) { AgyService.state.first { it.working != AgyService.ASKING } }
             // The user can have stopped or removed it meanwhile.
             if (all.value?.with(id)?.turns?.none { it.id == id && !it.done } != false) return@launch
-            AgyService.ask(app, id, text, all.value?.get(talk)?.conversation)
+            AgyService.ask(app, id, text, all.value?.get(talk)?.conversation, web)
         }
     }
 
     /** What agy gets for [text]. A new conversation begins with the rules. */
-    fun prompt(text: String, conversation: String?) = (if (conversation == null) rules() + "\n\n" else "") + "Message: $text"
+    fun prompt(text: String, conversation: String?, web: Boolean = false) = (if (conversation == null) rules() + "\n\n" else "") + (if (web) SEARCH + "\n\n" else "") + "Message: $text"
+    private const val SEARCH = "The next message needs the web. Search it before you answer, and name the source. When the search finds no answer, say so."
 
     private fun rules() = """You are the chat in Agent, an assistant app on the user's phone. Answer each message yourself, in its language, in a few short sentences or a short list.
 Search the web for whatever can have changed, such as prices, opening hours, news and the weather, and name the source.
@@ -237,10 +268,10 @@ Agent itself sees the user's calendar and apps, and does things on the phone. Wh
 This conversation started on ${Plan.now(LocalDateTime.now())}."""
 
     /** What Gemini has written so far. */
-    fun wrote(id: Long, text: String, looking: Boolean) = change(id) { it.copy(text = text, looking = looking) }
+    fun wrote(id: Long, text: String, looking: Boolean, searched: Boolean) = change(id) { it.copy(text = text, looking = looking, searched = searched) }
 
     /** Gemini's turn is over. */
-    fun ended(ctx: Context, id: Long, text: String?, conversation: String?, trouble: String?) {
+    fun ended(ctx: Context, id: Long, text: String?, conversation: String?, trouble: String?, searched: Boolean = false) {
         synchronized(this) {
             load(ctx)
             // The user may have removed it meanwhile.
@@ -248,7 +279,7 @@ This conversation started on ${Plan.now(LocalDateTime.now())}."""
             set(talks!!.each { talk -> if (talk !== ours) talk else talk.copy(
                 // One that agy no longer has can't be gone on with, so the next question begins a new one.
                 conversation = if (text == null && trouble.orEmpty().contains("conversation", ignoreCase = true)) null else conversation ?: talk.conversation,
-                turns = talk.turns.map { if (it.id == id) it.copy(text = text ?: it.text, looking = false, trouble = trouble, done = true) else it },
+                turns = talk.turns.map { if (it.id == id) it.copy(text = text ?: it.text, looking = false, searched = searched, trouble = trouble, done = true) else it },
             ) })
             save(ctx)
         }
@@ -338,5 +369,5 @@ This conversation started on ${Plan.now(LocalDateTime.now())}."""
     private fun file(ctx: Context) = AtomicFile(File(ctx.filesDir, "chat.json"))
     private const val START_MS = 10_000L
     /** Instead of Gemini's answer to what goes back to the phone's own answers. */
-    private const val KEPT = "This goes back to something I answered on your phone, and Gemini doesn’t get that. Ask it as a whole question if Google may see it."
+    const val KEPT = "This goes back to something I answered on your phone, and Gemini doesn’t get that. Ask it as a whole question if Google may see it."
 }

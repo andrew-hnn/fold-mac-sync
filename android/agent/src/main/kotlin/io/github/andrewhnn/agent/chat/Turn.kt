@@ -17,6 +17,10 @@ data class Turn(
     val text: String = "",
     /** Gemini is looking something up. */
     val looking: Boolean = false,
+    /** Gemini was told to search the web, because the user wanted that or the question needs it. */
+    val web: Boolean = false,
+    /** Gemini did search it, also when it chose to by itself. */
+    val searched: Boolean = false,
     /** Gemma is finding out what a follow-up means. Nobody else has it yet. */
     val reading: Boolean = false,
     /** Why there is no answer, or only a part of one. */
@@ -28,7 +32,7 @@ data class Turn(
     val answered get() = done && (work != null || text.isNotEmpty())
 
     fun json(): JSONObject = JSONObject().put("id", id).put("asked", asked).put("text", text).put("trouble", trouble).put("done", done)
-        .put("work", work?.let { Entry(id, it).json() })
+        .put("web", web).put("searched", searched).put("work", work?.let { Entry(id, it).json() })
 
     companion object {
         /** What was still going on when Agent was closed has ended. */
@@ -36,7 +40,7 @@ data class Turn(
             val done = o.getBoolean("done")
             val work = o.optJSONObject("work")?.let { Entry.of(it).work }
             return Turn(
-                o.getLong("id"), o.getString("asked"), o.getString("text"), done = true,
+                o.getLong("id"), o.getString("asked"), o.getString("text"), web = o.optBoolean("web"), searched = o.optBoolean("searched"), done = true,
                 trouble = if (done) o.optString("trouble").ifEmpty { null } else if (work == null) CLOSED else null,
                 // A finished task whose app still waited for the user has its answer already.
                 work = if (done || !work?.outcome?.text.isNullOrEmpty()) work else work?.copy(outcome = Outcome.Failed(CLOSED)),
