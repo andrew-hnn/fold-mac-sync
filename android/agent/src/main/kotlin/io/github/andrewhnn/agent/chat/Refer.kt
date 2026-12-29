@@ -54,7 +54,7 @@ object Refer {
         }
         val mine = own(last.goal)
         // Looking something up again does no harm. Anything else waits for a tap.
-        if (AGAIN.matches(plain(text))) return after(last.goal, sure = mine)
+        if (again(text)) return after(last.goal, sure = mine)
         if (!mine) return null
         return (if (last.app.isEmpty() && calendar(last.goal)) Follow.up(text) else Follow.again(text, last.goal))?.let(::after)
     }
@@ -245,6 +245,9 @@ Reply with one JSON object: {"request": "<the whole request>"}"""
     /** Words that tell nobody anything. */
     private val LITTLE = ("a an the is are was were do does did be to of in on at for from with by and or my me i you your what which when where who how much many long far that this it there will can " +
         "là có của tôi mình ở tại trên trong cho với và hay hoặc gì nào khi đâu ai bao nhiêu lâu xa không được đi đến tới từ lúc vào một các những này đó").split(' ').toSet()
+
+    /** Whether [text] only asks for the last request once more. */
+    fun again(text: String) = AGAIN.matches(plain(text))
 
     private fun plain(s: String) = Normalizer.normalize(s, Normalizer.Form.NFC).lowercase().replace('’', '\'').replace(Regex("\\s+"), " ").trim().trimEnd('?', '!', '.', ' ')
     private fun words(any: String) = Regex("(?<![\\p{L}\\p{N}])(?:$any)(?![\\p{L}\\p{N}])")

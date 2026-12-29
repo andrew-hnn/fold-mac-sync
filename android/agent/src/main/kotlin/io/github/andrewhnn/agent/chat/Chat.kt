@@ -200,6 +200,10 @@ object Chat {
         val turns = withContext(Dispatchers.IO) { turns(ctx, talk) }
         val command = if (web) null else withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }
         if (command != null) return if (!spoken && simple(ctx, talk, text, text, command, id)) null else Request(text)
+        // "Try again" after a question about the page is that question once more.
+        if (opening != null && opening.attached && !web && Refer.again(text))
+            turns.lastOrNull { it.id != id }?.takeIf { (it.work == null || it.id in opening.history) && !Refer.again(it.asked) }
+                ?.let { return route(ctx, talk, it.asked, spoken, false, id, opening, onShown) }
         if (opening != null && (opening.attached || Pages.asks(text))) {
             val answered = turns.filter { it.answered }
             val other = withContext(Dispatchers.IO) {

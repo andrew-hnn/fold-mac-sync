@@ -10,10 +10,12 @@ import io.github.andrewhnn.agent.page.Page
 import io.github.andrewhnn.agent.recall.Private
 import io.github.andrewhnn.agent.task.Guard
 
+/** Whether it was taken before the last card closed. Asking can wait for the other app too. */
+internal fun AssistState.stale(since: Long) = assistStructure?.let { it.acquisitionStartTime in 1L until since } == true
+
 /** Even asking how many windows there are can wait for the other app. */
-internal fun AssistState.read(ctx: Context, since: Long): Pair<Page?, Boolean> {
+internal fun AssistState.read(ctx: Context): Pair<Page?, Boolean> {
     val structure = assistStructure ?: return null to false
-    if (structure.acquisitionStartTime in 1L until since) return null to false
     if (structure.isHomeActivity) return null to true
     val windows = List(structure.windowNodeCount) { structure.getWindowNodeAt(it) }
     val app = structure.activityComponent?.packageName ?: windows.firstNotNullOfOrNull { it.rootViewNode.idPackage?.takeUnless { name -> name == "android" } }

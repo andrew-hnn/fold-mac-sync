@@ -161,7 +161,8 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
 
     override fun onHandleAssist(state: AssistState) {
         val current = opening
-        if (focused || !current.enabled || current.closed || !AssistantService.screen(context) || context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
+        // One for the last card can still arrive, and must not take the place of the one for this card.
+        if (focused && !state.isFocused || !current.enabled || current.closed || !AssistantService.screen(context) || context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
         received++
         if (state.index == 0) fallback = state
         val front = if (state.isFocused) state else if (received == state.count) fallback else null
@@ -169,9 +170,9 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         focused = true
         fallback = null
         assist.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { front.read(context, current.since) }.getOrNull() }
+            val result = withContext(Dispatchers.IO) { runCatching { if (front.stale(current.since)) null else front.read(context) }.getOrDefault(null to false) } ?: return@launch
             if (AssistantService.screen(context) && !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
-                current.deliver(result?.first, result?.second == true)
+                current.deliver(result.first, result.second)
         }
     }
 

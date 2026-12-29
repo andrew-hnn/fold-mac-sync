@@ -19,7 +19,7 @@ class Page private constructor(val app: String, val label: String, val address: 
         private val folder = Regex("(?:^|&)(?!utm_)[^&=]*=(?:inbox|mail)(?:&|$)")
         private val username = Regex("user[ _-]?(?:name|id)(?![a-z])|^login(?:[ _-]?(?:id|name))?$|ten dang nhap")
         /** Android can give the domain alone. The buttons of a mail site give it away then. */
-        private val mailbox = Regex("(?:inbox|hop thu den)(?: [(]?\\d+[)]?)?|compose|soan thu")
+        private val mailbox = Regex("(?:inbox|hop thu den)(?: \\d+(?: \\w+){0,3})?|compose(?: (?:an? )?(?:new )?(?:e?mail|message))?|soan (?:thu|email)(?: moi)?")
 
         /** Whether a field with this hint or name asks who signs in. An email field can be for a newsletter. */
         fun account(field: String) = username.containsMatchIn(plain(field).trim())
@@ -30,7 +30,7 @@ class Page private constructor(val app: String, val label: String, val address: 
             val host = uri?.host.orEmpty().lowercase().trimEnd('.')
             if (secret || Private.app(app, label) || Private.app("", host) || money.containsMatchIn(host) || lines.any { balance.matches(plain(it)) } || Private.picture(listOf(address, title) + lines) || login.containsMatchIn(plain(title)) ||
                 // Most sites have a "Sign in" button. A page to sign in or enter a code has little else.
-                lines.size <= SHORT && lines.any { Guard.check(it, true) } || (account || lines.size <= SHORT) && lines.any { login.matches(plain(it)) })
+                lines.size <= SHORT && lines.any { Guard.check(it, true) } || lines.any { if (account) login.containsMatchIn(plain(it)) else lines.size <= SHORT && login.matches(plain(it)) })
                 return Page("", label, "", "", emptyList(), Kind.PRIVATE, false)
             val web = browser || address.isNotBlank() || Regex("chrome|browser|firefox|brave|sbrowser|edge|opera").containsMatchIn(app.lowercase())
             val phone = personal || personalApp.containsMatchIn(app.lowercase()) || personalApp.containsMatchIn(plain(label)) || web && host.isEmpty() ||
