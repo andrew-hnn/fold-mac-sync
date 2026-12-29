@@ -9,7 +9,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.LocalDate
 
 class ChatTest {
@@ -104,5 +108,66 @@ class ChatTest {
         assertEquals("Bec", talk.turns[0].text)
         assertTrue(talk.turns[0].trouble!!.isNotEmpty())
         assertTrue(talk.turns[1].work!!.outcome is Outcome.Failed)
+    }
+
+    @Test fun `a write to full storage says so and leaves the old file`() {
+        val dir = Files.createTempDirectory("chat").toFile()
+        try {
+            val file = File(dir, "chat.json")
+            assertTrue(replace(file, "old".toByteArray()))
+            assertEquals("old", file.readText())
+            // A second file that can't even be opened.
+            val fresh = File(dir, "chat.json.new")
+            File(fresh, "in the way").mkdirs()
+            assertFalse(replace(file, "new".toByteArray()))
+            assertEquals("old", file.readText())
+            fresh.deleteRecursively()
+            // Linux has a device that is always full.
+            assumeTrue(File("/dev/full").exists())
+            Files.createSymbolicLink(fresh.toPath(), Path.of("/dev/full"))
+            assertFalse(replace(file, "new".toByteArray()))
+            assertEquals("old", file.readText())
+            assertTrue(replace(file, "new".toByteArray()))
+            assertEquals("new", file.readText())
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun `a copy that agy never named is found at the next start`() {
+        fun again(talks: Talks) = Talks.of(JSONObject(talks.json().toString()))
+        val chats = Talks(listOf(Talk(1, listOf(Turn(1, "hi", done = true)), "old")))
+        assertNull(again(chats).before)
+        assertEquals(chats, chats.swept(setOf("old", "other")))
+        val noted = again(chats.noted(setOf("old", "other"), null))
+        assertEquals(setOf("old", "other"), noted.before)
+        // Nothing yet: agy can still write it.
+        assertEquals(noted, noted.swept(setOf("old", "other")))
+        val swept = noted.swept(setOf("old", "other", "page"))
+        assertEquals(setOf("page"), swept.clean)
+        assertEquals(swept, again(swept).swept(setOf("old", "other", "page")))
+        // It goes on looking, because the one it found can be another one.
+        assertEquals(setOf("page", "late"), swept.swept(setOf("old", "other", "page", "late")).clean)
+        // A chat that began meanwhile keeps its conversation.
+        val both = noted.copy(all = noted.all + Talk(2, listOf(Turn(2, "weather", done = true)), "chat"))
+        assertEquals(setOf("page"), both.swept(setOf("old", "other", "chat", "page")).clean)
+        assertEquals(both, both.swept(setOf("old", "other", "chat")))
+        // A second page doesn't hide the first one's copy, and the first start with no folder counts too.
+        assertEquals(setOf("old", "other"), noted.noted(setOf("old", "other", "page"), null).before)
+        assertEquals(setOf("page"), again(Talks().noted(emptySet(), null)).swept(setOf("page")).clean)
+    }
+
+    @Test fun `a conversation that gets a page is noted by its id`() {
+        val noted = Talks().noted(setOf("old"), "old")
+        assertEquals(setOf("old"), noted.clean)
+        // agy didn't start, so the conversation never got the page.
+        assertEquals(Talks(), noted.unsent(Talks(), "old"))
+        val marked = Talks(clean = setOf("old"), before = setOf("a"))
+        assertEquals(marked, marked.noted(setOf("old"), "old").unsent(marked, "old"))
+        val known = noted.known("page", late = false)
+        assertEquals(setOf("old", "page"), known.clean)
+        assertNull(known.before)
+        // The copy of an earlier page turns up after this one.
+        val late = noted.known("page", late = true)
+        assertEquals(setOf("old", "page"), late.before)
+        assertEquals(setOf("old", "page", "first"), late.swept(setOf("old", "page", "first")).clean)
     }
 }

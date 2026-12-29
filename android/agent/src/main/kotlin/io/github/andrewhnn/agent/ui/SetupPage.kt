@@ -58,6 +58,7 @@ data class Setup(
     val model: Boolean = false,
     val modelNews: String = "",
     val assistant: Boolean = false,
+    val screenText: Boolean = true, val blockedText: Boolean = false,
     val wake: Boolean = false,
     val history: Boolean = false,
     /** Whether the lock screen may name events. */
@@ -83,6 +84,7 @@ interface SetupActions {
     fun gemini()
     fun model()
     fun assistant()
+    fun screenText(on: Boolean) {}
     fun wake(on: Boolean)
     fun names(on: Boolean)
     fun clearHistory()
@@ -225,6 +227,8 @@ fun SetupPartPage(part: SetupPart, setup: Setup, on: SetupActions, onBack: () ->
                 }
                 SetupPart.KEY -> Group {
                     Line("Assistant app", "Hold the side key to talk to Agent, over any app. It takes Gemini’s place there.") { State(setup.assistant, "On", "Choose", on::assistant) }
+                    Line("Use what’s on the screen", "Agent reads text to answer questions only when you call it up, and Google gets the page only when you say yes.") { Toggle(setup.screenText, on::screenText) }
+                    if (setup.blockedText) Line("Use text from screen", "Android has this turned off.") { State(false, "On", "Settings", on::assistant) }
                     Line("“Okay Agent”", if (setup.assistant) "Or “Hello Agent”. Listens while the phone is unlocked, with the green microphone dot, and uses some battery." else "Choose Agent as the assistant app first") {
                         if (setup.assistant) Toggle(setup.wake, on::wake)
                     }

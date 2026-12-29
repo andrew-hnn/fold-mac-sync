@@ -95,11 +95,35 @@ object Agy {
 
     /** For a run that must not get the phone tools: agy reads them from a file that all its runs share. */
     fun <T> alone(block: () -> T): T {
-        check(turn.tryLock()) { "Gemini is working on a task. Ask again when it's done." }
+        check(turn.tryLock() || cleaning && turn.tryLock(20, TimeUnit.SECONDS)) { "Gemini is working on a task. Ask again when it's done." }
         try { return block() } finally { turn.unlock() }
     }
 
-    private val turn = ReentrantLock()
+    /** The ids of all conversations that agy keeps something of, or null when its folder can't be read. */
+    fun conversations(ctx: Context): Set<String>? {
+        val cli = File(home(ctx), ".gemini/antigravity-cli")
+        fun names(dir: String) = File(cli, dir).let { if (it.exists()) it.list()?.toList() else emptyList() }
+        val saved = names("conversations") ?: return null
+        val sent = names("brain") ?: return null
+        return saved.filter { it.endsWith(".db") }.map { it.removeSuffix(".db") }.toSet() + sent
+    }
+
+    /** Removes all that agy kept of the conversation [id]. Its own command leaves the transcript with every word that was sent. A question that comes meanwhile waits for it. */
+    fun clean(ctx: Context, id: String): Boolean {
+        if (!id.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9_-]*"))) return false
+        turn.lock()
+        cleaning = true
+        try {
+            val cli = File(home(ctx), ".gemini/antigravity-cli")
+            val db = File(cli, "conversations/$id.db")
+            // agy fails for one that it has removed already. Its transcript can still be there.
+            return (!db.exists() || run(ctx, 15, "conversations", "clean", "--yes", id).code == 0 && !db.exists()) &&
+                File(cli, "brain/$id").deleteRecursively().also { File(cli, "presence/$id.lock").delete() }
+        } finally { cleaning = false; turn.unlock() }
+    }
+
+    private val turn = ReentrantLock(true)
+    @Volatile private var cleaning = false
 
     /**
      * What agy may never do, whatever its mode or a page it read tells it: run commands, touch files or open addresses. Its own mode isn't

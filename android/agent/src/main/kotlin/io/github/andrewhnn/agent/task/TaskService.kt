@@ -18,6 +18,7 @@ import io.github.andrewhnn.agent.Commands
 import io.github.andrewhnn.agent.Agy
 import io.github.andrewhnn.agent.GEMINI as AGY_MODEL
 import io.github.andrewhnn.agent.Gemma
+import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.Hearing
 import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.MainActivity
@@ -157,6 +158,7 @@ class TaskService : Service() {
         job = scope.launch {
             // It closes its app first.
             old?.join()
+            Chat.beforeTask()
             val task = coroutineContext.job
             val back = suspend {
                 step("Screen control stopped, waiting for it")
