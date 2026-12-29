@@ -306,7 +306,9 @@ private class Asker(
         val task = asking as? Asking.Task
         if (page?.kind == PageKind.PRIVATE || page == null && image == null) return
         fun update() {
-            if (task == null || !task.page && !task.picture && card.manual != true) return
+            // A tap on a chip puts it in, also after both were taken off.
+            val tapped = card.selected.value || card.attached && page?.kind == PageKind.OPEN
+            if (task == null || !task.page && !task.picture && !tapped) return
             asking = if (card.attached || card.selected.value) {
                 request = request.copy(page = true)
                 Asking.Task(task.text, null, page = card.attached, picture = card.selected.value, search = true)

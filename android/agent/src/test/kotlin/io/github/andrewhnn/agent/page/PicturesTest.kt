@@ -62,8 +62,19 @@ class PicturesTest {
         assertTrue(of { _, _ -> black })
         assertTrue("bars", of { x, y -> if (y < 5 || y > 95 || x > 95) -1 else black })
         assertTrue("a button", of { x, y -> if (x in 80..87 && y in 80..87) -1 else black })
+        assertFalse("1%", of { x, y -> if (y == 50 && x in 10..80) -1 else black })
         assertFalse("some words", of { x, y -> if (x in 20..80 && y in 40..43) -1 else black })
         assertFalse("a plain red one", of { _, _ -> -65536 })
+    }
+
+    @Test fun wholePreview() {
+        assertTrue(Viewed().show(0f, 300f, 300))
+        val jumped = Viewed()
+        assertFalse(jumped.show(0f, 100f, 300))
+        assertFalse("the bottom alone", jumped.show(200f, 300f, 300))
+        assertFalse(jumped.show(100f, 200f, 300))
+        assertTrue(jumped.show(200f, 300f, 300))
+        assertFalse("not laid out", Viewed().show(0f, 0f, 0))
     }
 
     /** Its text stays on the phone, so its picture does too. */

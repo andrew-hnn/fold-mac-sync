@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.andrewhnn.agent.chat.Turn
+import io.github.andrewhnn.agent.page.Viewed
 import io.github.andrewhnn.agent.task.Purpose
 import io.github.andrewhnn.agent.task.Work
 import kotlinx.coroutines.launch
@@ -165,12 +166,14 @@ private fun ColumnScope.Asked(asking: Asking, on: AskActions) {
             val scope = rememberCoroutineScope()
             // With little room the picture can reach below the edge. It only goes once the user could see all of it.
             var seen by remember(asking.picture) { mutableStateOf(!asking.picture) }
+            val viewed = remember(asking.picture) { Viewed() }
             var end by remember { mutableIntStateOf(0) }
             Told(scroll) {
                 Box(Modifier.onGloballyPositioned {
                     end = it.size.height
                     val shown = it.boundsInWindow()
-                    if (shown.height > 0 && shown.bottom >= it.positionInWindow().y + it.size.height - 1) seen = true
+                    val top = it.positionInWindow().y
+                    if (viewed.show(shown.top - top, shown.bottom - top, end)) seen = true
                 }) { on.PageChip() }
                 Said(asking.text, on::edit)
                 when {
@@ -214,7 +217,7 @@ private fun ColumnScope.Asked(asking: Asking, on: AskActions) {
             Buttons {
                 Pill("Cancel", on::close, Modifier.weight(1f), Kind.PAGE)
                 // A tap on an app starts it.
-                if (!seen) Pill("See the picture", { scope.launch { scroll.animateScrollTo((end - scroll.viewportSize).coerceAtLeast(0)) } }, Modifier.weight(1f))
+                if (!seen) Pill("See the picture", { scope.launch { scroll.animateScrollTo(minOf(viewed.to.toInt(), end - scroll.viewportSize).coerceAtLeast(0)) } }, Modifier.weight(1f))
                 else if (searches) Pill("Search the web", on::searchWeb, Modifier.weight(1f), enabled = ready)
                 else if (choices != null) {} else if (general) Pill("Ask Gemini", on::askGemini, Modifier.weight(1f), enabled = ready && !asking.kept)
                 else Pill(if (asking.checking) "Checking…" else "Start", on::start, Modifier.weight(1f), enabled = !asking.checking)
