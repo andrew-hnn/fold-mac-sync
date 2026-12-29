@@ -72,7 +72,7 @@ data class Talk(val id: Long, val turns: List<Turn> = emptyList(), val conversat
 }
 
 /** Every chat, the one used last first. None is empty: a chat begins with its first turn. */
-data class Talks(val all: List<Talk> = emptyList(), val clean: Set<String> = emptySet()) {
+data class Talks(val all: List<Talk> = emptyList(), val clean: Set<String> = emptySet(), val before: Set<String>? = null) {
     fun get(id: Long) = all.firstOrNull { it.id == id }
     /** The chat with the turn [turn]. */
     fun with(turn: Long) = all.firstOrNull { t -> t.turns.any { it.id == turn } }
@@ -80,6 +80,19 @@ data class Talks(val all: List<Talk> = emptyList(), val clean: Set<String> = emp
     /** The old conversation already has the page. Leaving it out needs a fresh one. */
     fun resume(talk: Long, attached: Boolean) = get(talk)?.conversation?.takeUnless { !attached && it in clean }
     fun forget(ids: Set<String>) = each { if (it.conversation in ids) it.copy(conversation = null) else it }
+
+    /**
+     * Notes that a page is about to go to agy, which holds the conversations [there]. It says the id of a new one only later, so until then [before] tells which it can't be.
+     * An older note that still waits stays, because its conversation can come late.
+     */
+    fun noted(there: Set<String>, conversation: String?) = copy(before = before ?: there, clean = clean + setOfNotNull(conversation))
+    /** agy has said that the page is in the conversation [id]. */
+    fun known(id: String) = copy(before = null, clean = clean + id)
+    /** After a page went out and agy never said where to: every conversation of those [there] that has begun since and that no chat uses has to go. The note stays when there is none yet. */
+    fun swept(there: Set<String>): Talks {
+        val lost = there - (before ?: return this) - clean - all.mapNotNull { it.conversation }.toSet()
+        return if (lost.isEmpty()) this else copy(before = null, clean = clean + lost)
+    }
 
     /** Changes the turn [id], in whichever chat it is. */
     fun change(id: Long, how: (Turn) -> Turn) = each { t -> if (t.turns.none { it.id == id }) t else t.copy(turns = t.turns.map { if (it.id == id) how(it) else it }) }
@@ -126,7 +139,7 @@ data class Talks(val all: List<Talk> = emptyList(), val clean: Set<String> = emp
         return copy(all = all.filter { it.turns.isNotEmpty() }.takeWhile { room -= it.turns.size; room >= 0 })
     }
 
-    fun json(): JSONObject = JSONObject().put("clean", JSONArray(clean.toList())).put("talks", JSONArray(all.map { it.json() }))
+    fun json(): JSONObject = JSONObject().put("clean", JSONArray(clean.toList())).put("before", before?.let { JSONArray(it.toList()) }).put("talks", JSONArray(all.map { it.json() }))
 
     companion object {
         /** A finished task waits for the user for up to 2 hours. */
@@ -138,8 +151,8 @@ data class Talks(val all: List<Talk> = emptyList(), val clean: Set<String> = emp
         fun of(o: JSONObject): Talks {
             fun list(name: String) = o.optJSONArray(name)?.let { a -> List(a.length()) { runCatching { Talk.of(a.getJSONObject(it)) }.getOrNull() }.filterNotNull() }.orEmpty()
             val all = if (o.has("turns")) listOf(Talk.of(o)) else listOfNotNull(o.optJSONObject("now")?.let(Talk::of)) + list("earlier") + list("talks")
-            val clean = o.optJSONArray("clean")
-            return Talks(all.filter { it.turns.isNotEmpty() }, if (clean == null) emptySet() else List(clean.length()) { clean.getString(it) }.toSet())
+            fun ids(name: String) = o.optJSONArray(name)?.let { a -> List(a.length()) { a.getString(it) }.toSet() }
+            return Talks(all.filter { it.turns.isNotEmpty() }, ids("clean").orEmpty(), ids("before"))
         }
     }
 }

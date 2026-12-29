@@ -51,6 +51,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.time.LocalDateTime
 import java.util.concurrent.ConcurrentHashMap
 
@@ -82,6 +84,7 @@ object Chat {
             }
         }
         WatchService.lost(ctx).takeIf { it.isNotEmpty() }?.let { set(talks!!.unwatched(it)); save(ctx) }
+        sweep(ctx)
         release(ctx)
         return talks!!
     }
@@ -333,11 +336,29 @@ object Chat {
     fun usingPage(id: Long) = pages.containsKey(id)
     @Synchronized fun marked(id: String?) = id != null && talks?.clean?.contains(id) == true
 
+    /** Notes on disk that a page is about to go to agy, so that its copy also goes when Agent is killed meanwhile. False when that can't be written: then the page must not go. */
+    @Synchronized fun note(ctx: Context, turn: Long, conversation: String?): Boolean {
+        val old = load(ctx)
+        set(old.noted(Agy.conversations(ctx) ?: error("agy's folder can't be read"), conversation))
+        if (!save(ctx)) { set(old); return false }
+        val opening = pages[turn]
+        if (conversation != null && opening != null && !opening.closed) held[conversation] = opening.talk
+        return true
+    }
+
+    /** Finds the copy of a page that agy never gave the id of. Call it when no question to agy is running, because its conversation isn't in a chat yet. */
+    @Synchronized fun sweep(ctx: Context) {
+        val old = talks?.takeIf { it.before != null } ?: return
+        val next = old.swept(Agy.conversations(ctx) ?: return)
+        if (next != old) { set(next); save(ctx) }
+    }
+
     @Synchronized fun mark(ctx: Context, turn: Long, id: String) {
-        if (id in held) return
+        if (id in held && talks?.before == null) return
         val opening = pages[turn]
         if (opening != null) held[id] = opening.talk
-        set(talks!!.copy(clean = talks!!.clean + id))
+        set(talks!!.known(id))
+        // When this fails, the note from before the question is still on disk.
         save(ctx)
         // agy can say it after the question has ended. Then nothing uses the conversation any more.
         if (opening == null) release(ctx)
@@ -415,7 +436,8 @@ This conversation started on ${Plan.now(LocalDateTime.now())}."""
             set(talks!!.each { talk -> if (talk !== ours) talk else talk.copy(
                 // One that agy no longer has can't be gone on with, so the next question begins a new one.
                 conversation = when {
-                    failed || lost -> null
+                    // Nor does a chat go on with one that has the page of a failed question. One that never got the page is still good.
+                    lost || failed && marked(conversation ?: talk.conversation) -> null
                     conversation != null -> conversation
                     opening == null && marked(talk.conversation) -> null
                     else -> talk.conversation
@@ -498,18 +520,21 @@ This conversation started on ${Plan.now(LocalDateTime.now())}."""
     @Synchronized private fun store(ctx: Context) { load(ctx); save(ctx) }
 
     /** Whether it worked. */
-    @Synchronized private fun save(ctx: Context): Boolean {
-        val file = file(ctx)
-        val out = file.startWrite()
-        return try {
-            out.write(talks!!.json().toString().toByteArray())
-            file.finishWrite(out)
-            true
-        } catch (e: java.io.IOException) { file.failWrite(out); false }
-    }
+    @Synchronized private fun save(ctx: Context) = replace(file(ctx).baseFile, talks!!.json().toString().toByteArray())
 
     private fun file(ctx: Context) = AtomicFile(File(ctx.filesDir, "chat.json"))
     private const val START_MS = 10_000L
     /** Instead of Gemini's answer to what goes back to the phone's own answers. */
     const val KEPT = "This goes back to something I answered on your phone, and Gemini doesn’t get that. Ask it as a whole question if Google may see it."
+}
+
+/** Writes [file] whole or leaves it as it was, and says which. AtomicFile, which reads it, uses the same second file but only logs it when the last steps fail. */
+internal fun replace(file: File, bytes: ByteArray): Boolean {
+    val fresh = File(file.path + ".new")
+    val written = try {
+        FileOutputStream(fresh).use { it.write(bytes); it.fd.sync() }
+        fresh.renameTo(file)
+    } catch (e: IOException) { false }
+    if (!written) fresh.delete()
+    return written
 }

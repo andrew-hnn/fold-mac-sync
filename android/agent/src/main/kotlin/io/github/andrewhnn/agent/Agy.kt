@@ -99,6 +99,15 @@ object Agy {
         try { return block() } finally { turn.unlock() }
     }
 
+    /** The ids of all conversations that agy keeps something of, or null when its folder can't be read. */
+    fun conversations(ctx: Context): Set<String>? {
+        val cli = File(home(ctx), ".gemini/antigravity-cli")
+        fun names(dir: String) = File(cli, dir).let { if (it.exists()) it.list()?.toList() else emptyList() }
+        val saved = names("conversations") ?: return null
+        val sent = names("brain") ?: return null
+        return saved.filter { it.endsWith(".db") }.map { it.removeSuffix(".db") }.toSet() + sent
+    }
+
     /** Removes all that agy kept of the conversation [id]. Its own command leaves the transcript with every word that was sent. A question that comes meanwhile waits for it. */
     fun clean(ctx: Context, id: String): Boolean {
         if (!id.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9_-]*"))) return false
