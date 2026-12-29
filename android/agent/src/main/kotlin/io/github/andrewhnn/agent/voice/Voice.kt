@@ -67,6 +67,27 @@ object Voice {
         if (aloud == Aloud.NEVER) silence()
     }
 
+    fun reader(ctx: Context) = Reader.entries.firstOrNull { it.name == prefs(ctx).getString("reader", null) } ?: Reader.entries.first()
+    /** Takes [reader] from now on, and lets the user hear it. */
+    fun choose(ctx: Context, reader: Reader) {
+        prefs(ctx).edit().putString("reader", reader.name).apply()
+        hush()
+        val app = ctx.applicationContext
+        trial = scope.launch {
+            try {
+                one.withLock {
+                    val sounds = Channel<Sound>(Channel.UNLIMITED)
+                    for (line in listOf("Chào bạn, mình là ${reader.title}.", "I can read English, too.")) Speaker.say(app, line)?.let { sounds.trySend(it) }
+                    sounds.close()
+                    Player.play(app, sounds, onStart = {}, onNext = {})
+                }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                Log.w("AgentVoice", "Couldn't play the voice: ${e.javaClass.simpleName}")
+            } finally { rest() }
+        }
+    }
+    @Volatile private var trial: Job? = null
+
     /** The user speaks a request in the chat [talk]. Nothing is read while Agent listens. */
     fun spoke(talk: Long) { spoken = talk; hush() }
     /** The user typed the next request. */
@@ -80,11 +101,12 @@ object Voice {
 
     /** Ends the answer that is heard now, at once. */
     fun hush() {
+        trial?.cancel()
         begun?.let { turn -> due.update { all -> all.filter { it.turn != turn } } }
         Player.cut()
     }
     /** Also forgets the answers that are still to come. */
-    fun silence() { due.value = emptyList(); Player.cut() }
+    fun silence() { trial?.cancel(); due.value = emptyList(); Player.cut() }
 
     /** The chat is about to open on another page, where the answer goes on with the sentence that was heard last. */
     fun move() {
@@ -114,9 +136,11 @@ object Voice {
             moving.value = false
             // An answer that hasn't begun may go on in the same chat on Agent's own page. One that was cut off doesn't begin again.
             due.update { all -> all.filter { it.talk != talk || it.turn != begun }.map { if (it.talk == talk) it.copy(since = System.currentTimeMillis()) else it } }
-            idle = scope.launch { delay(IDLE_MS); Speaker.release() }
+            rest()
         }
     }
+    /** Gives the memory back after a while. */
+    private fun rest() { idle?.cancel(); idle = scope.launch { delay(IDLE_MS); Speaker.release() } }
     @Volatile private var idle: Job? = null
 
     private suspend fun read(ctx: Context, next: Due) {

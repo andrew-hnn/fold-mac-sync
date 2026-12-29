@@ -272,8 +272,8 @@ goes to Gemini, which doesn't know what the phone answered before. None of this 
 - `Script` cuts the answer into sentences while Gemini still writes, and leaves out Markdown, code, addresses and emoji. `Speaker` makes the next sentence while `Player` plays one.
 - `Numbers` writes numbers, times, dates, prices and units as Vietnamese or English words, because the model skips digits in English. `Language` picks one
   by the words around the number, then by the sentence, then by the whole answer.
-- The model is DongLao-TTS v1 (28.6M parameters, MIT) with its synthetic voice Bích Tình, which the user chose from eight. `libagentvoice.so` has its C++ engine (ggml), sea-g2p
-  (Apache 2.0), which turns words into sounds of speech, and `voice-native/jni.cpp`. `voice-native/build.sh` builds it again from pinned commits. The voice itself is 10 KB in `assets/voice`.
+- The model is DongLao-TTS v1 (28.6M parameters, MIT) with two of its synthetic voices, An Hoàng (male, the default) and Bích Tình (female). Setup has the choice (`Reader`), and a tap on one plays a sample. `libagentvoice.so` has its C++ engine (ggml), sea-g2p
+  (Apache 2.0), which turns words into sounds of speech, and `voice-native/jni.cpp`. `voice-native/build.sh` builds it again from pinned commits. Each voice is about 10 KB in `assets/voice`.
 - Setup downloads the model (81 MB) and sea-g2p's dictionary (63 MB) from fixed revisions, and `VoiceModel` checks their hashes, because a damaged model could end the app. Without them
   Agent only shows its answers.
 - The engine stops after 20 seconds of speech and fails on very long text, so it only gets single sentences of up to 200 characters.

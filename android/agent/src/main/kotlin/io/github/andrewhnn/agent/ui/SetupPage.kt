@@ -34,6 +34,8 @@ data class Setup(
     val speechNews: String = "",
     /** Which of [ALOUD] the user chose. */
     val aloud: Int = 1,
+    /** Which of [READERS] the user chose. */
+    val reader: Int = 0,
     val voice: Boolean? = null,
     /** How the download of the voice stands, empty when there is none. */
     val voiceNews: String = "",
@@ -63,6 +65,7 @@ interface SetupActions {
     fun speaks(language: String, on: Boolean)
     fun words()
     fun aloud(choice: Int)
+    fun reader(choice: Int)
     fun voice()
     fun screenControl()
     fun hidden(on: Boolean)
@@ -94,6 +97,11 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
                 Line("Voice", setup.voiceNews.ifEmpty { if (setup.voice == true) "Vietnamese and English, on this phone" else "Vietnamese and English, on this phone. About 144 MB." }) { State(setup.voice.takeIf { !setup.voiceBusy }, "Ready", "Download", on::voice) }
                 if (setup.voice == true) ALOUD.forEachIndexed { i, (title, detail) ->
                     Line(title, detail, onClick = { on.aloud(i) }, selected = setup.aloud == i) { if (setup.aloud == i) Icon(Icons.Check, null, Modifier.size(22.dp), tint = LocalLook.current.main) }
+                }
+            }
+            if (setup.voice == true) Group("Agent’s voice") {
+                READERS.forEachIndexed { i, (title, detail) ->
+                    Line(title, detail, onClick = { on.reader(i) }, selected = setup.reader == i) { if (setup.reader == i) Icon(Icons.Check, null, Modifier.size(22.dp), tint = LocalLook.current.main) }
                 }
             }
             Group("Working inside other apps") {
@@ -142,6 +150,9 @@ private val ALOUD = listOf(
     "When I speak" to "Only answers to what you asked by voice",
     "Never" to "Answers are only shown",
 )
+
+/** Who reads them, in the order of `Reader`. A tap also plays a short sample. */
+private val READERS = listOf("An Hoàng" to "Male. Tap to hear it.", "Bích Tình" to "Female. Tap to hear it.")
 
 /** The last language can't be turned off, or Agent would hear nothing. */
 @Composable

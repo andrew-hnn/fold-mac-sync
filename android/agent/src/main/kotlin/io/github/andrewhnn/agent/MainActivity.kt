@@ -86,6 +86,7 @@ import io.github.andrewhnn.agent.ui.TaskPage
 import io.github.andrewhnn.agent.ui.Turning
 import io.github.andrewhnn.agent.ui.over
 import io.github.andrewhnn.agent.voice.Aloud
+import io.github.andrewhnn.agent.voice.Reader
 import io.github.andrewhnn.agent.voice.Voice
 import io.github.andrewhnn.agent.voice.VoiceModel
 import kotlinx.coroutines.Dispatchers
@@ -338,7 +339,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
             assistant = ctx.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT),
         )
     }
-    var setup by remember { mutableStateOf(lastSetup.copy(hidden = TaskService.hidden(ctx), names = GlanceWidget.names(ctx), aloud = Voice.aloud(ctx).ordinal, speaks = Speaking.languages(ctx)).now()) }
+    var setup by remember { mutableStateOf(lastSetup.copy(hidden = TaskService.hidden(ctx), names = GlanceWidget.names(ctx), aloud = Voice.aloud(ctx).ordinal, reader = Voice.reader(ctx).ordinal, speaks = Speaking.languages(ctx)).now()) }
     lastSetup = setup
     var speechNews by remember { mutableStateOf("") }
     var ways by remember { mutableStateOf(Trails.any(ctx)) }
@@ -366,6 +367,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
         override fun speaks(language: String, on: Boolean) { Speaking.use(ctx, language, on); setup = setup.copy(speaks = Speaking.languages(ctx)) }
         override fun words() = open(MainActivity.WORDS)
         override fun aloud(choice: Int) { Voice.set(ctx, Aloud.entries[choice]); setup = setup.copy(aloud = choice) }
+        override fun reader(choice: Int) { Voice.choose(ctx, Reader.entries[choice]); setup = setup.copy(reader = choice) }
         override fun voice() = VoiceModel.download(ctx)
         override fun vietnamese() = Speech.download(ctx, Speech.VIETNAMESE) { speechNews = it }
         override fun screenControl() { if (Phone.running()) Phone.askPermission() else ctx.packageManager.getLaunchIntentForPackage(Phone.SHIZUKU)?.let(ctx::go) }
