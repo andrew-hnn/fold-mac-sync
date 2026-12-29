@@ -138,7 +138,7 @@ class AskTextActivity : ComponentActivity() {
             val browser = browsers.any { it.activityInfo.packageName == app }
             val done = if (app.isEmpty()) 0 else withContext(Dispatchers.IO) {
                 try { if (Phone.problem() == null) Phone.use(this@AskTextActivity) { it.replace(app, text, answer) } else null } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-            } ?: if (browser) 0 else 2
+            }.let { if (it == null || it == 3) if (browser) 0 else 2 else it }
             if (done == 2) setResult(RESULT_OK, Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, answer))
             if (done == 0) { clip(answer); Toast.makeText(this@AskTextActivity, "Copied. Paste it over your text.", Toast.LENGTH_LONG).show() }
             finish()

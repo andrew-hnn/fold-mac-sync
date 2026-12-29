@@ -56,7 +56,8 @@ interface IPhoneService {
 
     /**
      * Puts text in the place of was, in the one plain text field of a web page in app that has it once: 1 when that is done, 0 when it can't be.
-     * 2 when was stands outside a web page, where the app does it itself.
+     * 2 when was stands outside a web page, where the app does it itself. 3 when app shows neither a web page nor a field with it:
+     * a browser can keep its pages from Agent.
      */
     int replace(String app, String was, String text) = 17;
 

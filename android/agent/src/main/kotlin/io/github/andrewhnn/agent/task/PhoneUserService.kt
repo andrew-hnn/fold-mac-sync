@@ -490,7 +490,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         val all = field?.let { Picks.swap(it.text.toString(), was, text) }
         fun same(a: String, b: String) = a.replace(SPACES, " ").trim() == b.replace(SPACES, " ").trim()
         when {
-            if (found.isEmpty()) !pages else !web -> 2
+            found.isEmpty() && !pages -> 3
+            found.isNotEmpty() && !web -> 2
             // A field with parts holds links, pictures or bold words, and those would be lost.
             field == null || all == null || field.childCount > 0 -> 0
             set(field, all) && (1..10).any { Thread.sleep(100); field.refresh() && same(field.text?.toString().orEmpty(), all) } -> 1
