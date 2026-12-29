@@ -30,17 +30,20 @@ object Pages {
         "|who (?:drew|painted|made|took) (?:this|that)|ai (?:da )?(?:ve|chup) (?:cai )?nay" +
         "|what colou?r is (?:this|that|it)|what colou?r (?:is|are) .+ on (?:the|my) screen|(?:day|(?:cai )?nay) (?:la )?mau gi|mau (?:nay la mau )?gi tren man hinh)\\b")
     private val seen = Regex("\\b(?:$IMAGE|colou?rs?|$HINH|mau|chup)\\b")
+    /** "Anh" is England too, and without its accent it looks like the word for a picture. */
+    private val england = Regex("\\b(tieng|nuoc|sang) anh\\b")
+    private fun words(text: String) = plain(text).replace(england, "$1")
     private val identify = Regex("(?:.* )?(?:what is this|whats this|(?:cai )?nay la gi|day la (?:cai )?gi)(?: please| nhe)?")
 
     private val visualQuestion = Regex("\\b(?:ai|mo ta|where|which|can|show|o dau|nao)\\b")
 
-    fun explicit(text: String) = plain(text).let {
+    fun explicit(text: String) = words(text).let {
         !other.containsMatchIn(it) && (named.containsMatchIn(it) && question.containsMatchIn(it) ||
             visual.containsMatchIn(it) && (question.containsMatchIn(it) || visualQuestion.containsMatchIn(it)))
     }
 
     /** After an answer, "explain this" is about that answer. */
-    fun picture(text: String, hasText: Boolean, manual: Boolean? = null, follow: Boolean = false, answered: Boolean = false) = manual ?: plain(text).let {
+    fun picture(text: String, hasText: Boolean, manual: Boolean? = null, follow: Boolean = false, answered: Boolean = false) = manual ?: words(text).let {
         ((if (answered) explicit(text) else asks(text)) || follow && !other.containsMatchIn(it)) && (!hasText || identify.matches(it) || seen.containsMatchIn(it) || visual.containsMatchIn(it))
     }
 

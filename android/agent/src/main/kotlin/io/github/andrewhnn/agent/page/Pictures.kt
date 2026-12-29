@@ -41,8 +41,11 @@ class Viewed {
     var to = 0f
         private set
 
-    /** [top] and [bottom] are the part in sight. True once all of [height] was. */
+    private var tall = 0
+
+    /** [top] and [bottom] are the part in sight. It starts again when the preview changes size. True once all of [height] was. */
     fun show(top: Float, bottom: Float, height: Int): Boolean {
+        if (height != tall) { tall = height; to = 0f }
         if (bottom > top && top <= to + 1) to = maxOf(to, bottom)
         return height > 0 && to >= height - 1
     }

@@ -74,6 +74,10 @@ class PicturesTest {
         assertFalse("the bottom alone", jumped.show(200f, 300f, 300))
         assertFalse(jumped.show(100f, 200f, 300))
         assertTrue(jumped.show(200f, 300f, 300))
+        val resized = Viewed()
+        assertFalse(resized.show(0f, 200f, 300))
+        assertFalse("smaller now", resized.show(50f, 150f, 150))
+        assertTrue(resized.show(0f, 150f, 150))
         assertFalse("not laid out", Viewed().show(0f, 0f, 0))
     }
 
@@ -198,9 +202,9 @@ class PicturesTest {
         for (text in listOf("Who drew this?", "what is this", "Describe this photo", "What is in this picture?",
             "Explain this chart", "Read the graph", "Where is this map from?", "What colour is this?",
             "what color is it", "Ai vẽ cái này?", "ai ve buc tranh nay", "Đây là gì?", "cai nay la gi",
-            "Giải thích biểu đồ này", "doc do thi nay", "Mô tả bản đồ này", "Ảnh này có gì?", "cai nay mau gi"))
+            "Giải thích biểu đồ này", "doc do thi nay", "Mô tả bản đồ này", "Ảnh này có gì?", "Dịch ảnh này sang tiếng Anh", "cai nay mau gi"))
             assertTrue(text, Pages.picture(text, true))
-        for (text in listOf("Read this page", "translate this", "tóm tắt trang này", "bai nay noi gi")) {
+        for (text in listOf("Read this page", "translate this", "tóm tắt trang này", "bai nay noi gi", "Dịch trang này sang tiếng Anh", "dich bai nay sang tieng anh")) {
             assertFalse(text, Pages.picture(text, true))
             assertTrue(text, Pages.picture(text, false))
         }
