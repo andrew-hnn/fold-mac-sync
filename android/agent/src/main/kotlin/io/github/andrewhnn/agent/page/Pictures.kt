@@ -23,13 +23,17 @@ class Screenshots {
     companion object { const val LOST_MS = 30_000L }
 }
 
-/** A protected app comes as a black area. Only the bars at the top and bottom still show something then. */
+/** A protected app comes as a black area. Then only the bars at the edges show something, and perhaps a small button over it. */
 fun blank(width: Int, height: Int, row: (Int, IntArray) -> Unit): Boolean {
     val line = IntArray(width)
-    return (height * 8 / 100 until height - height * 8 / 100).all { y ->
+    val across = width * 8 / 100 until width - width * 8 / 100
+    val down = height * 8 / 100 until height - height * 8 / 100
+    var left = across.count().toLong() * down.count() / 100
+    for (y in down) {
         row(y, line)
-        line.all { it and 0xFFFFFF == 0 }
+        for (x in across) if (line[x] and 0xFFFFFF != 0 && --left < 0) return false
     }
+    return true
 }
 
 /** One dated response per visible app. A missing response never counts as permission. */

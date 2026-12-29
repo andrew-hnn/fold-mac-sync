@@ -58,10 +58,21 @@ class PicturesTest {
 
     @Test fun blackScreen() {
         val black = -16777216
-        assertTrue(blank(4, 100) { _, line -> line.fill(black) })
-        assertTrue("bars", blank(4, 100) { y, line -> line.fill(if (y < 5 || y > 95) -1 else black) })
-        assertFalse(blank(4, 100) { y, line -> line.fill(black); if (y == 50) line[3] = -1 })
-        assertFalse("a plain red one", blank(4, 100) { _, line -> line.fill(-65536) })
+        fun of(colour: (Int, Int) -> Int) = blank(100, 100) { y, line -> for (x in line.indices) line[x] = colour(x, y) }
+        assertTrue(of { _, _ -> black })
+        assertTrue("bars", of { x, y -> if (y < 5 || y > 95 || x > 95) -1 else black })
+        assertTrue("a button", of { x, y -> if (x in 80..87 && y in 80..87) -1 else black })
+        assertFalse("some words", of { x, y -> if (x in 20..80 && y in 40..43) -1 else black })
+        assertFalse("a plain red one", of { _, _ -> -65536 })
+    }
+
+    /** Its text stays on the phone, so its picture does too. */
+    @Test fun browserWithoutAddress() {
+        val lines = listOf("My notes for today", "Something long enough to read")
+        assertEquals(Kind.PHONE, Page.read("com.android.chrome", "Chrome", lines, browser = true)!!.kind)
+        assertFalse(Page.read("com.android.chrome", "Chrome", lines, browser = true, inspect = true)!!.picture)
+        assertTrue(Page.read("com.android.chrome", "Chrome", lines, address = "https://example.com", browser = true, inspect = true)!!.picture)
+        assertTrue(Page.read("com.android.chrome", "Chrome", emptyList(), browser = true, inspect = true)!!.picture)
     }
 
     /** The parts go with the card, also when they are ready only after it closed. */
@@ -124,7 +135,7 @@ class PicturesTest {
         assertTrue(beside(open))
         val browser = Page.read("com.android.chrome", "Chrome", listOf("News"))!!
         assertEquals(Kind.PHONE, browser.kind)
-        assertTrue(alone(browser))
+        assertFalse(alone(browser))
         assertFalse(beside(browser))
         listOf(null, Page.read("reader", "Reader", listOf("News"), secret = true),
             Page.read("reader", "Reader", listOf("Private tab")),

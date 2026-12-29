@@ -54,7 +54,8 @@ class Page private constructor(val app: String, val label: String, val address: 
             val clean = Private.clean(lines).filter { it.isNotBlank() }
             if (!inspect && clean.isEmpty()) return null
             return Page(app, label, address, title.takeUnless { Private.has(it) || '/' in it && ' ' !in it }.orEmpty(), clean, if (phone || web && host.isEmpty()) Kind.PHONE else Kind.OPEN, web,
-                picture = !phone && !account && clean.size == lines.size && !Private.has(title) &&
+                // Text that stays on the phone keeps its picture there too.
+                picture = !phone && !(web && host.isEmpty() && clean.isNotEmpty()) && !account && clean.size == lines.size && !Private.has(title) &&
                     !login.containsMatchIn(plain(address)) && !(lines.size <= SHORT && lines.any { login.containsMatchIn(plain(it)) }))
         }
     }

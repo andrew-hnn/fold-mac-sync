@@ -360,7 +360,12 @@ private class Asker(
             // Only from a card that said so. The others promise that Google gets the question alone.
             val card = opening?.takeIf { !without && (picture || now.page && it.page.value?.kind == PageKind.OPEN) }
             if (card != null) card.consent = card.attached
-            withNotifications { Chat.ask(ctx, talk, text, web, opening = card, picture = picture, page = now.page); rest() }
+            withNotifications {
+                Chat.ask(ctx, talk, text, web, opening = card, picture = picture, page = now.page)
+                // The tap on the chip was for this question.
+                if (card?.manual == true) card.manual = null
+                rest()
+            }
         }
     }
 
