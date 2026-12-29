@@ -1038,8 +1038,8 @@ Shape: {"ids": [<the numbers of the lines that fit>]}""", "Lines:\n$text\n\n$que
         }
         /** How many things a search found, which says nothing about them. */
         private val RESULTS = Regex("(?iu)(?:\\d+ )?(?:search )?(?:results?|kết quả)(?: tìm kiếm)?(?: ?[(:]? ?\\d+\\)?)?")
-        /** An earlier search in a list of them, with its button to take it out: "battery | Delete battery". */
-        private val EARLIER = Regex("(?iu)(.+) \\| (?:delete|remove|clear|xo[áa]|x[óo]a|gỡ)(?: \\1)")
+        /** An earlier search in a list of them, each with its button to take it out: "battery | Delete battery". */
+        private val EARLIER = Regex("(?iu)(?:(?:^|(?<=.) \\| )(.+?) \\| (?:delete|remove|clear|xo[áa]|x[óo]a|gỡ) \\1(?= \\| |$))+")
         /** An amount without a number. */
         private val NONE = Regex("(?iu)(?<!\\p{L})(?:no|not|none|never|nothing|unlimited|full|empty|forever|always|không|chưa|hết|đầy|luôn)(?!\\p{L})")
         private val AMOUNT = Regex("(?iu)(?<!\\p{L})(?:how (?:much|many|long|far)|bao nhiêu|bao lâu|bao xa|mấy)(?!\\p{L})")
