@@ -30,7 +30,7 @@ object Pages {
 
     fun route(text: String, kind: Kind?, attached: Boolean, consent: Boolean, answered: Boolean, search: Boolean, otherRequest: Boolean): Route {
         if (otherRequest || search && !(attached && consent && kind == Kind.OPEN)) return Route.USUAL
-        if (!attached && !explicit(text) && (answered || kind == null || !asks(text))) return Route.USUAL
+        if (!attached && !explicit(text) && (answered || !asks(text))) return Route.USUAL
         return when (kind) {
             null -> Route.MISSING
             Kind.PRIVATE -> Route.PRIVATE

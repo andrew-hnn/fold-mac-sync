@@ -49,7 +49,9 @@ internal fun AssistState.read(ctx: Context): Pair<Page?, Boolean> {
         if (address.isBlank()) node.webDomain?.let { address = (node.webScheme ?: "https") + "://" + it }
         val own = listOfNotNull(node.text, node.contentDescription).flatMap { it.lines() }.map { it.trim() }.filter { it.isNotBlank() }.toSet()
         if (heading == null && node.htmlInfo?.tag.equals("h1", ignoreCase = true)) heading = own.firstOrNull()
-        if (lines.addAll(own - parents) && site != null) sites += site
+        lines.addAll(own - parents)
+        // A parent can hold the text of a site inside it, so this counts repeated text too.
+        if (own.isNotEmpty() && site != null) sites += site
         val seen = if (own.isEmpty()) parents else parents + own
         repeat(node.childCount) { visit(node.getChildAt(it), seen, site) }
     }

@@ -21,7 +21,8 @@ class PagesTest {
         fun route(text: String, kind: Kind? = Kind.OPEN, on: Boolean = false, yes: Boolean = false, answered: Boolean = false, search: Boolean = false) =
             Pages.route(text, kind, on, yes, answered, search, false)
         assertEquals(Route.CONFIRM, route("translate this"))
-        assertEquals(Route.USUAL, route("translate this", null))
+        assertEquals(Route.MISSING, route("translate this", null))
+        assertEquals(Route.USUAL, route("translate this", null, answered = true))
         assertEquals(Route.MISSING, route("translate this page", null))
         assertEquals(Route.PRIVATE, route("translate this", Kind.PRIVATE))
         for (text in listOf("what does this say", "summarise that", "translate this")) assertEquals(Route.USUAL, route(text, answered = true))
