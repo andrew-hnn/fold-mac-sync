@@ -294,7 +294,7 @@ data class SignIn(val signedIn: Boolean = false, val installed: Boolean = false,
 fun SignInPage(state: SignIn, onStart: () -> Unit, onStop: () -> Unit, onPage: () -> Unit, onCode: (String) -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val look = LocalLook.current
     var code by remember { mutableStateOf("") }
-    Column(modifier.padding(horizontal = 12.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) {
+    Column(modifier.padding(horizontal = 20.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(20.dp)) {
         PageTitle("Gemini", onBack)
         Words("Uses your own Google plan. It gets a task only after you tap Start.", color = look.soft, modifier = Modifier.padding(horizontal = 8.dp))
         Swap(state, key = { if (it.signedIn) 0 else if (it.hasPage) 1 else if (it.working) 2 else 3 }) { state -> when {
