@@ -2,11 +2,21 @@ package io.github.andrewhnn.agent.task
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TaskTest {
     private fun node(top: Int, bottom: Int, text: String = "", tappable: Boolean = false, field: Boolean = false, left: Int = 0, right: Int = 1000, name: String = "", vararg inside: Node) =
         Node("com.app", text, name, left, top, right, bottom, tappable, field, children = inside.toList())
+
+    @Test fun knowsAnEmptyFieldByItsName() {
+        fun page(name: String) = Screen.of(node(0, 2000, inside = arrayOf(node(0, 100, "Welcome"), Node("com.app", name, "", 0, 100, 1000, 200, field = true, spoken = true))))
+        assertNotNull(Guard.locked(page("One-time code")))
+        assertNull(Guard.locked(page("Search books")))
+        assertTrue(page("Search books").items.any { it.field && it.label == "Search books" && !it.draft })
+    }
 
     @Test fun readsTheScreenAsAList() {
         val root = node(0, 2000, tappable = true, inside = arrayOf(

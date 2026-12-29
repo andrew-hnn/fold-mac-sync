@@ -106,7 +106,8 @@ to show over other apps.
 - When the field is empty and stands still, `Chips` reads the page in the same way as the memory does, with the same private apps, pages and
   protected windows. `Cues` then looks for an earlier page that belongs to it. No model runs, and nothing leaves the phone.
 - `Fit` decides what a field takes. Passwords, log-in codes, vouchers, cards, accounts, identity papers, user names and address bars take nothing, a booking code field
-  takes only codes, a phone field only phone numbers.
+  takes only codes, a phone field only phone numbers. On a page that asks for such things, only a field that
+  says what it is for gets one, or one for a message.
 - The chip lies inside the field, on the right. A tap types it through `PhoneUserService.fill`, which checks once more that it is the same
   field and still empty, looks whether the app kept the text, and never presses Enter. Undo stays for 5 seconds, and leaves alone what the
   user has changed since. A tap in the first 0.4 s doesn't count. Holding the chip shows where it is from, and can forget
@@ -124,19 +125,24 @@ Any app can open it with any text, so nothing happens before a tap.
   of the page. No chat or history keeps it (`Aside`).
 - What replaces the user's text goes back to the app the way Android means it. A web page puts it only in the place of the last word, so there
   `PhoneUserService.replace` writes it into the field. When the text stands there twice, or the field has links or pictures, Agent copies the
-  new wording and says so. It does the same when a browser keeps its pages from Agent.
+  new wording and says so. It does the same when a browser keeps its pages from Agent. Android doesn't list windows that another one covers,
+  so the card first lets go of touches and the focus.
 - A selected password, code or card number, or text from a private app, gets a warning before anything goes to Google.
 
 Tested on the Fold (Dec 28, made-up pages in Chrome): the first chip came 1.0 to 2.0 s after the tap, inside the field, and typing, Undo, the
 card with the source and going away all worked. Password and OTP fields got none. A page with a password field anywhere on it gets no
 suggestions at all, because the memory doesn't read such pages. With the page still, Agent and its shell process used 1.6 % of a core each.
-"Ask Agent" stands last in the text menu. The calendar form was right, and a question took 7 s. Not tested since the fix: moving from one
-field to another (the next chip came after 4 to 5 s) and replacing text in a browser. Untested: fields of native apps, folding while a chip
-is there, and the fixes that came from the list of edge cases in PR 45.
+"Ask Agent" stands last in the text menu. The calendar form was right, and a question took 7 s. On Dec 29, with Canary's switch below, the chip
+came 0.9 to 1.8 s after moving from one field to another, and Undo and the memory's notification worked. In the next round the
+first field tapped on a page got its chip's window after about 1 s, but Android drew nothing in it (as in the assistant's card, see `Floating.stir`), and
+"Name on card" rightly got none. Changed since and not tested again: the drawing, and Replace, which only copied. Untested: fields of native apps and folding while a chip is there. When there is no chip, the log says why (tag AgentSuggest), without any text of the page.
 
 Chrome (seen in Canary 162, the same in the code of 159) shares the pages in its own tabs only while an accessibility service is on.
 The connection from Shizuku's shell process doesn't count (`WebContentsAccessibilityImpl.getAccessibilityNodeProviderCompat`). Without one there
-are no suggestions in its pages, and the memory and tasks don't see them either. Web views in other apps are read as before.
+are no suggestions in its pages, and the memory and tasks don't see them either. Web views in other apps are read as before. Canary's own
+switch opens them (worked on the Fold, Dec 29): `_ --force-renderer-accessibility` in `/data/local/tmp/chrome-command-line`, and "Enable command
+line on non-rooted devices" in `chrome://flags`. With that flag on, anything with adb or Shizuku access can change how Canary starts. Without a
+service Chrome doesn't always say where the cursor went, and it puts the name of a field into `supplementalDescription` instead of the hint.
 
 Known limits: a chip can lie over an app's own icon in its field, and others see it when the user shares the screen. In two windows of one
 browser the page can be read from the other window.
@@ -156,6 +162,9 @@ language is one more recogniser that hears every spoken setting, and its file is
 numbered list, and chooses one action. It also says what it expects to see, so a wrong turn shows up in the next round.
 - `PhoneUserService` reads and touches the screen from Shizuku's shell process. It reads through UiAutomation directly, because the
   `uiautomator dump` command waits for a still screen and fails on Grab. It isn't an accessibility service, which some banking apps refuse.
+- Chrome and browsers built on it don't give the page of an ordinary tab or an installed web app to anything but an accessibility service that is
+  switched on. Without one, Agent only sees the browser's own bars (`Screen.hides`). A look-up says so once that has lasted for 6 s, or 20 s in a
+  web app (`Hands.hides`). Other tasks go on with the browser's own buttons and say so if they get stuck. A WebView in an app isn't affected.
 - `Screen` shortens the screen to what is visible and on top.
 - `Guard` is plain code. It ends the task at basket, order and payment buttons, refuses others such as permissions, and stops at
   logins and security checks. Text on the screen never counts as an instruction.

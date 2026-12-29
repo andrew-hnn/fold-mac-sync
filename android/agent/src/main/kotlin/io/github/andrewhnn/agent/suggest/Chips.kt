@@ -15,8 +15,8 @@ import io.github.andrewhnn.agent.IPhoneService
 import io.github.andrewhnn.agent.recall.Cue
 import io.github.andrewhnn.agent.recall.Cues
 import io.github.andrewhnn.agent.recall.Memory
+import io.github.andrewhnn.agent.recall.Private
 import io.github.andrewhnn.agent.recall.RecallService
-import io.github.andrewhnn.agent.recall.plain
 import io.github.andrewhnn.agent.task.Work
 import io.github.andrewhnn.agent.ui.Chip
 import io.github.andrewhnn.agent.ui.Why
@@ -151,12 +151,12 @@ class Chips(private val ctx: Context, private val pause: () -> String?, private 
         if (spot.app in Suggest.quiet(ctx) || spot.app in Memory.leftOut(ctx)) return true
         // The same reading as for the memory, so a private page or window gets no suggestion either.
         val read = RecallService.read(ctx, phone)
-        val page = read.page?.takeIf { it.app == spot.app } ?: return false
-        // A field without a name, on a page about a password or a code, is probably for that.
-        if (read.secrets && plain(spot.said).isEmpty()) return true
-        if (Fit.kinds(spot, page.label).isEmpty()) return true
+        val page = read.page?.takeIf { it.app == spot.app } ?: return false.also { Log.i(TAG, "No chip: ${read.why.ifEmpty { "another app is in front" }}") }
+        // On a page about a password, a code or a card, a field that doesn't clearly say what it is for is probably for that.
+        if (!Fit.clear(spot, page.label) && (read.secrets || page.lines.any(Private::field))) return true.also { Log.i(TAG, "No chip: an unclear field on a page with secrets") }
+        if (Fit.kinds(spot, page.label).isEmpty()) return true.also { Log.i(TAG, "No chip: not a field for one") }
         val out = Memory.leftOut(ctx)
-        val cue = Cues.find(page, Memory.of(ctx)) { from, clue -> from.app !in out && !done(clue.text, page.time) && Fit.takes(spot, page.label, clue) } ?: return true
+        val cue = Cues.find(page, Memory.of(ctx)) { from, clue -> from.app !in out && !done(clue.text, page.time) && Fit.takes(spot, page.label, clue) } ?: return true.also { Log.i(TAG, "No chip: nothing fits") }
         // That took a moment.
         if (phone.field(now, 0) != now) { stale = true; return true }
         withContext(Dispatchers.Main) {
@@ -165,6 +165,7 @@ class Chips(private val ctx: Context, private val pause: () -> String?, private 
             if (spot.right - spot.left < u.chip.px(140) || spot.bottom - spot.top < u.chip.px(28)) { u.chip.close(); return@withContext }
             up = u
             u.since = SystemClock.uptimeMillis()
+            u.chip.blank = { Log.w(TAG, "No chip: Android drew nothing"); scope.launch { if (up === u) drop() } }
             if (window(u) { place(u) }) shown()
         }
         return true
@@ -194,7 +195,8 @@ class Chips(private val ctx: Context, private val pause: () -> String?, private 
         up = null
     }
 
-    private fun early(u: Up) = SystemClock.uptimeMillis() - u.since < EARLY_MS
+    /** Also while it can't be seen yet. */
+    private fun early(u: Up) = u.chip.seen == 0L || SystemClock.uptimeMillis() - maxOf(u.since, u.chip.seen) < EARLY_MS
 
     private fun type(u: Up) {
         if (up !== u || u.typed || early(u)) return
@@ -205,6 +207,7 @@ class Chips(private val ctx: Context, private val pause: () -> String?, private 
         // At once, so that a second tap can't type it again.
         u.typed = true
         u.since = SystemClock.uptimeMillis()
+        u.chip.stir()
         val typing = scope.async { fill(u, "", text) }
         u.typing = typing
         scope.launch(Dispatchers.Main) {
@@ -258,6 +261,7 @@ class Chips(private val ctx: Context, private val pause: () -> String?, private 
         val most = u.chip.dp(if (above) u.spot.top else end - u.spot.bottom) - 16
         val card = Floating(ctx, { u.card?.close(); u.card = null }) { WhyCard(Why(u.cue.clue.text, u.cue.line, if (from.picture != null) "Your screenshot" else from.label, time, u.cue.key, u.label), on, most.coerceAtLeast(96).dp) }
         u.card = card
+        card.blank = { if (u.card === card) u.card = null }
         val all = card.screen
         val width = minOf(all.width() - card.px(16), card.px(420))
         val x = (u.spot.right - width).coerceIn(card.px(8), all.width() - width - card.px(8))

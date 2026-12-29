@@ -55,7 +55,7 @@ interface IPhoneService {
     boolean fill(String spot, String was, String text) = 16;
 
     /**
-     * Puts text in the place of was, in the one plain text field of a web page in app that has it once: 1 when that is done, 0 when it can't be.
+     * Puts text in the place of was, in the plain text field of a web page in app that has the cursor and holds it once: 1 when that is done, 0 when it can't be.
      * 2 when was stands outside a web page, where the app does it itself. 3 when app shows neither a web page nor a field with it and the cursor:
      * a browser can keep its pages from Agent.
      */

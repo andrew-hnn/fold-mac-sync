@@ -4,12 +4,15 @@ import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
+import android.os.SystemClock
 import android.view.Display
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
@@ -36,6 +39,13 @@ class Floating(ctx: Context, private val outside: (() -> Unit)? = null, content:
     private val manager = window.getSystemService(WindowManager::class.java)
     private val view = ComposeView(window)
     private var up = false
+    /** Counts the calls of [stir], so that only the last one goes on. */
+    private var stirs = 0
+    /** When its content was first drawn, or 0. Until then there is a window that nobody can see. */
+    var seen = 0L
+        private set
+    /** Called when Android never draws it. It is closed by then. */
+    var blank: () -> Unit = {}
 
     /** The whole screen, in pixels. */
     val screen: Rect get() = manager.maximumWindowMetrics.bounds
@@ -48,7 +58,10 @@ class Floating(ctx: Context, private val outside: (() -> Unit)? = null, content:
         view.setViewTreeLifecycleOwner(this)
         view.setViewTreeSavedStateRegistryOwner(this)
         view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-        view.setContent { PhoneTheme { content() } }
+        view.setContent {
+            LaunchedEffect(Unit) { repeat(2) { withFrameNanos {} }; seen = SystemClock.uptimeMillis() }
+            PhoneTheme { content() }
+        }
         if (outside != null) view.setOnTouchListener { _, e -> (e.action == MotionEvent.ACTION_OUTSIDE).also { if (it) outside.invoke() } }
         registry.currentState = Lifecycle.State.RESUMED
     }
@@ -63,12 +76,32 @@ class Floating(ctx: Context, private val outside: (() -> Unit)? = null, content:
         p.fitInsetsTypes = 0
         p.layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         p.title = "Agent suggestion"
-        if (up) manager.updateViewLayout(view, p) else { manager.addView(view, p); up = true }
+        if (up) manager.updateViewLayout(view, p) else { manager.addView(view, p); up = true; stir() }
+    }
+
+    /**
+     * Asks Android to draw it for a moment, and until it was [seen]. On the Fold no frame can come by itself after one of Agent's own pages was
+     * open, as in the assistant's card. Call it when what it shows has changed.
+     */
+    fun stir() = stir(++stirs, 0)
+
+    private fun stir(call: Int, times: Int) {
+        if (!up || call != stirs || times >= LEAST && seen > 0) return
+        if (times >= MOST) { close(); blank(); return }
+        view.requestLayout()
+        view.invalidate()
+        view.postDelayed({ stir(call, times + 1) }, STIR_MS)
     }
 
     fun close() {
         if (up) manager.removeViewImmediate(view)
         up = false
         registry.currentState = Lifecycle.State.DESTROYED
+    }
+
+    private companion object {
+        const val STIR_MS = 50L
+        const val LEAST = 12
+        const val MOST = 60
     }
 }
