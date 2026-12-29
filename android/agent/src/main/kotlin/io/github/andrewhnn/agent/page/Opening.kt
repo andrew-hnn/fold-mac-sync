@@ -38,7 +38,7 @@ class Opening(val talk: Long, val since: Long, val enabled: Boolean) {
     private val ready = MutableStateFlow(!enabled)
     var missing = NOTHING
     /** Why there is nothing to answer from. */
-    fun why() = if (enabled && !received && missing == NOTHING) LATE else missing
+    fun why() = if (!settled.value && missing == NOTHING) LATE else missing
     @Volatile var closed = false
         private set
     val chosen = MutableStateFlow(false)
@@ -110,6 +110,6 @@ class Opening(val talk: Long, val since: Long, val enabled: Boolean) {
 
     companion object {
         const val NOTHING = "This app didn’t give Agent any text or picture."
-        const val LATE = "Android hasn’t given Agent the picture of this screen yet. Ask again."
+        const val LATE = "Android hasn’t finished reading this screen. Ask again, or open Agent again."
     }
 }

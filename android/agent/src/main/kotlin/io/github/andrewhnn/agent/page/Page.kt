@@ -35,7 +35,13 @@ class Page private constructor(val app: String, val label: String, val address: 
             val whole = if (scheme.containsMatchIn(address)) address else "https://$address"
             runCatching { URI(whole) }.getOrNull()?.takeIf { it.host != null }?.let { return Address(it.host, it.path, it.query, it.fragment) }
             val (site, path, query, fragment) = parts.find(whole)?.destructured ?: return null
-            return Address(site.substringAfterLast('@').substringBefore(':').takeIf(name::matches), path, query, fragment)
+            return Address(decoded(site.substringAfterLast('@').substringBefore(':')).takeIf(name::matches), decoded(path), decoded(query), decoded(fragment))
+        }
+
+        /** As Java's URI does: %69nbox is the inbox. */
+        private val escapes = Regex("(?:%[0-9a-f]{2})+", RegexOption.IGNORE_CASE)
+        private fun decoded(part: String) = escapes.replace(part) { found ->
+            found.value.split('%').drop(1).map { it.toInt(16).toByte() }.toByteArray().decodeToString()
         }
 
         /** Whether it's a folder of a mail site, which can also be behind the # or the ?. */
