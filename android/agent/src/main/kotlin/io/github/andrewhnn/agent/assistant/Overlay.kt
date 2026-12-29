@@ -172,15 +172,16 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
             // One for the last card can still arrive, and must not take the place of the one for this card.
             val stale = withContext(Dispatchers.IO) { runCatching { state.stale(current.since) }.getOrNull() }
             if (stale == true || !reads(current)) return@launch
-            received += state.index
+            val empty = stale == null
+            // An empty one has no time, so it can be for the last card and doesn't count.
+            if (!empty) received += state.index
             expected = state.count
             if (focused) return@launch
-            val empty = stale == null
             if (empty && state.isFocused) blank = true
             if (!empty && state.index < (fallback?.index ?: Int.MAX_VALUE)) fallback = state
             val front = if (state.isFocused && !empty) state else {
                 if (received.size < state.count) return@launch
-                // An empty one can be for the last card. Leave the one in front time to arrive.
+                // Leave an empty one from the app in front time to arrive.
                 delay(300)
                 if (focused || blank || !reads(current)) return@launch
                 fallback ?: return@launch
