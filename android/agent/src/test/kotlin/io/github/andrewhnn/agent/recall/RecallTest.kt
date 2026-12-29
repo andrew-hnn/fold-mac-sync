@@ -105,6 +105,31 @@ class RecallTest {
         assertFalse(page("mail", "other", "words", "only", time = 60_000).continues(a))
     }
 
+    @Test fun aLoadingPageIsNoPageOfItsOwn() {
+        val bar = page("viewer", "Navigate up | Your trip", time = 0)
+        val full = Moment(0, 5_000, "viewer", "viewer", "Your trip to Da Nang", listOf("Navigate up | Your trip", "Your trip to Da Nang", "Sample Lotus Airways", "Two seats"))
+        assertTrue(full.continues(bar))
+        assertEquals("Your trip to Da Nang", full.after(bar).title)
+        assertEquals(full.lines, full.after(bar).lines)
+        val other = page("viewer", "Navigate up | Your trip", "Something else", time = 0)
+        assertFalse("another page under the same bar", full.continues(other))
+        assertFalse("long after", full.copy(time = 120_000).continues(bar))
+        val match = page("web", "Live: Hanoi vs Hue | 12:04", time = 0)
+        val later = page("web", "Live: Hanoi vs Hue | 12:09", "a", "b", "c", "d", time = 5_000)
+        assertTrue("its clock went on", later.continues(match))
+        assertEquals(later.lines, later.after(match).lines)
+        val news = Moment(0, 5_000, "web", "web", "Storm hits Hue", listOf("Daily News", "Storm hits Hue") + (1..28).map { "line $it" })
+        val wait = page("web", "Daily News", "Loading, please wait…", time = 0)
+        assertTrue("it said that it was loading", news.continues(wait))
+        assertEquals(news.lines to "Storm hits Hue", news.after(wait).let { it.lines to it.title })
+        assertFalse(news.completes(page("other", "Daily News", time = 0)))
+        val note = page("notes", "Groceries for Saturday", "Milk, eggs, bread", time = 0)
+        val list = page("notes", *(listOf("All notes", "Groceries for Saturday", "Milk, eggs, bread") + (1..20).map { "note $it" }).toTypedArray(), time = 5_000)
+        assertFalse("a short page of its own", list.continues(note))
+        val recipe = page("web", "Pho recipe", "Beef", "Noodles", time = 0)
+        assertEquals("a banner over it", "Pho recipe", page("web", "3 new comments", "Pho recipe", "Beef", "Noodles", time = 5_000).after(recipe).title)
+    }
+
     private fun window(flags: String, visible: Boolean = true, type: String = "BASE_APPLICATION", display: Int = 0) =
         "  Window #1 Window{1a2b u0 com.app/com.app.Main}:\n    mDisplayId=$display rootTaskId=5\n    mAttrs={(0,0)(fillxfill) ty=$type fmt=TRANSPARENT\n      fl=$flags\n      pfl=NO_MOVE_ANIMATION}\n    isOnScreen=$visible\n    isVisible=$visible\n"
 

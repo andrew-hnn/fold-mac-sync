@@ -490,7 +490,9 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         val all = field?.let { Picks.swap(it.text.toString(), was, text) }
         fun same(a: String, b: String) = a.replace(SPACES, " ").trim() == b.replace(SPACES, " ").trim()
         when {
-            if (found.isEmpty()) !pages else !web -> 2
+            // The same words can stand in a browser's address bar while its page is hidden, so the field must have the cursor.
+            !pages && found.none { it.first.isFocused } -> 3
+            found.isNotEmpty() && !web -> 2
             // A field with parts holds links, pictures or bold words, and those would be lost.
             field == null || all == null || field.childCount > 0 -> 0
             set(field, all) && (1..10).any { Thread.sleep(100); field.refresh() && same(field.text?.toString().orEmpty(), all) } -> 1
@@ -526,9 +528,11 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
         val near = Near()
         val page = read(root(), near)
-        // A small page that was read as a whole just has little text.
-        if (!near.less || (near.letters ?: 0) >= FEW_LETTERS) { looks.found(); return page }
+        val letters = near.letters
+        if (letters == null || letters >= FEW_LETTERS) { looks.found(); return page }
         if (looks.again(changes.still(HiddenScreen.REAL))) return null
+        // A small page that was read as a whole just has little text.
+        if (!near.less) return page
         // A part that is called invisible can still hold visible ones. Slower, but better than missing the page.
         Log.i("AgentProbe", "Hardly any text near the screen, so all of the page is read")
         return read(root())

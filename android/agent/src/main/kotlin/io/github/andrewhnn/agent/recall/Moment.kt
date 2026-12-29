@@ -9,10 +9,17 @@ data class Moment(
 ) {
     /** The same page a little later, scrolled or with news on it. */
     fun continues(before: Moment): Boolean = before.picture == null && app == before.app && time - before.time in 0..SAME_VISIT &&
-        (title == before.title || lines.count { it in before.lines.toSet() } * 3 >= lines.size)
+        (title == before.title || lines.count { it in before.lines.toSet() } * 3 >= lines.size || completes(before))
+
+    /** Of a page that was still loading, only the title bar may have been read a moment before. A short page that was finished has more than one line. */
+    fun completes(before: Moment): Boolean {
+        val bar = before.lines.filter { !WAIT.containsMatchIn(it) }
+        return before.picture == null && app == before.app && bar.size == 1 && lines.size > 1 && time - before.time in 0..LOADING && still(bar[0]) in lines.map(::still)
+    }
 
     /** Both readings of one page as one. The newest lines win when there is no room for all. */
     fun after(before: Moment): Moment {
+        if (completes(before)) return copy(id = before.id)
         // A countdown is one line, not a new one every second.
         val clocks = lines.filter { CLOCK.containsMatchIn(it) }.map(::still).toSet()
         val all = (before.lines.filter { it in lines || !CLOCK.containsMatchIn(it) || still(it) !in clocks } + lines).distinct()
@@ -25,6 +32,8 @@ data class Moment(
 
     companion object {
         private const val SAME_VISIT = 10 * 60_000L
+        private const val LOADING = 60_000L
+        private val WAIT = Regex("^(?:(?:loading|please wait|just a moment|đang tải|vui lòng đợi|vui lòng chờ).{0,30}|\\d{1,3} ?%)$", RegexOption.IGNORE_CASE)
         const val MOST_LINES = 200
         /** After scrolling. */
         const val MOST_KEPT = 600
