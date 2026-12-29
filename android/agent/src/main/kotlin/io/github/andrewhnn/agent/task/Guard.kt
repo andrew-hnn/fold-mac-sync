@@ -150,8 +150,11 @@ object Guard {
     fun types(item: Screen.Item, kind: Plan.Kind) = !usersOwn(item) && (searches(item) || !item.draft && (kind == Plan.Kind.RIDE || kind == Plan.Kind.ORDER))
 
     /** A login or a security check, or null. */
-    fun locked(screen: Screen): String? = "The app asks for a login or a security check. Only you can do that."
-        .takeIf { screen.secret || screen.items.any { CHECK.containsMatchIn(it.label) || it.field && ONCE.containsMatchIn(it.label) } }
+    fun locked(screen: Screen): String? = when {
+        screen.secret -> "The app asks for a password on this page. Only you can do that."
+        screen.items.any { CHECK.containsMatchIn(it.label) || it.field && ONCE.containsMatchIn(it.label) } -> "The app shows a security check on this page, such as a code. Only you can do that."
+        else -> null
+    }
 
     /** Why nothing may be done on this screen, or null. */
     fun stop(screen: Screen): String? = locked(screen) ?: when {

@@ -18,6 +18,15 @@ class TaskTest {
         assertTrue(page("Search books").items.any { it.field && it.label == "Search books" && !it.draft })
     }
 
+    @Test fun saysWhetherAPageAsksForAPasswordOrACode() {
+        fun why(vararg inside: Node) = Guard.locked(Screen.of(node(0, 2000, inside = arrayOf(node(0, 100, "Welcome"), *inside))))
+        val password = Node("com.app", "", "", 0, 100, 1000, 200, field = true, secret = true)
+        assertTrue("password" in why(password)!!)
+        assertTrue("password" in why(password, node(200, 300, "Verification code"))!!)
+        assertTrue("security check" in why(node(200, 300, "Nhập mã xác thực"))!!)
+        assertNull(why(node(200, 300, "Change password", tappable = true)))
+    }
+
     @Test fun readsTheScreenAsAList() {
         val root = node(0, 2000, tappable = true, inside = arrayOf(
             node(0, 100, "Tìm món", field = true),
