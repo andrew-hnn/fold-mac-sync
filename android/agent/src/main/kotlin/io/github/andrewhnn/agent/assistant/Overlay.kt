@@ -201,8 +201,8 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
-        // Shown again without a close: the app can already be taking the new structure, so only what's older than the last card is late.
-        val live = !opening.closed && opening.talk != 0L
+        // Shown again without a close: the app can already be taking the new structure. That's safe to use once the last card has its own, so none of that one is still on its way.
+        val live = !opening.closed && opening.talk != 0L && focused
         forget()
         if (live) lastClose = shown
         shown = SystemClock.uptimeMillis()
