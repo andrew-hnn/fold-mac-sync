@@ -49,6 +49,7 @@ import io.github.andrewhnn.agent.ui.AskCard
 import io.github.andrewhnn.agent.ui.Asking
 import io.github.andrewhnn.agent.ui.ChatCard
 import io.github.andrewhnn.agent.ui.LEAVE_MS
+import io.github.andrewhnn.agent.ui.Melting
 import io.github.andrewhnn.agent.ui.Missing
 import io.github.andrewhnn.agent.ui.Rising
 import io.github.andrewhnn.agent.ui.TurnActions
@@ -416,9 +417,11 @@ fun AskSheet(talk: Long, typed: Request?, web: Boolean, onClose: () -> Unit, onS
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); asker.halt() }
     }
-    Rising(leaving, asker::quit, pull = pull) {
+    // While it listens or thinks, and while the chat on it waits for Gemini.
+    val moving = asker.asking is Asking.Listening || asker.asking == Asking.Thinking || askPermission == null && Chat.all.collectAsState().value?.get(talk)?.waiting == true
+    Rising(leaving, asker::quit, pull) { Melting(moving) {
         // The empty click keeps a tap on the card from closing it.
-        val place = Modifier.safeDrawingPadding().padding(8.dp).widthIn(max = 560.dp).clickable(remember { MutableInteractionSource() }, null) {}
+        val place = Modifier.safeDrawingPadding().padding(horizontal = 20.dp).padding(bottom = 20.dp).widthIn(max = 600.dp).clickable(remember { MutableInteractionSource() }, null) {}
         if (askPermission != null) AskCard(asker.asking, asker, place) else {
             val chats by Chat.all.collectAsState()
             val work by Work.now.collectAsState()
@@ -426,7 +429,7 @@ fun AskSheet(talk: Long, typed: Request?, web: Boolean, onClose: () -> Unit, onS
             ReadAloud(talk)
             ChatCard(chats?.get(talk)?.turns.orEmpty(), work, asker.asking, asker, asker, place, heard)
         }
-    }
+    } }
 }
 
 /** Reads the answers of the chat [talk] aloud while this is on the screen, as far as the user wants that. Null is no chat. */

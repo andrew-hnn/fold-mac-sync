@@ -28,6 +28,16 @@ object Icons {
     val Phone = line("M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M11 18h2")
     val Send = line("M12 19V5M6 11l6-6 6 6")
     val New = line("M12 5v14M5 12h14")
+    val List = line("M4 7h16M4 12h11M4 17h14")
+    val Lock = line("M8 11h8a3 3 0 0 1 3 3v3a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3v-3a3 3 0 0 1 3-3z", "M8 11V8a4 4 0 0 1 8 0v3")
+    /** The way out to a page of its own. */
+    val Whole = line("M9 5H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2M13 5h6v6M19 5l-8 8")
+    /** An app that Agent works in. */
+    val App = line("M9 4h6a5 5 0 0 1 5 5v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9a5 5 0 0 1 5-5z", "M9 12h6M12 9v6")
+    /** A phone with its side key. */
+    val Side = line("M8 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M20 8v5")
+    val Text = line("M5 6h14M12 6v13")
+    val Plug = line("M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4")
     val Calendar = line("M7 5h10a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z", "M4 10h16M8 3v4M16 3v4")
     val Bike = line("M6 12.500a3.500 3.500 0 1 0 0 7a3.500 3.500 0 1 0 0-7z", "M18 12.500a3.500 3.500 0 1 0 0 7a3.500 3.500 0 1 0 0-7z", "M6 16l4-7h5l3 7M14 5h2l1 4")
     val Bin = line("M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13")

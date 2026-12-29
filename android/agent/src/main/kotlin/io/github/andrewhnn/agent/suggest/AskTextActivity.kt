@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -34,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import io.github.andrewhnn.agent.Actions
+import io.github.andrewhnn.agent.Behind
 import io.github.andrewhnn.agent.MainActivity
 import io.github.andrewhnn.agent.backGesture
 import io.github.andrewhnn.agent.chat.Request
@@ -41,6 +43,8 @@ import io.github.andrewhnn.agent.recall.Private
 import io.github.andrewhnn.agent.task.Event
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.ui.LEAVE_MS
+import io.github.andrewhnn.agent.ui.LocalBlurred
+import io.github.andrewhnn.agent.ui.Melting
 import io.github.andrewhnn.agent.ui.PhoneTheme
 import io.github.andrewhnn.agent.ui.PickActions
 import io.github.andrewhnn.agent.ui.PickCard
@@ -74,10 +78,15 @@ class AskTextActivity : ComponentActivity() {
         enableEdgeToEdge()
         // Otherwise Android draws a strip behind the navigation bar.
         window.isNavigationBarContrastEnforced = false
-        setContent { PhoneTheme { Page(text, own = !intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false), secret) } }
+        val behind = Behind(this, window).apply { begin() }
+        this.behind = behind
+        setContent { PhoneTheme { CompositionLocalProvider(LocalBlurred provides behind.blurred) { Page(text, own = !intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false), secret) } } }
     }
 
+    private var behind: Behind? = null
+
     override fun onDestroy() {
+        behind?.end()
         // Nobody would see the answer.
         if (isFinishing) { Aside.stop(this, mine); Aside.clear(mine) }
         super.onDestroy()
@@ -122,13 +131,12 @@ class AskTextActivity : ComponentActivity() {
                 finish()
             }
         }
-        // Android itself dims the app behind.
-        Rising(leaving, on::close, dim = false, pull) {
+        Rising(leaving, on::close, pull) { Melting(state.working) {
             PickCard(
                 Picked(text, own, event?.line().orEmpty(), place.orEmpty(), Aside.Way.entries.map { it.label }, chosen?.label, asked, answer, state.working, state.looking, state.trouble, text.length > Aside.MOST, secret),
-                on, Modifier.safeDrawingPadding().padding(8.dp).widthIn(max = 480.dp).clickable(remember { MutableInteractionSource() }, null) {},
+                on, Modifier.safeDrawingPadding().padding(20.dp).widthIn(max = 520.dp).clickable(remember { MutableInteractionSource() }, null) {},
             )
-        }
+        } }
     }
 
     private fun clip(text: String) = clip(this, text, secret)

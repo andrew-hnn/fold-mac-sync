@@ -15,6 +15,7 @@ import android.view.WindowManager.LayoutParams
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
@@ -26,9 +27,11 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import io.github.andrewhnn.agent.Front
 import io.github.andrewhnn.agent.AskSheet
+import io.github.andrewhnn.agent.Behind
+import io.github.andrewhnn.agent.Front
 import io.github.andrewhnn.agent.chat.Chat
+import io.github.andrewhnn.agent.ui.LocalBlurred
 import io.github.andrewhnn.agent.ui.PhoneTheme
 
 /**
@@ -58,9 +61,12 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
             it.decorView.setViewTreeOnBackPressedDispatcherOwner(this)
             onBackPressedDispatcher.setOnBackInvokedDispatcher(it.onBackInvokedDispatcher)
             seeThrough(it)
+            behind = Behind(context, it).apply { begin() }
         }
         return View(context)
     }
+
+    private var behind: Behind? = null
 
     private fun open() {
         shut()
@@ -70,7 +76,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         view.setContent {
             LaunchedEffect(Unit) { repeat(2) { withFrameNanos {} }; seen = true }
             // In the colours that the phone has now.
-            PhoneTheme { AskSheet(remember { Chat.begin() }, null, web = false, ::hide, ::hide, askPermission = null) }
+            PhoneTheme { CompositionLocalProvider(LocalBlurred provides (behind?.blurred == true)) { AskSheet(remember { Chat.begin() }, null, web = false, ::hide, ::hide, askPermission = null) } }
         }
         setContentView(view)
         wake(view, WAKES) { seen }
@@ -164,6 +170,8 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
 
     override fun onDestroy() {
         shut()
+        behind?.end()
+        behind = null
         registry.currentState = Lifecycle.State.DESTROYED
         super.onDestroy()
         Front.card = false

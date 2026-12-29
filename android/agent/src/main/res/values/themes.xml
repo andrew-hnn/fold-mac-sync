@@ -7,7 +7,7 @@
     <style name="Agent.Over">
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowIsTranslucent">true</item>
-        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
     </style>
     <!-- Look.ground, for the moment before the first page is drawn. Android makes it from the wallpaper. -->
     <color name="ground">@android:color/system_neutral1_50</color>

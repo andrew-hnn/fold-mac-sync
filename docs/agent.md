@@ -35,11 +35,16 @@ the whole task to Google's `agy` CLI on the user's personal plan. It also hosts 
 
 ## Agent's own screens
 Material 3 Expressive in the phone's own colours: Android makes them from the wallpaper, in light and in dark (`PhoneTheme`, `Look`).
-The font is Be Vietnam Pro. A light card means Agent has something to show. The solid card in the third colour (tertiary) means that the
-user has to act, and only it and the step that runs now use that colour.
+The font is Lexend, in small sizes with much space around them. A light card means Agent has something to show. The solid card in the third
+colour (tertiary) means that the user has to act, and only it and the step that runs now use that colour.
+- `Glow.kt` holds the soft gradients behind each page. They are made of the phone's colours, and only move while Agent listens or thinks, so that a
+  page that rests costs nothing. `Squiggle` is Android's wavy line: it follows the voice, and flows while Gemini thinks.
+- Over another app there is no card. `Melting` is a surface that is solid at the bottom of the screen and fades to nothing further up. Text only
+  stands on the solid part. Android also blurs the app behind it (`Behind`); in battery saver it doesn't, and the app is dimmed instead.
 - `Motion.kt` holds how things move, with the theme's springs. `Swap` changes one thing for another, `Turning` turns pages, `Rising` brings
   up a card over an app. What is on its way out takes no more taps. What moves without an end is only shown while something is being done.
-- `MainActivity` holds the pages: the list of chats with what is running, one chat, the steps of a task, About you, Setup, the Gemini sign-in and the tests.
+- `MainActivity` holds the pages: the first page to ask on, with what is running, the list of chats, one chat, the steps of a task, Memory, About you, Setup,
+  the Gemini sign-in and the tests. Setup names the first thing that is missing, and each of its groups opens a page.
   From 600 dp wide, the list and the open chat are side by side. An intent with a `probe` extra opens the tests page and runs that test.
 - Back follows the finger (`backGesture`, `Pull`): the page before it already shows behind, and the card shrinks before it sinks. The overlay isn't an
   activity, so `Overlay` hands Android's back gestures on to Compose itself.

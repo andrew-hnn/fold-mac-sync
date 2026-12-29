@@ -14,6 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -38,6 +40,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -68,10 +71,13 @@ import io.github.andrewhnn.agent.task.watch.Watching
 import io.github.andrewhnn.agent.ui.AboutPage
 import io.github.andrewhnn.agent.ui.ChatActions
 import io.github.andrewhnn.agent.ui.ChatPage
+import io.github.andrewhnn.agent.ui.ChatsPage
+import io.github.andrewhnn.agent.ui.Glow
 import io.github.andrewhnn.agent.ui.Home
 import io.github.andrewhnn.agent.ui.HomeActions
 import io.github.andrewhnn.agent.ui.HomePage
 import io.github.andrewhnn.agent.ui.LocalLook
+import io.github.andrewhnn.agent.ui.OwnWords
 import io.github.andrewhnn.agent.ui.PhoneTheme
 import io.github.andrewhnn.agent.ui.ServiceActions
 import io.github.andrewhnn.agent.ui.ServiceCard
@@ -79,14 +85,16 @@ import io.github.andrewhnn.agent.ui.ServicePage
 import io.github.andrewhnn.agent.ui.ServicesPage
 import io.github.andrewhnn.agent.ui.Setup
 import io.github.andrewhnn.agent.ui.SetupActions
-import io.github.andrewhnn.agent.ui.OwnWords
 import io.github.andrewhnn.agent.ui.SetupPage
-import io.github.andrewhnn.agent.ui.WordsPage
+import io.github.andrewhnn.agent.ui.SetupPart
+import io.github.andrewhnn.agent.ui.SetupPartPage
 import io.github.andrewhnn.agent.ui.SignIn
 import io.github.andrewhnn.agent.ui.SignInPage
 import io.github.andrewhnn.agent.ui.Swap
 import io.github.andrewhnn.agent.ui.TaskPage
 import io.github.andrewhnn.agent.ui.Turning
+import io.github.andrewhnn.agent.ui.WordsPage
+import io.github.andrewhnn.agent.ui.glow
 import io.github.andrewhnn.agent.ui.over
 import io.github.andrewhnn.agent.voice.Aloud
 import io.github.andrewhnn.agent.voice.Reader
@@ -130,6 +138,7 @@ class MainActivity : ComponentActivity() {
         /** The chat that the next page shows. Without one, a request begins a new chat. */
         var chat: Long? = null
         const val HOME = "home"
+        const val CHATS = "chats"
         const val TASK = "task"
         const val CHAT = "chat"
         const val ABOUT = "about"
@@ -147,7 +156,8 @@ class MainActivity : ComponentActivity() {
 private data class Place(val page: String, val shown: Long? = null) {
     val depth get() = when (page) {
         MainActivity.HOME -> 0
-        MainActivity.TASK, MainActivity.SIGN_IN, MainActivity.TESTS, MainActivity.SERVICES, MainActivity.SUGGEST, MainActivity.WORDS -> 2
+        MainActivity.CHAT -> 2
+        MainActivity.TASK, MainActivity.SIGN_IN, MainActivity.TESTS, MainActivity.SERVICES, MainActivity.SUGGEST, MainActivity.WORDS -> 3
         else -> 1
     }
 }
@@ -157,6 +167,8 @@ private fun Pages(intent: Intent) {
     val ctx = LocalContext.current
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     var page by rememberSaveable { mutableStateOf(MainActivity.HOME) }
+    /** Where the user came from to a chat, Memory, About you or Setup: the first page or the list of chats. */
+    var from by rememberSaveable { mutableStateOf(MainActivity.HOME) }
     /** The open chat. One that the user hasn't asked anything in yet is only its id. */
     var chat by rememberSaveable { mutableStateOf(Chat.begin()) }
     /** What was typed in the open chat, so that folding the phone doesn't lose it. */
@@ -174,6 +186,7 @@ private fun Pages(intent: Intent) {
         if (intent.hasExtra("probe") && intent.component?.className.orEmpty().endsWith(".Probe")) page = MainActivity.TESTS
         intent.getStringExtra(MainActivity.PAGE)?.let {
             page = it
+            from = MainActivity.HOME
             asking = false
             request = MainActivity.request.also { MainActivity.request = null }
             (MainActivity.chat.also { MainActivity.chat = null } ?: request?.let { Chat.begin() })?.let { chat = it }
@@ -195,9 +208,13 @@ private fun Pages(intent: Intent) {
 
     val chats by Chat.all.collectAsState()
     val scope = rememberCoroutineScope()
+    // The first page and Setup are as the user left them when they come back from a page behind them.
+    val kept = rememberSaveableStateHolder()
 
     val on = object : HomeActions, ChatActions {
-        private fun open(talk: Long) { chat = talk; shown = null; page = MainActivity.CHAT }
+        /** Goes to a page that has more than one way to it. */
+        private fun go(to: String) { if (page == MainActivity.HOME || page == MainActivity.CHATS) from = page; page = to }
+        private fun open(talk: Long) { chat = talk; shown = null; go(MainActivity.CHAT) }
         override fun ask(text: String, web: Boolean) { open(Chat.begin()); send(text, web) }
         private fun ask(what: Request) { typed = what; asking = true }
         override fun speak(web: Boolean) {
@@ -222,12 +239,13 @@ private fun Pages(intent: Intent) {
         override fun stopGemini() = AgyService.stop(ctx)
         override fun stopAsking() { Voice.hush(); Chat.stop(ctx, chat) }
         override fun hush() = Voice.hush()
-        override fun recall() { page = MainActivity.RECALL }
+        override fun recall() = go(MainActivity.RECALL)
+        override fun chats() { page = MainActivity.CHATS }
         override fun send(text: String, web: Boolean) {
             val talk = chat
             Voice.typed()
             // So that the chat also stays open on the small screen, when the phone is folded.
-            page = MainActivity.CHAT
+            go(MainActivity.CHAT)
             // The card would come up over another chat when the user left this one meanwhile.
             scope.launch { Chat.send(ctx, talk, text, web = web)?.let {
                 if (chat == talk) ask(it) else withContext(Dispatchers.IO) { Chat.keep(ctx, talk, text, "This still needs your tap.", web = it.web) }
@@ -235,21 +253,23 @@ private fun Pages(intent: Intent) {
         }
         override fun signIn() { page = MainActivity.SIGN_IN }
         override fun link(address: String) = ctx.go(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
-        override fun new() = open(Chat.begin())
-        override fun drop() { Chat.drop(ctx, chat); chat = Chat.begin(); page = MainActivity.HOME }
-        override fun about() { page = MainActivity.ABOUT }
-        override fun setup() { page = MainActivity.SETUP }
+        /** The first page is an empty chat already, once what was typed there is gone. On the big screen that is beside the list. */
+        override fun new() { if (wide) open(Chat.begin()) else { chat = Chat.begin(); kept.removeState(MainActivity.HOME); from = MainActivity.HOME; page = MainActivity.HOME } }
+        override fun drop() { Chat.drop(ctx, chat); chat = Chat.begin(); page = from }
+        override fun about() = go(MainActivity.ABOUT)
+        override fun setup() = go(MainActivity.SETUP)
     }
     val before = when (page) {
         MainActivity.SIGN_IN -> if (request == null) MainActivity.SETUP else MainActivity.CHAT
         MainActivity.TESTS, MainActivity.SERVICES, MainActivity.SUGGEST, MainActivity.WORDS -> MainActivity.SETUP
         // Its steps were opened from there. One that no chat has comes from the first page.
         MainActivity.TASK -> if (shown == null) MainActivity.HOME else MainActivity.CHAT
-        else -> MainActivity.HOME
+        MainActivity.HOME, MainActivity.CHATS -> MainActivity.HOME
+        else -> from
     }
     val back = { page = before }
     // On the big screen the chat, or the steps of a task, are beside the list, on the first page.
-    fun place(page: String) = if (wide && (page == MainActivity.CHAT || page == MainActivity.TASK)) Place(MainActivity.HOME) else Place(page, when (page) { MainActivity.CHAT -> chat; MainActivity.TASK -> shown; else -> null })
+    fun place(page: String) = if (wide && (page == MainActivity.CHAT || page == MainActivity.TASK || page == MainActivity.CHATS)) Place(MainActivity.HOME) else Place(page, when (page) { MainActivity.CHAT -> chat; MainActivity.TASK -> shown; else -> null })
     val place = place(page)
     val pull = backGesture(place.page != MainActivity.HOME || page == MainActivity.TASK, back)
 
@@ -277,17 +297,23 @@ private fun Pages(intent: Intent) {
 
     /** The chat [id]. A removed one stays as it was while its page leaves. */
     @Composable
-    fun Talking(id: Long, modifier: Modifier, back: (() -> Unit)?) {
+    fun Talking(id: Long, modifier: Modifier, list: (() -> Unit)?) {
         val kept = remember { arrayOfNulls<Talk>(1) }
         chats?.get(id)?.let { kept[0] = it }
-        ChatPage(chats?.get(id) ?: kept[0].takeIf { id != chat }, work, on, back, if (id == chat) draft else "", { draft = it }, modifier, heard)
+        ChatPage(chats?.get(id) ?: kept[0].takeIf { id != chat }, work, on, list, if (id == chat) draft else "", { draft = it }, modifier, heard)
     }
 
-    // The first page and Setup are as the user left them when they come back from a page behind them.
-    val kept = rememberSaveableStateHolder()
-    LaunchedEffect(page) { if (page == MainActivity.HOME) kept.removeState(MainActivity.SETUP) }
+    LaunchedEffect(page) { if (page == MainActivity.HOME || page == MainActivity.CHATS) kept.removeState(MainActivity.SETUP) }
+    val waits = chats?.get(chat)?.waiting == true
+    val soft by animateDpAsState(if (asking) 20.dp else 0.dp, MaterialTheme.motionScheme.slowEffectsSpec())
     Box(Modifier.fillMaxSize().background(LocalLook.current.ground)) {
-        Turning(place, { from, to -> to.depth >= from.depth }, pull = pull, under = place(before)) { at ->
+        Box(if (soft > .5.dp) Modifier.blur(soft) else Modifier) { Turning(place, { from, to -> to.depth >= from.depth }, pull = pull, under = place(before)) { at ->
+            Box(Modifier.fillMaxSize().glow(when (at.page) {
+                MainActivity.HOME -> Glow.START
+                MainActivity.CHATS -> Glow.LIST
+                MainActivity.CHAT -> Glow.CHAT
+                else -> Glow.PAGE
+            }, waits && (at.page == MainActivity.CHAT || wide && at.page == MainActivity.HOME)))
             val full = Modifier.fillMaxSize().safeDrawingPadding().padding(vertical = 12.dp)
             val narrow = Modifier.align(Alignment.TopCenter).widthIn(max = 640.dp).then(full)
             when (at.page) {
@@ -296,7 +322,8 @@ private fun Pages(intent: Intent) {
                     AboutPage(saved, Profile.MAX, { Profile.set(ctx, it); saved = Profile.get(ctx) }, back, narrow)
                 }
                 MainActivity.RECALL -> RecallScreen(back, narrow)
-                MainActivity.CHAT -> Talking(at.shown!!, narrow, back)
+                MainActivity.CHAT -> Talking(at.shown!!, narrow, on::chats)
+                MainActivity.CHATS -> kept.SaveableStateProvider(MainActivity.CHATS) { ChatsPage(home, on, back, narrow) }
                 MainActivity.SETUP -> kept.SaveableStateProvider(MainActivity.SETUP) { SetUp({ page = it }, back, narrow) }
                 MainActivity.SIGN_IN -> GeminiSignIn(back, narrow)
                 MainActivity.TESTS -> TestsPage(intent, full)
@@ -305,19 +332,19 @@ private fun Pages(intent: Intent) {
                 MainActivity.SUGGEST -> SuggestScreen({ page = MainActivity.RECALL }, back, narrow)
                 MainActivity.TASK -> Task(at.shown, narrow)
                 else -> kept.SaveableStateProvider(MainActivity.HOME) { if (wide) Row(full) {
-                    HomePage(home, on, Modifier.width(396.dp))
-                    Box(Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp).clip(RoundedCornerShape(28.dp)).background(LocalLook.current.pane)) {
+                    ChatsPage(home, on, null, Modifier.width((LocalConfiguration.current.screenWidthDp.dp * .45f).coerceIn(300.dp, 396.dp)))
+                    Box(Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp).clip(RoundedCornerShape(28.dp)).background(LocalLook.current.glass.copy(alpha = .5f))) {
                         val pane = Modifier.fillMaxSize().padding(vertical = 20.dp, horizontal = 8.dp)
                         Swap(if (page == MainActivity.TASK) Place(page, shown) else Place(MainActivity.CHAT, chat), Modifier.fillMaxSize()) {
                             if (it.page == MainActivity.TASK) Task(it.shown, pane) else Talking(it.shown!!, pane, null)
                         }
                     }
-                } else HomePage(home, on, full) }
+                } else HomePage(home, on, narrow) }
             }
-        }
+        } }
         if (asking) {
             key(chat, typed) { AskSheet(
-                chat, typed, searching, onClose = { asking = false }, onStarted = { asking = false; page = MainActivity.CHAT },
+                chat, typed, searching, onClose = { asking = false }, onStarted = { asking = false; if (page == MainActivity.HOME) from = page; page = MainActivity.CHAT },
                 askPermission = { name, next -> then = next; permission.launch(name) },
             ) }
         }
@@ -403,7 +430,13 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
         override fun services() = open(MainActivity.SERVICES)
         override fun suggest() = open(MainActivity.SUGGEST)
     }
-    SetupPage(setup.copy(services = services.orEmpty().filter { it.connected }.map { it.name }, gemini = agy.signedIn, geminiBusy = agy.signInUrl != null, speechNews = speechNews, history = !chats?.all.isNullOrEmpty() || ways), on, onBack, modifier)
+    val now = setup.copy(services = services.orEmpty().filter { it.connected }.map { it.name }, gemini = agy.signedIn, geminiBusy = agy.signInUrl != null, speechNews = speechNews, history = !chats?.all.isNullOrEmpty() || ways)
+    var part by rememberSaveable { mutableStateOf<SetupPart?>(null) }
+    val pull = backGesture(part != null) { part = null }
+    val kept = rememberSaveableStateHolder()
+    Turning(part, { _, to -> to != null }, pull = pull, under = null) { at ->
+        if (at != null) SetupPartPage(at, now, on, { part = null }, modifier) else kept.SaveableStateProvider("list") { SetupPage(now, on, { part = it }, onBack, modifier) }
+    }
 }
 
 @Composable

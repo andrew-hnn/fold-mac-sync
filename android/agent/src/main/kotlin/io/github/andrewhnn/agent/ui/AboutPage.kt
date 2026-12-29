@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,11 +20,11 @@ import androidx.compose.ui.unit.dp
 fun AboutPage(saved: String, max: Int, onSave: (String) -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val look = LocalLook.current
     var text by rememberSaveable(saved) { mutableStateOf(saved) }
-    Column(modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(16.dp)) {
+    Column(modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
         PageTitle("About you", onBack)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.weight(1f).scrolls().padding(vertical = EDGE), Arrangement.spacedBy(20.dp)) {
             Words("Write what Agent should always know: places, people, what you like. One thing on each line. It’s used in every task.", color = look.soft, modifier = Modifier.padding(horizontal = 8.dp))
-            Field(text, { text = it.take(max) }, "Trường: tên và cơ sở\nXe máy: loại thường, trừ khi trời mưa\nCà phê: sữa đá, bạc xỉu cũng được", Modifier.fillMaxWidth(), look.card, Type.about, lines = 8)
+            Field(text, { text = it.take(max) }, "Trường: tên và cơ sở\nXe máy: loại thường, trừ khi trời mưa\nCà phê: sữa đá, bạc xỉu cũng được", Modifier.fillMaxWidth(), look.glass, Type.about, lines = 8)
             if (text.length > max * 4 / 5) Words("${max - text.length} characters left", Type.small, look.soft, Modifier.padding(horizontal = 20.dp))
             Card {
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {

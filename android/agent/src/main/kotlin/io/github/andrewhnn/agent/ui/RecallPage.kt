@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -76,12 +78,13 @@ interface RecallActions {
 fun RecallPage(recall: Recall, on: RecallActions, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val look = LocalLook.current
     var opened by rememberSaveable { mutableStateOf<Long?>(null) }
-    Column(modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(16.dp)) {
+    Column(modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
         PageTitle("Memory", onBack)
-        Field(recall.asked, on::search, "Search what you saw", Modifier.fillMaxWidth(), look.card)
-        LazyColumn(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Spacer(Modifier.height(8.dp))
+        Field(recall.asked, on::search, "Search what you saw", Modifier.fillMaxWidth(), look.glass)
+        LazyColumn(Modifier.weight(1f).fading(), contentPadding = PaddingValues(vertical = EDGE), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val found = recall.found
-            if (recall.asked.isBlank()) item("settings") { Settings(recall, on, Modifier.animateItem().padding(bottom = 16.dp)) }
+            if (recall.asked.isBlank()) item("settings") { Settings(recall, on, Modifier.animateItem().padding(bottom = 24.dp)) }
             if (found != null && found.isEmpty() && recall.apps == null && (recall.asked.isNotBlank() || recall.on || recall.screenshots)) item("none") {
                 Line(if (recall.asked.isBlank()) "Nothing here yet" else "Nothing found", if (recall.asked.isBlank()) "Pages appear after you’ve used an app for a moment" else "Try fewer words")
             }
@@ -121,7 +124,7 @@ private fun Settings(recall: Recall, on: RecallActions, modifier: Modifier) = Co
 private fun Entry(found: Found, open: Boolean, on: RecallActions, modifier: Modifier, onClick: () -> Unit) {
     val look = LocalLook.current
     val motion = MaterialTheme.motionScheme
-    Column(modifier.fillMaxWidth().background(look.card).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp)) {
+    Column(modifier.fillMaxWidth().background(look.glass).clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(Modifier.weight(1f)) {
                 Words(found.title, Type.strong, maxLines = 2)
