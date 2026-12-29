@@ -87,6 +87,7 @@ class PageTest {
         assertEquals(Kind.OPEN, page("news.example.org", "video.example.com"))
         assertEquals(Kind.PHONE, page("news.example.org", "mail.google.com"))
         assertEquals(Kind.PRIVATE, page("mail.google.com", "secure.chase.com"))
+        assertEquals(Kind.PHONE, Page.read("example", "Example", listOf("portal.example.org/inbox"), "https://news.example.org", sites = setOf("portal.example.org"))!!.kind)
     }
 
     @Test fun personal() {

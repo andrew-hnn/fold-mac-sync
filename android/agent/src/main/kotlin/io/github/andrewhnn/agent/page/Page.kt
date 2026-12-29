@@ -29,7 +29,7 @@ class Page private constructor(val app: String, val label: String, val address: 
         private fun uri(address: String) = runCatching { URI(if (scheme.containsMatchIn(address)) address else "https://$address") }.getOrNull()
 
         /** Whether it's a folder of a mail site, which can also be behind the # or the ?. */
-        private fun folder(uri: URI?, site: String? = null) = uri != null && (site == null || uri.host.orEmpty().lowercase().removePrefix("www.") == site.removePrefix("www.")) &&
+        private fun folder(uri: URI?, sites: List<String>? = null) = uri != null && (sites == null || sites.any { uri.host.orEmpty().lowercase().removePrefix("www.") == it.removePrefix("www.") }) &&
             (inbox.containsMatchIn(uri.path.orEmpty().lowercase()) || inbox.containsMatchIn("/" + uri.fragment.orEmpty().lowercase().substringBefore('?')) ||
                 folder.containsMatchIn(uri.query.orEmpty().lowercase()))
 
@@ -49,7 +49,7 @@ class Page private constructor(val app: String, val label: String, val address: 
             val phone = personal || personalApp.containsMatchIn(app.lowercase()) || personalApp.containsMatchIn(plain(label)) || web && host.isEmpty() ||
                 hosts.any { personalSite.containsMatchIn(it) } || folder(uri) ||
                 // Android can give the domain alone while the address bar shows the rest.
-                web && lines.any { line -> line.trim().let { ' ' !in it && '.' in it && folder(uri(it), host) } } ||
+                web && lines.any { line -> line.trim().let { ' ' !in it && '.' in it && folder(uri(it), hosts) } } ||
                 web && (lines + title.split(Regex(" [-–—|·] "))).any { mailbox.matches(plain(it).trim()) }
             val clean = Private.clean(lines).filter { it.isNotBlank() }
             if (clean.isEmpty()) return null
