@@ -334,11 +334,13 @@ object Chat {
     @Synchronized fun marked(id: String?) = id != null && talks?.clean?.contains(id) == true
 
     @Synchronized fun mark(ctx: Context, turn: Long, id: String) {
-        val opening = pages[turn] ?: return
         if (id in held) return
-        held[id] = opening.talk
+        val opening = pages[turn]
+        if (opening != null) held[id] = opening.talk
         set(talks!!.copy(clean = talks!!.clean + id))
         save(ctx)
+        // agy can say it after the question has ended. Then nothing uses the conversation any more.
+        if (opening == null) release(ctx)
     }
 
     @Synchronized fun closed(ctx: Context, talk: Long) {
