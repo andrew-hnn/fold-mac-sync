@@ -18,6 +18,8 @@ object Private {
     private val SYSTEM = Regex("^(?:android|com\\.android\\.settings|com\\.android\\.systemui|com\\.sec\\.android\\.app\\.launcher|io\\.github\\.andrewhnn\\.agent|moe\\.shizuku\\..*)$|launcher|inputmethod|honeyboard|permissioncontroller|packageinstaller|biometrics")
     private val INCOGNITO = Regex("incognito|(?:tab|che do|cua so) an danh|secret mode|che do bi mat|inprivate|private (?:tab|browsing|window)")
 
+    fun system(app: String) = SYSTEM.containsMatchIn(app)
+
     fun app(app: String, label: String): Boolean {
         val name = plain("$app $label")
         return APPS.containsMatchIn(name) || INSIDE.containsMatchIn(name) || SYSTEM.containsMatchIn(app)

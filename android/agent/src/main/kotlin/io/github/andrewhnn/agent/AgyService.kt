@@ -85,8 +85,9 @@ class AgyService : Service() {
                 }
             }.exceptionOrNull()
             process = null
+            val safeFailure = if (action == ASK && Chat.usingPage(turn) && failure != null) IllegalStateException(failure.message?.takeIf { it == SIGNED_OUT || it == FULL } ?: "Gemini couldn’t answer about the page.") else failure
             // The answer is there already, so the user shouldn't wait for the rest.
-            if (action == ASK && (failure != null || stopped)) Chat.ended(this, turn, null, null, if (stopped) "Stopped." else failure?.message ?: failure.toString())
+            if (action == ASK && (failure != null || stopped)) Chat.ended(this, turn, null, null, if (stopped) "Stopped." else safeFailure?.message ?: safeFailure.toString())
             val signedIn = runCatching { Agy.signedIn(this) }.getOrDefault(false)
             // On the thread that also takes the next request, so that one finds either the old job or none.
             mainExecutor.execute {
@@ -94,7 +95,7 @@ class AgyService : Service() {
                 mutable.update {
                     it.copy(
                         working = null, signInUrl = null, installed = Agy.installed(this), signedIn = signedIn,
-                        error = if (stopped) "Stopped." else failure?.let { e -> e.message ?: e.toString() },
+                        error = if (stopped) "Stopped." else safeFailure?.let { e -> e.message ?: e.toString() },
                     )
                 }
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -141,31 +142,49 @@ class AgyService : Service() {
     private fun ask(turn: Long, question: String, conversation: String?, web: Boolean) {
         var first = true
         val t0 = SystemClock.elapsedRealtime()
-        val (stream, trouble) = gemini(Chat.prompt(question, conversation, web), conversation) {
+        val page = Chat.usingPage(turn)
+        val part = if (page && !Chat.marked(conversation)) {
+            val reading = Chat.page(turn)?.gemini(question) ?: return Chat.ended(this, turn, null, null, "The page has closed.")
+            if (reading.empty) return Chat.ended(this, turn, null, null, "The first line is too long to read.")
+            reading
+        } else null
+        val prompt = Chat.prompt(question, conversation, web, part?.prompt)
+        if (prompt.encodeToByteArray().size >= 131072) return Chat.ended(this, turn, null, null, "The question is too long.")
+        val (stream, trouble) = gemini(prompt, conversation, if (page) turn else null) {
             if (it.looking) say("Looking something up after ${SystemClock.elapsedRealtime() - t0} ms")
             else if (first && it.text.isNotEmpty()) { first = false; say("First words after ${SystemClock.elapsedRealtime() - t0} ms") }
             Chat.wrote(turn, it.text, it.looking, it.searched)
         }
-        say("Answer: ${stream.text}")
+        if (!page) say("Answer: ${stream.text}")
         if (stopped) return
-        Chat.ended(this, turn, stream.text.ifBlank { null }, stream.conversation, trouble, stream.searched)
+        Chat.ended(this, turn, stream.text.takeIf { it.isNotBlank() }?.let { part?.answer(it) ?: it }, stream.conversation, trouble, stream.searched)
     }
 
     /** One run of agy, without the phone tools. Returns what it wrote, and what went wrong or null. */
-    private fun gemini(prompt: String, conversation: String?, wrote: (Stream) -> Unit): Pair<Stream, String?> {
+    private fun gemini(prompt: String, conversation: String?, pageTurn: Long? = null, wrote: (Stream) -> Unit): Pair<Stream, String?> {
         val stream = Stream()
         // No mode: what agy may not do is in its settings, see Agy.
         val args = arrayOf("-p", prompt, "--output-format", "stream-json", "--model", GEMINI) +
             if (conversation == null) emptyArray() else arrayOf("--conversation", conversation)
         val r = Agy.alone {
-            Agy.run(this, 300, *args, onLine = { if (TOOL in it) say("Tool: ${it.substringAfter(TOOL).take(40)}"); if (stream.read(it)) wrote(stream) }) { process = it }
+            check(!stopped)
+            val unsent = pageTurn?.let { checkNotNull(Chat.note(this, it, conversation)) { FULL } }
+            var started = false
+            try { Agy.run(this, 300, *args, onLine = {
+                val changed = stream.read(it)
+                if (pageTurn != null) stream.conversation?.let { id -> Chat.mark(this, pageTurn, id) }
+                else if (TOOL in it) say("Tool: ${it.substringAfter(TOOL).take(40)}")
+                if (changed) wrote(stream)
+            }) { started = true; process = it; if (stopped) it.destroy() }.also { if (pageTurn != null) Chat.sweep(this) }
+            } finally { if (!started) unsent?.invoke() }
         }
-        say("Ended after ${r.ms} ms, exit ${r.code}, stopped $stopped, conversation ${stream.conversation}, searched ${stream.searched}, error ${stream.error}. ${r.err.take(500)}")
+        if (pageTurn == null) say("Ended after ${r.ms} ms, exit ${r.code}, stopped $stopped, conversation ${stream.conversation}, searched ${stream.searched}, error ${stream.error}. ${r.err.take(500)}")
         val whole = stream.text.isNotBlank() && stream.error == null && r.code == 0
         val trouble = when {
             whole -> null
             stream.text.isBlank() && !Agy.signedIn(this) -> SIGNED_OUT
             r.code == -1 -> "Gemini took longer than 5 minutes."
+            pageTurn != null -> "Gemini couldn’t finish this answer."
             else -> stream.error ?: "Gemini gave no whole answer (exit ${r.code})."
         }
         return stream to trouble
@@ -203,6 +222,8 @@ class AgyService : Service() {
         private const val CONVERSATION = "conversation"
         /** What a question gets for an answer when nobody is signed in. */
         const val SIGNED_OUT = "Sign in to Gemini first."
+        /** What a question about a page gets when Agent can't note that agy's copy has to go. */
+        private const val FULL = "The phone’s storage is full, so I didn’t send the page. Free some space, then ask again."
         private const val CHANNEL = "working"
         private const val NOTIFICATION = 1
         private val SIGN_IN_URL = Regex("""(https://accounts\.google\.com/\S+)\s""")

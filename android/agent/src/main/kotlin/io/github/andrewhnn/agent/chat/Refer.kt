@@ -30,6 +30,7 @@ data class Request(
     val answer: String? = null,
     /** The user picked a web search for it, or said so. */
     val web: Boolean = false,
+    val page: Boolean = false,
 ) {
     /** The same for spoken words that [Refer.spoken] didn't take: a recogniser can have dropped a part, so a setting waits for the user's tap. */
     fun aloud() = if (command == null) this else copy(sure = false)
@@ -53,7 +54,7 @@ object Refer {
         }
         val mine = own(last.goal)
         // Looking something up again does no harm. Anything else waits for a tap.
-        if (AGAIN.matches(plain(text))) return after(last.goal, sure = mine)
+        if (again(text)) return after(last.goal, sure = mine)
         if (!mine) return null
         return (if (last.app.isEmpty() && calendar(last.goal)) Follow.up(text) else Follow.again(text, last.goal))?.let(::after)
     }
@@ -85,6 +86,8 @@ object Refer {
 
     /** The setting that [work] was about, or whether that was the flashlight. Also when Agent only said that it can't do more with it. */
     private fun switched(work: Work): Pair<Switch?, Boolean> {
+        // An answer about a page can say the same words, and no command is local.
+        if (work.local) return null to false
         val said = work.outcome?.text.orEmpty()
         return Switch.entries.firstOrNull { said == "${it.label} is on" || said == "${it.label} is off" || said == limit(it.label) } to (work.outcome is Outcome.Answer && said.startsWith("Flashlight ") || said == limit(LIGHT))
     }
@@ -244,6 +247,9 @@ Reply with one JSON object: {"request": "<the whole request>"}"""
     /** Words that tell nobody anything. */
     private val LITTLE = ("a an the is are was were do does did be to of in on at for from with by and or my me i you your what which when where who how much many long far that this it there will can " +
         "là có của tôi mình ở tại trên trong cho với và hay hoặc gì nào khi đâu ai bao nhiêu lâu xa không được đi đến tới từ lúc vào một các những này đó").split(' ').toSet()
+
+    /** Whether [text] only asks for the last request once more. */
+    fun again(text: String) = AGAIN.matches(plain(text))
 
     private fun plain(s: String) = Normalizer.normalize(s, Normalizer.Form.NFC).lowercase().replace('’', '\'').replace(Regex("\\s+"), " ").trim().trimEnd('?', '!', '.', ' ')
     private fun words(any: String) = Regex("(?<![\\p{L}\\p{N}])(?:$any)(?![\\p{L}\\p{N}])")

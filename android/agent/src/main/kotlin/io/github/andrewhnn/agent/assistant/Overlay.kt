@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.PowerManager
 import android.service.voice.VoiceInteractionSession
 import android.view.HapticFeedbackConstants
@@ -31,6 +32,14 @@ import io.github.andrewhnn.agent.AskSheet
 import io.github.andrewhnn.agent.Behind
 import io.github.andrewhnn.agent.Front
 import io.github.andrewhnn.agent.chat.Chat
+import io.github.andrewhnn.agent.page.Opening
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import io.github.andrewhnn.agent.ui.LocalBlurred
 import io.github.andrewhnn.agent.ui.PhoneTheme
 
@@ -76,7 +85,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         view.setContent {
             LaunchedEffect(Unit) { repeat(2) { withFrameNanos {} }; seen = true }
             // In the colours that the phone has now.
-            PhoneTheme { CompositionLocalProvider(LocalBlurred provides (behind?.blurred == true)) { AskSheet(remember { Chat.begin() }, null, web = false, ::hide, ::hide, askPermission = null) } }
+            PhoneTheme { CompositionLocalProvider(LocalBlurred provides (behind?.blurred == true)) { AskSheet(remember { opening.talk }, null, web = false, ::hide, ::hide, askPermission = null, opening = remember { opening }) } }
         }
         setContentView(view)
         wake(view, WAKES) { seen }
@@ -100,6 +109,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
 
     /** Ends the card at once. Android takes the window away a little later. */
     private fun close() {
+        forget()
         shut()
         hide()
     }
@@ -144,8 +154,74 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
     /** Only for a back that isn't a gesture. */
     override fun onBackPressed() = onBackPressedDispatcher.onBackPressed()
 
+    private var opening = Opening(0, 0, false)
+    private val assist = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var fallback: AssistState? = null
+    private val received = mutableSetOf<Int>()
+    private var expected = 0
+    private var focused = false
+    /** The app in front gave nothing. The one beside it must not answer for it. */
+    private var blank = false
+
+    private fun reads(current: Opening) = current === opening && !current.closed && AssistantService.screen(context) && !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
+    override fun onHandleAssist(state: AssistState) {
+        val current = opening
+        if (!current.enabled || !reads(current)) return
+        assist.launch {
+            // One for the last card can still arrive, and must not take the place of the one for this card.
+            val stale = withContext(Dispatchers.IO) { runCatching { state.stale(current.since) }.getOrNull() }
+            if (stale == true || !reads(current)) return@launch
+            val empty = stale == null
+            // An empty one has no time, so it can be for the last card and doesn't count.
+            if (!empty) received += state.index
+            expected = state.count
+            if (focused) return@launch
+            if (empty && state.isFocused) blank = true
+            if (!empty && state.index < (fallback?.index ?: Int.MAX_VALUE)) fallback = state
+            val front = if (state.isFocused && !empty) state else {
+                if (received.size < state.count) return@launch
+                // Leave an empty one from the app in front time to arrive.
+                delay(300)
+                if (focused || blank || !reads(current)) return@launch
+                fallback ?: return@launch
+            }
+            focused = true
+            fallback = null
+            val result = withContext(Dispatchers.IO) { runCatching { front.read(context) }.getOrDefault(null to false) }
+            if (reads(current)) current.deliver(result.first, result.second)
+        }
+    }
+
+    private fun forget() {
+        fallback = null
+        if (!opening.closed) {
+            if (opening.talk != 0L) lastClose = SystemClock.uptimeMillis()
+            opening.close()
+            Chat.closed(context.applicationContext, opening.talk)
+        }
+    }
+
+    // The app can start taking the structure before this session gets onShow.
+    private var lastClose = 0L
+    private var shown = 0L
+
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        // Shown again without a close: the app can already be taking the new structure. That's safe to use once the last card has all of its own, so none of them is still on its way.
+        val live = !opening.closed && opening.talk != 0L && focused && received.size >= expected
+        forget()
+        if (live) lastClose = shown
+        shown = SystemClock.uptimeMillis()
+        received.clear()
+        focused = false
+        blank = false
+        runCatching { AssistantService.disabled(context, userDisabledShowContext) }
+        val on = AssistantService.screen(context)
+        val blocked = AssistantService.blocked(context)
+        opening = Opening(Chat.begin(), lastClose, on && !blocked)
+        if (!on) opening.missing = "Turn on “Use what’s on the screen” in Agent’s Setup."
+        else if (blocked) opening.missing = "Turn on “Use text from screen” in Android’s assistant settings."
         Front.card = true
         // Someone else could be holding a locked phone.
         if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return close()
@@ -162,6 +238,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
 
     /** Also when another app or the lock screen covers the card, so that it never listens unseen. */
     override fun onHide() {
+        forget()
         super.onHide()
         Front.card = false
         registry.currentState = Lifecycle.State.CREATED
@@ -170,6 +247,8 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
 
     override fun onDestroy() {
         shut()
+        forget()
+        assist.cancel()
         behind?.end()
         behind = null
         registry.currentState = Lifecycle.State.DESTROYED

@@ -49,6 +49,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.andrewhnn.agent.assistant.WakeService
+import io.github.andrewhnn.agent.assistant.AssistantService
 import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.chat.Request
 import io.github.andrewhnn.agent.chat.Talk
@@ -369,6 +370,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
         return copy(
             mic = has(Manifest.permission.RECORD_AUDIO), contacts = has(Manifest.permission.READ_CONTACTS), calendar = has(Manifest.permission.READ_CALENDAR), notifications = has(Manifest.permission.POST_NOTIFICATIONS),
             shizukuRuns = Phone.running(), screenControl = Phone.problem() == null,
+            screenText = AssistantService.screen(ctx), blockedText = AssistantService.blocked(ctx),
             wake = WakeService.wanted(ctx) && has(Manifest.permission.RECORD_AUDIO),
             assistant = ctx.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT),
         )
@@ -419,6 +421,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
         override fun gemini() = open(MainActivity.SIGN_IN)
         override fun model() = Gemma.download(ctx)
         override fun assistant() = ctx.go(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+        override fun screenText(on: Boolean) { AssistantService.screen(ctx, on); setup = setup.copy(screenText = on) }
         override fun wake(on: Boolean) {
             if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return mic()
             WakeService.set(ctx, on)

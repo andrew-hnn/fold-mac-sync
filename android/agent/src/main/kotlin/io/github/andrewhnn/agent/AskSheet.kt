@@ -46,6 +46,9 @@ import io.github.andrewhnn.agent.task.Work
 import io.github.andrewhnn.agent.task.watch.Watch
 import io.github.andrewhnn.agent.ui.AskActions
 import io.github.andrewhnn.agent.ui.AskCard
+import io.github.andrewhnn.agent.page.Opening
+import io.github.andrewhnn.agent.page.Pages
+import io.github.andrewhnn.agent.page.Kind as PageKind
 import io.github.andrewhnn.agent.ui.Asking
 import io.github.andrewhnn.agent.ui.ChatCard
 import io.github.andrewhnn.agent.ui.LEAVE_MS
@@ -67,7 +70,7 @@ import kotlinx.coroutines.withContext
 /** Leads the requests of the chat [talk] from the words to a done command, a started task or a question for Gemini. */
 private class Asker(
     private val ctx: Context, private val scope: CoroutineScope, private val talk: Long, private val onClose: () -> Unit, private val onStarted: () -> Unit,
-    private val askPermission: ((String, () -> Unit) -> Unit)?, listens: Boolean,
+    private val askPermission: ((String, () -> Unit) -> Unit)?, listens: Boolean, private val opening: Opening?,
 ) : AskActions, TurnActions {
     /** The assistant's card stays open as the chat. On Agent's own page the chat is behind this card, which goes away after each request. */
     private val stays = askPermission == null
@@ -109,7 +112,7 @@ private class Asker(
             // Gemma takes seconds, so it only listens when these words lead nowhere.
             val clear = quick != null && (quick.whole || withContext(Dispatchers.IO) { clear(quick.text, turns) })
             val heard = (if (clear) quick else runCatching { Hearing.byGemma(ctx, wav, apps, texts) }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: quick) ?: return@run unheard()
-            heard.command?.takeIf { !searching }?.let { request = Request(heard.text); act(heard.text, it) } ?: Chat.send(ctx, talk, heard.text, spoken = true, web = searching)?.let { go(it) } ?: rest()
+            heard.command?.takeIf { !searching }?.let { request = Request(heard.text); act(heard.text, it) } ?: Chat.send(ctx, talk, heard.text, spoken = true, web = searching, opening = opening)?.let { go(it) } ?: rest()
         }
     }
 
@@ -117,12 +120,12 @@ private class Asker(
      * Whether Agent knows what to do with [text]: it names an app, is a question that Agent answers itself, or one for the web. "Turn on TikTok pin" doesn't
      * count, because that is how a recogniser hears a setting in the other language.
      */
-    private fun clear(text: String, turns: List<Turn>) = searching || !SWITCHES.containsMatchIn(text) && Commands.match(text, emptyList()).let { it !is Command.Play && it !is Command.Control } && (Web.asked(text) || Web.needs(text) || turns.isNotEmpty() && Refer.leans(text) || Actions.appIn(ctx, text) != null || TaskService.own(ctx, text) || TaskService.choices(ctx, text) != null || Plan.saysRide(text) || Watch.asked(text))
+    private fun clear(text: String, turns: List<Turn>) = searching || opening != null && Pages.asks(text) || !SWITCHES.containsMatchIn(text) && Commands.match(text, emptyList()).let { it !is Command.Play && it !is Command.Control } && (Web.asked(text) || Web.needs(text) || turns.isNotEmpty() && Refer.leans(text) || Actions.appIn(ctx, text) != null || TaskService.own(ctx, text) || TaskService.choices(ctx, text) != null || Plan.saysRide(text) || Watch.asked(text))
 
     override fun send(text: String, web: Boolean) {
         Voice.typed()
         asking = Asking.Thinking
-        run { Chat.send(ctx, talk, text, web = web)?.let { take(it) } ?: rest() }
+        run { Chat.send(ctx, talk, text, web = web, opening = opening)?.let { take(it) } ?: rest() }
     }
 
     /** A request that was typed or corrected, or comes from the chat. */
@@ -137,6 +140,10 @@ private class Asker(
     /** Goes on with a request that is whole. */
     private suspend fun go(next: Request) {
         request = next
+        if (next.page) {
+            asking = Asking.Task(next.text, null, page = opening?.page?.value?.label, search = true)
+            return
+        }
         next.answer?.let { return trouble(next.text, Missing.WORDS, "I can’t do that one", it, "Speak") }
         next.command?.takeIf { next.sure && !next.web }?.let { act(next.text, it) } ?: task(next.text)
     }
@@ -232,7 +239,7 @@ private class Asker(
 
     override fun edit(text: String) {
         asking = when (val now = asking) {
-            is Asking.Task -> about(text, now.first)
+            is Asking.Task -> if (now.page != null) now.copy(text = text) else about(text, now.first)
             is Asking.Trouble -> now.copy(text = text)
             else -> return
         }
@@ -290,10 +297,32 @@ private class Asker(
         }
     }
 
+    @Composable override fun PageChip() {
+        val card = opening ?: return
+        val page = card.page.collectAsState().value ?: return
+        if (page.kind == PageKind.PRIVATE) return
+        val chosen by card.chosen.collectAsState()
+        io.github.andrewhnn.agent.ui.PageChip(page.label, page.web, page.kind == PageKind.PHONE, chosen) {
+            card.attached = !chosen
+            // Taking the page away takes the yes back too.
+            card.consent = !chosen
+            val task = asking as? Asking.Task
+            if (chosen && task?.page != null) {
+                request = request.copy(page = false)
+                asking = about(task.text, task.first)
+            }
+        }
+    }
+
+    override fun withoutPage() {
+        opening?.attached = false
+        toGemini(false, without = true)
+    }
+
     override fun askGemini() { if ((asking as? Asking.Task)?.kept == false) toGemini(web = false) }
     override fun searchWeb() { if ((asking as? Asking.Task)?.search == true) toGemini(web = true) }
 
-    private fun toGemini(web: Boolean) {
+    private fun toGemini(web: Boolean, without: Boolean = false) {
         val now = asking as? Asking.Task ?: return
         asking = now.copy(checking = true)
         run {
@@ -303,7 +332,10 @@ private class Asker(
             // Comes back as the same one after the sign-in.
             request = now(text).copy(web = web)
             if (!signedIn()) return@run trouble(text, Missing.SIGN_IN, "Sign in to Gemini first", "It answers questions like this one.", "Sign in")
-            withNotifications { Chat.ask(ctx, talk, text, web); rest() }
+            // Only from a card that said so. The others promise that Google gets the question alone.
+            val card = opening?.takeIf { !without && now.page != null && it.attached && it.page.value?.kind == PageKind.OPEN }
+            if (card != null) card.consent = true
+            withNotifications { Chat.ask(ctx, talk, text, web, opening = card); rest() }
         }
     }
 
@@ -395,13 +427,13 @@ const val GEMINI = "gemini-4-hydrogen-low"
  * Over Agent's own page [onStarted] is called when the chat behind the card shows how it goes on.
  */
 @Composable
-fun AskSheet(talk: Long, typed: Request?, web: Boolean, onClose: () -> Unit, onStarted: () -> Unit, askPermission: ((String, () -> Unit) -> Unit)?) {
+fun AskSheet(talk: Long, typed: Request?, web: Boolean, onClose: () -> Unit, onStarted: () -> Unit, askPermission: ((String, () -> Unit) -> Unit)?, opening: Opening? = null) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var leaving by remember { mutableStateOf(false) }
     // The card sinks first, and only then the caller takes it away.
     fun leave(then: () -> Unit) { if (!leaving) { leaving = true; scope.launch { delay(LEAVE_MS); then() } } }
-    val asker = remember { Asker(ctx, scope, talk, { leave(onClose) }, { leave(onStarted) }, askPermission, listens = typed == null) }
+    val asker = remember { Asker(ctx, scope, talk, { leave(onClose) }, { leave(onStarted) }, askPermission, listens = typed == null, opening = opening) }
     val pull = backGesture(true, asker::quit)
     LaunchedEffect(typed) {
         // An empty window gets no frames, so Agent doesn't listen until its card has had two.

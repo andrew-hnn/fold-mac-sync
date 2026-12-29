@@ -72,6 +72,35 @@ colour (tertiary) means that the user has to act, and only it and the step that 
   "Hello Agent" 37 of 40 with 1 false, "Hey Agent" 25 to 29 of 40 with 16 to 24 false, so that one is left out. With more noise, 45 of 80 for
   the first two. It heard none of the few clips from a Vietnamese voice. Real voices and battery use are untested.
 
+## What is on the screen
+
+Call Agent up and ask “What does this page say?” or “Tóm tắt trang này”. Or tap the chip and ask a question.
+The chip works while Agent listens. Tap the cross to leave the page out. A follow-up keeps the page while it is chosen.
+After an answer, “translate this” means the answer unless the page is still chosen. Name the page to ask about it again.
+
+Android gives the assistant text when the side key or the wake words bring it up. The card opens straight away.
+A question can wait up to a second and a half for the text. Agent reads the focused app's visible text and descriptions on a worker.
+It ignores the picture. The home screen, lock screen, system windows, Agent itself and windows that give no text have no chip.
+Banks and other private apps aren't read at all. Private tabs, logins and security checks leave only the app name. Agent takes out card numbers and codes.
+
+- Mail, messages, calendars and other personal pages stay on the phone. That includes webmail and a browser with no known address.
+  Gemma uses the NPU and up to three earlier exchanges about this page. It has 4,096 tokens for everything.
+  Agent allows about 6,000 characters for the prompt, fewer for Vietnamese. When Gemma is busy or missing the answer says so.
+- For other pages Google gets the question and page text after a tap on the chip or “Ask Gemini”.
+  Agent sends up to 30,000 characters and 90,000 UTF-8 bytes. It stops at a line and says when it read only part.
+  A web search gets only the words unless this page is chosen and the user agreed to give it to Gemini.
+
+The page lasts for one opening. Only questions and answers stay in the chat. This feature adds nothing to Memory.
+Gemini gets the text once per agy conversation. Leaving the page out starts a fresh conversation for the next Gemini question.
+Google keeps what it received by its own rules. agy also saves a copy on the phone. Agent records its id in chat.json.
+After the card closes and the answer ends, Agent forgets the id for follow-ups and runs `agy conversations clean --yes <id>`.
+That command leaves the transcript in `brain/<id>`, so Agent deletes that folder itself.
+The id stays on the cleanup list until that succeeds. Agent tries again when it loads the chats.
+
+“Use what’s on the screen” in Setup is on at first. Turning it off asks Android for neither text nor a screenshot.
+Android has its own switches for both in the assistant settings. Setup shows when text was off the last time the card opened.
+Still to test on the phone: whether the side key gives text on One UI 9, what Chrome gives and how well Gemma answers.
+
 ## Memory of the screen
 `recall/` remembers what was on the screen and shows what fits it later. It is off until the user turns it on. Android System Intelligence, which
 does this on Pixels, is closed to other apps, so suggestions come as a quiet notification that asks for a chip in the status bar.
@@ -246,15 +275,16 @@ Every question is a fresh conversation. The probes `screen` and `walk` save scre
 - A request that several apps can do goes to the card as well, to choose one.
 - A ride, a watch, a question about the phone itself (`Actions.appFor` takes Settings) or anything in a named app goes through the card for a new request, which says what Google gets. "What is Spotify?" asks about
   the app itself, so it isn't one of these.
+- In the assistant card a question about the current page goes the way described in “What is on the screen”.
 - Everything else goes to Gemini, one question at a time. agy keeps the conversation by its id, so follow-ups work. It only ever has
-  Gemini's own turns: nothing that was answered on the phone, and not "About you".
+  Gemini's own turns and any page the user shared with it. It gets nothing that was answered on the phone, and not "About you".
 
 **Web search.** The globe beside the text field makes the next message a web search, spoken or typed. "Search the web for ..." and "tìm trên mạng ..." do the same (`Web.asked`),
 and so does the button on the card for a new request, beside "Ask Gemini" or the app. Without any of these, `Web.needs` finds the questions whose answer changes from day to day
 (news, the weather, prices, opening hours, results), by plain code, and only among those that would go to Gemini anyway. In all of them Gemini is told to search before it answers, and the chat says at once that it is searching.
 A short follow-up to a searched answer ("and in Đà Lạt?") is searched too (`Web.goesOn`). For any other question Gemini still decides by itself. The line under the answer says whether agy reported a search (`Stream.searched`). agy's documentation doesn't name its search tool, so any tool with "search" in its name counts, except those for files and code.
 - With a search picked, the words are never a command and never a task in an app. When they ask for something private (calendar, mail, photos, a service, the memory of the screen, messages, a private app), the
-  card comes up first. "Search the web" is its main button and looking on the phone the other one, and then Google gets the words on the card and nothing that is on the phone.
+  card comes up first. "Search the web" is its main button and looking on the phone the other one, and then Google gets the words on the card and any open page the user has chosen to share with Gemini.
 - A search that goes back to a private answer ("where is that?" after a look at the calendar) isn't sent, like any other follow-up of that kind.
   That also holds when Gemini answered something since, if the words point at something and name what only the private answer had (`Refer.further`).
 - To test over adb: add `--ez web true` to the test below.
@@ -274,8 +304,8 @@ Everything the user asks is a turn of a chat (`Talk`, kept by `Talks`), by voice
   the chat ends when they close it. Calling Agent up again begins the next one. How much time went by doesn't matter.
 - The card also closes when it has to: when it opened an app or a call, when a task needs the user's own screen (`Asker.makeWay`, because Agent would tap on the card), and when something
   needs a permission, which only Agent's page can ask for. That page then goes on with the same chat. A task or an answer of Gemini goes on without the card, and is in its chat afterwards.
-- A request from the first page begins a new chat too. A chat opened from the list goes on, with Gemini's conversation. The newest 400 turns are kept.
-- A spoken question can be misheard, so it goes to Gemini after a tap, unless Gemini gave the last answer less than 30 minutes ago. Typed ones go at once.
+- A request from the first page begins a new chat too. A chat opened from the list goes on with Gemini’s conversation unless it included a page. The newest 400 turns are kept.
+- A spoken question can be misheard, so it goes to Gemini after a tap, unless Gemini gave the last answer less than 30 minutes ago or the user already chose to share this page. Typed ones go at once.
 - What was stopped, or cut off because the user left, stays in its chat as "Stopped." and can be asked again. It takes the same way as a new message then, so a private one stays private.
 - Agent does one task at a time. A second one stays on the card, which names the running one and can stop it. A task or a watch that was cut off because Android closed Agent
   or the phone restarted says so in its chat the next time Agent opens (`Turn.of`, `WatchService.lost`).

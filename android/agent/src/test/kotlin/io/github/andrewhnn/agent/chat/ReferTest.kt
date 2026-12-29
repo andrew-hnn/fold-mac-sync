@@ -37,6 +37,7 @@ class ReferTest {
         }
         for (s in listOf("turn it on again", "back on", "bật lại đi", "bật nó lên")) assertEquals(s, Command.Set(Switch.BATTERY, true), code(s, saver)?.command)
         assertEquals(Command.Flashlight(false), code("turn it off", light)?.command)
+        for (said in listOf("Flashlight batteries last long", "Bluetooth is on")) assertNull(code("turn it off", did("What does this page say?", said, local = true))?.command)
     }
 
     @Test fun `the answer names the setting, also when a mixed sentence was heard in two halves`() =
