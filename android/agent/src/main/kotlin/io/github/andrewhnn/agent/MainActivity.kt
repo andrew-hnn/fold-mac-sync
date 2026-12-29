@@ -208,6 +208,8 @@ private fun Pages(intent: Intent) {
 
     val chats by Chat.all.collectAsState()
     val scope = rememberCoroutineScope()
+    // The first page and Setup are as the user left them when they come back from a page behind them.
+    val kept = rememberSaveableStateHolder()
 
     val on = object : HomeActions, ChatActions {
         /** Goes to a page that has more than one way to it. */
@@ -251,8 +253,8 @@ private fun Pages(intent: Intent) {
         }
         override fun signIn() { page = MainActivity.SIGN_IN }
         override fun link(address: String) = ctx.go(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
-        /** The first page is an empty chat already. On the big screen that is beside the list. */
-        override fun new() { if (wide) open(Chat.begin()) else { chat = Chat.begin(); page = MainActivity.HOME } }
+        /** The first page is an empty chat already, once what was typed there is gone. On the big screen that is beside the list. */
+        override fun new() { if (wide) open(Chat.begin()) else { chat = Chat.begin(); kept.removeState(MainActivity.HOME); from = MainActivity.HOME; page = MainActivity.HOME } }
         override fun drop() { Chat.drop(ctx, chat); chat = Chat.begin(); page = from }
         override fun about() = go(MainActivity.ABOUT)
         override fun setup() = go(MainActivity.SETUP)
@@ -301,8 +303,6 @@ private fun Pages(intent: Intent) {
         ChatPage(chats?.get(id) ?: kept[0].takeIf { id != chat }, work, on, list, if (id == chat) draft else "", { draft = it }, modifier, heard)
     }
 
-    // The first page and Setup are as the user left them when they come back from a page behind them.
-    val kept = rememberSaveableStateHolder()
     LaunchedEffect(page) { if (page == MainActivity.HOME || page == MainActivity.CHATS) kept.removeState(MainActivity.SETUP) }
     val waits = chats?.get(chat)?.waiting == true
     val soft by animateDpAsState(if (asking) 20.dp else 0.dp, MaterialTheme.motionScheme.slowEffectsSpec())
@@ -332,7 +332,7 @@ private fun Pages(intent: Intent) {
                 MainActivity.SUGGEST -> SuggestScreen({ page = MainActivity.RECALL }, back, narrow)
                 MainActivity.TASK -> Task(at.shown, narrow)
                 else -> kept.SaveableStateProvider(MainActivity.HOME) { if (wide) Row(full) {
-                    ChatsPage(home, on, null, Modifier.width(396.dp))
+                    ChatsPage(home, on, null, Modifier.width(minOf(396.dp, LocalConfiguration.current.screenWidthDp.dp * .45f)))
                     Box(Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp).clip(RoundedCornerShape(28.dp)).background(LocalLook.current.glass.copy(alpha = .5f))) {
                         val pane = Modifier.fillMaxSize().padding(vertical = 20.dp, horizontal = 8.dp)
                         Swap(if (page == MainActivity.TASK) Place(page, shown) else Place(MainActivity.CHAT, chat), Modifier.fillMaxSize()) {
@@ -344,7 +344,7 @@ private fun Pages(intent: Intent) {
         } }
         if (asking) {
             key(chat, typed) { AskSheet(
-                chat, typed, searching, onClose = { asking = false }, onStarted = { asking = false; page = MainActivity.CHAT },
+                chat, typed, searching, onClose = { asking = false }, onStarted = { asking = false; if (page == MainActivity.HOME) from = page; page = MainActivity.CHAT },
                 askPermission = { name, next -> then = next; permission.launch(name) },
             ) }
         }

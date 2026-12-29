@@ -107,5 +107,7 @@ fun main() {
   p("biglisten", big = 1.6f, w = 340) { Call(emptyList(), Asking.Listening(.7f)) }
   p("bigtrouble", big = 1.6f, w = 340) { Call(emptyList(), Asking.Trouble(ride, "Start Shizuku first", "It lets me work inside other apps, and it stops when the phone restarts.", "Open Shizuku", Missing.SHIZUKU)) }
   p("land", h = 360, w = 800) { Call(emptyList(), Asking.Task(ride, "Grab", first = true)) }
+  p("w600", 800, 600) { Page(Glow.START) { Row(Modifier.fillMaxSize()) { ChatsPage(Home(run, false, watch, chats, true, 3), on, null, Modifier.width(270.dp), today)
+    Box(Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp).clip(RoundedCornerShape(28.dp)).background(LocalLook.current.glass.copy(alpha=.5f))) { ChatPage(asks.copy(turns = listOf(sky)), Work(), on, null, "", {}, Modifier.padding(vertical = 20.dp, horizontal = 8.dp)) } } } }
   println("ok")
 }

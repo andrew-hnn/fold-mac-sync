@@ -4,6 +4,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +15,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -118,8 +121,13 @@ fun ChatCard(turns: List<Turn>, now: Work, asking: Asking, on: AskActions, turn:
     }
 }
 
+/** What the card says. It scrolls when there is little room, as over the keyboard, so that the buttons below it stay on the screen. */
 @Composable
-private fun Asked(asking: Asking, on: AskActions) {
+private fun ColumnScope.Told(content: @Composable ColumnScope.() -> Unit) =
+    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), Arrangement.spacedBy(20.dp), content = content)
+
+@Composable
+private fun ColumnScope.Asked(asking: Asking, on: AskActions) {
     val look = LocalLook.current
     when (asking) {
         is Asking.Listening -> {
@@ -138,33 +146,35 @@ private fun Asked(asking: Asking, on: AskActions) {
             Pill("Cancel", on::close, Modifier.fillMaxWidth(), Kind.PAGE)
         }
         is Asking.Task -> {
-            Said(asking.text, on::edit)
             val choices = asking.choices
-            when {
-                choices != null -> {
-                    Group(choices.first.question) { for (app in choices.second) Line(app, back = look.glass, onClick = { if (!asking.checking) on.choose(app) }) { Icon(Icons.Next, null, Modifier.size(18.dp), tint = look.soft) } }
-                    Words(if (asking.here) "What the app shows stays on this phone." else if (asking.local) "I work in it on this phone first. Only if Gemini has to take over, Google gets the text on the app’s screens and your About you." else "Gemini works in it. Google gets the text on the app’s screens and your About you.", color = look.soft)
-                }
-                asking.simple -> Words("Is this what you mean? I do it on this phone when you tap Start.", color = look.soft)
-                asking.memory -> Words("I look through what I remember of your screen. It stays on this phone.", color = look.soft)
-                asking.service != null -> Words("I ask ${asking.service}. Gemma reads the answer on this phone." + if (asking.finder) " If no ready look-up fits, Google gets your question with the names taken out, never the answer." else "", color = look.soft)
-                asking.calendar -> Words("I look in your calendar. What it says stays on this phone.", color = look.soft)
-                asking.photos -> Words("I search in Google Photos and leave the results open for you. Google Photos gets the search, and nothing else goes to Google.", color = look.soft)
-                asking.app == null && asking.kept -> Words("This goes back to something I did or answered on your phone, and Gemini doesn’t get that. Add an app’s name to work in it, or ask it as a new question.", color = look.soft)
-                asking.app == null && asking.web -> Words("Gemini searches the web for this. Google gets this question.", color = look.soft)
-                asking.app == null -> Words("I don’t see an app in this. Add its name to work in it, ask Gemini, or search the web. Google then gets this question.", color = look.soft)
-                asking.here -> Words("Gemma does this one. What ${asking.app} shows stays on this phone." +
-                    if (asking.watch) " Agent then watches ${asking.app} while the screen is on." else "", color = look.soft)
-                asking.first -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Words((if (asking.local) "I work in ${asking.app} on this phone first. If I can’t find the way, Gemini takes over" else "Gemini does this one in ${asking.app}. It taps and types for you") + ", and you still place every order. ${if (asking.local) "Google then gets" else "Google gets"}:", color = look.soft)
-                    Group {
-                        Line("What you asked", back = look.glass)
-                        Line("The text on ${asking.app}’s screens", "This can include your address", back = look.glass)
-                        Line("Your About you", back = look.glass)
+            Told {
+                Said(asking.text, on::edit)
+                when {
+                    choices != null -> {
+                        Group(choices.first.question) { for (app in choices.second) Line(app, back = look.glass, onClick = { if (!asking.checking) on.choose(app) }) { Icon(Icons.Next, null, Modifier.size(18.dp), tint = look.soft) } }
+                        Words(if (asking.here) "What the app shows stays on this phone." else if (asking.local) "I work in it on this phone first. Only if Gemini has to take over, Google gets the text on the app’s screens and your About you." else "Gemini works in it. Google gets the text on the app’s screens and your About you.", color = look.soft)
                     }
+                    asking.simple -> Words("Is this what you mean? I do it on this phone when you tap Start.", color = look.soft)
+                    asking.memory -> Words("I look through what I remember of your screen. It stays on this phone.", color = look.soft)
+                    asking.service != null -> Words("I ask ${asking.service}. Gemma reads the answer on this phone." + if (asking.finder) " If no ready look-up fits, Google gets your question with the names taken out, never the answer." else "", color = look.soft)
+                    asking.calendar -> Words("I look in your calendar. What it says stays on this phone.", color = look.soft)
+                    asking.photos -> Words("I search in Google Photos and leave the results open for you. Google Photos gets the search, and nothing else goes to Google.", color = look.soft)
+                    asking.app == null && asking.kept -> Words("This goes back to something I did or answered on your phone, and Gemini doesn’t get that. Add an app’s name to work in it, or ask it as a new question.", color = look.soft)
+                    asking.app == null && asking.web -> Words("Gemini searches the web for this. Google gets this question.", color = look.soft)
+                    asking.app == null -> Words("I don’t see an app in this. Add its name to work in it, ask Gemini, or search the web. Google then gets this question.", color = look.soft)
+                    asking.here -> Words("Gemma does this one. What ${asking.app} shows stays on this phone." +
+                        if (asking.watch) " Agent then watches ${asking.app} while the screen is on." else "", color = look.soft)
+                    asking.first -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Words((if (asking.local) "I work in ${asking.app} on this phone first. If I can’t find the way, Gemini takes over" else "Gemini does this one in ${asking.app}. It taps and types for you") + ", and you still place every order. ${if (asking.local) "Google then gets" else "Google gets"}:", color = look.soft)
+                        Group {
+                            Line("What you asked", back = look.glass)
+                            Line("The text on ${asking.app}’s screens", "This can include your address", back = look.glass)
+                            Line("Your About you", back = look.glass)
+                        }
+                    }
+                    else -> Words((if (asking.local) "I try this on the phone first. Only if Gemini has to take over, Google gets the text" else "Gemini does this one. Google gets the text") + " on ${asking.app}’s screens, which can include your address, and your About you." +
+                        if (asking.watch) " Agent then watches ${asking.app} while the screen is on." else "", color = look.soft)
                 }
-                else -> Words((if (asking.local) "I try this on the phone first. Only if Gemini has to take over, Google gets the text" else "Gemini does this one. Google gets the text") + " on ${asking.app}’s screens, which can include your address, and your About you." +
-                    if (asking.watch) " Agent then watches ${asking.app} while the screen is on." else "", color = look.soft)
             }
             // Neither the phone nor an app does it.
             val general = choices == null && asking.app == null && !asking.simple && !asking.calendar && !asking.memory && asking.service == null
@@ -185,10 +195,12 @@ private fun Asked(asking: Asking, on: AskActions) {
         // Only under a chat, where a field takes its place.
         Asking.Ready -> {}
         is Asking.Trouble -> {
-            if (asking.text.isNotEmpty()) Said(asking.text, on::edit)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Words(asking.title, Type.heading, modifier = Modifier.semantics { heading() })
-                Words(asking.why, color = look.soft)
+            Told {
+                if (asking.text.isNotEmpty()) Said(asking.text, on::edit)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Words(asking.title, Type.heading, modifier = Modifier.semantics { heading() })
+                    Words(asking.why, color = look.soft)
+                }
             }
             Buttons {
                 Pill("Not now", on::close, Modifier.weight(1f), Kind.PAGE)
