@@ -306,15 +306,18 @@ private class Asker(
         val task = asking as? Asking.Task
         if (page?.kind == PageKind.PRIVATE || page == null && image == null) return
         fun update() {
-            if (task == null || !task.page && !task.picture) return
-            asking = if (card.attached || card.selected.value) task.copy(page = card.attached, picture = card.selected.value)
-            else {
+            if (task == null || !task.page && !task.picture && card.manual != true) return
+            asking = if (card.attached || card.selected.value) {
+                request = request.copy(page = true)
+                Asking.Task(task.text, null, page = card.attached, picture = card.selected.value, search = true)
+            } else {
                 request = request.copy(page = false)
                 about(task.text, task.first)
             }
         }
         io.github.andrewhnn.agent.ui.PageChip(page?.label, page?.web == true, page?.kind == PageKind.PHONE, chosen,
-            image.takeIf { task == null || task.page || task.picture }, selected, togglePicture = {
+            // Someone who took it off can still put it back.
+            image.takeIf { task == null || task.page || task.picture || card.manual == false }, selected, togglePicture = {
                 if (task?.checking != true) {
                     card.manual = !selected
                     card.selected.value = !selected

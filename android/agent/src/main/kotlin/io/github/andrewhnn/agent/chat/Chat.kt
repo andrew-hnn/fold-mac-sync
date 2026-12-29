@@ -204,6 +204,8 @@ object Chat {
     private suspend fun route(ctx: Context, talk: Long, text: String, spoken: Boolean, web: Boolean, id: Long, opening: Opening?, onShown: () -> Unit): Request? {
         val turns = withContext(Dispatchers.IO) { turns(ctx, talk) }
         val command = if (web) null else withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }
+        // What comes after it is about that, not about the picture.
+        if (command != null) opening?.leave()
         if (command != null) return if (!spoken && simple(ctx, talk, text, text, command, id)) null else Request(text)
         // "Try again" after a question about the page is that question once more.
         if (opening != null && (opening.attached || opening.pictured) && !web && Refer.again(text))

@@ -3,7 +3,7 @@ package io.github.andrewhnn.agent.ui
 import android.graphics.Bitmap
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,13 +27,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -45,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import io.github.andrewhnn.agent.chat.Turn
 import io.github.andrewhnn.agent.task.Purpose
 import io.github.andrewhnn.agent.task.Work
+import kotlinx.coroutines.launch
 
 /** Where a spoken or typed request stands, before it becomes a task. */
 sealed interface Asking {
@@ -128,8 +136,8 @@ fun ChatCard(turns: List<Turn>, now: Work, asking: Asking, on: AskActions, turn:
 
 /** What the card says. It scrolls when there is little room, as over the keyboard, so that the buttons below it stay on the screen. */
 @Composable
-private fun ColumnScope.Told(content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), Arrangement.spacedBy(20.dp), content = content)
+private fun ColumnScope.Told(scroll: ScrollState = rememberScrollState(), content: @Composable ColumnScope.() -> Unit) =
+    Column(Modifier.weight(1f, fill = false).verticalScroll(scroll), Arrangement.spacedBy(20.dp), content = content)
 
 @Composable
 private fun ColumnScope.Asked(asking: Asking, on: AskActions) {
@@ -153,8 +161,17 @@ private fun ColumnScope.Asked(asking: Asking, on: AskActions) {
         }
         is Asking.Task -> {
             val choices = asking.choices
-            Told {
-                on.PageChip()
+            val scroll = rememberScrollState()
+            val scope = rememberCoroutineScope()
+            // With little room the picture can reach below the edge. It only goes once the user could see all of it.
+            var seen by remember(asking.picture) { mutableStateOf(!asking.picture) }
+            var end by remember { mutableIntStateOf(0) }
+            Told(scroll) {
+                Box(Modifier.onGloballyPositioned {
+                    end = it.size.height
+                    val shown = it.boundsInWindow()
+                    if (shown.height > 0 && shown.bottom >= it.positionInWindow().y + it.size.height - 1) seen = true
+                }) { on.PageChip() }
                 Said(asking.text, on::edit)
                 when {
                     asking.page || asking.picture -> Unit
@@ -187,16 +204,18 @@ private fun ColumnScope.Asked(asking: Asking, on: AskActions) {
             // Neither the phone nor an app does it.
             val general = choices == null && asking.app == null && !asking.simple && !asking.calendar && !asking.memory && asking.service == null
             val ready = !asking.checking && asking.text.isNotBlank()
+            val sends = ready && seen
             // The other way stands above the one that fits best.
             val searches = asking.search && (asking.picked || general && asking.web)
             if (asking.search && !general) Words("A web search gets the words above, and nothing from your phone.", Type.small, look.soft)
             if (asking.page || asking.picture) Pill(if (asking.picture) "Ask with just the question" else "Ask without the page", on::withoutPage, Modifier.fillMaxWidth(), Kind.SOFT, ready)
-            if (searches) { if (general) Pill("Ask without a search", on::askGemini, Modifier.fillMaxWidth(), Kind.SOFT, ready) else if (choices == null) Pill("Start on this phone", on::start, Modifier.fillMaxWidth(), Kind.SOFT, ready) }
-            else if (asking.search) Pill(if (general) "Search the web" else "Search the web instead", on::searchWeb, Modifier.fillMaxWidth(), Kind.SOFT, ready)
+            if (searches) { if (general) Pill("Ask without a search", on::askGemini, Modifier.fillMaxWidth(), Kind.SOFT, sends) else if (choices == null) Pill("Start on this phone", on::start, Modifier.fillMaxWidth(), Kind.SOFT, ready) }
+            else if (asking.search) Pill(if (general) "Search the web" else "Search the web instead", on::searchWeb, Modifier.fillMaxWidth(), Kind.SOFT, sends)
             Buttons {
                 Pill("Cancel", on::close, Modifier.weight(1f), Kind.PAGE)
                 // A tap on an app starts it.
-                if (searches) Pill("Search the web", on::searchWeb, Modifier.weight(1f), enabled = ready)
+                if (!seen) Pill("See the picture", { scope.launch { scroll.animateScrollTo((end - scroll.viewportSize).coerceAtLeast(0)) } }, Modifier.weight(1f))
+                else if (searches) Pill("Search the web", on::searchWeb, Modifier.weight(1f), enabled = ready)
                 else if (choices != null) {} else if (general) Pill("Ask Gemini", on::askGemini, Modifier.weight(1f), enabled = ready && !asking.kept)
                 else Pill(if (asking.checking) "Checking…" else "Start", on::start, Modifier.weight(1f), enabled = !asking.checking)
             }
