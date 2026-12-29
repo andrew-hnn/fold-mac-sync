@@ -12,6 +12,7 @@ import io.github.andrewhnn.agent.page.Opening
 import io.github.andrewhnn.agent.page.Kind
 import io.github.andrewhnn.agent.page.Pages
 import io.github.andrewhnn.agent.page.Route
+import io.github.andrewhnn.agent.page.parts
 import io.github.andrewhnn.agent.Calendar
 import io.github.andrewhnn.agent.Command
 import io.github.andrewhnn.agent.Commands
@@ -216,9 +217,10 @@ object Chat {
                 !web && (way(ctx, text, false) != Way.GEMINI && !message ||
                     Refer.code(text, answered, { TaskService.own(ctx, it) }, { TaskService.calendar(ctx, it) }, { way(ctx, it, false) != Way.GEMINI }) != null)
             }
-            if (!other && !web && (answered.isEmpty() || Pages.explicit(text))) opening.await()
+            fun sees() = Pages.picture(text, opening.page.value != null, opening.manual, follow, answered.isNotEmpty())
+            if (!other && !web && (answered.isEmpty() || Pages.explicit(text))) opening.await(::sees)
             val page = opening.page.value
-            val picture = opening.picture.value != null && Pages.picture(text, page != null, opening.manual, follow, answered.isNotEmpty())
+            val picture = opening.picture.value != null && sees()
             val kind = if (picture) Kind.OPEN else page?.kind
             when (val route = Pages.route(text, kind, opening.attached, opening.consent, answered.isNotEmpty(), web, other, picture)) {
                 Route.USUAL -> Unit
@@ -336,7 +338,13 @@ object Chat {
     private class Attachment(val opening: Opening, val text: Boolean, val picture: Boolean)
     private val pages = ConcurrentHashMap<Long, Attachment>()
     fun usingPicture(id: Long) = pages[id]?.picture == true
-    fun picture(id: Long) = pages[id]?.takeIf { it.picture }?.opening?.picture?.value
+    /** What Gemini gets of the picture, or null once the card has closed. */
+    fun picture(id: Long): List<ByteArray>? {
+        val opening = pages[id]?.takeIf { it.picture }?.opening ?: return null
+        opening.parts?.let { return it }
+        opening.keep(opening.picture.value?.parts() ?: return null)
+        return opening.parts
+    }
     private val held = mutableMapOf<String, Long>()
     private val cleaning = Mutex()
     /** The page question that may take back its note, because no earlier page still waits for its copy. Another one can still hear from agy after it has ended. */

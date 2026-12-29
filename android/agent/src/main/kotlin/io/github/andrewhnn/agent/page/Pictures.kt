@@ -19,7 +19,19 @@ class Screenshots {
         return alone.also { alone = false }
     }
 
-    companion object { const val LOST_MS = 5000L }
+    companion object { const val LOST_MS = 30_000L }
+}
+
+/** A protected screen can come as one black area. One colour alone answers nothing. */
+fun blank(width: Int, height: Int, row: (Int, IntArray) -> Unit): Boolean {
+    val line = IntArray(width)
+    var first: Int? = null
+    for (y in 0 until height) {
+        row(y, line)
+        val colour = first ?: line[0].also { first = it }
+        if (line.any { it != colour }) return false
+    }
+    return true
 }
 
 /** One dated response per visible app. A missing response never counts as permission. */

@@ -36,7 +36,7 @@ class Opening(val talk: Long, val since: Long, val enabled: Boolean) {
     }
 
     private val ready = MutableStateFlow(!enabled)
-    var missing = "This app didn’t give Agent any text."
+    var missing = "This app didn’t give Agent any text or picture."
     @Volatile var closed = false
         private set
     val chosen = MutableStateFlow(false)
@@ -54,10 +54,20 @@ class Opening(val talk: Long, val since: Long, val enabled: Boolean) {
         publish()
     }
 
-    suspend fun await() {
+    /** What Gemini gets of [picture], ready before it starts. It goes with the card too. */
+    @Volatile var parts: List<ByteArray>? = null
+        private set
+
+    fun keep(value: List<ByteArray>) {
+        parts = value
+        if (closed) parts = null
+    }
+
+    /** [picture] says whether the question needs the picture, once the text is there. */
+    suspend fun await(picture: () -> Boolean) {
         withTimeoutOrNull(1500) {
             ready.first { it }
-            settled.first { it }
+            if (picture()) settled.first { it }
         }
     }
 
@@ -65,6 +75,7 @@ class Opening(val talk: Long, val since: Long, val enabled: Boolean) {
         closed = true
         pending = null
         picture.value = null
+        parts = null
         settled.value = true
         page.value = null
         ready.value = true

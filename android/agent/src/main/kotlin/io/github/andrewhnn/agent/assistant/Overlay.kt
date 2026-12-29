@@ -36,6 +36,7 @@ import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.page.Page
 import io.github.andrewhnn.agent.page.Opening
 import io.github.andrewhnn.agent.page.Screenshots
+import io.github.andrewhnn.agent.page.useful
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -173,7 +174,12 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {
         val alone = screenshots.received()
-        if (reads(opening)) opening.screenshot(screenshot.takeIf { alone })
+        val current = opening
+        if (!reads(current)) return
+        assist.launch {
+            val picture = withContext(Dispatchers.Default) { runCatching { screenshot?.takeIf { alone }?.useful() }.getOrNull() }
+            if (reads(current)) current.screenshot(picture)
+        }
     }
 
     override fun onHandleAssist(state: AssistState) {
@@ -244,6 +250,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         if (!requested) opening.screenshot(null)
         if (!on) opening.missing = "Turn on “Use what’s on the screen” in Agent’s Setup."
         else if (blocked) opening.missing = "Turn on “Use text from screen” in Android’s assistant settings."
+        else if (!requested) opening.missing = "This app didn’t give Agent any text. For a picture, turn on “Use screenshot” in Android’s assistant settings."
         Front.card = true
         // Someone else could be holding a locked phone.
         if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return close()

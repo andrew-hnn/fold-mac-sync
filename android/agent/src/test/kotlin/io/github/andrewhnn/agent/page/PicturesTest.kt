@@ -45,6 +45,23 @@ class PicturesTest {
         assertTrue(Pages.picture("Explain this", true, manual = true, answered = true))
     }
 
+    @Test fun oneColour() {
+        assertTrue(blank(4, 3) { _, line -> line.fill(-16777216) })
+        assertFalse(blank(4, 3) { y, line -> line.fill(-16777216); if (y == 2) line[3] = -1 })
+        assertFalse(blank(4, 3) { y, line -> line.fill(y) })
+    }
+
+    /** The parts go with the card, also when they are ready only after it closed. */
+    @Test fun partsGoWithTheCard() {
+        val card = Opening(1, 0, true)
+        card.keep(listOf(byteArrayOf(1)))
+        assertEquals(1, card.parts?.size)
+        card.close()
+        assertNull(card.parts)
+        card.keep(listOf(byteArrayOf(1)))
+        assertNull(card.parts)
+    }
+
     @Test fun visibleApps() {
         fun alone(page: Page?) = Windows().apply { read(0, 1, page) }.allowed
         fun beside(page: Page?) = Windows().apply {

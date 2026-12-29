@@ -17,7 +17,6 @@ import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.page.Kind
 import io.github.andrewhnn.agent.page.SeeScreen
 import io.github.andrewhnn.agent.page.TOO_LARGE
-import io.github.andrewhnn.agent.page.parts
 import io.github.andrewhnn.agent.task.McpServer
 import io.github.andrewhnn.agent.chat.Stream
 import io.github.andrewhnn.agent.suggest.Aside
@@ -151,7 +150,7 @@ class AgyService : Service() {
         val picture = Chat.usingPicture(turn)
         val includeText = if (picture) Chat.page(turn)?.kind == Kind.OPEN else page && !Chat.marked(conversation)
         val part = if (includeText) {
-            val reading = Chat.page(turn)?.gemini(question) ?: return Chat.ended(this, turn, null, null, CLOSED)
+            val reading = Chat.page(turn)?.gemini(question, picture) ?: return Chat.ended(this, turn, null, null, CLOSED)
             if (reading.empty) return Chat.ended(this, turn, null, null, "The first line is too long to read.")
             reading
         } else null
@@ -165,7 +164,7 @@ class AgyService : Service() {
         }
         if (!page) say("Answer: ${stream.text}")
         if (stopped) return
-        Chat.ended(this, turn, stream.text.takeIf { it.isNotBlank() }?.let { part?.answer(it) ?: it }, stream.conversation, trouble, stream.searched)
+        Chat.ended(this, turn, stream.text.takeIf { it.isNotBlank() && trouble != BLIND }?.let { part?.answer(it) ?: it }, stream.conversation, trouble, stream.searched)
     }
 
     /** One run of agy, without the phone tools. Returns what it wrote, and what went wrong or null. */
@@ -183,16 +182,15 @@ class AgyService : Service() {
                 val changed = stream.read(it)
                 if (pageTurn != null) stream.conversation?.let { id -> Chat.mark(this, pageTurn, id) }
                 else if (TOOL in it) say("Tool: ${it.substringAfter(TOOL).take(40)}")
-                if (changed) wrote(stream)
+                if (changed && looked) wrote(stream)
             }) { started = true; process = it; if (stopped) it.destroy() }
             try {
                 val answer = if (pageTurn != null && Chat.usingPicture(pageTurn)) {
-                    val images = checkNotNull(Chat.picture(pageTurn)) { CLOSED }.parts()
+                    checkNotNull(Chat.picture(pageTurn)) { CLOSED }
                     looked = false
                     val screen = SeeScreen {
-                        check(!stopped && Chat.picture(pageTurn) != null) { CLOSED }
-                        looked = true
-                        images
+                        check(!stopped) { CLOSED }
+                        checkNotNull(Chat.picture(pageTurn)) { CLOSED }.also { looked = true }
                     }
                     McpServer(screen).use {
                         Agy.offering(this, it.url, it.token) {
@@ -208,7 +206,7 @@ class AgyService : Service() {
         if (pageTurn == null) say("Ended after ${r.ms} ms, exit ${r.code}, stopped $stopped, conversation ${stream.conversation}, searched ${stream.searched}, error ${stream.error}. ${r.err.take(500)}")
         val whole = stream.text.isNotBlank() && stream.error == null && r.code == 0
         val trouble = when {
-            whole && !looked -> "Gemini answered without looking at the picture."
+            whole && !looked -> BLIND
             whole -> null
             stream.text.isBlank() && !Agy.signedIn(this) -> SIGNED_OUT
             r.code == -1 -> "Gemini took longer than 5 minutes."
@@ -250,6 +248,8 @@ class AgyService : Service() {
         private const val CONVERSATION = "conversation"
         /** What a question gets for an answer when nobody is signed in. */
         const val SIGNED_OUT = "Sign in to Gemini first."
+        /** Its answer isn't shown: it can only be a guess. */
+        const val BLIND = "Gemini didn’t look at the picture. Ask again."
         const val CLOSED = "The page has closed."
         /** What a question about the page may show of a failure. Any other message could hold something of the page. */
         val PLAIN = setOf(SIGNED_OUT, FULL, CLOSED, TOO_LARGE)

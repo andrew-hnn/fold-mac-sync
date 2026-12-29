@@ -6,6 +6,12 @@ import kotlin.math.roundToInt
 
 const val TOO_LARGE = "The picture is too large."
 
+/** Null for a picture that shows nothing. */
+fun Bitmap.useful(): Bitmap? {
+    val source = if (config == Bitmap.Config.HARDWARE) copy(Bitmap.Config.ARGB_8888, false) ?: return null else this
+    return takeUnless { blank(width, height) { y, line -> source.getPixels(line, 0, width, 0, y, width, 1) } }
+}
+
 /** A detailed photo can need more than sixteen parts. Try the whole picture a little smaller. */
 fun Bitmap.parts(): List<ByteArray> {
     val source = if (config == Bitmap.Config.HARDWARE) checkNotNull(copy(Bitmap.Config.ARGB_8888, false)) else this
