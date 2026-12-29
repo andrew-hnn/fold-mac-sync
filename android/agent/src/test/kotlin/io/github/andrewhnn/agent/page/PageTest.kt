@@ -75,6 +75,14 @@ class PageTest {
         for (it in listOf("Can you read this?", "Please summarize this")) assertTrue(it, Pages.asks(it))
     }
 
+    /** An app or a page can show another site inside it. */
+    @Test fun sitesInside() {
+        fun page(vararg sites: String) = Page.read("example", "Example", listOf("Text"), "https://news.example.org", sites = sites.toSet())!!.kind
+        assertEquals(Kind.OPEN, page("news.example.org", "video.example.com"))
+        assertEquals(Kind.PHONE, page("news.example.org", "mail.google.com"))
+        assertEquals(Kind.PRIVATE, page("mail.google.com", "secure.chase.com"))
+    }
+
     @Test fun personal() {
         assertEquals(Kind.OPEN, news.kind)
         assertEquals(Kind.PHONE, Page.read("com.google.android.gm", "Gmail", listOf("Inbox"))!!.kind)

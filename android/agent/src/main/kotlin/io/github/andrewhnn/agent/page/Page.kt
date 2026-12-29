@@ -24,17 +24,19 @@ class Page private constructor(val app: String, val label: String, val address: 
         /** Whether a field with this hint or name asks who signs in. An email field can be for a newsletter. */
         fun account(field: String) = username.containsMatchIn(plain(field).trim())
 
-        fun read(app: String, label: String, lines: List<String>, address: String = "", title: String = "", personal: Boolean = false, browser: Boolean = false, secret: Boolean = false, account: Boolean = false): Page? {
+        fun read(app: String, label: String, lines: List<String>, address: String = "", title: String = "", personal: Boolean = false, browser: Boolean = false, secret: Boolean = false, account: Boolean = false, sites: Set<String> = emptySet()): Page? {
             if (app.isBlank() || Private.system(app) || lines.none { it.isNotBlank() }) return null
             val uri = runCatching { URI(if ("://" in address) address else "https://$address") }.getOrNull()
             val host = uri?.host.orEmpty().lowercase().trimEnd('.')
-            if (secret || Private.app(app, label) || Private.app("", host) || money.containsMatchIn(host) || lines.any { balance.matches(plain(it)) } || Private.picture(listOf(address, title) + lines) || login.containsMatchIn(plain(title)) ||
+            // The strictest site decides for all the text.
+            val hosts = sites.map { it.substringAfter("://").substringBefore('/').substringBefore(':').lowercase().trimEnd('.') } + host
+            if (secret || Private.app(app, label) || hosts.any { Private.app("", it) || money.containsMatchIn(it) } || lines.any { balance.matches(plain(it)) } || Private.picture(listOf(address, title) + lines) || login.containsMatchIn(plain(title)) ||
                 // Most sites have a "Sign in" button. A page to sign in or enter a code has little else.
                 lines.size <= SHORT && lines.any { Guard.check(it, true) } || lines.any { if (account) login.containsMatchIn(plain(it)) else lines.size <= SHORT && login.matches(plain(it)) })
                 return Page("", label, "", "", emptyList(), Kind.PRIVATE, false)
             val web = browser || address.isNotBlank() || Regex("chrome|browser|firefox|brave|sbrowser|edge|opera").containsMatchIn(app.lowercase())
             val phone = personal || personalApp.containsMatchIn(app.lowercase()) || personalApp.containsMatchIn(plain(label)) || web && host.isEmpty() ||
-                personalSite.containsMatchIn(host) || inbox.containsMatchIn(uri?.path.orEmpty().lowercase()) ||
+                hosts.any { personalSite.containsMatchIn(it) } || inbox.containsMatchIn(uri?.path.orEmpty().lowercase()) ||
                 // A mail site can keep the folder behind the # or the ?.
                 inbox.containsMatchIn("/" + uri?.fragment.orEmpty().lowercase().substringBefore('?')) || folder.containsMatchIn(uri?.query.orEmpty().lowercase()) ||
                 web && lines.any { mailbox.matches(plain(it).trim()) }

@@ -37,6 +37,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.github.andrewhnn.agent.ui.LocalBlurred
@@ -156,7 +157,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
     private var opening = Opening(0, 0, false)
     private val assist = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var fallback: AssistState? = null
-    private var received = 0
+    private val received = mutableSetOf<Int>()
     private var focused = false
 
     private fun reads(current: Opening) = current === opening && !current.closed && AssistantService.screen(context) && !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
@@ -166,11 +167,18 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         if (!current.enabled || !reads(current)) return
         assist.launch {
             // One for the last card can still arrive, and must not take the place of the one for this card.
-            if (withContext(Dispatchers.IO) { runCatching { state.stale(current.since) }.getOrDefault(true) } || focused || !reads(current)) return@launch
-            received++
-            if (state.index == 0) fallback = state
-            val front = if (state.isFocused) state else if (received == state.count) fallback else null
-            if (front == null) return@launch
+            val stale = withContext(Dispatchers.IO) { runCatching { state.stale(current.since) }.getOrNull() }
+            if (stale == true || focused || !reads(current)) return@launch
+            received += state.index
+            val empty = stale == null
+            if (!empty && state.index < (fallback?.index ?: Int.MAX_VALUE)) fallback = state
+            val front = if (state.isFocused && !empty) state else {
+                if (received.size < state.count) return@launch
+                // An empty one can be for the last card. Leave the one in front time to arrive.
+                delay(300)
+                if (focused || !reads(current)) return@launch
+                fallback ?: return@launch
+            }
             focused = true
             fallback = null
             val result = withContext(Dispatchers.IO) { runCatching { front.read(context) }.getOrDefault(null to false) }
@@ -193,7 +201,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         forget()
-        received = 0
+        received.clear()
         focused = false
         runCatching { AssistantService.disabled(context, userDisabledShowContext) }
         val on = AssistantService.screen(context)

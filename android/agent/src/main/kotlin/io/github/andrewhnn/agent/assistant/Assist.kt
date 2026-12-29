@@ -10,8 +10,8 @@ import io.github.andrewhnn.agent.page.Page
 import io.github.andrewhnn.agent.recall.Private
 import io.github.andrewhnn.agent.task.Guard
 
-/** Whether it was taken before the last card closed, or is empty, which can be a late one too. Asking can wait for the other app too. */
-internal fun AssistState.stale(since: Long) = assistStructure?.let { it.acquisitionStartTime in 1L until since } != false
+/** Whether it was taken before the last card closed. Null when it's empty, which can be a late one too. Asking can wait for the other app too. */
+internal fun AssistState.stale(since: Long) = assistStructure?.let { it.acquisitionStartTime in 1L until since }
 
 /** Even asking how many windows there are can wait for the other app. */
 internal fun AssistState.read(ctx: Context): Pair<Page?, Boolean> {
@@ -32,7 +32,9 @@ internal fun AssistState.read(ctx: Context): Pair<Page?, Boolean> {
     var account = false
     var heading: String? = null
     val lines = mutableListOf<String>()
-    fun visit(node: ViewNode, parents: Set<String>) {
+    // An app can show a page of another site inside its own.
+    val sites = mutableSetOf<String>()
+    fun visit(node: ViewNode, parents: Set<String>, outer: String?) {
         if (node.visibility != View.VISIBLE || node.alpha <= 0f) return
         val type = node.inputType and (InputType.TYPE_MASK_CLASS or InputType.TYPE_MASK_VARIATION)
         if (type in passwords || node.autofillHints?.any { it.contains("password", true) } == true ||
@@ -43,16 +45,17 @@ internal fun AssistState.read(ctx: Context): Pair<Page?, Boolean> {
         if (node.autofillHints?.any { it.contains("username", true) } == true || Page.account(node.hint.orEmpty()) ||
             node.htmlInfo?.attributes?.any { it.first?.lowercase() in setOf("name", "id", "autocomplete", "placeholder") && Page.account(it.second.orEmpty()) } == true) account = true
         if (Guard.check(node.hint.orEmpty(), true)) secret = true
+        val site = node.webDomain?.takeIf { it.isNotBlank() } ?: outer
         if (address.isBlank()) node.webDomain?.let { address = (node.webScheme ?: "https") + "://" + it }
         val own = listOfNotNull(node.text, node.contentDescription).flatMap { it.lines() }.map { it.trim() }.filter { it.isNotBlank() }.toSet()
         if (heading == null && node.htmlInfo?.tag.equals("h1", ignoreCase = true)) heading = own.firstOrNull()
-        lines.addAll(own - parents)
+        if (lines.addAll(own - parents) && site != null) sites += site
         val seen = if (own.isEmpty()) parents else parents + own
-        repeat(node.childCount) { visit(node.getChildAt(it), seen) }
+        repeat(node.childCount) { visit(node.getChildAt(it), seen, site) }
     }
-    windows.forEach { visit(it.rootViewNode, emptySet()) }
+    windows.forEach { visit(it.rootViewNode, emptySet(), null) }
     val title = heading ?: windows.firstOrNull()?.title?.toString().orEmpty()
-    return Page.read(app, label, lines, address, title, Actions.personal(ctx, app), Actions.browser(ctx, app), secret, account) to false
+    return Page.read(app, label, lines, address, title, Actions.personal(ctx, app), Actions.browser(ctx, app), secret, account, sites) to false
 }
 
 private val passwords = setOf(
