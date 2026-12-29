@@ -434,31 +434,39 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
                 if (now != before || left <= 0) return now
                 // A video changes the screen all the time. Without a field there is no hurry.
                 Thread.sleep(minOf(left, if (now.isEmpty()) 400L else 120L))
-                synchronized(events) { if (events.count == count) (events as Object).wait((end - SystemClock.uptimeMillis()).coerceIn(1, if (now.isEmpty()) ms.toLong().coerceAtLeast(1) else CURSOR_MS)) }
+                synchronized(events) { if (events.count == count) (events as Object).wait((end - SystemClock.uptimeMillis()).coerceIn(1, if (now.isNotEmpty()) CURSOR_MS else if (keyboard()) SOON_MS else ms.toLong().coerceAtLeast(1))) }
             }
         } catch (e: Exception) { error("The field can't be read: $e") }
     }
 
     /** The field with the cursor, on the real screen and with the keyboard up. */
     private fun focused(): AccessibilityNodeInfo? {
-        if (windows(HiddenScreen.REAL).none { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }) return null
-        fun find() = automation.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.refresh() && it.isFocused }
-        // Android remembers which field had the cursor until the app says that another one has it, and a browser can be seconds late with that.
-        val field = (find() ?: if (Build.VERSION.SDK_INT >= 34) { automation.clearCache(); find() } else null)?.takeIf { it.isVisibleToUser && writes(it) } ?: return null
+        if (!keyboard()) return null
+        fun find() = automation.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.refresh() && it.isFocused && it.isVisibleToUser && writes(it) }
+        // Android remembers what had the focus until the app says that something else has it. A browser can be seconds late with that, or say
+        // nothing while no accessibility service is on. Then it is still the web page as a whole, which stays focused around its fields.
+        val field = find() ?: (if (Build.VERSION.SDK_INT >= 34) { automation.clearCache(); find() } else null) ?: return null
         val window = field.window ?: return null
         // In an app that fills only the middle of a wide screen, fields can be somewhere else than they say.
         val inside = Rect().also(window::getBoundsInScreen).contains(bounds(field))
         return field.takeIf { inside && window.displayId == HiddenScreen.REAL && window.type == AccessibilityWindowInfo.TYPE_APPLICATION }
     }
 
+    private fun keyboard() = windows(HiddenScreen.REAL).any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+
+    /** What a field is called. Chrome puts that into the two newer places on Android 16 and later, and leaves the hint empty. */
+    private fun called(n: AccessibilityNodeInfo): String {
+        val newer = if (Build.VERSION.SDK_INT >= 36) n.labeledByList.map { it.text } + n.supplementalDescription else emptyList()
+        return (listOf(n.hintText, n.contentDescription, n.labeledBy?.text, n.text.takeIf { n.isShowingHintText }) + newer).filterNot { it.isNullOrBlank() }.map { it.toString() }.distinct().joinToString(" ")
+    }
+
     private fun content(n: AccessibilityNodeInfo) = if (n.isShowingHintText) "" else n.text?.toString().orEmpty().trim()
 
     private fun spot(n: AccessibilityNodeInfo): Spot {
         val b = bounds(n)
-        val said = listOfNotNull(n.hintText, n.contentDescription, n.labeledBy?.text, n.text.takeIf { n.isShowingHintText }).joinToString(" ")
         val keys = windows(HiddenScreen.REAL).firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }?.let { w -> Rect().also(w::getBoundsInScreen).top } ?: 0
         // Its hash code is made of the window and the place in the app that it stands for.
-        return Spot(n.packageName?.toString().orEmpty(), n.viewIdResourceName?.substringAfter('/').orEmpty(), said, b.left, b.top, b.right, b.bottom, if (n.isPassword) 0 else content(n).length, n.isPassword, n.inputType, n.hashCode(), keys)
+        return Spot(n.packageName?.toString().orEmpty(), n.viewIdResourceName?.substringAfter('/').orEmpty(), called(n), b.left, b.top, b.right, b.bottom, if (n.isPassword) 0 else content(n).length, n.isPassword, n.inputType, n.hashCode(), keys)
     }
 
     /** What the app made of the text that [fill] put in last. */
@@ -477,6 +485,18 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
 
     override fun replace(app: String, was: String, text: String): Int = try {
+        val end = SystemClock.uptimeMillis() + BACK_MS
+        var done = swap(app, was, text)
+        // Android leaves out windows that another one covers, and Agent's card has only just let go of the screen.
+        while (done == 3 && SystemClock.uptimeMillis() < end) {
+            Thread.sleep(150)
+            if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            done = swap(app, was, text)
+        }
+        done
+    } catch (e: Exception) { error("Typing failed: $e") }
+
+    private fun swap(app: String, was: String, text: String): Int {
         var pages = false
         /** All fields that hold [was], and whether they are part of a web page. */
         fun fields(n: AccessibilityNodeInfo, web: Boolean): List<Pair<AccessibilityNodeInfo, Boolean>> {
@@ -489,7 +509,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         val (field, web) = found.singleOrNull() ?: (null to found.any { it.second })
         val all = field?.let { Picks.swap(it.text.toString(), was, text) }
         fun same(a: String, b: String) = a.replace(SPACES, " ").trim() == b.replace(SPACES, " ").trim()
-        when {
+        return when {
             // The same words can stand in a browser's address bar while its page is hidden, so the field must have the cursor.
             !pages && found.none { it.first.isFocused } -> 3
             found.isNotEmpty() && !web -> 2
@@ -498,7 +518,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             set(field, all) && (1..10).any { Thread.sleep(100); field.refresh() && same(field.text?.toString().orEmpty(), all) } -> 1
             else -> 0
         }
-    } catch (e: Exception) { error("Typing failed: $e") }
+    }
 
     /** [letters] is how much visible text the web page has, or null without one. [view] is where it is on the screen. [less]: a part of it was left out. */
     private class Near { var letters: Int? = null; var view = Rect(); var less = false }
@@ -655,6 +675,10 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         const val IME_HIDE = 2
         /** An event can come before the page says so itself. So while there is a field, it is looked at this often anyway. */
         const val CURSOR_MS = 250L
+        /** With the keyboard up, a field can get the cursor without any word from its app. */
+        const val SOON_MS = 800L
+        /** How long an app may take to come back from behind Agent's card. */
+        const val BACK_MS = 1_500L
         val SPACES = Regex("[\\s\u00a0]+")
         /** Only [field] waits for these. They don't mean that the page has changed. */
         const val FIELD_EVENTS = AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED
