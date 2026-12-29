@@ -8,29 +8,41 @@ import io.github.andrewhnn.agent.task.Past
  */
 object Web {
     /** Whether the user says themself that [text] is to be searched for: "search the web for ...", "tìm trên mạng ...". */
-    fun asked(text: String): Boolean = Past.plain(text).trimEnd('?', '.', '!', ' ').let { said -> ASKED.any { it.containsMatchIn(said) } }
+    fun asked(text: String): Boolean = Past.plain(text).trimEnd('?', '.', '!', ' ').let { said -> !NOT_ASKED.containsMatchIn(said) && ASKED.any { it.containsMatchIn(said) } }
 
     /** Whether the answer to [text] changes from day to day, so that only a search knows it: news, the weather, prices, opening hours and results. */
     fun needs(text: String): Boolean {
         val said = Past.plain(text).trimEnd('?', '.', '!', ' ')
-        return !TIMELESS.containsMatchIn(said) && CHANGES.any { it.containsMatchIn(said) }
+        return !MAKES.containsMatchIn(said) && (!TIMELESS.containsMatchIn(said) || FRESH.containsMatchIn(said)) && CHANGES.any { it.containsMatchIn(said) }
     }
+
+    /** Whether [text], such as "and in Đà Lạt?", goes on with [before], which was searched for. It names only what is different, so the kind of question is that of the last one. */
+    fun goesOn(text: String, before: Turn?): Boolean = before != null && before.work == null && (before.web || before.searched) && Refer.leans(text) && !TALK.containsMatchIn(Past.plain(text))
+    private val TALK = Past.words("why|explain|write|rewrite|translate|shorter|longer|simpler|summari[sz]e|thanks?|thank you|tại sao|vì sao|giải thích|viết|dịch|tóm tắt|ngắn hơn|cảm ơn|cám ơn")
 
     private const val POLITE = "^(?:(?:please|can you|could you|hey|ok|hãy|làm ơn|giúp (?:tôi|mình|em|anh)|nhờ bạn|bạn) )*"
     private const val PRODUCT = "maps?|play|photos?|drive|calendar|docs|sheets|home|pay|wallet|keep|translate|chrome|meet|chat|lens|lịch|ảnh|dịch|bản đồ"
     private val ASKED = listOf(
         Regex("$POLITE(?:do a )?(?:web|internet|google|online) search(?: |$)"),
         Regex("$POLITE(?:search|browse|check|look (?:on|in|through))(?: (?:on|in|through))? (?:the )?(?:web|internet)(?: (?:for|about|to see|if|whether|what|when|where|who|which|how|why)(?: |$)|$)"),
-        Regex("$POLITE(?:search|look|find|check|browse)(?: \\S+)* (?:online|on the (?:web|internet))$"),
+        Regex("$POLITE(?:search|look|find|check|browse)(?: \\S+)* (?:online|on (?:google|the (?:web|internet)))$"),
         Regex("$POLITE(?:search|look|check) online(?: |$)"),
-        Regex("${POLITE}google (?:for|the|how|what|whether|if|who|when|where|why|which|some)(?: |$)"),
+        Regex("${POLITE}google (?!(?:$PRODUCT|is|has|was|does|did|can|will|accounts?|one|assistant|authenticator|app)(?!\\p{L}))\\S"),
+        Regex("$POLITE(?:search|check|ask)(?: (?:on|in|with))? google(?! (?:$PRODUCT)(?!\\p{L}))(?: |$)"),
         Regex("$POLITE(?:lên )(?:mạng|web|internet|google) (?:để )?(?:tìm|tra|xem|coi|kiểm tra|search)(?: |$)"),
         Regex("$POLITE(?:tìm|tra|xem|coi|search|kiểm tra)(?: \\S+)* (?:trên|qua) (?:mạng(?! xã hội)|web|internet|google(?! (?:$PRODUCT)(?!\\p{L})))(?!\\p{L})"),
         Regex("$POLITE(?:tra|search) (?:mạng|web|google)(?! (?:$PRODUCT)(?!\\p{L}))(?: |$)"),
     )
 
-    /** To write, translate or explain something needs no search, also when it is about the weather. */
-    private val TIMELESS = Regex("$POLITE(?:write|draft|compose|rewrite|translate|explain|define|summari[sz]e|imagine|why (?:is|are|do|does)|how (?:do|does) (?!.*\\bcosts?$)|viết|soạn|dịch|giải thích|định nghĩa|tóm tắt|tại sao|vì sao)(?!\\p{L})|(?: là gì| nghĩa là gì|what does .+ mean)$")
+    /** Someone else is online, or something was bought there. */
+    private val NOT_ASKED = Regex("(?<!\\p{L})(?:is|are|was|were|be|go|goes|went|stay|still|back|appear|appears) online$|(?<!\\p{L})(?:buy|bought|sell|sold|order|ordered|met|meet)(?!\\p{L}).* online$|(?<!\\p{L})(?:mua|bán|đặt|quen|gặp|học|làm) (?:\\S+ )?(?:trên|qua) (?:mạng|web|internet)")
+
+    /** To write or translate something needs no search, also when it is about the weather. */
+    private val MAKES = Regex("$POLITE(?:write|draft|compose|rewrite|translate|imagine|viết|soạn|dịch)(?!\\p{L})")
+    /** What only the news of the day explains. */
+    private val FRESH = Past.words("today(?:'s)?|tonight|yesterday|latest|right now|this week|hôm nay|hôm qua|bây giờ|hiện nay|tuần này|mới nhất")
+    /** Nor does something that is explained the same way every day. */
+    private val TIMELESS = Regex("$POLITE(?:explain|define|summari[sz]e|why (?:is|are|do|does)|how (?:do|does) (?!.*\\bcosts?$)|giải thích|định nghĩa|tóm tắt|tại sao|vì sao)(?!\\p{L})|(?: là gì| nghĩa là gì|what does .+ mean)$")
 
     private const val DAY = "now|right now|today|tonight|tomorrow|this (?:morning|afternoon|evening|week|weekend)|(?:on )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?"
     private val CHANGES = listOf(

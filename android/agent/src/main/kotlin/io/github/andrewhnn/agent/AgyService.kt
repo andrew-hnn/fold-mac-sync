@@ -144,7 +144,7 @@ class AgyService : Service() {
         val (stream, trouble) = gemini(Chat.prompt(question, conversation, web), conversation) {
             if (it.looking) say("Looking something up after ${SystemClock.elapsedRealtime() - t0} ms")
             else if (first && it.text.isNotEmpty()) { first = false; say("First words after ${SystemClock.elapsedRealtime() - t0} ms") }
-            Chat.wrote(turn, it.text, it.looking)
+            Chat.wrote(turn, it.text, it.looking, it.searched)
         }
         say("Answer: ${stream.text}")
         if (stopped) return

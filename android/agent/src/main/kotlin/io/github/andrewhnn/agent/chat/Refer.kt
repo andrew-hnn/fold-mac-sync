@@ -150,10 +150,12 @@ object Refer {
 
     /**
      * Whether [text] goes back to a private answer when it comes right after one. It is wider than [leans]: "how long will that take?", and a question that names nothing, such as "who's coming?".
-     * One too many only means that Agent asks for a whole question.
+     * One too many only means that Agent asks for a whole question. "Will it rain" and "how much is gold" are whole.
      */
-    fun back(text: String): Boolean = leans(text) || THAT.containsMatchIn(plain(text)) || OPENS.containsMatchIn(plain(text)) && terms(text).map { it.lowercase() }.count { it.length > 1 && it !in LITTLE } <= 1
+    fun back(text: String): Boolean = leans(text) || THAT.containsMatchIn(RAIN.replace(plain(text), " ")) || !(Web.needs(text) && !THE.containsMatchIn(plain(text))) && OPENS.containsMatchIn(plain(text)) && terms(text).map { it.lowercase() }.count { it.length > 1 && it !in LITTLE } <= 1
     private val THAT = words("it|that|this|đó|này|ấy|đấy")
+    private val RAIN = words("(?:will|is|does|did) it (?:be |going to )?(?:rain|raining|snow|snowing|sunny)")
+    private val THE = words("the")
     private val OPENS = Regex("^(?:who|whom|whose|when|where|which|how (?:long|far|many|much)|what time|ai|khi nào|bao giờ|mấy giờ|ở đâu|bao lâu|bao xa|bao nhiêu)(?!\\p{L})")
 
     /** [request], which Gemma made of [text] after the private answer [last]. Gemma often leaves "how long does it last?" as it is, so code decides that Gemini doesn't get it. */
@@ -161,6 +163,17 @@ object Refer {
 
     /** Whether [text] can be about the [last] answer although nothing in it points back, such as "who's coming?" after a look at the calendar. */
     fun near(text: String, last: Work) = terms(text).size <= 4 || echoes(text, last)
+    /**
+     * Whether [text] goes back to a [private] answer further up, although Gemini gave the last one: "when does that clinic close?". It points at something, and names what only
+     * the private answer had. What Gemini or the user said since is known there.
+     */
+    fun further(text: String, turns: List<Turn>, private: (Work) -> Boolean): Boolean {
+        if (!leans(text) && !THAT.containsMatchIn(RAIN.replace(plain(text), " "))) return false
+        val open = turns.filter { it.work == null }.flatMap { terms("${it.asked} ${it.text}") }.map { it.lowercase() }.toSet()
+        val rest = terms(text).filter { it.lowercase() !in open }.joinToString(" ")
+        return turns.takeLast(20).any { t -> t.work != null && echoes(rest, t.work) && private(t.work) }
+    }
+
     /** Whether [text] has a word that the user can only have from the [last] answer. */
     fun echoes(text: String, last: Work): Boolean {
         fun words(s: String) = terms(s).map { it.lowercase() }.filter { it.length > 2 && it !in LITTLE }.toSet()

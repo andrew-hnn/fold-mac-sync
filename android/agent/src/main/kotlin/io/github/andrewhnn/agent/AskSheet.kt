@@ -199,12 +199,17 @@ private class Asker(
         asking = about(text, first = !prefs.getBoolean("explained", false))
     }
 
-    private fun about(text: String, first: Boolean) = Asking.Task(text, app(text), Watch.asked(text), first, here = request.local || TaskService.here(ctx, text), local = Gemma.npuReady(ctx),
-        calendar = TaskService.calendar(ctx, text), photos = TaskService.photos(ctx, text), memory = TaskService.memory(ctx, text), choices = TaskService.choices(ctx, text),
+    private fun about(text: String, first: Boolean): Asking.Task {
+        // Someone who picked a search doesn't want an app's own way. Only what is private keeps its way beside it.
+        val picked = request.web || Web.asked(text)
+        val app = !picked || Chat.personal(ctx, text)
+        return Asking.Task(text, if (app) app(text) else null, app && Watch.asked(text), first, here = request.local || TaskService.here(ctx, text), local = Gemma.npuReady(ctx),
+        calendar = TaskService.calendar(ctx, text), photos = TaskService.photos(ctx, text), memory = TaskService.memory(ctx, text), choices = if (app) TaskService.choices(ctx, text) else null,
         service = TaskService.services(ctx, text).takeIf { it.isNotEmpty() }?.joinToString(" and ") { it.name }, finder = !request.local && TaskService.services(ctx, text).any { it.gemini },
-        search = !request.phone && !request.local && !simple(text), web = request.web || Web.asked(text) || Web.needs(text), simple = simple(text), kept = request.phone)
+        search = !request.phone && !request.local && !simple(text), web = picked || Web.needs(text), picked = picked, simple = simple(text), kept = request.phone)
+    }
 
-    private fun simple(text: String) = !request.web && text != refused && (command(text) ?: Commands.match(text, Actions.apps(ctx))) != null
+    private fun simple(text: String) = !request.web && !Web.asked(text) && text != refused && (command(text) ?: Commands.match(text, Actions.apps(ctx))) != null
 
     /** The user chose [app] for a request that names none. */
     override fun choose(app: String) {
@@ -238,7 +243,7 @@ private class Asker(
             val text = now.text.trim()
             // A correction can have made it a simple command.
             // One that the phone didn't take directly came back here, and goes through Settings now.
-            (if (request.web) null else command(text) ?: withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) })?.takeIf { it !is Command.Set || text != refused }?.let { return@run act(text, it) }
+            (if (now.picked) null else command(text) ?: withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) })?.takeIf { it !is Command.Set || text != refused }?.let { return@run act(text, it) }
             if (now.memory) return@run begin(text)
             if (now.service != null) return@run if (Gemma.npuReady(ctx)) begin(text) else trouble(text, Missing.PERSON, "I can’t do this one yet", "Gemma reads what ${now.service} says, and it isn’t installed for this phone’s chip.", "Try again")
             if (now.calendar || Plan.saysRide(text) && Agenda.event(text)) {

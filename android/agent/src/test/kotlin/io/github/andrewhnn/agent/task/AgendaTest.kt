@@ -14,7 +14,7 @@ class AgendaTest {
 
     @Test fun knowsAQuestionForTheCalendar() {
         for (goal in listOf("What's on my calendar today?", "Lịch hôm nay của tôi có gì", "When is my next meeting?", "When is my dentist appointment", "Am I free tomorrow?", "Mai tôi rảnh không")) assertEquals(goal, true, Agenda.asks(goal))
-        for (goal in listOf("Add a meeting tomorrow at 3", "Tạo lịch họp ngày mai", "Tìm tour du lịch Đà Lạt", "Take me to my next meeting by bike", "What's the weather today?", "lịch sử đơn hàng", "Order a phở")) assertEquals(goal, false, Agenda.asks(goal))
+        for (goal in listOf("Add a meeting tomorrow at 3", "Tạo lịch họp ngày mai", "Tìm tour du lịch Đà Lạt", "Take me to my next meeting by bike", "What's the weather today?", "lịch sử đơn hàng", "lịch nghỉ Tết 2027", "Order a phở")) assertEquals(goal, false, Agenda.asks(goal))
         for (place in listOf("my next meeting", "my 3pm meeting", "the dentist appointment", "cuộc họp chiều nay")) assertEquals(place, true, Agenda.event(place))
         for (place in listOf("Some Mall", "school", "the airport")) assertEquals(place, false, Agenda.event(place))
     }

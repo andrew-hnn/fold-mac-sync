@@ -15,6 +15,7 @@ import io.github.andrewhnn.agent.Gemma
 import io.github.andrewhnn.agent.Profile
 import io.github.andrewhnn.agent.task.Mails
 import io.github.andrewhnn.agent.task.Outcome
+import io.github.andrewhnn.agent.task.Past
 import io.github.andrewhnn.agent.task.Phone
 import io.github.andrewhnn.agent.task.Photos
 import io.github.andrewhnn.agent.task.Pick
@@ -124,6 +125,8 @@ object Chat {
         val leans = Refer.leans(text)
         val private = last != null && (last.local || TaskService.own(ctx, last.goal))
         val near = private && !whole(text) && (Refer.near(text, last!!) || Refer.back(text))
+        // It isn't the last answer, so nobody can tell for sure what is meant.
+        if (last == null && Refer.further(text, turns) { it.local || TaskService.own(ctx, it.goal) }) return@withContext alone.copy(phone = true)
         if (!leans && !near || last == null && !whole(text)) return@withContext alone
         val unread = if (last == null) alone else alone.copy(phone = true)
         if (busy() || !Gemma.npuReady(ctx)) return@withContext unread
@@ -138,16 +141,20 @@ object Chat {
     }
 
     /**
-     * Whether [text] goes back to the last answer of the chat [talk] and that one is private, so that Google must not get it. For words that the user corrected on the card,
+     * Whether [text] goes back to a private answer of the chat [talk], so that Google must not get it. For words that the user corrected on the card,
      * which nobody has read as a follow-up.
      */
     suspend fun back(ctx: Context, talk: Long, text: String): Boolean = withContext(Dispatchers.IO) {
-        val last = turns(ctx, talk).lastOrNull { it.answered }?.work ?: return@withContext false
-        (last.local || TaskService.own(ctx, last.goal)) && (Refer.back(text) || Refer.echoes(text, last))
+        val turns = turns(ctx, talk).filter { it.answered }
+        fun private(work: Work) = work.local || TaskService.own(ctx, work.goal)
+        val last = turns.lastOrNull()?.work ?: return@withContext Refer.further(text, turns, ::private)
+        private(last) && (Refer.back(text) || Refer.echoes(text, last))
     }
 
     /** Whether [goal] asks for something of the user's own. Even with a search picked, they see on the card first what would go to Google. */
-    private fun personal(ctx: Context, goal: String) = TaskService.here(ctx, goal) || Mails.asks(goal) || Photos.asks(goal)
+    fun personal(ctx: Context, goal: String) = TaskService.here(ctx, goal) || Mails.asks(goal) || Photos.asks(goal) || MESSAGES.containsMatchIn(Past.plain(goal))
+    /** They are in many apps, so a question about them often names none. */
+    private val MESSAGES = Past.words("(?:my|unread) (?:new |last )?(?:messages?|texts?|chats?)|(?:messages?|texts?) from|tin nhắn (?:của|từ|với|mới)")
 
     private fun way(ctx: Context, goal: String, web: Boolean) =
         if (web) { if (personal(ctx, goal)) Way.APP else Way.GEMINI }
@@ -206,7 +213,7 @@ object Chat {
             // Gemini gets the user's own words, and knows its own turns. What is missing in them can only come from the phone, and stays there.
             Way.GEMINI -> if (request.phone) withContext(Dispatchers.IO) { add(ctx, talk, Turn(id, text, done = true, work = Work(goal, outcome = Outcome.Failed(KEPT), local = true))) }
                 else if (spoken && turns.lastOrNull { it.answered }.let { it == null || it.work != null || System.currentTimeMillis() - it.id > Refer.JUST_MS }) return card()
-                else ask(ctx, talk, text, web || Web.needs(text), id)
+                else ask(ctx, talk, text, web || Web.needs(text) || Web.goesOn(text, turns.lastOrNull { it.answered }), id)
         }
         return null
     }
@@ -260,7 +267,7 @@ Agent itself sees the user's calendar and apps, and does things on the phone. Wh
 This conversation started on ${Plan.now(LocalDateTime.now())}."""
 
     /** What Gemini has written so far. */
-    fun wrote(id: Long, text: String, looking: Boolean) = change(id) { it.copy(text = text, looking = looking) }
+    fun wrote(id: Long, text: String, looking: Boolean, searched: Boolean) = change(id) { it.copy(text = text, looking = looking, searched = searched) }
 
     /** Gemini's turn is over. */
     fun ended(ctx: Context, id: Long, text: String?, conversation: String?, trouble: String?, searched: Boolean = false) {

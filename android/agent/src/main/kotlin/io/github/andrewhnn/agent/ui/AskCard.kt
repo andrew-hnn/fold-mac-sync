@@ -53,10 +53,10 @@ sealed interface Asking {
     /** [level] is how loud it is now, from 0 to 1. */
     data class Listening(val level: Float = 0f) : Asking
     data object Thinking : Asking
-    /** More than a simple command. [app] is the app it names, or null. [first] is true until a first task was given to Gemini. [here] is true when it stays on the phone, [local] when Gemma tries it there first, [calendar] when the answer is in the calendar, [photos] when it is in Google Photos, [memory] when it was on the screen, and [service] names the services that are asked. [choices] are the apps that can do it alike, when it names none. [simple] is true for a command that Agent does at once after the tap, and [kept] when it goes back to something that Gemini doesn't get. [search] is true when the web can be searched for it instead, and [web] when that fits best. */
+    /** More than a simple command. [app] is the app it names, or null. [first] is true until a first task was given to Gemini. [here] is true when it stays on the phone, [local] when Gemma tries it there first, [calendar] when the answer is in the calendar, [photos] when it is in Google Photos, [memory] when it was on the screen, and [service] names the services that are asked. [choices] are the apps that can do it alike, when it names none. [simple] is true for a command that Agent does at once after the tap, and [kept] when it goes back to something that Gemini doesn't get. [search] is true when the web can be searched for it instead, [web] when that fits best, and [picked] when the user wanted that. */
     data class Task(val text: String, val app: String?, val watch: Boolean = false, val first: Boolean = false, val here: Boolean = false, val local: Boolean = false, val calendar: Boolean = false, val photos: Boolean = false, val checking: Boolean = false,
         val choices: Pair<Purpose, List<String>>? = null, val service: String? = null, val finder: Boolean = false, val memory: Boolean = false,
-        val simple: Boolean = false, val kept: Boolean = false, val search: Boolean = false, val web: Boolean = false) : Asking
+        val simple: Boolean = false, val kept: Boolean = false, val search: Boolean = false, val web: Boolean = false, val picked: Boolean = false) : Asking
     /** Nothing is being asked. The chat above it shows what came of the last request, and the user can ask on. */
     data object Ready : Asking
     /** Something is missing. [fix] is the button that helps, and [text] can be corrected. */
@@ -179,16 +179,15 @@ private fun Asked(asking: Asking, on: AskActions) {
             val general = choices == null && asking.app == null && !asking.simple && !asking.calendar && !asking.memory && asking.service == null
             val ready = !asking.checking && asking.text.isNotBlank()
             // The other way stands above the one that fits best.
-            if (general && asking.search && asking.web) Pill("Ask without a search", on::askGemini, Modifier.fillMaxWidth(), Kind.SOFT, ready)
-            else if (asking.search) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Pill(if (general) "Search the web" else "Search the web instead", on::searchWeb, Modifier.fillMaxWidth(), Kind.SOFT, ready)
-                if (!general) Words("Google then gets the words above, and nothing from your phone.", Type.small, look.soft)
-            }
+            val searches = asking.search && (asking.picked || general && asking.web)
+            if (asking.search && !general) Words("A web search gets the words above, and nothing from your phone.", Type.small, look.soft)
+            if (searches) { if (general) Pill("Ask without a search", on::askGemini, Modifier.fillMaxWidth(), Kind.SOFT, ready) else if (choices == null) Pill("Start on this phone", on::start, Modifier.fillMaxWidth(), Kind.SOFT, ready) }
+            else if (asking.search) Pill(if (general) "Search the web" else "Search the web instead", on::searchWeb, Modifier.fillMaxWidth(), Kind.SOFT, ready)
             Buttons {
                 Pill("Cancel", on::close, Modifier.weight(1f), Kind.PLAIN)
                 // A tap on an app starts it.
-                if (choices != null) {} else if (general && asking.search && asking.web) Pill("Search the web", on::searchWeb, Modifier.weight(1f), enabled = ready)
-                else if (general) Pill("Ask Gemini", on::askGemini, Modifier.weight(1f), enabled = ready && !asking.kept)
+                if (searches) Pill("Search the web", on::searchWeb, Modifier.weight(1f), enabled = ready)
+                else if (choices != null) {} else if (general) Pill("Ask Gemini", on::askGemini, Modifier.weight(1f), enabled = ready && !asking.kept)
                 else Pill(if (asking.checking) "Checking…" else "Start", on::start, Modifier.weight(1f), enabled = !asking.checking)
             }
         }

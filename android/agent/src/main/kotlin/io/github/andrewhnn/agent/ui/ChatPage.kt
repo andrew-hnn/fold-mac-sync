@@ -152,7 +152,7 @@ private fun Gemini(turn: Turn, on: TurnActions) {
     val look = LocalLook.current
     Column(Modifier.padding(horizontal = 8.dp).semantics { if (turn.done) liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(10.dp)) {
         if (turn.text.isNotEmpty()) SelectionContainer { Answer(turn.text) }
-        if (!turn.done) From(null, if (turn.reading) "Reading what you said before, on this phone" else if (turn.looking || turn.web && turn.text.isEmpty()) "Gemini is searching the web" else if (turn.text.isEmpty()) "Gemini is thinking" else "Gemini is writing")
+        if (!turn.done) From(null, if (turn.reading) "Reading what you said before, on this phone" else if (turn.looking && turn.searched || turn.web && turn.text.isEmpty()) "Gemini is searching the web" else if (turn.looking) "Gemini is looking it up" else if (turn.text.isEmpty()) "Gemini is thinking" else "Gemini is writing")
         else {
             Links(turn.text, onClick = on::link)
             turn.trouble?.let { why ->
