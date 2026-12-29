@@ -15,6 +15,11 @@ sealed interface Command {
     data class Flashlight(val on: Boolean) : Command
     /** Turns a setting [on] or off, or only says how it is when [on] is null. */
     data class Set(val switch: Switch, val on: Boolean?) : Command
+    /** Plays [what], or just any music when it is empty. [on] is the app that the user named, or null for their usual player. */
+    data class Play(val what: String, val tune: Tune = Tune.ANY, val on: String? = null) : Command
+    data class Control(val media: Media) : Command
+    /** In percent, [to] a level or [by] a step. */
+    data class Volume(val to: Int? = null, val by: Int = 0) : Command
 }
 
 /**
@@ -28,6 +33,7 @@ object Commands {
         Words.now.command(s)?.let { return it }
         timer(s)?.let { return it }
         alarm(s)?.let { return it }
+        Music.match(text, s, apps)?.let { return it }
         OPEN.matchEntire(s)?.let { m -> app(m.groupValues[1], apps)?.let { return Command.OpenApp(it) } }
         CALL.matchEntire(letters(text))?.let { call(it.groupValues[1], s, apps)?.let { c -> return c } }
         return null

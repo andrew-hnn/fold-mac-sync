@@ -25,13 +25,18 @@ object Hearing {
             say("${voice.language} in ${System.currentTimeMillis() - t0} ms: ${heard.firstOrNull() ?: "nothing"} -> ${match?.command ?: "no match"}")
             if (heard.isNotEmpty()) texts += heard
             if (found == null && match != null && match.command !is Command.Set) { found = match; last = voice.language }
+            // Each recogniser writes a name in its own language, so all of them have to hear it.
+            if (texts.any { t -> t.any { music(it, apps) } }) continue
             // Once a setting is in it, the other languages have a say too.
             if (found != null && !all && texts.none { t -> t.any { Commands.setting(it) != null } }) break
         }
         Ears.together(texts)?.let { return it }
         val best = texts.mapNotNull { it.firstOrNull() }
+        if (found?.command.let { it is Command.Play || it is Command.Control || it is Command.Volume }) return Ears.music(found!!, texts, apps)
         return found ?: (best.firstOrNull { Actions.appIn(ctx, it) != null } ?: best.firstOrNull())?.let { Heard(it, null) }
     }
+
+    private fun music(text: String, apps: List<String>) = Commands.match(text, apps).let { it is Command.Play || it is Command.Control || it is Command.Volume }
 
     /**
      * Gemma hears the recording itself, on the phone, with what the recognisers [heard] beside it. Its text half runs on the NPU and the part
@@ -53,6 +58,6 @@ object Hearing {
     /** What the recogniser should listen for: app and contact names, alone and in the usual phrases. They stay on the phone. */
     fun hints(ctx: Context, apps: List<String>): List<String> {
         val people = Actions.people(ctx)
-        return Words.now.hints + apps + people + apps.flatMap { listOf("mở $it", "open $it") } + people.flatMap { listOf("gọi cho $it", "call $it") }
+        return Words.now.hints + Music.HINTS + apps + people + apps.flatMap { listOf("mở $it", "open $it") } + people.flatMap { listOf("gọi cho $it", "call $it") }
     }
 }

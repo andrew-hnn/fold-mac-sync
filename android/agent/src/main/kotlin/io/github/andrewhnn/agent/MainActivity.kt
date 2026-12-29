@@ -368,6 +368,13 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
         setup = setup.copy(vietnamese = "vi" in ready, english = "en" in ready)
     }
 
+    var players by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
+    LaunchedEffect(Unit) {
+        val (all, usual) = withContext(Dispatchers.IO) { Players.all(ctx) to Players.usual(ctx) }
+        players = all
+        setup = setup.copy(players = all.map { it.first }, player = all.indexOfFirst { it.second == usual }.coerceAtLeast(0))
+    }
+
     val on = object : SetupActions {
         override fun mic() = permission.launch(Manifest.permission.RECORD_AUDIO)
         override fun contacts() = permission.launch(Manifest.permission.READ_CONTACTS)
@@ -377,6 +384,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
         override fun words() = open(MainActivity.WORDS)
         override fun aloud(choice: Int) { Voice.set(ctx, Aloud.entries[choice]); setup = setup.copy(aloud = choice) }
         override fun reader(choice: Int) { Voice.choose(ctx, Reader.entries[choice]); setup = setup.copy(reader = choice, silent = Voice.silent(ctx)) }
+        override fun player(choice: Int) { players.getOrNull(choice)?.let { Players.use(ctx, it.second); setup = setup.copy(player = choice) } }
         override fun voice() = VoiceModel.download(ctx)
         override fun vietnamese() = Speech.download(ctx, Speech.VIETNAMESE) { speechNews = it }
         override fun screenControl() { if (Phone.running()) Phone.askPermission() else ctx.packageManager.getLaunchIntentForPackage(Phone.SHIZUKU)?.let(ctx::go) }

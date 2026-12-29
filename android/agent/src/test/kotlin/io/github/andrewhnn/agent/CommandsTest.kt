@@ -125,7 +125,7 @@ class CommandsTest {
         "hủy hẹn giờ" to null,
         "set an alarm for 7 am every Monday" to null,
         "đặt báo thức 12 giờ tối" to null,
-        "mở nhạc của Sơn Tùng trên Spotify" to null,
+        "mở nhạc của Sơn Tùng trên Spotify" to Command.Play("Sơn Tùng", Tune.ARTIST, "Spotify"),
         "open mess" to null,
         "open Netflix" to null,
         "" to null,

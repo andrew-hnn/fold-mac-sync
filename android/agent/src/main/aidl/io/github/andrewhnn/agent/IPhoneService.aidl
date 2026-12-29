@@ -67,6 +67,11 @@ interface IPhoneService {
     /** 1 when that setting is on, 0 when it is off, -1 when the phone doesn't say. */
     int state(String setting) = 21;
 
+    /** What the phone says about the apps that play something, see Session. It names what the user listens to, so it is never logged. */
+    String players() = 22;
+    /** Sets the volume of music and videos to one of the phone's levels. */
+    void loud(int level) = 23;
+
     /** Shizuku calls this to end the process. */
     void destroy() = 16777114;
 }

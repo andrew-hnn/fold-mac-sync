@@ -106,6 +106,8 @@ object Actions {
             }
             // Needs the shell, see set().
             is Command.Set -> null
+            // See Players.
+            is Command.Play, is Command.Control, is Command.Volume -> null
             is Command.Flashlight -> {
                 val cameras = ctx.getSystemService(CameraManager::class.java)
                 cameras.cameraIdList.firstOrNull { cameras.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }?.let {
@@ -115,6 +117,13 @@ object Actions {
             }
         }
     } catch (_: ActivityNotFoundException) { null }
+
+    /** Does any simple command that needs nothing more from the user. Null when it needs Gemma or Gemini after all. */
+    suspend fun carryOut(ctx: Context, command: Command): Did? = when (command) {
+        is Command.Set -> set(ctx, command)?.let { Did(it) }
+        is Command.Play, is Command.Control, is Command.Volume -> Players.run(ctx, command)
+        else -> run(ctx, command)?.let { Did(it, opened = command is Command.OpenApp) }
+    }
 
     /** Sets or reads one of the phone's settings without opening a page. Null when the phone didn't take it, and then the page in Settings can still do it. */
     suspend fun set(ctx: Context, command: Command.Set): String? = withContext(Dispatchers.IO) {
