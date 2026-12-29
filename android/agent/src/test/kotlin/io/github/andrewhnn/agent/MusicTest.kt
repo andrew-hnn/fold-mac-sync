@@ -175,7 +175,7 @@ class MusicTest {
     }
 
     @Test fun cider() {
-        fun sent(wish: Play) = JSONObject(arguments(wish)).toMap()
+        fun sent(wish: Play) = JSONObject(arguments(wish)).let { all -> all.keys().asSequence().associateWith { all.getString(it) } }
         assertEquals(mapOf("query" to "Hello"), sent(Play("Hello")))
         assertEquals(mapOf("query" to "Chill", "playlist" to "Chill"), sent(Play("Chill", Tune.PLAYLIST)))
         assertEquals("Playing \"Blue Monday\".", spoken("""{"androidAppfunctionsReturnValue":["Playing \"Blue Monday\"."]}"""))
