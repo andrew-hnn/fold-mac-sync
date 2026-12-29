@@ -504,6 +504,9 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         return done
     }
 
+    /** What Chrome says about a node beyond Android's own fields. */
+    private fun extra(n: AccessibilityNodeInfo, name: String) = n.extras.getCharSequence("AccessibilityNodeInfo.$name")?.toString().orEmpty()
+
     private fun swap(app: String, was: String, text: String): Int {
         var pages = false
         /** All fields that hold [was], and whether they are part of a web page. */
@@ -521,8 +524,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         return when {
             field == null -> if (pages) UNSEEN else 3
             !web -> 2
-            // A field with parts holds links, pictures or bold words, and those would be lost.
-            all == null || field.childCount > 0 -> 0
+            // Chrome doesn't always show the parts of a field that has bold words, links or pictures, and those would be lost.
+            all == null || field.childCount > 0 || !Picks.plainField(field.inputType, extra(field, "chromeRole"), extra(field, "cssDisplay")) -> 0
             else -> {
                 val old = field.text.toString()
                 if (set(field, all) && (1..20).any { Thread.sleep(100); field.refresh() && same(field.text?.toString().orEmpty(), all) }) 1

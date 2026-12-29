@@ -126,6 +126,23 @@ class SuggestTest {
         assertNull(Picks.swap("Hello", "Bye", "Yes"))
     }
 
+    @Test fun fitsIntoTheSentenceAroundIt() {
+        assertEquals("please send now thanks", Picks.swap("please send it now thanks", "send it now", "Send now."))
+        assertEquals("please send now, thanks", Picks.swap("please send it now, thanks", "send it now", "Send now."))
+        assertEquals("Hi. Send now. Thanks", Picks.swap("Hi. send it now. Thanks", "send it now", "Send now."))
+        assertEquals("Send now.", Picks.swap("send it now", "send it now", "Send now."))
+        assertEquals("call Linh now ok", Picks.swap("call her now ok", "her now", "Linh now"))
+        assertEquals("ok\nSend now.\nbye", Picks.swap("ok\nsend it now\nbye", "send it now", "Send now."))
+    }
+
+    @Test fun writesOnlyIntoPlainFields() {
+        assertTrue(Picks.plainField(1, "textField", "block"))
+        assertTrue(Picks.plainField(0, "textField", "inline-block"))
+        assertFalse(Picks.plainField(0, "textField", "block"))
+        assertFalse(Picks.plainField(0, "genericContainer", "block"))
+        assertFalse(Picks.plainField(0, "", ""))
+    }
+
     @Test fun takesOnlyTheNewMessage() {
         assertEquals("Dạ em cảm ơn ạ.", Aside.clean("\"Dạ em cảm ơn ạ.\"\n"))
         assertEquals("Hello\nthere", Aside.clean("```text\nHello\nthere\n```"))
