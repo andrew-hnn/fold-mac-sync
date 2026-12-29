@@ -1,3 +1,4 @@
+from PIL import Image
 import subprocess, re, time, base64, sys
 P='io.github.andrewhnn.agent'
 def sh(c): return subprocess.run(['adb','shell',c],capture_output=True,text=True).stdout
@@ -18,7 +19,7 @@ def tap(w):
     return p
 def shot(n):
     png=subprocess.run(['adb','exec-out','screencap','-p'],capture_output=True).stdout
-    open('/tmp/s.png','wb').write(png); subprocess.run('convert /tmp/s.png -resize 540x -quality 78 /tmp/s.jpg',shell=True)
+    open('/tmp/s.png','wb').write(png); i=Image.open('/tmp/s.png').convert('RGB'); i.resize((540,540*i.height//i.width)).save('/tmp/s.jpg',quality=78)
     print('@@ '+n+'.jpg'); b=base64.b64encode(open('/tmp/s.jpg','rb').read()).decode()
     for i in range(0,len(b),500): print(b[i:i+500])
     print('@@ end',flush=True)
