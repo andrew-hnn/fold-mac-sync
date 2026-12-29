@@ -17,6 +17,7 @@ import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.page.Kind
 import io.github.andrewhnn.agent.page.SeeScreen
 import io.github.andrewhnn.agent.page.TOO_LARGE
+import io.github.andrewhnn.agent.page.UNREADABLE
 import io.github.andrewhnn.agent.task.McpServer
 import io.github.andrewhnn.agent.chat.Stream
 import io.github.andrewhnn.agent.suggest.Aside
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
@@ -148,7 +150,7 @@ class AgyService : Service() {
         val t0 = SystemClock.elapsedRealtime()
         val page = Chat.usingPage(turn)
         val picture = Chat.usingPicture(turn)
-        val includeText = if (picture) Chat.page(turn)?.kind == Kind.OPEN else page && !Chat.marked(conversation)
+        val includeText = if (picture) Chat.page(turn)?.kind == Kind.OPEN else page && !Chat.told(conversation)
         val part = if (includeText) {
             val reading = Chat.page(turn)?.gemini(question, picture) ?: return Chat.ended(this, turn, null, null, CLOSED)
             if (reading.empty) return Chat.ended(this, turn, null, null, "The first line is too long to read.")
@@ -163,6 +165,7 @@ class AgyService : Service() {
             Chat.wrote(turn, it.text, it.looking, it.searched)
         }
         if (!page) say("Answer: ${stream.text}")
+        if (part != null) Chat.tell(stream.conversation)
         if (stopped) return
         Chat.ended(this, turn, stream.text.takeIf { it.isNotBlank() && trouble != BLIND }?.let { part?.answer(it) ?: it }, stream.conversation, trouble, stream.searched)
     }
@@ -173,7 +176,7 @@ class AgyService : Service() {
         // No mode: what agy may not do is in its settings, see Agy.
         val args = arrayOf("-p", prompt, "--output-format", "stream-json", "--model", GEMINI) +
             if (conversation == null) emptyArray() else arrayOf("--conversation", conversation)
-        var looked = true
+        val looked = AtomicBoolean(true)
         val r = Agy.alone {
             check(!stopped)
             val unsent = pageTurn?.let { checkNotNull(Chat.note(this, it, conversation)) { FULL } }
@@ -182,15 +185,15 @@ class AgyService : Service() {
                 val changed = stream.read(it)
                 if (pageTurn != null) stream.conversation?.let { id -> Chat.mark(this, pageTurn, id) }
                 else if (TOOL in it) say("Tool: ${it.substringAfter(TOOL).take(40)}")
-                if (changed && looked) wrote(stream)
+                if (changed && looked.get()) wrote(stream)
             }) { started = true; process = it; if (stopped) it.destroy() }
             try {
                 val answer = if (pageTurn != null && Chat.usingPicture(pageTurn)) {
                     checkNotNull(Chat.picture(pageTurn)) { CLOSED }
-                    looked = false
-                    val screen = SeeScreen {
+                    looked.set(false)
+                    val screen = SeeScreen({ looked.set(true) }) {
                         check(!stopped) { CLOSED }
-                        checkNotNull(Chat.picture(pageTurn)) { CLOSED }.also { looked = true }
+                        checkNotNull(Chat.picture(pageTurn)) { CLOSED }
                     }
                     McpServer(screen).use {
                         Agy.offering(this, it.url, it.token) {
@@ -206,7 +209,7 @@ class AgyService : Service() {
         if (pageTurn == null) say("Ended after ${r.ms} ms, exit ${r.code}, stopped $stopped, conversation ${stream.conversation}, searched ${stream.searched}, error ${stream.error}. ${r.err.take(500)}")
         val whole = stream.text.isNotBlank() && stream.error == null && r.code == 0
         val trouble = when {
-            whole && !looked -> BLIND
+            !looked.get() && stream.text.isNotBlank() -> BLIND
             whole -> null
             stream.text.isBlank() && !Agy.signedIn(this) -> SIGNED_OUT
             r.code == -1 -> "Gemini took longer than 5 minutes."
@@ -252,7 +255,7 @@ class AgyService : Service() {
         const val BLIND = "Gemini didn’t look at the picture. Ask again."
         const val CLOSED = "The page has closed."
         /** What a question about the page may show of a failure. Any other message could hold something of the page. */
-        val PLAIN = setOf(SIGNED_OUT, FULL, CLOSED, TOO_LARGE)
+        val PLAIN = setOf(SIGNED_OUT, FULL, CLOSED, TOO_LARGE, UNREADABLE, BLIND)
         /** What a question about a page gets when Agent can't note that agy's copy has to go. */
         private const val FULL = "The phone’s storage is full, so I didn’t send the page. Free some space, then ask again."
         private const val CHANNEL = "working"

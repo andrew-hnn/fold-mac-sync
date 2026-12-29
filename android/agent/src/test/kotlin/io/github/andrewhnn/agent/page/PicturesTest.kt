@@ -1,5 +1,6 @@
 package io.github.andrewhnn.agent.page
 
+import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.task.Offered
 import io.github.andrewhnn.agent.task.result
 import org.json.JSONArray
@@ -60,6 +61,24 @@ class PicturesTest {
         assertNull(card.parts)
         card.keep(listOf(byteArrayOf(1)))
         assertNull(card.parts)
+    }
+
+    /** A conversation that saw only the picture still has to get the text. */
+    @Test fun toldIsNotMarked() {
+        assertFalse(Chat.told(null))
+        assertFalse(Chat.told("picture-only"))
+        Chat.tell("with-text")
+        assertTrue(Chat.told("with-text"))
+        assertFalse(Chat.told("picture-only"))
+    }
+
+    /** Looked at means that the pictures were ready to go out. */
+    @Test fun seenOnlyWithPictures() {
+        var seen = 0
+        assertThrows(IllegalStateException::class.java) { SeeScreen({ seen++ }) { error("closed") }.content("see_screen", JSONObject()) }
+        assertEquals(0, seen)
+        SeeScreen({ seen++ }) { listOf(byteArrayOf(1)) }.content("see_screen", JSONObject())
+        assertEquals(1, seen)
     }
 
     @Test fun visibleApps() {

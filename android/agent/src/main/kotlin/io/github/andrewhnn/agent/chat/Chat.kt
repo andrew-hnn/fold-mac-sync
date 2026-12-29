@@ -353,6 +353,10 @@ object Chat {
     fun page(id: Long) = pages[id]?.takeIf { it.text }?.opening?.page?.value
     fun usingPage(id: Long) = pages.containsKey(id)
     @Synchronized fun marked(id: String?) = id != null && talks?.clean?.contains(id) == true
+    /** The conversations that have the page's text. One that got only a picture doesn't, and they all go with their card. */
+    private val texts = ConcurrentHashMap.newKeySet<String>()
+    fun told(id: String?) = id != null && id in texts
+    fun tell(id: String?) { if (id != null) texts += id }
 
     /** Notes on disk that a page is about to go to agy, so that its copy also goes when Agent is killed meanwhile. Null when that can't be written: then the page must not go. What it returns takes the note back, for when agy didn't even start. */
     @Synchronized fun note(ctx: Context, turn: Long, conversation: String?): (() -> Unit)? {

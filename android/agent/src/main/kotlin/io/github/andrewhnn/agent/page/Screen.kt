@@ -4,7 +4,8 @@ import android.graphics.Bitmap
 import java.io.ByteArrayOutputStream
 import kotlin.math.roundToInt
 
-const val TOO_LARGE = "The picture is too large."
+const val TOO_LARGE = "The picture is too large, so Gemini didn’t see it."
+const val UNREADABLE = "I couldn’t prepare the picture, so Gemini didn’t see it."
 
 /** Null for a picture that shows nothing. */
 fun Bitmap.useful(): Bitmap? {
@@ -13,7 +14,9 @@ fun Bitmap.useful(): Bitmap? {
 }
 
 /** A detailed photo can need more than sixteen parts. Try the whole picture a little smaller. */
-fun Bitmap.parts(): List<ByteArray> {
+fun Bitmap.parts(): List<ByteArray> = runCatching { cut() }.getOrElse { error(UNREADABLE) } ?: error(TOO_LARGE)
+
+private fun Bitmap.cut(): List<ByteArray>? {
     val source = if (config == Bitmap.Config.HARDWARE) checkNotNull(copy(Bitmap.Config.ARGB_8888, false)) else this
     var scale = minOf(1.0, 1024.0 / minOf(width, height), 2400.0 / maxOf(width, height))
     repeat(6) {
@@ -32,5 +35,5 @@ fun Bitmap.parts(): List<ByteArray> {
         }?.let { return it }
         scale *= 0.75
     }
-    error(TOO_LARGE)
+    return null
 }
