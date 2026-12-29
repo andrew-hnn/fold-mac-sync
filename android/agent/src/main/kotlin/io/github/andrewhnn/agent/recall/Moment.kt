@@ -9,7 +9,10 @@ data class Moment(
 ) {
     /** The same page a little later, scrolled or with news on it. */
     fun continues(before: Moment): Boolean = before.picture == null && app == before.app && time - before.time in 0..SAME_VISIT &&
-        (title == before.title || lines.count { it in before.lines.toSet() } * 3 >= lines.size)
+        (title == before.title || lines.count { it in before.lines.toSet() } * 3 >= lines.size || completes(before))
+
+    /** Of a page that was still loading, only the title bar may have been read a moment before. A short page that was finished has more than one line. */
+    private fun completes(before: Moment) = before.lines.size == 1 && lines.size > 1 && time - before.time in 0..LOADING && still(before.lines[0]) in lines.map(::still)
 
     /** Both readings of one page as one. The newest lines win when there is no room for all. */
     fun after(before: Moment): Moment {
@@ -18,13 +21,14 @@ data class Moment(
         val all = (before.lines.filter { it in lines || !CLOCK.containsMatchIn(it) || still(it) !in clocks } + lines).distinct()
         // The beginning of a long page says what it is.
         val kept = if (all.size <= MOST_KEPT) all else all.take(FIRST) + all.drop(FIRST).takeLast(MOST_KEPT - FIRST)
-        return copy(id = before.id, title = before.title, lines = kept)
+        return copy(id = before.id, title = if (completes(before)) title else before.title, lines = kept)
     }
 
     private fun still(line: String) = line.replace(CLOCK, ":")
 
     companion object {
         private const val SAME_VISIT = 10 * 60_000L
+        private const val LOADING = 60_000L
         const val MOST_LINES = 200
         /** After scrolling. */
         const val MOST_KEPT = 600
