@@ -265,6 +265,24 @@ for a follow-up to one of the phone's turns that Gemma can't read, because it is
 private answer code alone decides (`Refer.guarded`): a question with "it" or "that", one that names nothing ("who's coming?") and one with a word of that answer never go to Gemini, whatever Gemma wrote. Turns that were stopped or failed before an answer don't count as the last one. In a chat where the last answer is Gemini's, a general follow-up
 goes to Gemini, which doesn't know what the phone answered before. None of this has run on a phone yet.
 
+### Reading answers aloud
+`voice/` reads the answers of a chat aloud, on the phone, so it may read the private ones too. Setup has the choice: always, only when the user spoke
+(the default), or never (`Aloud`). A request that was typed after a spoken one gets no voice, but an answer to Agent's own question goes on with the spoken request.
+- `Voice` follows the chat that is on the screen (`ReadAloud`). Its reading ends when the chat goes out of sight, Agent listens, the user asks something new or taps "Stop reading",
+  headphones are pulled out, or a call or another app takes the sound. An answer that is still to come isn't lost by that: answers wait for their turn, and one is still read
+  within 30 seconds after its chat went out of sight. From the card to Agent's own page, the reading goes on with the same sentence.
+- `Script` cuts the answer into sentences while Gemini still writes, and leaves out Markdown, code, addresses and emoji. `Speaker` makes the next sentence while `Player` plays one.
+- `Numbers` writes numbers, times, dates, prices and units as Vietnamese or English words, because the model skips digits in English. `Language` picks one
+  by the words around the number, then by the sentence, then by the whole answer.
+- The model is DongLao-TTS v1 (28.6M parameters, MIT) with two of its synthetic voices, An Hoàng (male, the default) and Bích Tịnh (female). Setup has the choice (`Reader`), and a tap on one plays a sample. `libagentvoice.so` has its C++ engine (ggml), sea-g2p
+  (Apache 2.0), which turns words into sounds of speech, and `voice-native/jni.cpp`. `voice-native/build.sh` builds it again from pinned commits. Each voice is about 10 KB in `assets/voice`.
+- Setup downloads the model (81 MB) and sea-g2p's dictionary (63 MB) from fixed revisions, and `VoiceModel` checks their hashes, because a damaged model could end the app. Without them
+  Agent only shows its answers.
+- The engine stops after 20 seconds of speech and fails on very long text, so it only gets single sentences of up to 200 characters.
+- Compared with KorvaTTS, Supertonic 3 and VieNeu-TTS v3 on a computer, with a speech recogniser as the listener: no wrong words in Vietnamese or English and 4.5 % in mixed sentences, with only four
+  short sentences each. That was the ONNX build; this one was compared with it by length and spectrum. On two threads of an Intel i3 a second of speech took 0.10 s.
+- Test: `am start -n io.github.andrewhnn.agent/.Probe --es probe voice --es text "..."` saves the sound as `test/voice.wav` and says how long it took. It plays nothing.
+
 ## Photos
 "Photos of me on December 10" goes to the search inside Google Photos, which knows the user's faces and places. Google removed
 whole-library search from its API for other apps, and Photos' only app function opens a page. So Agent opens Photos on the hidden

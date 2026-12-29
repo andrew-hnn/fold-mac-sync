@@ -59,11 +59,11 @@ object Mic {
         }
     } }
 
-    /** [pcm] is 16 kHz, mono and 16-bit. */
-    fun wav(pcm: ByteArray): ByteArray {
+    /** [pcm] is mono and 16-bit. */
+    fun wav(pcm: ByteArray, rate: Int = RATE): ByteArray {
         val b = ByteBuffer.allocate(44 + pcm.size).order(ByteOrder.LITTLE_ENDIAN)
         b.put("RIFF".toByteArray()).putInt(36 + pcm.size).put("WAVE".toByteArray())
-        b.put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(RATE).putInt(RATE * 2).putShort(2).putShort(16)
+        b.put("fmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(rate).putInt(rate * 2).putShort(2).putShort(16)
         b.put("data".toByteArray()).putInt(pcm.size).put(pcm)
         return b.array()
     }

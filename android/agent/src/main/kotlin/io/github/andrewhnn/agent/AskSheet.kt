@@ -23,10 +23,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.chat.Refer
 import io.github.andrewhnn.agent.chat.Request
@@ -50,6 +52,8 @@ import io.github.andrewhnn.agent.ui.Missing
 import io.github.andrewhnn.agent.ui.Rising
 import io.github.andrewhnn.agent.ui.TurnActions
 import io.github.andrewhnn.agent.ui.running
+import io.github.andrewhnn.agent.voice.Player
+import io.github.andrewhnn.agent.voice.Voice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -83,6 +87,7 @@ private class Asker(
             return
         }
         enough = false
+        Voice.spoke(talk)
         asking = Asking.Listening()
         run {
             val turns = withContext(Dispatchers.IO) { Chat.turns(ctx, talk) }
@@ -109,6 +114,7 @@ private class Asker(
     private fun clear(text: String, turns: List<Turn>) = !SWITCHES.containsMatchIn(text) && (turns.isNotEmpty() && Refer.leans(text) || Actions.appIn(ctx, text) != null || TaskService.own(ctx, text) || TaskService.choices(ctx, text) != null || Plan.saysRide(text) || Watch.asked(text))
 
     override fun send(text: String) {
+        Voice.typed()
         asking = Asking.Thinking
         run { Chat.send(ctx, talk, text)?.let { take(it) } ?: rest() }
     }
@@ -171,7 +177,7 @@ private class Asker(
         val own = asked(text)
         Chat.did(ctx.applicationContext, talk, own, Work(text, outcome = Outcome.Answer(did), local = request.local))
         // What was opened is behind this card.
-        if (opened) onClose() else rest()
+        if (opened) { Voice.silence(); onClose() } else rest()
     }
 
     /** The user's own words for [text]. One that they corrected is their own. */
@@ -304,7 +310,7 @@ private class Asker(
         if (stays && Chat.all.value?.get(talk) != null && asking != Asking.Ready) { halt(); asking = Asking.Ready } else quit()
     }
     override fun quit() { halt(); onClose() }
-    override fun whole() = open(MainActivity.CHAT, null)
+    override fun whole() { Voice.move(); open(MainActivity.CHAT, null) }
     fun halt() { job?.cancel() }
     /** Agent never listens when its card is out of sight. */
     fun left() { if (asking is Asking.Listening) quit() }
@@ -314,10 +320,11 @@ private class Asker(
     override fun stop() = TaskService.stop(ctx)
     override fun allow(yes: Boolean) = TaskService.answer(ctx, yes)
     override fun open(work: Work) { if (work.parked) TaskService.open(ctx) else Actions.run(ctx, Command.OpenApp(work.app)); quit() }
-    override fun answer(work: Work, answer: String, remember: Boolean) = Chat.answer(ctx, talk, work, answer, remember)?.let { started() } ?: Unit
-    override fun again(work: Work) { read(Request(work.goal, local = work.local, phone = work.local, ready = true)) }
+    override fun answer(work: Work, answer: String, remember: Boolean) = Voice.hush().let { Chat.answer(ctx, talk, work, answer, remember)?.let { started() } ?: Unit }
+    override fun again(work: Work) { Voice.typed(); read(Request(work.goal, local = work.local, phone = work.local, ready = true)) }
     override fun afresh(work: Work) { Trails.refuse(ctx, work.trail); again(work) }
-    override fun stopAsking() = Chat.stop(ctx, talk)
+    override fun stopAsking() { Voice.hush(); Chat.stop(ctx, talk) }
+    override fun hush() = Voice.hush()
     override fun signIn() = open(MainActivity.SIGN_IN, null)
     override fun link(address: String) {
         // Without a browser there is nothing to open it with.
@@ -385,7 +392,7 @@ fun AskSheet(talk: Long, typed: Request?, onClose: () -> Unit, onStarted: () -> 
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             // The assistant's window starts over each time, but nothing is redrawn in it once it is hidden, so its work has to end here. Tasks and Gemini's answers go on without it.
-            if (event == Lifecycle.Event.ON_STOP) if (askPermission == null) asker.halt() else asker.left()
+            if (event == Lifecycle.Event.ON_STOP) { if (askPermission == null) asker.halt() else asker.left(); Player.cut() }
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); asker.halt() }
@@ -396,7 +403,21 @@ fun AskSheet(talk: Long, typed: Request?, onClose: () -> Unit, onStarted: () -> 
         if (askPermission != null) AskCard(asker.asking, asker, place) else {
             val chats by Chat.all.collectAsState()
             val work by Work.now.collectAsState()
-            ChatCard(chats?.get(talk)?.turns.orEmpty(), work, asker.asking, asker, asker, place)
+            val heard by Voice.now.collectAsState()
+            ReadAloud(talk)
+            ChatCard(chats?.get(talk)?.turns.orEmpty(), work, asker.asking, asker, asker, place, heard)
         }
     }
+}
+
+/** Reads the answers of the chat [talk] aloud while this is on the screen, as far as the user wants that. Null is no chat. */
+@Composable
+fun ReadAloud(talk: Long?) {
+    val ctx = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(talk, lifecycle) { if (talk != null) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { Voice.follow(ctx, talk) } }
+    // Otherwise the screen goes dark in the middle of a longer answer, and the chat with it.
+    val view = LocalView.current
+    val heard by Voice.now.collectAsState()
+    DisposableEffect(view, heard != null) { view.keepScreenOn = heard != null; onDispose { view.keepScreenOn = false } }
 }
