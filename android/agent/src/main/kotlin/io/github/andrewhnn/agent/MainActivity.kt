@@ -332,7 +332,7 @@ private fun Pages(intent: Intent) {
                 MainActivity.SUGGEST -> SuggestScreen({ page = MainActivity.RECALL }, back, narrow)
                 MainActivity.TASK -> Task(at.shown, narrow)
                 else -> kept.SaveableStateProvider(MainActivity.HOME) { if (wide) Row(full) {
-                    ChatsPage(home, on, null, Modifier.width(minOf(396.dp, LocalConfiguration.current.screenWidthDp.dp * .45f)))
+                    ChatsPage(home, on, null, Modifier.width((LocalConfiguration.current.screenWidthDp.dp * .45f).coerceIn(300.dp, 396.dp)))
                     Box(Modifier.weight(1f).fillMaxHeight().padding(end = 12.dp).clip(RoundedCornerShape(28.dp)).background(LocalLook.current.glass.copy(alpha = .5f))) {
                         val pane = Modifier.fillMaxSize().padding(vertical = 20.dp, horizontal = 8.dp)
                         Swap(if (page == MainActivity.TASK) Place(page, shown) else Place(MainActivity.CHAT, chat), Modifier.fillMaxSize()) {
