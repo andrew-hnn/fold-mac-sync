@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -20,13 +22,15 @@ object Mic {
     /** True while [listen] records, so that nothing else does. */
     val busy: StateFlow<Boolean> get() = recording
     private val recording = MutableStateFlow(false)
+    /** A new recording waits until the one before has let go of the microphone. */
+    private val one = Mutex()
 
     /**
      * A WAV clip, or null when nobody spoke. [level] gets the loudness, 0 to 1, about ten times a second. [enough] is true once the
      * user says they are done. Needs the microphone permission.
      */
     @SuppressLint("MissingPermission")
-    suspend fun listen(level: (Float) -> Unit, enough: () -> Boolean): ByteArray? = withContext(Dispatchers.IO) {
+    suspend fun listen(level: (Float) -> Unit, enough: () -> Boolean): ByteArray? = one.withLock { withContext(Dispatchers.IO) {
         val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), RATE * 2)
         val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
         recording.value = true
@@ -53,7 +57,7 @@ object Mic {
             recorder.release()
             recording.value = false
         }
-    }
+    } }
 
     /** [pcm] is 16 kHz, mono and 16-bit. */
     fun wav(pcm: ByteArray): ByteArray {
