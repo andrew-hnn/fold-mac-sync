@@ -4,10 +4,12 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.PersistableBundle
+import android.os.SystemClock
 import android.provider.CalendarContract
 import android.view.WindowManager
 import android.widget.Toast
@@ -48,7 +50,11 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -108,7 +114,7 @@ class AskTextActivity : ComponentActivity() {
                 finish()
             }
             override fun ask(question: String) { asked = question; mine = Aside.ask(this@AskTextActivity, text, question) }
-            override fun rewrite(way: String) { chosen = Aside.Way.entries.first { it.label == way }.also { mine = Aside.rewrite(this@AskTextActivity, text, it) } }
+            override fun rewrite(way: String) { ready(); chosen = Aside.Way.entries.first { it.label == way }.also { mine = Aside.rewrite(this@AskTextActivity, text, it) } }
             override fun stop() = Aside.stop(this@AskTextActivity, mine)
             override fun replace() = put(text, Picks.edged(text, answer))
             override fun copy() {
@@ -125,35 +131,53 @@ class AskTextActivity : ComponentActivity() {
         }
     }
 
-    private fun clip(text: String) = getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("From Agent", text).apply {
-        // Android doesn't show it on the screen then.
-        if (secret) description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
-    })
+    private fun clip(text: String) = clip(this, text, secret)
 
     /**
      * Puts [answer] in the place of the selected [text]. An app does that itself with what it gets back. A web page puts it only in the
-     * place of the word that the keyboard still works on, so there Agent writes it into the field, or leaves it to be pasted. So it does when no
-     * app waits for the answer.
+     * place of the word that the keyboard still works on, so there Agent writes it into the field, or leaves it to be pasted. A browser's own
+     * fields, such as the address bar, always get it to be pasted. When no app waits for the answer, it is left to be pasted too.
      */
     private fun put(text: String, answer: String) {
         if (putting) return
         putting = true
+        val app = callingActivity?.packageName.orEmpty()
         lifecycleScope.launch {
             // The second tap of a double tap is not for the app behind.
             delay(DOUBLE_MS)
+            if (Actions.browser(this@AskTextActivity, app)) {
+                // The page has to be in front again: only then is it listed, and the cursor in its field. So the card goes first.
+                val out = applicationContext
+                val hidden = secret
+                SCOPE.launch { if (page(out, app, text, answer) != 1) copied(out, answer, hidden) }
+                return@launch finish()
+            }
             // Android tells Agent nothing about that app as long as this window lies over all of it and takes the taps.
             window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-            val app = callingActivity?.packageName.orEmpty()
-            val browser = Actions.browser(this@AskTextActivity, app)
-            val done = if (app.isEmpty()) 0 else withContext(Dispatchers.IO) {
-                try { if (Phone.problem() == null) Phone.use(this@AskTextActivity) { it.replace(app, text, answer) } else null } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-            }.let { if (it == null || it == 3) if (browser) 0 else 2 else it }
-            if (done == 2) setResult(RESULT_OK, Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, answer))
-            if (done == 0) { clip(answer); Toast.makeText(this@AskTextActivity, "Copied. Select your text again and paste.", Toast.LENGTH_LONG).show() }
+            when (if (app.isEmpty()) 0 else write(this@AskTextActivity, app, text, answer) ?: 2) {
+                0, 4 -> copied(this@AskTextActivity, answer, secret)
+                1 -> {}
+                else -> setResult(RESULT_OK, Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, answer))
+            }
             finish()
         }
     }
     private var putting = false
+
+    /** Connects to the phone while the new wording is written, so that Replace needn't wait for it. Reads nothing. */
+    private fun ready() {
+        if (ready?.isActive == true) return
+        ready = lifecycleScope.launch(Dispatchers.IO) {
+            try { Phone.use(this@AskTextActivity) { it.follow(); awaitCancellation() } } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+        }
+    }
+    private var ready: Job? = null
+
+    override fun onStop() {
+        super.onStop()
+        ready?.cancel()
+    }
+
     /** The text looks private or comes from a private app. */
     private var secret = false
 
@@ -172,9 +196,37 @@ class AskTextActivity : ComponentActivity() {
     }
 
     private companion object {
+        /** For what goes on after the card has gone. */
+        val SCOPE = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+        fun clip(ctx: Context, text: String, secret: Boolean) = ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("From Agent", text).apply {
+            // Android doesn't show it on the screen then.
+            if (secret) description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+        })
+
+        fun copied(ctx: Context, text: String, secret: Boolean) {
+            clip(ctx, text, secret)
+            Toast.makeText(ctx, "Copied. Select your text again and paste.", Toast.LENGTH_LONG).show()
+        }
+
+        /** What [io.github.andrewhnn.agent.IPhoneService.replace] says, or null when it can't be asked. */
+        suspend fun write(ctx: Context, app: String, was: String, text: String): Int? = withContext(Dispatchers.IO) {
+            try { if (Phone.problem() == null) Phone.use(ctx) { it.replace(app, was, text) } else null } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        }
+
+        /** The same in a browser, which can take some seconds to show its page to Agent. */
+        suspend fun page(ctx: Context, app: String, was: String, text: String): Int? {
+            val end = SystemClock.uptimeMillis() + PAGE_MS
+            var got = write(ctx, app, was, text)
+            while ((got == 3 || got == 4) && SystemClock.uptimeMillis() < end) got = write(ctx, app, was, text)
+            return got
+        }
+
         /** More than anyone reads in a card. */
         const val LONGEST = 100_000
         const val MINE = "mine"
         const val DOUBLE_MS = 300L
+        /** How long to look for the field in a browser before the text is copied instead. */
+        const val PAGE_MS = 5_000L
     }
 }
