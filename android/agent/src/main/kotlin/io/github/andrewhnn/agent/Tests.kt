@@ -64,6 +64,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /** The system prompt for spoken commands. No sample commands: Gemma repeated them back when it misheard. */
 private const val COMMAND_RULES = """You turn one spoken phone command into one JSON object. The user speaks Vietnamese or English, often with English app names inside Vietnamese.
@@ -432,6 +434,10 @@ private suspend fun voice(ctx: Context, text: String, say: (String) -> Unit) {
         Speaker.say(ctx, line)?.also { say("${line.length} characters: ${"%.1f".format(it.samples.size.toFloat() / it.rate)} s of sound in ${System.currentTimeMillis() - t1} ms") }
     }
     say("Memory: ${Debug.getPss() / 1_024} MB")
-    if (sounds.isNotEmpty()) com.k2fsa.sherpa.onnx.GeneratedAudio(sounds.flatMap { it.samples.asList() }.toFloatArray(), sounds[0].rate).save(File(ctx.getExternalFilesDir("test"), "voice.wav").path)
+    if (sounds.isNotEmpty()) {
+        val pcm = ByteBuffer.allocate(sounds.sumOf { it.samples.size } * 2).order(ByteOrder.LITTLE_ENDIAN)
+        for (s in sounds) for (x in s.samples) pcm.putShort((x.coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort())
+        File(ctx.getExternalFilesDir("test"), "voice.wav").writeBytes(Mic.wav(pcm.array(), sounds[0].rate))
+    }
     Speaker.release()
 }

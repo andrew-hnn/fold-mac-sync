@@ -67,9 +67,10 @@ object VoiceModel {
         }
         if (failed) { if (ids.isNotEmpty()) dm.remove(*ids.values.toLongArray()); ids.clear() }
         save(ctx, ids, failed)
-        return State(ready(ctx), if (failed) FAILED else if (ids.isEmpty()) "" else "Downloading, ${here / 1_000_000} of ${PARTS.sumOf { it.bytes } / 1_000_000} MB", busy = ids.isNotEmpty())
+        return State(ready(ctx), if (failed) FAILED else if (ids.isEmpty()) "" else "Downloading, ${mb(here)} of ${mb(PARTS.sumOf { it.bytes })} MB", busy = ids.isNotEmpty())
     }
 
+    private fun mb(bytes: Long) = (bytes + 500_000) / 1_000_000
     private fun partly(ctx: Context, part: Part) = File(folder(ctx), part.name + ".part")
     private fun ids(ctx: Context) = PARTS.mapNotNull { p -> prefs(ctx).getLong("download ${p.name}", -1).takeIf { it >= 0 }?.let { p.name to it } }.toMap()
     private fun save(ctx: Context, ids: Map<String, Long>, failed: Boolean) = prefs(ctx).edit().apply {
