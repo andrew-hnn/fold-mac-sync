@@ -159,20 +159,22 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
     private var received = 0
     private var focused = false
 
+    private fun reads(current: Opening) = current === opening && !current.closed && AssistantService.screen(context) && !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
     override fun onHandleAssist(state: AssistState) {
         val current = opening
-        // One for the last card can still arrive, and must not take the place of the one for this card.
-        if (focused && !state.isFocused || !current.enabled || current.closed || !AssistantService.screen(context) || context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
-        received++
-        if (state.index == 0) fallback = state
-        val front = if (state.isFocused) state else if (received == state.count) fallback else null
-        if (front == null) return
-        focused = true
-        fallback = null
+        if (!current.enabled || !reads(current)) return
         assist.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { if (front.stale(current.since)) null else front.read(context) }.getOrDefault(null to false) } ?: return@launch
-            if (AssistantService.screen(context) && !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
-                current.deliver(result.first, result.second)
+            // One for the last card can still arrive, and must not take the place of the one for this card.
+            if (withContext(Dispatchers.IO) { runCatching { state.stale(current.since) }.getOrDefault(true) } || focused || !reads(current)) return@launch
+            received++
+            if (state.index == 0) fallback = state
+            val front = if (state.isFocused) state else if (received == state.count) fallback else null
+            if (front == null) return@launch
+            focused = true
+            fallback = null
+            val result = withContext(Dispatchers.IO) { runCatching { front.read(context) }.getOrDefault(null to false) }
+            if (reads(current)) current.deliver(result.first, result.second)
         }
     }
 

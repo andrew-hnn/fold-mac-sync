@@ -106,7 +106,9 @@ object Agy {
         cleaning = true
         try {
             val cli = File(home(ctx), ".gemini/antigravity-cli")
-            return run(ctx, 15, "conversations", "clean", "--yes", id).code == 0 && !File(cli, "conversations/$id.db").exists() &&
+            val db = File(cli, "conversations/$id.db")
+            // agy fails for one that it has removed already. Its transcript can still be there.
+            return (!db.exists() || run(ctx, 15, "conversations", "clean", "--yes", id).code == 0 && !db.exists()) &&
                 File(cli, "brain/$id").deleteRecursively().also { File(cli, "presence/$id.lock").delete() }
         } finally { cleaning = false; turn.unlock() }
     }
