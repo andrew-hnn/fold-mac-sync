@@ -13,7 +13,7 @@ class Sound(val samples: FloatArray, val rate: Int)
 /** Who speaks. Both are synthetic voices of DongLao-TTS, and come with Agent in [file]. The first one is the default. */
 enum class Reader(val title: String, val file: String) {
     AN_HOANG("An Hoàng", "an-hoang.f32"),
-    BICH_TINH("Bích Tình", "bich-tinh.f32"),
+    BICH_TINH("Bích Tịnh", "bich-tinh.f32"),
 }
 
 /** The model that turns a sentence into sound, on the phone's processor. */

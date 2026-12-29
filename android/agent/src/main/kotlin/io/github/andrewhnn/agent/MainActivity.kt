@@ -42,6 +42,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.andrewhnn.agent.assistant.WakeService
 import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.chat.Request
@@ -90,6 +93,7 @@ import io.github.andrewhnn.agent.voice.Reader
 import io.github.andrewhnn.agent.voice.Voice
 import io.github.andrewhnn.agent.voice.VoiceModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -350,10 +354,12 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
             val news = withContext(Dispatchers.IO) { Gemma.finishDownload(ctx); Gemma.available(ctx) to Gemma.downloaded(ctx) }
             setup = setup.now().copy(model = news.first, modelNews = news.second?.let { "Downloading, %.1f of 3.5 GB".format(it / 1e9) }.orEmpty())
             val voice = withContext(Dispatchers.IO) { VoiceModel.finish(ctx) }
-            setup = setup.copy(voice = voice.ready, voiceNews = voice.news, voiceBusy = voice.busy)
+            setup = setup.copy(silent = Voice.silent(ctx), voice = voice.ready, voiceNews = voice.news, voiceBusy = voice.busy)
             delay(2_000)
         }
     }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { try { awaitCancellation() } finally { Voice.endSample() } } }
     LaunchedEffect(speechNews) {
         val ready = runCatching { Speech.voices(ctx) {} }.getOrNull()?.map { it.language.substringBefore('-') } ?: return@LaunchedEffect
         setup = setup.copy(vietnamese = "vi" in ready, english = "en" in ready)
@@ -367,7 +373,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
         override fun speaks(language: String, on: Boolean) { Speaking.use(ctx, language, on); setup = setup.copy(speaks = Speaking.languages(ctx)) }
         override fun words() = open(MainActivity.WORDS)
         override fun aloud(choice: Int) { Voice.set(ctx, Aloud.entries[choice]); setup = setup.copy(aloud = choice) }
-        override fun reader(choice: Int) { Voice.choose(ctx, Reader.entries[choice]); setup = setup.copy(reader = choice) }
+        override fun reader(choice: Int) { Voice.choose(ctx, Reader.entries[choice]); setup = setup.copy(reader = choice, silent = Voice.silent(ctx)) }
         override fun voice() = VoiceModel.download(ctx)
         override fun vietnamese() = Speech.download(ctx, Speech.VIETNAMESE) { speechNews = it }
         override fun screenControl() { if (Phone.running()) Phone.askPermission() else ctx.packageManager.getLaunchIntentForPackage(Phone.SHIZUKU)?.let(ctx::go) }

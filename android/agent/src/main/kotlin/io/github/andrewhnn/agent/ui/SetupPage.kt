@@ -36,6 +36,8 @@ data class Setup(
     val aloud: Int = 1,
     /** Which of [READERS] the user chose. */
     val reader: Int = 0,
+    /** The volume is at zero, so a sample can't be heard. */
+    val silent: Boolean = false,
     val voice: Boolean? = null,
     /** How the download of the voice stands, empty when there is none. */
     val voiceNews: String = "",
@@ -101,7 +103,7 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
             }
             if (setup.voice == true) Group("Agent’s voice") {
                 READERS.forEachIndexed { i, (title, detail) ->
-                    Line(title, detail, onClick = { on.reader(i) }, selected = setup.reader == i) { if (setup.reader == i) Icon(Icons.Check, null, Modifier.size(22.dp), tint = LocalLook.current.main) }
+                    Line(title, "$detail. " + if (setup.silent) "Turn the volume up to hear it." else "Tap to hear it.", onClick = { on.reader(i) }, selected = setup.reader == i) { if (setup.reader == i) Icon(Icons.Check, null, Modifier.size(22.dp), tint = LocalLook.current.main) }
                 }
             }
             Group("Working inside other apps") {
@@ -152,7 +154,7 @@ private val ALOUD = listOf(
 )
 
 /** Who reads them, in the order of `Reader`. A tap also plays a short sample. */
-private val READERS = listOf("An Hoàng" to "Male. Tap to hear it.", "Bích Tình" to "Female. Tap to hear it.")
+private val READERS = listOf("An Hoàng" to "Male", "Bích Tịnh" to "Female")
 
 /** The last language can't be turned off, or Agent would hear nothing. */
 @Composable

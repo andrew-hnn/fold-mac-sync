@@ -51,6 +51,8 @@ object Voice {
     /** The turn that is heard now, and how many of its sentences were heard to their end. */
     @Volatile private var begun: Long? = null
     @Volatile private var over = 0
+    /** The turn that is read, from before its first sound. */
+    @Volatile private var reading: Long? = null
     /** Two chats can be open, one over the other. */
     private val one = Mutex()
     /** The chat goes to another page, and the voice waits for it there. */
@@ -72,21 +74,36 @@ object Voice {
     fun choose(ctx: Context, reader: Reader) {
         prefs(ctx).edit().putString("reader", reader.name).apply()
         hush()
+        // Also an answer that is about to be heard, or the sample would wait for its end.
+        reading?.let { turn -> due.update { all -> all.filter { it.turn != turn } } }
+        if (silent(ctx)) return
         val app = ctx.applicationContext
         trial = scope.launch {
             try {
                 one.withLock {
-                    val sounds = Channel<Sound>(Channel.UNLIMITED)
-                    for (line in listOf("Chào bạn, mình là ${reader.title}.", "I can read English, too.")) Speaker.say(app, line)?.let { sounds.trySend(it) }
-                    sounds.close()
-                    Player.play(app, sounds, onStart = {}, onNext = {})
+                    idle?.cancel()
+                    try {
+                        coroutineScope {
+                            val sounds = Channel<Sound>(1)
+                            launch {
+                                for (line in listOf("Chào bạn, mình là ${reader.title}.", "I can read English, too.")) Speaker.say(app, line)?.let { sounds.send(it) }
+                                sounds.close()
+                            }
+                            Player.play(app, sounds, onStart = {}, onNext = {})
+                            coroutineContext.cancelChildren()
+                        }
+                    } finally { rest() }
                 }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 Log.w("AgentVoice", "Couldn't play the voice: ${e.javaClass.simpleName}")
-            } finally { rest() }
+            }
         }
     }
     @Volatile private var trial: Job? = null
+    /** Ends the sample, because Setup is out of sight. */
+    fun endSample() { trial?.takeIf { it.isActive }?.let { it.cancel(); Player.cut() } }
+    /** With the volume at zero nobody hears it, and it would only cost battery. */
+    fun silent(ctx: Context) = ctx.getSystemService(AudioManager::class.java).getStreamVolume(AudioManager.STREAM_MUSIC) == 0
 
     /** The user speaks a request in the chat [talk]. Nothing is read while Agent listens. */
     fun spoke(talk: Long) { spoken = talk; hush() }
@@ -144,7 +161,8 @@ object Voice {
     @Volatile private var idle: Job? = null
 
     private suspend fun read(ctx: Context, next: Due) {
-        val audio = ctx.getSystemService(AudioManager::class.java)
+        idle?.cancel()
+        reading = next.turn
         try {
             coroutineScope {
                 val lines = Channel<String>(Channel.UNLIMITED)
@@ -163,8 +181,7 @@ object Voice {
                 val sounds = Channel<Sound>(1)
                 launch {
                     for (line in lines) {
-                        // With the volume at zero nobody hears it, and it would only cost battery.
-                        if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) break
+                        if (silent(ctx)) break
                         Speaker.say(ctx, line)?.let { sounds.send(it) }
                     }
                     lines.cancel()
@@ -183,6 +200,7 @@ object Voice {
             // Cut off by more than the end of its chat, it doesn't begin again either.
             if (begun == next.turn) { due.update { all -> all.filter { it.turn != next.turn } }; begun = null }
             mutable.value = null
+            reading = null
         }
     }
 
