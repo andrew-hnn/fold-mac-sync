@@ -164,6 +164,8 @@ Simple commands play something new or steer the player that runs, in Vietnamese,
 - "Play X" goes to the usual player, which the user can change in Setup, or to the app that the request names. Cider is the default when it's installed, because it starts out of sight:
   Agent calls its app function `playMusic` through Shizuku, and Cider answers with a sentence about what it plays. It looks for a playlist among the user's own first. Any other player, and Cider without
   Shizuku, gets Android's request to search and play (`MEDIA_PLAY_FROM_SEARCH`) and comes to the front. Agent then only says what it asked for, because the app doesn't answer.
+  Behind the lock screen, or once the user has left Agent (`Front`), Android would block that without a word, so Agent says so instead.
+- "Play music" goes on in the usual player, or starts it. "Resume" goes on with what was heard last, also when that was a video.
 - Pause, resume, next and previous are the keys of a headset, which Android gives to the player that was heard last. Agent looks whether it worked before it says so.
 - "What's playing" reads Android's list of players through Shizuku (`Session`), never the work profile's, and never into the log. The volume is that of music and videos. Android 17 can ignore a change from an app without
   a visible page, so Agent reads it again and then lets the shell set it.

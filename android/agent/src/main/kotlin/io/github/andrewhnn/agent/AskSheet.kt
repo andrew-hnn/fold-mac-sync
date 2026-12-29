@@ -111,7 +111,7 @@ private class Asker(
      * Whether Agent knows what to do with [text]: it names an app, or is a question that Agent answers itself. "Turn on TikTok pin" doesn't
      * count, because that is how a recogniser hears a setting in the other language.
      */
-    private fun clear(text: String, turns: List<Turn>) = !SWITCHES.containsMatchIn(text) && Commands.match(text, emptyList()) !is Command.Play && (turns.isNotEmpty() && Refer.leans(text) || Actions.appIn(ctx, text) != null || TaskService.own(ctx, text) || TaskService.choices(ctx, text) != null || Plan.saysRide(text) || Watch.asked(text))
+    private fun clear(text: String, turns: List<Turn>) = !SWITCHES.containsMatchIn(text) && Commands.match(text, emptyList()).let { it !is Command.Play && it !is Command.Control } && (turns.isNotEmpty() && Refer.leans(text) || Actions.appIn(ctx, text) != null || TaskService.own(ctx, text) || TaskService.choices(ctx, text) != null || Plan.saysRide(text) || Watch.asked(text))
 
     override fun send(text: String) {
         Voice.typed()

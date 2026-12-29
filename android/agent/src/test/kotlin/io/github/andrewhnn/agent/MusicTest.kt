@@ -44,6 +44,29 @@ class MusicTest {
         "play Radio Ga Ga" to Play("Radio Ga Ga"),
     )
 
+    /** From the pull request's edge cases. */
+    @Test fun edgeCases() = check(
+        "play Video Games by Lana Del Rey" to Play("Video Games by Lana Del Rey"),
+        "phát video Gangnam Style" to Play("Gangnam Style", on = "YouTube"),
+        "phát Lạc Trôi tắt đèn phòng khách" to null,
+        "play Hello turn on the flashlight" to null,
+        "play Hello and then Someone Like You" to null,
+        "phát Lạc Trôi rồi Nơi Này Có Anh" to null,
+        "phát Em Lớn Rồi" to Play("Em Lớn Rồi"),
+        "play Turn Down for What" to Play("Turn Down for What"),
+        "phát Yêu Được Không" to Play("Yêu Được Không"),
+        "phát Lạc Trôi được không" to Play("Lạc Trôi"),
+        "phát bài Về Đi" to Play("Về Đi", Tune.SONG),
+        "phát Buông Đi" to Play("Buông Đi"),
+        "phát buông đi" to Play("buông đi"),
+        "phát Adele đi" to Play("Adele"),
+        "phát sơn tùng đi" to Play("sơn tùng"),
+        "mở nhạc chuông" to null,
+        "bật nhạc chuông" to null,
+        "phát Lạc Trôi trên Nhạc Của Tui" to null,
+        "phát bài gì" to null,
+    )
+
     @Test fun kinds() = check(
         "play songs by Adele" to Play("Adele", Tune.ARTIST),
         "play something by Adele" to Play("Adele", Tune.ARTIST),
@@ -104,7 +127,8 @@ class MusicTest {
     @Test fun controls() {
         fun all(media: Media, vararg texts: String) = texts.forEach { assertEquals(it, Control(media), Commands.match(it, apps)) }
         all(Media.PAUSE, "pause", "Pause the music", "stop the music please", "tắt nhạc đi", "tạm dừng", "dừng nhạc", "pause nhạc", "turn off the music", "turn the music off", "pause youtube")
-        all(Media.RESUME, "play", "play music", "play some music", "resume", "phát nhạc", "mở nhạc đi", "bật nhạc lên", "tiếp tục phát nhạc", "phát tiếp", "cho mình nghe nhạc", "mở nhạc gì đó đi")
+        all(Media.RESUME, "play", "resume", "resume the music", "tiếp tục phát nhạc", "phát tiếp", "mở nhạc tiếp đi", "play the video")
+        for (text in listOf("play music", "play some music", "phát nhạc", "mở nhạc đi", "bật nhạc lên", "cho mình nghe nhạc", "mở nhạc gì đó đi")) assertEquals(text, Play(""), Commands.match(text, apps))
         all(Media.NEXT, "next song", "skip this song", "play the next song", "bài tiếp theo", "chuyển bài", "qua bài khác đi", "next bài", "skip bài này", "chuyển sang bài tiếp theo", "phát bài kế tiếp")
         all(Media.PREVIOUS, "previous song", "play the previous track", "bài trước", "quay lại bài trước", "go back a song", "phát lại bài vừa rồi")
         all(Media.PLAYING, "what's playing?", "What song is this?", "what song is playing", "đang phát bài gì vậy", "bài gì đang phát", "đây là bài gì", "bài này tên gì", "who sings this", "ai hát bài này vậy", "tên bài hát này là gì")
@@ -140,6 +164,11 @@ class MusicTest {
         assertEquals(Play("Shape of You"), ears(listOf("play Shape of You"), listOf("play shape of you")))
         // Two different names: nobody can tell which language was spoken.
         assertNull(ears(listOf("play lock toy"), listOf("play Lạc Trôi")))
+        // One of them lost the name.
+        assertEquals(Play("Lạc Trôi"), ears(listOf("play"), listOf("play Lạc Trôi")))
+        assertEquals(Play("Lạc Trôi"), ears(listOf("play music"), listOf("play Lạc Trôi")))
+        assertNull(ears(listOf("play"), listOf("lây lạc trôi")))
+        assertEquals(Play(""), ears(listOf("play music"), listOf("lây miu dịch")))
         // One of them lost the time.
         assertNull(ears(listOf("pause the music"), listOf("pause the music at 10 pm")))
         assertEquals(Control(Media.PAUSE), ears(listOf("pause the music"), listOf("bo do miu dịch")))

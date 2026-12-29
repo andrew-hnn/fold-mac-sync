@@ -1,5 +1,6 @@
 package io.github.andrewhnn.agent
 
+import android.app.KeyguardManager
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -16,6 +17,7 @@ import io.github.andrewhnn.agent.task.Functions
 import io.github.andrewhnn.agent.task.Phone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
@@ -57,8 +59,17 @@ object Players {
     private suspend fun play(ctx: Context, wish: Command.Play): Did? {
         val app = if (wish.on == null) usual(ctx) ?: return Did("I found no music app that takes requests on this phone.")
             else KNOWN[wish.on] ?: all(ctx).firstOrNull { it.first == wish.on }?.second ?: return null
-        val label = runCatching { ctx.packageManager.getApplicationInfo(app, 0).loadLabel(ctx.packageManager).toString() }.getOrNull() ?: return Did("${wish.on} isn't on this phone.")
+        val label = runCatching { ctx.packageManager.getApplicationInfo(app, 0).takeIf { it.enabled }?.loadLabel(ctx.packageManager)?.toString() }.getOrNull() ?: return Did("${wish.on} isn't on this phone.")
+        // Its own music is only paused, so it needn't come to the front.
+        if (wish.what.isEmpty() && sessions(ctx)?.firstOrNull()?.app == app) {
+            val audio = ctx.getSystemService(AudioManager::class.java)
+            press(audio, KeyEvent.KEYCODE_MEDIA_PLAY)
+            if (within(3_000) { audio.isMusicActive }) return Did("Playing", quiet = true)
+        }
         if (app == CIDER && Phone.problem() == null) return if (wish.what.isEmpty()) cider(ctx, "resumeMusic") else cider(ctx, "playMusic", arguments(wish))
+        // Android blocks these without a word, and then nothing would play.
+        if (ctx.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return Did("Unlock the phone and ask again. $label has to come to the front to play.")
+        if (!Front.visible) return Did("I couldn’t bring $label to the front, because Agent wasn’t in front any more. Ask again.")
         val asked = if (wish.what.isEmpty()) "Asked $label to play music" else "Asked $label to play “${wish.what}”"
         for (intent in listOfNotNull(search(wish, app), page(wish).takeIf { app == YOUTUBE })) try {
             ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -86,7 +97,7 @@ object Players {
     private suspend fun cider(ctx: Context, name: String, arguments: String = "{}"): Did {
         val result = try {
             Phone.use(ctx) { phone -> Functions("[]") { app, id, given -> phone.call(app, id, given) }.run(Fn(CIDER, "com.cidercollective.cider.playback.CiderAppFunctions#$name"), arguments) }
-        } catch (e: CancellationException) { throw e } catch (e: Exception) { FunctionResult.Failed(e.javaClass.simpleName) }
+        } catch (_: TimeoutCancellationException) { FunctionResult.Failed("No answer") } catch (e: CancellationException) { throw e } catch (e: Exception) { FunctionResult.Failed(e.javaClass.simpleName) }
         if (result is FunctionResult.Done) return Did(spoken(result.output).ifEmpty { "Asked Cider to play" }, quiet = true)
         val why = (result as? FunctionResult.Failed)?.why.orEmpty()
         Log.w("AgentProbe", "Cider's $name didn't work")
@@ -121,6 +132,7 @@ object Players {
                 if (old.isNotEmpty()) for (i in 1..6) { delay(300); now = sessions(ctx)?.firstOrNull()?.title.orEmpty(); if (now.isNotEmpty() && now != old) break }
                 if (now.isNotEmpty() && now != old) Did("Now $now", quiet = true)
                 // Going back begins the same song again when it has played for a while.
+                else if (before == null) Did(if (media == Media.PREVIOUS) "Asked for the previous song" else "Asked for the next song", quiet = true)
                 else if (media == Media.PREVIOUS) Did("Went back", quiet = true)
                 else if (now.isNotEmpty()) Did("I asked for the next one, but it’s still $old") else Did("Skipped", quiet = true)
             }
@@ -142,7 +154,7 @@ object Players {
 
     /** Null when Agent can't see them. */
     private suspend fun sessions(ctx: Context): List<Session>? = if (Phone.problem() != null) null else try { Phone.use(ctx) { Session.parse(it.players()) } }
-        catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("AgentProbe", "The players can't be read: ${e.javaClass.simpleName}"); null }
+        catch (_: TimeoutCancellationException) { null } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("AgentProbe", "The players can't be read: ${e.javaClass.simpleName}"); null }
 
     private fun press(audio: AudioManager, key: Int) {
         val at = SystemClock.uptimeMillis()
@@ -168,7 +180,7 @@ object Players {
         runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, wanted, AudioManager.FLAG_SHOW_UI) }
         // Android 17 ignores this without a word from an app that it takes for one in the background.
         if (!within(500, there) && Phone.problem() == null) {
-            try { Phone.use(ctx) { it.loud(wanted) } } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("AgentProbe", "The volume couldn't be set", e) }
+            try { Phone.use(ctx) { it.loud(wanted) } } catch (_: TimeoutCancellationException) {} catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("AgentProbe", "The volume couldn't be set", e) }
             within(500, there)
         }
         return if (there()) Did("Volume at ${percent(audio)}%", quiet = true) else Did("The phone kept the volume at ${percent(audio)}%")

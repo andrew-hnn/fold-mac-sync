@@ -1,7 +1,9 @@
 package io.github.andrewhnn.agent
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -38,7 +40,24 @@ object Speaking {
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        registerActivityLifecycleCallbacks(Front)
         // The shell user's process can't read Agent's settings. It has no use for them, and keeps the usual words.
         runCatching { Speaking.load(this) }
     }
+}
+
+/** Whether the user has Agent in front of them. Only then does Android let it open another app. */
+object Front : Application.ActivityLifecycleCallbacks {
+    private var pages = 0
+    /** The assistant's card is no activity. */
+    @Volatile var card = false
+    val visible get() = pages > 0 || card
+
+    override fun onActivityStarted(activity: Activity) { pages++ }
+    override fun onActivityStopped(activity: Activity) { pages-- }
+    override fun onActivityCreated(activity: Activity, state: Bundle?) {}
+    override fun onActivityResumed(activity: Activity) {}
+    override fun onActivityPaused(activity: Activity) {}
+    override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
+    override fun onActivityDestroyed(activity: Activity) {}
 }

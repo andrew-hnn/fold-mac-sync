@@ -26,6 +26,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import io.github.andrewhnn.agent.Front
 import io.github.andrewhnn.agent.AskSheet
 import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.ui.PhoneTheme
@@ -139,6 +140,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        Front.card = true
         // Someone else could be holding a locked phone.
         if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return close()
         registry.currentState = Lifecycle.State.RESUMED
@@ -155,6 +157,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
     /** Also when another app or the lock screen covers the card, so that it never listens unseen. */
     override fun onHide() {
         super.onHide()
+        Front.card = false
         registry.currentState = Lifecycle.State.CREATED
         shut()
     }
@@ -163,6 +166,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         shut()
         registry.currentState = Lifecycle.State.DESTROYED
         super.onDestroy()
+        Front.card = false
     }
 
     private companion object {

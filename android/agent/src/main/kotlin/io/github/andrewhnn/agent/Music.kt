@@ -35,9 +35,12 @@ object Music {
     private val PAUSE = Regex("(?:pause|tạm dừng|pause (?:it|this)|stop playing|stop playback|dừng phát|ngừng phát|tạm dừng phát)" +
         "|(?:pause|stop|stop playing|turn off|shut off|tạm dừng|tạm ngưng|dừng|ngừng|ngưng|dừng phát|ngừng phát|tắt)(?: (?:the|my|this))? $SONG(?: (?:này|đang phát|lại|now))*" +
         "|(?:pause|tạm dừng)(?: the| this)? (?:video|podcast|youtube|cider|apple music)|turn (?:the |my )?(?:music|song) off")
-    private val RESUME = Regex("play|resume|unpause|phát tiếp|(?:play|resume|unpause|continue|continue playing|keep playing|put on|turn on|start|phát|phát lại|phát tiếp|tiếp tục|tiếp tục phát|chơi|nghe|nghe tiếp|mở|mở lại|bật|bật lại|(?:cho )?(?:tôi|mình) (?:muốn )?nghe)" +
-        "(?: me)?(?: (?:the|my|some|a|1|ít|chút))? $SONG(?: (?:tiếp|lên|lại|again|gì đó|nào đó|bất kỳ|bất kì|gì cũng được|nào cũng được))*" +
-        "|(?:resume|continue|play)(?: the)? (?:video|podcast)|play (?:something|anything)|turn (?:the |my )?music (?:back )?on")
+    /** Goes on with what was heard last, whatever that was. */
+    private val RESUME = Regex("play|resume|unpause|phát tiếp|(?:resume|unpause|continue|continue playing|keep playing|phát lại|phát tiếp|tiếp tục|tiếp tục phát|nghe tiếp|mở lại|bật lại)(?: (?:the|my|this))? $SONG(?: (?:này|tiếp|lên|again))*" +
+        "|(?:phát|mở|bật|nghe) $SONG tiếp|(?:resume|continue|play)(?: the)? (?:video|podcast)|turn (?:the |my )?music back on")
+    /** Wants music, and not the video that was paused last. */
+    private val ANYTHING = Regex("(?:play|put on|turn on|start|phát|chơi|nghe|mở|bật|(?:cho )?(?:tôi|mình) (?:muốn )?nghe)(?: me)?(?: (?:the|my|some|a|1|ít|chút))? $SONG(?: (?:lên|lại|again|gì đó|nào đó|bất kỳ|bất kì|gì cũng được|nào cũng được))*" +
+        "|play (?:something|anything)|turn (?:the |my )?music on")
     private val NEXT = Regex("(?:(?:play|skip to|go to|jump to|phát|mở|bật|nghe|chuyển|chuyển sang|qua|sang) )?(?:the )?next $SONG|(?:play|skip to|go to) the next (?:1|video)" +
         "|skip(?: to)?(?: (?:the|this|current))* (?:$SONG|1)(?: này)?|skip this|skip bài này|(?:chuyển|chuyển sang|qua|bỏ qua|đổi)(?: 1)? bài(?: hát)?(?: (?:này|khác|mới))?" +
         "|(?:(?:phát|mở|bật|nghe|chuyển|chuyển sang|chuyển qua|qua|sang|tới|đến|skip) )?bài(?: hát)? (?:tiếp|tiếp theo|kế|kế tiếp|sau|khác)")
@@ -57,7 +60,7 @@ object Music {
         MUTE.matches(s) -> Media.MUTE
         UNMUTE.matches(s) -> Media.UNMUTE
         else -> null
-    }?.let { Command.Control(it) }
+    }?.let { Command.Control(it) } ?: if (ANYTHING.matches(s)) Command.Play("") else null
 
     // How loud it is
 
@@ -102,7 +105,7 @@ object Music {
 
     private val YOUTUBES = setOf("youtube", "you tube", "yt")
     /** Other things that music can play on. Agent has no way to them, so these requests aren't for it. */
-    private const val ELSEWHERE = "spotify|soundcloud|sound cloud|zing|zing mp3|nhaccuatui|nct|tiktok|facebook|netflix|deezer|tidal|vlc|youtube music|yt music|(?:the |my |cái )?(?:tv|tivi|ti vi|television|loa|speakers?|mac|macbook|computer|laptop|pc|watch|ipad|máy tính|đồng hồ|xe|car|headphones|tai nghe)(?: .*)?"
+    private const val ELSEWHERE = "spotify|soundcloud|nhạc của tui|zing mp3|mp3 zing|amazon music|pandora|iphone|tablet|sound cloud|zing|zing mp3|nhaccuatui|nct|tiktok|facebook|netflix|deezer|tidal|vlc|youtube music|yt music|(?:the |my |cái )?(?:tv|tivi|ti vi|television|loa|speakers?|mac|macbook|computer|laptop|pc|watch|ipad|máy tính|đồng hồ|xe|car|headphones|tai nghe)(?: .*)?"
     private val WHERE = any("(.*?) ?(?<!\\S)(?:on|in|from|with|using|via|through|trên|bằng|từ|ở|qua|trong|vào) (?:the |app |ứng dụng )?(\\S+(?: \\S+){0,3}?)(?: app)?")
 
     private const val CALLED = "(?: (?:called|named|tên là|tên|có tên là))?"
@@ -119,22 +122,29 @@ object Music {
     /** "Nhạc trẻ" is a kind of music, and "trẻ" alone isn't. */
     private val GENRE = any("\\S+|(?:không lời|thiếu nhi|giáng sinh|cổ điển|cách mạng|tiền chiến|trữ tình|nhẹ nhàng|thư giãn|tập gym|hàn quốc|âu mỹ|việt nam|quê hương|đồng quê|sôi động).*")
     private val SOME = any("some (?!nights|kind|one|day|might|things?|like|guys|say|people)(.+)")
-    private val VIDEO = any("(?:(?:the|a|music) )*video(?: (?:of|called|for))? (.+)")
+    private val VIDEO = any("(?:(?:the |a |the music |a music |music )video(?: (?:of|called|for))?|video (?:of|called)) (.+)")
+    /** "Play Video Games" is a song, and "phát video X" isn't. */
+    private val CLIP = any("(?:cái |1 |một )?(?:video|clip|mv)(?: (?:của|về|bài))? (.+)")
 
     /** "Mở bài tập" opens homework, and a "photo album" is no music. */
     private val HOMEWORK = any("(?:tập|giảng|viết|báo|kiểm tra|thi|học|đăng|post|làm|toán|văn|luận|đọc|test|thuyết trình|trình bày)(?: .*)?")
     private const val MINE = "(?:(?:the|a|my|last|latest|new|this|that|voice|audio|cái|đoạn|những|các) )*"
-    private val OTHER = any("(?:wi ?-?fi|hotspot|điểm phát sóng|sóng|trực tiếp|hiện|âm|biểu|triển|sinh|minh|tin nhắn|tin tức|thư thoại|đoạn ghi âm|ghi âm|bản ghi|sách nói|sách|cuộc gọi|máy|điện thoại|nói|đồn|bảo|thấy|hay|được|có vẻ|không|game|trò chơi|store|services|protect|cards?|chess|bóng|" +
+    private val OTHER = any("(?:nhạc (?:chuông|chờ|báo thức)|(?:the |my )?ringtones?|wi ?-?fi|hotspot|điểm phát sóng|sóng|trực tiếp|hiện|âm|biểu|triển|sinh|minh|tin nhắn|tin tức|thư thoại|đoạn ghi âm|ghi âm|bản ghi|sách nói|sách|cuộc gọi|máy|điện thoại|nói|đồn|bảo|thấy|hay|được|có vẻ|không|game|trò chơi|store|services|protect|cards?|chess|bóng|" +
         "$MINE(?:messages?|voicemails?|recordings?|podcasts?|episodes?|games?|audiobooks?|movies?|news|videos))(?: .*)?|my video(?: .*)?")
     private val PAGE = any("(?:the |my )?(?:cài đặt|settings?|lịch sử|history|subscriptions?|kênh|channels?|shorts|thông báo|notifications?|trang|page|chế độ|dark mode|playlists|thư viện|library)(?: .*)?")
     /** Only this chat or this screen knows what these are. */
     private val POINTS = any("(?:play )?(?:it|that|this|them|these|those|again|on|next|nó|lại|tiếp|gì|cái (?:này|đó|kia)|(?:(?:this|that|these|those|the same) (?:$SONG|1|one|video|album|playlist|artist))|(?:$SONG|album|playlist|danh sách|video) (?:này|đó|kia|ấy|đấy|nãy)|(?:the |a |my )?(?:album|playlist|station|radio|video))(?: (?:again|now|lại|đi|tiếp|one))*")
     private val LIKE = any("(?:.* )?(?:something |anything |songs? |music )?(?:like|similar to) (?:this|that|it)(?: .*)?|something similar|(?:.* )?(?:giống|tương tự)(?: .*)?")
+    private val VIETNAMESE = any("(?:phát|nghe|cho|muốn|mở|bật|chơi|xem|$ME) .*")
+    private val COULD = Regex("(\\S+ .+) (?:được|đc) (?:không|ko)")
+    private val WHICH = any("(?:$SONG |playlist |album )?(?:gì|nào|ở đâu)(?: (?:bây giờ|giờ|đây|nhỉ|vậy|thế|hả))*|$SONG (?:được không|đâu)")
     private val ASKS = any(".*(?<!\\p{L})(?:gì|đâu|chưa|nào|được không|bao nhiêu|thế nào)(?: (?:bây giờ|giờ|đây|nhỉ|vậy|thế|hả))*")
 
     private const val ACT = "(?:turn|set|open|call|play|pause|stop|skip|text|send|remind|close|lower|raise|start|tell|show|navigate|take me|tắt|bật|mở|đặt|gọi|phát|gửi|nhắn|nhắc|dừng|tạm dừng|tăng|giảm|chỉnh|chuyển|hẹn|tìm|để|cho tôi|cho mình)"
     private const val UNIT = "(?:am|pm|h|giờ|phút|tiếng|giây|hours?|minutes?|seconds?|o clock|sáng|trưa|tối|chiều|đêm|rưỡi|in the morning|in the evening|tonight)"
     private val LATER = Regex(".* (?:and|then|rồi|và|xong|sau đó|but|nhưng)(?: (?:then|rồi|also|sau đó|thì))* $ACT(?: .*)?" +
+        // Another song, or a wish without a word between them, because recognisers drop the pause.
+        "|.* (?:then|after that|followed by|rồi|xong|sau đó|tiếp theo là) .+|.* (?:turn (?:on|off|up|down)|switch (?:on|off)|set (?:a|an|the|1) (?:timer|alarm)|remind me|tắt|bật|đặt (?:báo thức|hẹn giờ)|hẹn giờ|nhắc (?:tôi|mình)|gọi cho|nhắn tin|gửi) .+" +
         "|.* (?:at|by|until|till|for|in|after|lúc|vào|đến|tới|trong|sau|trước|khoảng)(?: (?:about|lúc|khoảng))? (?:\\d{1,3}(?: h)?(?: \\d{1,2})?|half an|half 1|nửa) $UNIT(?: .*)?|.* (?:at|until|till|lúc|đến) (?:\\d{1,2}(?: h)?(?: \\d{2})?|noon|midnight)" +
         "|.* (?:when|if|until|before|after|while|once) (?:i|we|the|my|it)(?: .*)?|.* (?:khi|nếu|đến khi|trước khi|sau khi|trong khi) (?:tôi|mình|nào|em|anh|tui|về|đến|đi|xong|hết)(?: .*)?|.* (?:every|mỗi) (?:day|morning|evening|night|ngày|sáng|tối|đêm|khi)(?: .*)?" +
         "|.* (?:tomorrow(?: (?:morning|afternoon|evening|night))?|later|ngày mai|(?:sáng|trưa|chiều|tối) (?:mai|nay)|lát nữa|chút nữa)" +
@@ -147,6 +157,7 @@ object Music {
         LATER.matches(Commands.normalize(what))
     }
 
+    private val ONE = Regex("(?=\\S*[^\\x00-\\x7F])\\S+ đi")
     private const val LONGEST = 14
     /** The words of [text] in the user's own spelling, without the polite ones around them. */
     private fun own(text: String): String {
@@ -184,12 +195,14 @@ object Music {
             if (on == null && any(ELSEWHERE).matches(place)) return null
             if (on != null) what = before.trim()
         }
-        VIDEO.matchEntire(what)?.takeIf { strong != null || on != null || verb == "xem" || verb == "watch" }?.let { if (on == null) on = YOUTUBE; what = it.groupValues[1] }
+        (VIDEO.matchEntire(what) ?: CLIP.matchEntire(what)?.takeIf { VIETNAMESE.matches(said) || verb == "watch" })?.takeIf { strong != null || on != null || verb == "xem" || verb == "watch" }?.let { if (on == null) on = YOUTUBE; what = it.groupValues[1] }
         // "Play music on Apple Music"
         if (on != null && any("(?:$FEW$SONG|something|anything|)(?: (?:gì|nào) đó)?").matches(what)) return if (verb == "xem" || verb == "watch") null else Command.Play("", on = on)
         if (POINTS.matches(what) || LIKE.matches(what) || OTHER.matches(what)) return null
         if (strong == null && on == null && (verb == "xem" || verb == "watch")) return null
-        if ((strong == null || any("(?:phát|nghe|cho|muốn|$ME) .*").matches(said)) && ASKS.matches(what)) return null
+        // "Phát Lạc Trôi được không" is a polite order, and "Yêu Được Không" a song.
+        if (VIETNAMESE.matches(said)) COULD.matchEntire(what)?.let { what = it.groupValues[1] }
+        if (any("nghe .*").matches(said) && ASKS.matches(what) || WHICH.matches(what)) return null
 
         // What kind of thing it is
         var tune = Tune.ANY
@@ -211,7 +224,8 @@ object Music {
         if (tune == Tune.ALBUM && any("(?:ảnh|hình|photo)s?(?: .*)?").matches(what)) return null
         if (!named) SOME.matchEntire(what)?.let { what = it.groupValues[1] }
         // "Mở Sơn Tùng đi" is an order, and "Chạy Ngay Đi" a song.
-        if (tune != Tune.SONG && !any(".* ngay đi").matches(what)) what = what.replace(any(" (?:đi|luôn)$"), "")
+        // So a capital, a "ngay" or a single Vietnamese word in front of it keeps it.
+        if (tune != Tune.SONG && !any(".* ngay đi").matches(what) && !ONE.matches(what)) what = what.replace(Regex(" (?:đi|luôn)$"), "")
         what = what.trim(' ', '.', ',', '!', '?')
         if (what.isEmpty() || POINTS.matches(what) || LIKE.matches(what) || what.split(' ').size > LONGEST) return null
         // "Play YouTube" and "play Candy Crush" want the app.
