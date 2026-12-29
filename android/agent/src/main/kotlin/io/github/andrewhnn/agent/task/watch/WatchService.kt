@@ -55,6 +55,8 @@ class WatchService : Service() {
         /** The first screen has stopped changing. */
         var started = false
         var misses = 0
+        /** How often in a row the browser hid its page. */
+        var hidden = 0
         var reads = 0
     }
 
@@ -152,7 +154,11 @@ class WatchService : Service() {
         }
         // Stop can have been tapped while this waited.
         if (watches[w.id] !== w) return
-        val screen = runCatching { DisplayHands(phone, w.display, Actions.web(this, w.watch.app)).read() }.getOrNull()?.takeIf { it.app == w.watch.app && it.items.isNotEmpty() }
+        val read = runCatching { DisplayHands(phone, w.display, Actions.web(this, w.watch.app), Actions.browser(this, w.watch.app)).read() }.getOrNull()?.takeIf { it.app == w.watch.app }
+        // The page can be loading again. What is left on the screen is only the browser's bar, so it doesn't count.
+        if (read?.hides == true) { if (++w.hidden >= HIDDEN_AFTER) end(phone, w, Guard.HIDDEN); return }
+        w.hidden = 0
+        val screen = read?.takeIf { it.items.isNotEmpty() }
         if (screen == null) {
             if (++w.misses == REOPEN_AFTER) launch(phone, w)
             if (w.misses >= GIVE_UP_AFTER) end(phone, w, "I can't read ${w.label} any more.")
@@ -317,6 +323,7 @@ class WatchService : Service() {
         private const val LOW_BATTERY = 20
         private const val REOPEN_AFTER = 6
         private const val GIVE_UP_AFTER = 18
+        private const val HIDDEN_AFTER = 4
 
         private val mutable = MutableStateFlow<List<Watching>>(emptyList())
         val now: StateFlow<List<Watching>> = mutable.asStateFlow()

@@ -154,6 +154,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             does = if (seen) n.actionList.firstOrNull { it.id == AccessibilityNodeInfo.ACTION_CLICK }?.label?.toString().orEmpty() else "", guarded = n.isAccessibilityDataSensitive,
             button = n.className?.let { it.endsWith("Button") && !it.endsWith("RadioButton") && !it.endsWith("ToggleButton") } == true,
             choice = n.className?.let { it.endsWith("RadioButton") || it.endsWith("CheckedTextView") } == true,
+            web = n.className?.toString() == "android.webkit.WebView",
             // In the order they are drawn, so the last one is on top.
             children = (if (near != null && page) nearby(n, near) else children(n)).sortedBy { it.drawingOrder }.map { read(it, near, page) },
         )

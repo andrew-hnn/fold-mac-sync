@@ -6,7 +6,6 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Bundle
 import android.os.PersistableBundle
 import android.provider.CalendarContract
@@ -31,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import io.github.andrewhnn.agent.Actions
 import io.github.andrewhnn.agent.MainActivity
 import io.github.andrewhnn.agent.backGesture
 import io.github.andrewhnn.agent.chat.Request
@@ -139,8 +139,7 @@ class AskTextActivity : ComponentActivity() {
         putting = true
         lifecycleScope.launch {
             val app = callingActivity?.packageName.orEmpty()
-            val browsers = packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE), PackageManager.MATCH_ALL)
-            val browser = browsers.any { it.activityInfo.packageName == app }
+            val browser = Actions.browser(this@AskTextActivity, app)
             val done = if (app.isEmpty()) 0 else withContext(Dispatchers.IO) {
                 try { if (Phone.problem() == null) Phone.use(this@AskTextActivity) { it.replace(app, text, answer) } else null } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             }.let { if (it == null || it == 3) if (browser) 0 else 2 else it }
