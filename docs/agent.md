@@ -229,6 +229,16 @@ Every question is a fresh conversation. The probes `screen` and `walk` save scre
 - Everything else goes to Gemini, one question at a time. agy keeps the conversation by its id, so follow-ups work. It only ever has
   Gemini's own turns: nothing that was answered on the phone, and not "About you".
 
+**Web search.** The globe beside the text field makes the next message a web search, spoken or typed. "Search the web for ..." and "tìm trên mạng ..." do the same (`Web.asked`),
+and so does the button on the card for a new request, beside "Ask Gemini" or the app. Without any of these, `Web.needs` finds the questions whose answer changes from day to day
+(news, the weather, prices, opening hours, results), by plain code, and only among those that would go to Gemini anyway. In all of them Gemini is told to search before it answers, and the chat says at once that it is searching.
+A short follow-up to a searched answer ("and in Đà Lạt?") is searched too (`Web.goesOn`). For any other question Gemini still decides by itself. The line under the answer says whether agy reported a search (`Stream.searched`). agy's documentation doesn't name its search tool, so any tool with "search" in its name counts, except those for files and code.
+- With a search picked, the words are never a command and never a task in an app. When they ask for something private (calendar, mail, photos, a service, the memory of the screen, messages, a private app), the
+  card comes up first. "Search the web" is its main button and looking on the phone the other one, and then Google gets the words on the card and nothing that is on the phone.
+- A search that goes back to a private answer ("where is that?" after a look at the calendar) isn't sent, like any other follow-up of that kind.
+  That also holds when Gemini answered something since, if the words point at something and name what only the private answer had (`Refer.further`).
+- To test over adb: add `--ez web true` to the test below.
+
 `Stream` shows the answer while agy writes it. Each answer says who gave it. Clearing the chats in Setup deletes every one from
 the phone, and a chat or a single task can be removed too; Google keeps what it got by its own rules. agy can search the web, but Agent's rules in its settings (`Agy.DENIED`) keep it from running commands, touching files and opening addresses, in every mode.
 To test Gemini's part without the screen: `adb shell setprop log.tag.AgentProbe DEBUG`, then `am start-foreground-service -n

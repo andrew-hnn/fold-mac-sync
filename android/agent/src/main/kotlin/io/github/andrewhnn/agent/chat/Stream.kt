@@ -10,6 +10,8 @@ class Stream {
     var text = ""; private set
     /** A tool is running, such as a web search. */
     var looking = false; private set
+    /** It searched the web. agy has other tools too, and tries one now and then although it may not use it here. */
+    var searched = false; private set
     var error: String? = null; private set
     private var step = -1
 
@@ -30,7 +32,7 @@ class Stream {
                     step = now
                     looking = false
                 }
-                "tool" -> { if (looking) return false; looking = true }
+                "tool" -> { if (about.optString("tool_name").let { it.contains("search", ignoreCase = true) && !FILES.containsMatchIn(it) }) searched = true; if (looking) return false; looking = true }
                 else -> return false
             }
             "result" -> {
@@ -42,4 +44,6 @@ class Stream {
         }
         return true
     }
+
+    private companion object { val FILES = Regex("grep|code|file|dir", RegexOption.IGNORE_CASE) }
 }

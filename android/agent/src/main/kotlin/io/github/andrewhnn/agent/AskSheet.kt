@@ -33,6 +33,7 @@ import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.chat.Refer
 import io.github.andrewhnn.agent.chat.Request
 import io.github.andrewhnn.agent.chat.Turn
+import io.github.andrewhnn.agent.chat.Web
 import io.github.andrewhnn.agent.task.Agenda
 import io.github.andrewhnn.agent.task.Outcome
 import io.github.andrewhnn.agent.task.Phone
@@ -80,7 +81,11 @@ private class Asker(
     private var refused: String? = null
     private val prefs = ctx.getSharedPreferences("ask", Context.MODE_PRIVATE)
 
-    override fun speak() {
+    /** Whether what the user says now is a web search. It still is when they have to say it again. */
+    private var searching = false
+    override fun speak(web: Boolean) { searching = web; speak() }
+
+    private fun speak() {
         if (!granted(Manifest.permission.RECORD_AUDIO)) {
             val deaf = { trouble("", Missing.MIC, "I can’t hear you", "Allow the microphone for Agent, or type your request.", "Open settings") }
             askPermission?.invoke(Manifest.permission.RECORD_AUDIO) { if (granted(Manifest.permission.RECORD_AUDIO)) speak() else deaf() } ?: deaf()
@@ -99,40 +104,40 @@ private class Asker(
             val apps = withContext(Dispatchers.IO) { Actions.apps(ctx) }
             val texts = mutableListOf<List<String>>()
             val quick = withContext(Dispatchers.IO) { Hearing.understand(ctx, wav, apps, Hearing.hints(ctx, apps), voices, texts = texts) }
-            if (quick?.command == null) Refer.spoken(texts, turns)?.let { return@run go(it) }
+            if (quick?.command == null && !searching) Refer.spoken(texts, turns)?.let { return@run go(it) }
             // Gemma takes seconds, so it only listens when these words lead nowhere.
             val clear = quick != null && (quick.whole || withContext(Dispatchers.IO) { clear(quick.text, turns) })
             val heard = (if (clear) quick else runCatching { Hearing.byGemma(ctx, wav, apps, texts) }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: quick) ?: return@run unheard()
-            heard.command?.let { request = Request(heard.text); act(heard.text, it) } ?: Chat.send(ctx, talk, heard.text, spoken = true)?.let { go(it) } ?: rest()
+            heard.command?.takeIf { !searching }?.let { request = Request(heard.text); act(heard.text, it) } ?: Chat.send(ctx, talk, heard.text, spoken = true, web = searching)?.let { go(it) } ?: rest()
         }
     }
 
     /**
-     * Whether Agent knows what to do with [text]: it names an app, or is a question that Agent answers itself. "Turn on TikTok pin" doesn't
+     * Whether Agent knows what to do with [text]: it names an app, is a question that Agent answers itself, or one for the web. "Turn on TikTok pin" doesn't
      * count, because that is how a recogniser hears a setting in the other language.
      */
-    private fun clear(text: String, turns: List<Turn>) = !SWITCHES.containsMatchIn(text) && (turns.isNotEmpty() && Refer.leans(text) || Actions.appIn(ctx, text) != null || TaskService.own(ctx, text) || TaskService.choices(ctx, text) != null || Plan.saysRide(text) || Watch.asked(text))
+    private fun clear(text: String, turns: List<Turn>) = searching || !SWITCHES.containsMatchIn(text) && (Web.asked(text) || Web.needs(text) || turns.isNotEmpty() && Refer.leans(text) || Actions.appIn(ctx, text) != null || TaskService.own(ctx, text) || TaskService.choices(ctx, text) != null || Plan.saysRide(text) || Watch.asked(text))
 
-    override fun send(text: String) {
+    override fun send(text: String, web: Boolean) {
         Voice.typed()
         asking = Asking.Thinking
-        run { Chat.send(ctx, talk, text)?.let { take(it) } ?: rest() }
+        run { Chat.send(ctx, talk, text, web = web)?.let { take(it) } ?: rest() }
     }
 
     /** A request that was typed or corrected, or comes from the chat. */
     fun read(asked: Request) = run { take(asked) }
 
     private suspend fun take(asked: Request) {
-        val command = if (asked.sure) asked.command ?: withContext(Dispatchers.IO) { Commands.match(asked.text, Actions.apps(ctx)) } else null
+        val command = if (asked.sure && !asked.web) asked.command ?: withContext(Dispatchers.IO) { Commands.match(asked.text, Actions.apps(ctx)) } else null
         if (command != null) { request = asked; act(asked.text, command) }
-        else go(if (asked.ready) asked else Chat.understand(ctx, asked.text, withContext(Dispatchers.IO) { Chat.turns(ctx, talk) }))
+        else go(if (asked.ready) asked else Chat.understand(ctx, asked.text, withContext(Dispatchers.IO) { Chat.turns(ctx, talk) }, asked.web))
     }
 
     /** Goes on with a request that is whole. */
     private suspend fun go(next: Request) {
         request = next
         next.answer?.let { return trouble(next.text, Missing.WORDS, "I can’t do that one", it, "Speak") }
-        next.command?.takeIf { next.sure }?.let { act(next.text, it) } ?: task(next.text)
+        next.command?.takeIf { next.sure && !next.web }?.let { act(next.text, it) } ?: task(next.text)
     }
 
     /** Nothing is left to ask, and the chat shows what comes of it. */
@@ -194,10 +199,17 @@ private class Asker(
         asking = about(text, first = !prefs.getBoolean("explained", false))
     }
 
-    private fun about(text: String, first: Boolean) = Asking.Task(text, app(text), Watch.asked(text), first, here = request.local || TaskService.here(ctx, text), local = Gemma.npuReady(ctx),
-        calendar = TaskService.calendar(ctx, text), photos = TaskService.photos(ctx, text), memory = TaskService.memory(ctx, text), choices = TaskService.choices(ctx, text),
+    private fun about(text: String, first: Boolean): Asking.Task {
+        // Someone who picked a search doesn't want an app's own way. Only what is private keeps its way beside it.
+        val picked = request.web || Web.asked(text)
+        val app = !picked || Chat.personal(ctx, text)
+        return Asking.Task(text, if (app) app(text) else null, app && Watch.asked(text), first, here = request.local || TaskService.here(ctx, text), local = Gemma.npuReady(ctx),
+        calendar = TaskService.calendar(ctx, text), photos = TaskService.photos(ctx, text), memory = TaskService.memory(ctx, text), choices = if (app) TaskService.choices(ctx, text) else null,
         service = TaskService.services(ctx, text).takeIf { it.isNotEmpty() }?.joinToString(" and ") { it.name }, finder = !request.local && TaskService.services(ctx, text).any { it.gemini },
-        simple = text != refused && (command(text) ?: Commands.match(text, Actions.apps(ctx))) != null, kept = request.phone)
+        search = !request.phone && !request.local && !simple(text), web = picked || Web.needs(text), picked = picked, simple = simple(text), kept = request.phone)
+    }
+
+    private fun simple(text: String) = !request.web && !Web.asked(text) && text != refused && (command(text) ?: Commands.match(text, Actions.apps(ctx))) != null
 
     /** The user chose [app] for a request that names none. */
     override fun choose(app: String) {
@@ -231,7 +243,7 @@ private class Asker(
             val text = now.text.trim()
             // A correction can have made it a simple command.
             // One that the phone didn't take directly came back here, and goes through Settings now.
-            (command(text) ?: withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) })?.takeIf { it !is Command.Set || text != refused }?.let { return@run act(text, it) }
+            (if (now.picked) null else command(text) ?: withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) })?.takeIf { it !is Command.Set || text != refused }?.let { return@run act(text, it) }
             if (now.memory) return@run begin(text)
             if (now.service != null) return@run if (Gemma.npuReady(ctx)) begin(text) else trouble(text, Missing.PERSON, "I can’t do this one yet", "Gemma reads what ${now.service} says, and it isn’t installed for this phone’s chip.", "Try again")
             if (now.calendar || Plan.saysRide(text) && Agenda.event(text)) {
@@ -276,14 +288,20 @@ private class Asker(
         }
     }
 
-    override fun askGemini() {
+    override fun askGemini() { if ((asking as? Asking.Task)?.kept == false) toGemini(web = false) }
+    override fun searchWeb() { if ((asking as? Asking.Task)?.search == true) toGemini(web = true) }
+
+    private fun toGemini(web: Boolean) {
         val now = asking as? Asking.Task ?: return
-        if (now.kept) return
         asking = now.copy(checking = true)
         run {
             val text = now.text.trim()
+            // It can have been corrected into one that goes back to a private answer.
+            if (Chat.back(ctx, talk, text)) return@run trouble(text, Missing.PERSON, "Google doesn’t get this one", Chat.KEPT, "Try again")
+            // Comes back as the same one after the sign-in.
+            request = now(text).copy(web = web)
             if (!signedIn()) return@run trouble(text, Missing.SIGN_IN, "Sign in to Gemini first", "It answers questions like this one.", "Sign in")
-            withNotifications { Chat.ask(ctx, talk, text); rest() }
+            withNotifications { Chat.ask(ctx, talk, text, web); rest() }
         }
     }
 
@@ -371,11 +389,11 @@ const val GEMINI = "gemini-4-hydrogen-low"
 
 /**
  * The card for a request in the chat [talk], over what is on the screen. It listens, unless [typed] has the words already. [askPermission] asks Android
- * for a permission and then goes on. It is null in the assistant's overlay, which can't ask, and there the card is the whole chat until the user closes it.
+ * for a permission and then goes on. With [web] what it hears is a web search. It is null in the assistant's overlay, which can't ask, and there the card is the whole chat until the user closes it.
  * Over Agent's own page [onStarted] is called when the chat behind the card shows how it goes on.
  */
 @Composable
-fun AskSheet(talk: Long, typed: Request?, onClose: () -> Unit, onStarted: () -> Unit, askPermission: ((String, () -> Unit) -> Unit)?) {
+fun AskSheet(talk: Long, typed: Request?, web: Boolean, onClose: () -> Unit, onStarted: () -> Unit, askPermission: ((String, () -> Unit) -> Unit)?) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var leaving by remember { mutableStateOf(false) }
@@ -385,7 +403,7 @@ fun AskSheet(talk: Long, typed: Request?, onClose: () -> Unit, onStarted: () -> 
     val pull = backGesture(true, asker::quit)
     LaunchedEffect(typed) {
         // An empty window gets no frames, so Agent doesn't listen until its card has had two.
-        if (typed == null) { repeat(2) { withFrameNanos {} }; if (!leaving) asker.speak() } else asker.read(typed)
+        if (typed == null) { repeat(2) { withFrameNanos {} }; if (!leaving) asker.speak(web) } else asker.read(typed)
     }
     LaunchedEffect(Unit) { Work.now.collect { asker.makeWay(it) } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle

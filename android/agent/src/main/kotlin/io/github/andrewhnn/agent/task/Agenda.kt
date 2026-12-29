@@ -109,7 +109,7 @@ Shape: {"ids": [<numbers>]}""", "It is now ${Plan.now(now)}.\n\nEvents:\n${shown
     private const val MOST = 8
     private val ABOUT = words("calendar|agenda|(?:my|today's|tomorrow's) (?:\\p{L}+ )?(?:schedule|events?)|appointments?|meetings?|lịch|cuộc họp|cuộc hẹn|am i (?:free|busy)|(?:rảnh|bận) (?:không|ko|k)")
     /** Changes to the calendar, and other things of that name. */
-    private val ELSE = words("add|create|make|new|set up|move|cancel|delete|remind|invite|schedule an?|tạo|thêm|đặt|xoá|xóa|huỷ|hủy|dời|đổi|nhắc|mời|lịch sử|du lịch|lịch thi đấu|lịch chiếu|lịch thi|meeting rooms?|zoom|how to|how do")
+    private val ELSE = words("add|create|make|new|set up|move|cancel|delete|remind|invite|schedule an?|tạo|thêm|đặt|xoá|xóa|huỷ|hủy|dời|đổi|nhắc|mời|lịch sử|du lịch|lịch thi đấu|lịch chiếu|lịch thi|lịch nghỉ (?:tết|lễ)|âm lịch|lịch âm|lịch tàu|meeting rooms?|zoom|how to|how do")
     private val EVENT = words("(?:my|the|next|\\d{1,2} ?[ap]m) (?:[\\p{L}\\p{N}:]+ ){0,2}(?:meeting|appointment|event|class|lesson)|cuộc họp|buổi họp|cuộc hẹn|lịch hẹn|chỗ hẹn|chỗ họp|sự kiện|buổi học|lớp học|lớp tiếp theo")
     private val NEXT = words("next (?:meeting|appointment|event|class|lesson|one)|(?:tiếp theo|sắp tới|kế tiếp)")
     /** Words that say nothing about which event it is. */
