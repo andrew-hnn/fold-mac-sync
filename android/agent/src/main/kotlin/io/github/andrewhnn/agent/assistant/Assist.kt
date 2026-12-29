@@ -50,7 +50,8 @@ internal fun AssistState.read(ctx: Context): Pair<Page?, Boolean> {
         if (address.isBlank()) node.webDomain?.let { address = (node.webScheme ?: "https") + "://" + it }
         val own = listOfNotNull(node.text, node.contentDescription).flatMap { it.lines() }.map { it.trim() }.filter { it.isNotBlank() }.toSet()
         if (heading == null && node.htmlInfo?.tag.equals("h1", ignoreCase = true)) heading = own.firstOrNull()
-        lines.addAll(own - parents)
+        // Page.read takes the first address for the one in the address bar.
+        if (bar.containsMatchIn(node.idEntry.orEmpty())) lines.addAll(0, own) else lines.addAll(own - parents)
         val seen = if (own.isEmpty()) parents else parents + own
         repeat(node.childCount) { visit(node.getChildAt(it), seen) }
     }
@@ -58,6 +59,9 @@ internal fun AssistState.read(ctx: Context): Pair<Page?, Boolean> {
     val title = heading ?: windows.firstOrNull()?.title?.toString().orEmpty()
     return Page.read(app, label, lines, address, title, Actions.personal(ctx, app), Actions.browser(ctx, app), secret, account, sites) to false
 }
+
+/** What Chrome, Samsung Internet and Firefox call their address bar. */
+private val bar = Regex("url_bar|location_bar|toolbar_url|address_bar")
 
 private val passwords = setOf(
     InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,

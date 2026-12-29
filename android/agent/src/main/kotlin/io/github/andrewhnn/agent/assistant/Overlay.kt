@@ -158,6 +158,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
     private val assist = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var fallback: AssistState? = null
     private val received = mutableSetOf<Int>()
+    private var expected = 0
     private var focused = false
     /** The app in front gave nothing. The one beside it must not answer for it. */
     private var blank = false
@@ -170,8 +171,10 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         assist.launch {
             // One for the last card can still arrive, and must not take the place of the one for this card.
             val stale = withContext(Dispatchers.IO) { runCatching { state.stale(current.since) }.getOrNull() }
-            if (stale == true || focused || !reads(current)) return@launch
+            if (stale == true || !reads(current)) return@launch
             received += state.index
+            expected = state.count
+            if (focused) return@launch
             val empty = stale == null
             if (empty && state.isFocused) blank = true
             if (!empty && state.index < (fallback?.index ?: Int.MAX_VALUE)) fallback = state
@@ -204,8 +207,8 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
-        // Shown again without a close: the app can already be taking the new structure. That's safe to use once the last card has its own, so none of that one is still on its way.
-        val live = !opening.closed && opening.talk != 0L && focused
+        // Shown again without a close: the app can already be taking the new structure. That's safe to use once the last card has all of its own, so none of them is still on its way.
+        val live = !opening.closed && opening.talk != 0L && focused && received.size >= expected
         forget()
         if (live) lastClose = shown
         shown = SystemClock.uptimeMillis()
