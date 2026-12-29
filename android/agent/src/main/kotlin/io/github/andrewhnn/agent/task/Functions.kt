@@ -63,6 +63,8 @@ class Functions(private val listed: String, private val shows: Boolean = true, p
         return try {
             FunctionResult.Done(call(function.app, function.id, final), level, private(function))
         } catch (e: Exception) {
+            // Says nothing against the function, and reading can simply begin again.
+            if (level == Level.READ && lost(e)) throw e
             FunctionResult.Failed("${function.name} failed: ${e.message}", private(function))
         }
     }

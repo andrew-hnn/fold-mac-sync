@@ -160,6 +160,7 @@ class TaskService : Service() {
             val task = coroutineContext.job
             val back = suspend {
                 step("Screen control stopped, waiting for it")
+                handing = false
                 Phone.back(BACK_MS).also { if (it) Work.update { w -> w.copy(plan = emptyList(), at = 0, options = emptyList()) } } && !stopped
             }
             val result = surviving({ acted || stopped }, back, Phone::gone) { if (clips) "Done.".also { hear() } else if (words != null) "Done.".also { translate(words) } else if (saved != null) "Done.".also { pages(this@TaskService, "none", 0, saved, ::say) } else bySetting(goal) ?: byMusic(goal) ?: byMemory(goal) ?: byService(goal, task) ?: byCalendar(goal) ?: byPhotos(goal) ?: byMails(goal) ?: byFunction(goal) ?: if (gemini != null) askGemini(goal, gemini) else work(goal, small, thinking, npu).let { if (handing) onward(goal, it) else it } }
@@ -349,7 +350,7 @@ class TaskService : Service() {
         if (Watch.asked(goal) || !Gemma.npuReady(this) || Phone.problem() != null) return null
         val app = Actions.appIn(this, goal)?.second
         return Phone.use(this) { phone ->
-            val functions = try { Functions(phone.functions(), !quiet) { a, b, c -> check(!stopped); acted = true; phone.call(a, b, c) } } catch (e: Exception) { say("${e.message}"); return@use null }
+            val functions = try { Functions(phone.functions(), !quiet) { a, b, c -> check(!stopped); if (Functions.level(Fn(a, b)) != Level.READ) acted = true; phone.call(a, b, c) } } catch (e: Exception) { say("${e.message}"); return@use null }
             if (FunctionMatch.choose(goal, FunctionRoute.offers(functions, app, learned), app != null, learned::trust) == FunctionMatch.Choice.Screen) return@use null
             Work.update { it.copy(route = Route.FUNCTION) }
             step("Looking for a way without the screen")
@@ -419,7 +420,11 @@ class TaskService : Service() {
             check(!stopped)
             Work.update { it.copy(options = done.options) }
             when {
-                !phone.asBinder().isBinderAlive -> if (Outcome.of(done.text) is Outcome.Answer) done.text else LOST
+                !phone.asBinder().isBinderAlive -> when (Outcome.of(done.text)) {
+                    is Outcome.Failed -> LOST
+                    is Outcome.HandOff -> closed(label, done)
+                    else -> done.text
+                }
                 Watch.asked(Work.now.value.goal) && Outcome.of(done.text).let { it !is Outcome.Failed && it !is Outcome.Question } -> {
                     if (display == 0) phone.key(0, KEY_HOME) // An app can't be on two displays, so the watch opens its own.
                     WatchService.start(this, Work.now.value.goal, if (display == 0) -1 else display)
@@ -437,6 +442,9 @@ class TaskService : Service() {
 
     private fun watched(label: String) = "I'm watching $label for you already. Stop that first."
 
+    /** The result still counts when only the app that waited is gone. */
+    private fun closed(label: String, done: Done) = "${done.text}\n$label closed meanwhile, so open it yourself or ask again."
+
     /** Waits for the user to tap Open, then brings the app to the real screen, at the same place. */
     private suspend fun giveBack(phone: IPhoneService, display: Int, component: String, app: String, label: String, done: Done): String {
         say(done.text)
@@ -447,9 +455,8 @@ class TaskService : Service() {
         acted = true
         try { return handOver(phone, display, component, app, done) } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
-            // The result still counts when only the app that waited is gone.
             if (!lost(e)) throw e
-            return "${done.text}\n$label closed meanwhile, so open it yourself or ask again."
+            return closed(label, done)
         } finally {
             // Otherwise these belong to the task that took its place.
             if (currentCoroutineContext().isActive) {
@@ -482,8 +489,8 @@ class TaskService : Service() {
         step("Doing the same steps again on your screen")
         val hands = DisplayHands(phone, web = Actions.web(this, app), browser = Actions.browser(this, app))
         waitFor(hands, app)
-        if (done.again != null) done.again.invoke(hands)?.let { return it }
-        else Replay(done.acts, app, hands, ::say, done.kind).run()?.let { return "I need you: $it" }
+        if (done.again != null) done.again.invoke(hands)?.let { check(it != LOST) { LOST }; return it }
+        else Replay(done.acts, app, hands, ::say, done.kind).run()?.let { check(it != LOST) { LOST }; return "I need you: $it" }
         return done.text + priceNow(phone, app, done)
     }
 
@@ -560,7 +567,7 @@ class TaskService : Service() {
                         step(if (walk?.trail?.known == true) "Working in $label, the way I know" else "Working in $label")
                         if (walk != null) walk.run(packageName, hands).let {
                             // Otherwise a way that is right would be forgotten.
-                            check(hands.alive() || Outcome.of(it) is Outcome.Answer) { LOST }
+                            check(hands.alive() || Outcome.of(it) !is Outcome.Failed) { LOST }
                             learn(id, clears, walk.trail.after(it, walk.lost), plan, walk.trail.whole)
                             Done(it, walk.acts, walk.options, plan.kind, walk.lost)
                         }
@@ -611,6 +618,7 @@ class TaskService : Service() {
             val r = McpServer(tools).use { server ->
                 Agy.withPhone(this, server.url, server.token) { check(!stopped); Agy.run(this, 300, *args) { agy = it } }
             }
+            if (tools.kind == Plan.Kind.LOOKUP) acted = false
             val reply = runCatching { JSONObject(r.out) }.getOrNull()
             say("Gemini took ${r.ms} ms in all, exit ${r.code}. ${r.err.take(300)}")
             // A task that ended in another way ended with a sentence of Agent's.
@@ -698,7 +706,7 @@ class TaskService : Service() {
         private const val ANSWER = "answer"
         private const val YES = "yes"
         private const val KEY_HOME = 3
-        private const val BACK_MS = 45_000L
+        private const val BACK_MS = 5 * 60_000L
         private const val AWAKE_MS = 6 * 60_000L
         private val DIGITS = Regex("\\d+")
         /** How long a finished app waits on the hidden display. */

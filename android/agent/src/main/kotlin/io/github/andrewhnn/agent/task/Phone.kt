@@ -16,7 +16,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
 import kotlin.coroutines.resume
 
@@ -42,7 +42,8 @@ object Phone {
     init { runCatching { Shizuku.addBinderDeadListener { fell = SystemClock.elapsedRealtime() } } }
 
     /** Whether [said] is about a stop just now. A tool that hides Shizuku from an app starts it again soon after. */
-    fun gone(said: String) = said == STOPPED && fell > 0 && SystemClock.elapsedRealtime() - fell < JUST_MS
+    fun gone(said: String) = said == STOPPED && fell()
+    private fun fell() = fell > 0 && SystemClock.elapsedRealtime() - fell < JUST_MS
 
     /** Waits at most [ms] until Shizuku can be used again after it stopped. */
     suspend fun back(ms: Long): Boolean {
@@ -84,7 +85,7 @@ object Phone {
     }
 
     private suspend fun bind(ctx: Context): Bound {
-        problem()?.let { error(it) }
+        problem()?.let { error(if (gone(it)) LOST else it) }
         // A new version with every install, so Shizuku never keeps an older build's service.
         val version = (ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime / 1000).toInt()
         val args = Shizuku.UserServiceArgs(ComponentName(ctx.packageName, PhoneUserService::class.java.name))
@@ -93,7 +94,7 @@ object Phone {
         val end = { connection?.let { c -> runCatching { Shizuku.unbindUserService(args, c, true) } }; Unit }
         try {
             val service = withContext(Dispatchers.Main) {
-                withTimeout(15_000) {
+                withTimeoutOrNull(15_000) {
                     suspendCancellableCoroutine { cont ->
                         val c = object : ServiceConnection {
                             override fun onServiceConnected(name: ComponentName?, binder: IBinder) {
@@ -106,7 +107,8 @@ object Phone {
                     }
                 }
             }
-            return Bound(service, end)
+            // Shizuku can stop before it answers, and then nobody calls back.
+            return Bound(service ?: error(if (running() && !fell()) "Shizuku didn't start Agent's helper. Try again." else LOST), end)
         } catch (e: Exception) { end(); throw e }
     }
 
