@@ -133,9 +133,9 @@ Tested on the Fold (Dec 28, made-up pages in Chrome): the first chip came 1.0 to
 card with the source and going away all worked. Password and OTP fields got none. A page with a password field anywhere on it gets no
 suggestions at all, because the memory doesn't read such pages. With the page still, Agent and its shell process used 1.6 % of a core each.
 "Ask Agent" stands last in the text menu. The calendar form was right, and a question took 7 s. On Dec 29, with Canary's switch below, the chip
-came 0.9 to 1.8 s after moving from one field to another, and Undo and the memory's notification worked. Three things failed and are changed
-since, not tested again: the first field tapped on a page got no chip, a "Name on card" field got one, and Replace only copied. Untested:
-fields of native apps and folding while a chip is there. When there is no chip, the log says why (tag AgentSuggest), without any text of the page.
+came 0.9 to 1.8 s after moving from one field to another, and Undo and the memory's notification worked. In the next round the
+first field tapped on a page got its chip's window after about 1 s, but Android drew nothing in it (as in the assistant's card, see `Floating.stir`), and
+"Name on card" rightly got none. Changed since and not tested again: the drawing, and Replace, which only copied. Untested: fields of native apps and folding while a chip is there. When there is no chip, the log says why (tag AgentSuggest), without any text of the page.
 
 Chrome (seen in Canary 162, the same in the code of 159) shares the pages in its own tabs only while an accessibility service is on.
 The connection from Shizuku's shell process doesn't count (`WebContentsAccessibilityImpl.getAccessibilityNodeProviderCompat`). Without one there
