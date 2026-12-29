@@ -13,8 +13,8 @@ import kotlin.concurrent.thread
 
 /** Tools that agy may use, in the shape that MCP wants. */
 interface Offered {
-    /** The reply of [name] has gone out. */
-    fun sent(name: String) = Unit
+    /** An answer to a call has gone out, and it was no error. */
+    fun sent() = Unit
 
     fun list(): JSONArray
     fun call(name: String, args: JSONObject): String = error("No text answer")
@@ -67,7 +67,7 @@ class McpServer(private val tools: Offered) : AutoCloseable {
         val reply = reply(request) ?: return answer(client, "202 Accepted")
         if (socket.isClosed) return
         answer(client, "200 OK", reply.toString())
-        if (request.optString("method") == "tools/call") tools.sent(request.optJSONObject("params")?.optString("name").orEmpty())
+        if (request.optString("method") == "tools/call" && reply.optJSONObject("result")?.optBoolean("isError") == false) tools.sent()
     }
 
     /** Null for a notification, which gets no answer. */

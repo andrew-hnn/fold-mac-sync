@@ -23,16 +23,13 @@ class Screenshots {
     companion object { const val LOST_MS = 30_000L }
 }
 
-/** A protected screen can come as one black area. One colour alone answers nothing. */
+/** A protected app comes as a black area. Only the bars at the top and bottom still show something then. */
 fun blank(width: Int, height: Int, row: (Int, IntArray) -> Unit): Boolean {
     val line = IntArray(width)
-    var first: Int? = null
-    for (y in 0 until height) {
+    return (height * 8 / 100 until height - height * 8 / 100).all { y ->
         row(y, line)
-        val colour = first ?: line[0].also { first = it }
-        if (line.any { it != colour }) return false
+        line.all { it and 0xFFFFFF == 0 }
     }
-    return true
 }
 
 /** One dated response per visible app. A missing response never counts as permission. */

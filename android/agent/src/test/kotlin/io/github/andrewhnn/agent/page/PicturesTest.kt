@@ -1,6 +1,7 @@
 package io.github.andrewhnn.agent.page
 
 import io.github.andrewhnn.agent.chat.Chat
+import io.github.andrewhnn.agent.task.McpServer
 import io.github.andrewhnn.agent.task.Offered
 import io.github.andrewhnn.agent.task.result
 import org.json.JSONArray
@@ -55,10 +56,12 @@ class PicturesTest {
         assertTrue(Pages.picture("Explain this", true, manual = true, answered = true))
     }
 
-    @Test fun oneColour() {
-        assertTrue(blank(4, 3) { _, line -> line.fill(-16777216) })
-        assertFalse(blank(4, 3) { y, line -> line.fill(-16777216); if (y == 2) line[3] = -1 })
-        assertFalse(blank(4, 3) { y, line -> line.fill(y) })
+    @Test fun blackScreen() {
+        val black = -16777216
+        assertTrue(blank(4, 100) { _, line -> line.fill(black) })
+        assertTrue("bars", blank(4, 100) { y, line -> line.fill(if (y < 5 || y > 95) -1 else black) })
+        assertFalse(blank(4, 100) { y, line -> line.fill(black); if (y == 50) line[3] = -1 })
+        assertFalse("a plain red one", blank(4, 100) { _, line -> line.fill(-65536) })
     }
 
     /** The parts go with the card, also when they are ready only after it closed. */
@@ -86,12 +89,27 @@ class PicturesTest {
         var seen = 0
         assertThrows(IllegalStateException::class.java) { SeeScreen({ seen++ }) { error("closed") }.content("see_screen", JSONObject()) }
         assertEquals(0, seen)
-        val screen = SeeScreen({ seen++ }) { listOf(byteArrayOf(1)) }
-        screen.sent("see_screen")
-        screen.content("see_screen", JSONObject())
-        assertEquals(0, seen)
-        screen.sent("see_screen")
-        assertEquals(1, seen)
+        val screen = SeeScreen({ seen++ }) { if (seen == 0) listOf(byteArrayOf(1)) else error("closed") }
+        fun call(server: McpServer, name: String) {
+            val body = JSONObject().put("id", 1).put("method", "tools/call").put("params", JSONObject().put("name", name)).toString().toByteArray()
+            (java.net.URI(server.url).toURL().openConnection() as java.net.HttpURLConnection).run {
+                doOutput = true
+                setRequestProperty("Authorization", "Bearer ${server.token}")
+                outputStream.use { it.write(body) }
+                inputStream.use { it.readBytes() }
+                disconnect()
+            }
+            // The count goes up just after the answer.
+            Thread.sleep(200)
+        }
+        McpServer(screen).use {
+            call(it, "another")
+            assertEquals(0, seen)
+            call(it, "see_screen")
+            assertEquals(1, seen)
+            call(it, "see_screen")
+            assertEquals(1, seen)
+        }
     }
 
     @Test fun visibleApps() {
