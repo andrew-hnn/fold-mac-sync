@@ -214,7 +214,7 @@ fun Melting(moving: Boolean, fade: Dp = 150.dp, content: @Composable () -> Unit)
             val solid = above + 24.dp.toPx()
             fun part(alpha: Float) = look.ground.copy(alpha = alpha)
             // Four steps and no layer to mask: a mask with six brought down a graphics driver.
-            drawRect(Brush.verticalGradient(0f to part(0f), .35f to part(.3f), .7f to part(.8f), 1f to part(1f), endY = solid))
+            drawRect(Brush.verticalGradient(0f to part(0f), .3f to part(.34f), .6f to part(.85f), 1f to part(1f), endY = solid))
         }.glow(Glow.CARD, moving))
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.weight(1f, fill = false).height(fade).onSizeChanged { above = it.height })
