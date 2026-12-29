@@ -32,6 +32,16 @@ data class Setup(
     val speaks: Set<String> = emptySet(),
     /** What the download of Vietnamese says, empty when there is none. */
     val speechNews: String = "",
+    /** Which of [ALOUD] the user chose. */
+    val aloud: Int = 1,
+    /** Which of [READERS] the user chose. */
+    val reader: Int = 0,
+    /** The volume is at zero, so a sample can't be heard. */
+    val silent: Boolean = false,
+    val voice: Boolean? = null,
+    /** How the download of the voice stands, empty when there is none. */
+    val voiceNews: String = "",
+    val voiceBusy: Boolean = false,
     val shizukuRuns: Boolean = false,
     val screenControl: Boolean = false,
     val hidden: Boolean = true,
@@ -56,6 +66,9 @@ interface SetupActions {
     fun vietnamese()
     fun speaks(language: String, on: Boolean)
     fun words()
+    fun aloud(choice: Int)
+    fun reader(choice: Int)
+    fun voice()
     fun screenControl()
     fun hidden(on: Boolean)
     fun gemini()
@@ -81,6 +94,17 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
                 Line("Your words", "Your own names for the phone’s settings", onClick = on::words) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = LocalLook.current.soft) }
                 Line("Contacts", "So it knows who you mean. Names stay on this phone.") { State(setup.contacts, "On", "Allow", on::contacts) }
                 Line("Calendar", "Answers questions about your day, and finds the place of an event. It’s only read, on this phone.") { State(setup.calendar, "On", "Allow", on::calendar) }
+            }
+            Group("Reading answers aloud") {
+                Line("Voice", setup.voiceNews.ifEmpty { if (setup.voice == true) "Vietnamese and English, on this phone" else "Vietnamese and English, on this phone. About 144 MB." }) { State(setup.voice.takeIf { !setup.voiceBusy }, "Ready", "Download", on::voice) }
+                if (setup.voice == true) ALOUD.forEachIndexed { i, (title, detail) ->
+                    Line(title, detail, onClick = { on.aloud(i) }, selected = setup.aloud == i) { if (setup.aloud == i) Icon(Icons.Check, null, Modifier.size(22.dp), tint = LocalLook.current.main) }
+                }
+            }
+            if (setup.voice == true) Group("Agent’s voice") {
+                READERS.forEachIndexed { i, (title, detail) ->
+                    Line(title, "$detail. " + if (setup.silent) "Turn the volume up to hear it." else "Tap to hear it.", onClick = { on.reader(i) }, selected = setup.reader == i) { if (setup.reader == i) Icon(Icons.Check, null, Modifier.size(22.dp), tint = LocalLook.current.main) }
+                }
             }
             Group("Working inside other apps") {
                 Line("Screen control", if (setup.shizukuRuns) "Uses Shizuku" else "Start Shizuku first. A restart of the phone turns it off.") {
@@ -121,6 +145,16 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
         }
     }
 }
+
+/** When answers are read aloud, in the order of `Aloud`. */
+private val ALOUD = listOf(
+    "Always" to "Also when you type",
+    "When I speak" to "Only answers to what you asked by voice",
+    "Never" to "Answers are only shown",
+)
+
+/** Who reads them, in the order of `Reader`. A tap also plays a short sample. */
+private val READERS = listOf("An Hoàng" to "Male", "Bích Tịnh" to "Female")
 
 /** The last language can't be turned off, or Agent would hear nothing. */
 @Composable

@@ -52,6 +52,8 @@ interface TurnActions : TaskActions {
     fun send(text: String)
     fun signIn()
     fun link(address: String)
+    /** Stops reading an answer aloud. */
+    fun hush()
 }
 
 interface ChatActions : TurnActions {
@@ -65,9 +67,9 @@ interface ChatActions : TurnActions {
     fun drop()
 }
 
-/** One chat, or an empty one without a [talk]. Under each answer it says whether Google had the question. [now] is the task that runs or ran last. [onBack] is null beside the list on the big screen. [text] is what the user has typed so far. */
+/** One chat, or an empty one without a [talk]. Under each answer it says whether Google had the question. [now] is the task that runs or ran last. [onBack] is null beside the list on the big screen. [text] is what the user has typed so far, and [heard] the turn that is read aloud. */
 @Composable
-fun ChatPage(talk: Talk?, now: Work, on: ChatActions, onBack: (() -> Unit)?, text: String, onText: (String) -> Unit, modifier: Modifier = Modifier) {
+fun ChatPage(talk: Talk?, now: Work, on: ChatActions, onBack: (() -> Unit)?, text: String, onText: (String) -> Unit, modifier: Modifier = Modifier, heard: Long? = null) {
     val turns = talk?.turns.orEmpty()
     val list = rememberLazyListState()
     // The newest is at the bottom. Someone who scrolled up to read stays there while Gemini writes.
@@ -88,7 +90,7 @@ fun ChatPage(talk: Talk?, now: Work, on: ChatActions, onBack: (() -> Unit)?, tex
         Swap(turns.isEmpty(), Modifier.weight(1f)) { empty -> if (empty) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) { Hello(onText) }
         else LazyColumn(Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)), list, PaddingValues(vertical = 8.dp), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.Bottom)) {
             // An answer that grows pushes the others up at once, without a movement of its own.
-            items(turns.asReversed(), key = { it.id }) { TurnRow(it, now, on, Modifier.animateItem(placementSpec = null), on::steps) }
+            items(turns.asReversed(), key = { it.id }) { TurnRow(it, now, on, Modifier.animateItem(placementSpec = null), on::steps, it.id == heard) }
         } }
         Composer(text, onText, "Ask or tell Agent", talk?.waiting == true, on::send, on::speak, on::stopAsking)
     }
@@ -112,9 +114,9 @@ fun Composer(text: String, onText: (String) -> Unit, hint: String, waiting: Bool
     }
 }
 
-/** What the user asked, and what came of it. With [onSteps] a task shows the way to its steps. */
+/** What the user asked, and what came of it. With [onSteps] a task shows the way to its steps. While it is [heard], the voice can be stopped. */
 @Composable
-fun TurnRow(turn: Turn, now: Work, on: TurnActions, modifier: Modifier = Modifier, onSteps: ((Turn) -> Unit)? = null) {
+fun TurnRow(turn: Turn, now: Work, on: TurnActions, modifier: Modifier = Modifier, onSteps: ((Turn) -> Unit)? = null, heard: Boolean = false) {
     val look = LocalLook.current
     Column(modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
         Box(Modifier.fillMaxWidth().padding(start = 48.dp), Alignment.CenterEnd) {
@@ -139,6 +141,7 @@ fun TurnRow(turn: Turn, now: Work, on: TurnActions, modifier: Modifier = Modifie
                 if (work.goal != turn.asked) Words("I took it as “${work.goal}”", Type.small, look.soft)
             }
         }
+        if (heard) Pill("Stop reading", on::hush, Modifier.padding(horizontal = 8.dp), Kind.SOFT)
     }
 }
 

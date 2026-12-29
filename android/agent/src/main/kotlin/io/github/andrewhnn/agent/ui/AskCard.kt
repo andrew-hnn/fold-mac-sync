@@ -99,10 +99,10 @@ fun AskCard(asking: Asking, on: AskActions, modifier: Modifier = Modifier) {
 
 /**
  * The chat over another app, from when the user calls Agent up until they close it. It begins as an [AskCard], and once there are [turns] the next
- * request stands under them. [now] is the task that runs or ran last.
+ * request stands under them. [now] is the task that runs or ran last, and [heard] the turn that is read aloud.
  */
 @Composable
-fun ChatCard(turns: List<Turn>, now: Work, asking: Asking, on: AskActions, turn: TurnActions, modifier: Modifier = Modifier) {
+fun ChatCard(turns: List<Turn>, now: Work, asking: Asking, on: AskActions, turn: TurnActions, modifier: Modifier = Modifier, heard: Long? = null) {
     if (turns.isEmpty()) return AskCard(if (asking == Asking.Ready) Asking.Thinking else asking, on, modifier)
     val look = LocalLook.current
     val list = rememberLazyListState()
@@ -114,7 +114,7 @@ fun ChatCard(turns: List<Turn>, now: Work, asking: Asking, on: AskActions, turn:
             RoundButton(Icons.Close, "Close", on::quit)
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 460.dp).clip(RoundedCornerShape(24.dp)), list, PaddingValues(vertical = 8.dp), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.Bottom)) {
-            items(turns.asReversed(), key = { it.id }) { TurnRow(it, now, turn, Modifier.animateItem(placementSpec = null)) }
+            items(turns.asReversed(), key = { it.id }) { TurnRow(it, now, turn, Modifier.animateItem(placementSpec = null), heard = it.id == heard) }
         }
         Swap(asking, key = { it::class }) { step ->
             if (step == Asking.Ready) {

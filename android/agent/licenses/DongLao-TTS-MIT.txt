@@ -1,0 +1,50 @@
+MIT License
+
+Copyright (c) 2026 DongLao-TTS contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+----- NOTICE -----
+
+DongLao-TTS
+Source code: MIT (see LICENSE).
+
+This project builds on the following work. Their licenses apply to the parts derived from them.
+
+- Pocket TTS (Kyutai), MIT, https://github.com/kyutai-labs/pocket-tts : the causal-transformer / Lagrangian Self Distillation flow-head design and
+  parts of the streaming modules in src/donglaotts/modules and src/donglaotts/models.
+- CuteTTS (OPPO), Apache-2.0, https://huggingface.co/OPPOer/CuteTTS : the VAE encoder architecture used by the codec (src/donglaotts/codec/vae.py).
+- CuteTTS (OPPO and Fudan University), Apache-2.0: the speaker encoder of DongLao-TTS v2 (code in src/donglaottsv2/speaker.py, ported to NumPy and
+  ONNX in the same package, and its weights, shipped with the v2 release).
+- Descript Audio Codec (DAC), MIT: convolutional layers used by the codec.
+- ggml (ggml-org), MIT: cpp/third_party/ggml, vendored for the C++/GGUF runtime (commit d314a447).
+- sea-g2p, Apache-2.0: grapheme-to-phoneme front end (runtime dependency, not vendored).
+- Muon optimizer with the Polar Express orthogonalisation (Amsel et al., arXiv 2505.16932): src/donglaotts/training/modules/muon.py (own implementation, cited for the method).
+
+Model weights (Hugging Face release) are released under the MIT license as well.
+
+Training data of the released weights (only these three corpora):
+- DongLao/DongLaoAudio-Vi-5000h (Vietnamese)
+- DongLao/DongLaoAudio-Vi-En-2000h (Vietnamese + English)
+- HiFiTTS-2 (hifitts2, English)
+Dataset licenses: DongLaoAudio-Vi-5000h Apache-2.0; DongLaoAudio-Vi-En-2000h CC BY 4.0; HiFiTTS-2 CC BY 4.0 (NVIDIA, third-party; attribution
+required: Langman et al., arXiv 2506.04152). Audio samples in the model cards use short clips of these corpora.
+
+Built-in preset voices (src/donglaotts/voices/): latents and 5 s clips of synthetic reference speakers (generated, not recordings of real people), released under MIT with the code.
