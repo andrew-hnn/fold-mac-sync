@@ -212,12 +212,22 @@ fun Melting(moving: Boolean, fade: Dp = 150.dp, content: @Composable () -> Unit)
     val look = LocalLook.current
     var above by remember { mutableIntStateOf(0) }
     Box(Modifier.fillMaxWidth(), Alignment.BottomCenter) {
-        Box(Modifier.matchParentSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        val ground = Modifier.matchParentSize()
+        fun Modifier.masked() = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
             drawContent()
-            // Solid where the words begin, so nothing of the app shows through them, also without blur.
             val solid = above + 24.dp.toPx()
-            drawRect(Brush.verticalGradient(0f to Color.Transparent, .1f to Color.Black.copy(alpha = .06f), .3f to Color.Black.copy(alpha = .34f), .5f to Color.Black.copy(alpha = .7f), .68f to Color.Black.copy(alpha = .92f), 1f to Color.Black, endY = solid), blendMode = BlendMode.DstIn)
-        }.background(look.ground).glow(Glow.CARD, moving))
+            val brush = if ('4' in TRY) Brush.verticalGradient(0f to Color.Transparent, .3f to Color.Black.copy(alpha = .34f), .6f to Color.Black.copy(alpha = .85f), 1f to Color.Black, endY = solid)
+                else Brush.verticalGradient(0f to Color.Transparent, .1f to Color.Black.copy(alpha = .06f), .3f to Color.Black.copy(alpha = .34f), .5f to Color.Black.copy(alpha = .7f), .68f to Color.Black.copy(alpha = .92f), 1f to Color.Black, endY = solid)
+            drawRect(brush, blendMode = BlendMode.DstIn)
+        }
+        if ('n' in TRY) Box(ground.drawBehind {
+            fun part(alpha: Float) = look.ground.copy(alpha = alpha)
+            drawRect(Brush.verticalGradient(0f to part(0f), .3f to part(.34f), .6f to part(.85f), 1f to part(1f), endY = above + 24.dp.toPx()))
+        }.glow(Glow.CARD, moving))
+        else {
+            val back = (if ('m' in TRY) ground else ground.masked()).background(look.ground)
+            Box(if ('g' in TRY) back else back.glow(Glow.CARD, moving))
+        }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.weight(1f, fill = false).height(fade).onSizeChanged { above = it.height })
             content()
@@ -258,3 +268,5 @@ fun cookie() = MaterialShapes.Cookie9Sided.toShape()
 /** Goes from 0 to 1 in [ms], again and again. */
 @Composable
 fun round(ms: Int): State<Float> = rememberInfiniteTransition("round").animateFloat(0f, 1f, infiniteRepeatable(tween(ms, easing = LinearEasing)), "round")
+
+var TRY = ""

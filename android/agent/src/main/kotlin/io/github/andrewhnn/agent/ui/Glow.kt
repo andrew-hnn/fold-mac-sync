@@ -47,7 +47,7 @@ fun Modifier.glow(where: Glow, moving: Boolean = false): Modifier {
     val turn = if (moving || sways) round(5_200) else null
     return drawBehind {
         // A surface that grows with its text keeps its gradients in their place, at the bottom.
-        val high = if (where == Glow.CARD) 800.dp.toPx() else size.height
+        val high = if (where == Glow.CARD) (if ('n' in TRY) minOf(800.dp.toPx(), size.height) else 800.dp.toPx()) else size.height
         val swing = awake.value * sin(2 * PI * (turn?.value ?: 0f)).toFloat()
         val strong = (where.rest + (1 - where.rest) * awake.value) * if (look.dark) .8f else 1f
         val grown = 1 + .1f * abs(swing)
