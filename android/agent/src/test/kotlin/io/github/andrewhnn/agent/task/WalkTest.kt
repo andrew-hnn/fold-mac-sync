@@ -333,6 +333,47 @@ class WalkTest {
         assertEquals(listOf(null, null), listOf("Results (10)", "Kết quả tìm kiếm: 3").map { only("which apps use storage", it, "Apps") })
     }
 
+    /** A browser with its bar at the top, and [page] below it. */
+    private fun browser(address: String, vararg page: String, web: Boolean = false, app: String = "com.chrome.canary", top: Int = 0) = Node(app, right = 1000, top = top, bottom = top + 2000, children = listOf(
+        Node(app, address, "url_bar", 0, top, 800, top + 100, field = true), Node(app, "Tabs", "", 800, top, 1000, top + 100, tappable = true),
+        Node(app, "", "", 0, top + 100, 1000, top + 2000, web = web, children = page.mapIndexed { i, t -> Node(app, t, "", 0, top + 800 + 100 * i, 1000, top + 900 + 100 * i, tappable = true) })))
+
+    @Test fun noticesThatABrowserHidesItsPage() {
+        fun hides(root: Node, browser: Boolean = true) = Screen.of(Node.parse(root.json()), browser).hides
+        for (address in listOf("en.wikipedia.org/wiki/Tea", "best tea", "localhost:3000", "")) assertEquals(address, true, hides(browser(address)))
+        // In a window further down, and a web app, which has no bar.
+        assertEquals(listOf(true, true), listOf(hides(browser("example.com", top = 1000)), hides(Node("org.chromium.webapk.a1", right = 1000, bottom = 2000))))
+        // A page, one that is still empty, the browser's own page or question, and another app.
+        assertEquals(listOf(false, false, false, false), listOf(hides(browser("example.com", "Some text", web = true)), hides(browser("example.com", web = true)), hides(browser("Search or type URL", "Downloads")), hides(browser("example.com"), browser = false)))
+    }
+
+    /** A browser that shows each of [pages] for some readings, and the last one for good. */
+    private class Browser(private vararg val pages: Node, private val each: Int = 3) : Hands {
+        private var reads = 0
+        override val browser = true
+        override fun screen() = pages[(reads++ / each).coerceAtMost(pages.lastIndex)].json().toString()
+        override fun tap(x: Int, y: Int) {}
+        override fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, ms: Int) {}
+        override fun type(x: Int, y: Int, text: String, enter: Boolean) = true
+        override fun key(code: Int) {}
+        override fun alive() = true
+    }
+
+    @Test fun saysSoOnlyWhenItLasts() {
+        fun end(kind: Plan.Kind, vararg pages: Node): Pair<String, Boolean> {
+            val walk = Walk(plan(kind, "how much is it", """{"thing":"price"}"""), { rules, _, _ -> if ("find the lines of a page" in rules) """{"ids":[3],"match":"same"}""" else "{}" }, {}, settleMs = 200)
+            return kotlinx.coroutines.runBlocking { walk.run("com.chrome.canary", Browser(*pages)) } to walk.lost
+        }
+        val hidden = browser("example.com")
+        assertEquals(Guard.HIDDEN to false, end(Plan.Kind.LOOKUP, hidden))
+        // A slow page is read as before.
+        assertEquals("Answer: Price 120", end(Plan.Kind.LOOKUP, hidden, hidden, browser("example.com", "Our tea shop", "Price 120", "More about us", "Contact", "Imprint", web = true)).first)
+        // Something else than a question goes on with the browser's own buttons, and says so only at the end.
+        assertEquals(Guard.HIDDEN to false, end(Plan.Kind.OTHER, hidden))
+        // The browser's own page has nothing hidden.
+        assertEquals(true, end(Plan.Kind.OTHER, browser("Search or type URL", "Downloads")).second)
+    }
+
     @Test fun onlyLooks() {
         val rows = Screen.of(Node("app", right = 1000, bottom = 2000, children = listOf(Node("app", "Wi-Fi", "", 0, 0, 1000, 100, tappable = true, children = listOf(Node("app", "", "", 800, 0, 900, 100, switch = true))),
             Node("app", "Battery", "", 0, 100, 1000, 200, tappable = true), Node("app", "Message", "", 0, 200, 1000, 300, field = true), Node("app", "Search", "", 0, 300, 1000, 400, field = true))))

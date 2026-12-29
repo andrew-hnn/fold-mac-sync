@@ -396,7 +396,7 @@ class TaskService : Service() {
         if (display == 0 && phone.launch(0, component) == IPhoneService.TAKEN) return@use watched(label)
         Work.update { it.copy(app = label, route = if (display == 0) Route.REAL else Route.HIDDEN) }
         step("Opened $label")
-        val hands = DisplayHands(phone, display, Actions.web(this, app)) { getSystemService(KeyguardManager::class.java).isKeyguardLocked || !getSystemService(PowerManager::class.java).isInteractive }
+        val hands = DisplayHands(phone, display, Actions.web(this, app), Actions.browser(this, app)) { getSystemService(KeyguardManager::class.java).isKeyguardLocked || !getSystemService(PowerManager::class.java).isInteractive }
         try {
             // A screen that turns off also stops the hidden display.
             @Suppress("DEPRECATION")
@@ -452,7 +452,7 @@ class TaskService : Service() {
             // Nothing may be tapped in an app that the user is using.
             if (phone.changed(display, 0) == IPhoneService.GONE) return "Stopped, because you opened the app yourself. ${done.text}"
             when (phone.show(display)) {
-                IPhoneService.MOVED -> if (intact(DisplayHands(phone, web = Actions.web(this, app)), app, done)) return done.text + priceNow(phone, app, done) else break
+                IPhoneService.MOVED -> if (intact(DisplayHands(phone, web = Actions.web(this, app), browser = Actions.browser(this, app)), app, done)) return done.text + priceNow(phone, app, done) else break
                 IPhoneService.LOCKED -> say("Unlock the phone, then tap Open again.")
                 IPhoneService.RESTARTED -> break
                 else -> { phone.leave(display); phone.launch(0, component); break }
@@ -460,7 +460,7 @@ class TaskService : Service() {
         }
         Work.update { it.copy(route = Route.REAL, outcome = null) }
         step("Doing the same steps again on your screen")
-        val hands = DisplayHands(phone, web = Actions.web(this, app))
+        val hands = DisplayHands(phone, web = Actions.web(this, app), browser = Actions.browser(this, app))
         waitFor(hands, app)
         if (done.again != null) done.again.invoke(hands)?.let { return it }
         else Replay(done.acts, app, hands, ::say, done.kind).run()?.let { return "I need you: $it" }
@@ -469,7 +469,7 @@ class TaskService : Service() {
 
     /** What changed in the price while the app waited, or nothing. */
     private fun priceNow(phone: IPhoneService, app: String, done: Done): String = runCatching {
-        Replay.priceChange(done.options.firstOrNull { it.chosen }, DisplayHands(phone, web = Actions.web(this, app)).read())
+        Replay.priceChange(done.options.firstOrNull { it.chosen }, DisplayHands(phone, web = Actions.web(this, app), browser = Actions.browser(this, app)).read())
     }.getOrNull()?.let { "\n$it" }.orEmpty()
 
     /** After the move the page can still load again, when the phone was folded meanwhile for example. */
@@ -604,10 +604,15 @@ class TaskService : Service() {
         var ready = 0L
         var still = 0L
         var before = ""
+        /** Since when the browser hides its page. */
+        var hides = 0L
         while (System.currentTimeMillis() < end) {
             delay(CHECK_MS)
             check(hands.alive()) { LOST }
-            val screen = runCatching { hands.read() }.getOrNull()?.takeIf { it.app == app && it.items.size >= 5 && !it.loading }
+            val seen = runCatching { hands.read() }.getOrNull()?.takeIf { it.app == app }
+            // A page that stays hidden isn't worth the whole wait.
+            if (seen?.hides != true) hides = 0L else if (hides == 0L) hides = System.currentTimeMillis() else if (System.currentTimeMillis() - hides >= hideMs(app)) return
+            val screen = seen?.takeIf { it.items.size >= 5 && !it.loading }
             if (screen == null) { ready = 0; before = ""; continue }
             if (known(screen)) return
             val time = System.currentTimeMillis()

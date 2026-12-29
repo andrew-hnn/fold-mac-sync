@@ -52,6 +52,10 @@ object Actions {
         else -> null
     }
 
+    /** Whether [app] is a browser, or a web app that one shows. */
+    fun browser(ctx: Context, app: String) = HiddenScreen.web(app) ||
+        ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE), PackageManager.MATCH_ALL).any { it.activityInfo.packageName == app }
+
     /** Whether an app is known to show nothing private, so that Gemini may go on in it without being asked for. A kind of app that nobody thought of isn't. */
     fun open(ctx: Context, app: String) = !personal(ctx, app) && (OPEN.containsMatchIn(app) ||
         runCatching { ctx.packageManager.getApplicationInfo(app, 0).category }.getOrNull() in setOf(ApplicationInfo.CATEGORY_MAPS, ApplicationInfo.CATEGORY_NEWS, ApplicationInfo.CATEGORY_GAME, ApplicationInfo.CATEGORY_VIDEO, ApplicationInfo.CATEGORY_AUDIO))
