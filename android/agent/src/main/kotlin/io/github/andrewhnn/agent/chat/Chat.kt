@@ -21,6 +21,7 @@ import io.github.andrewhnn.agent.task.TaskService
 import io.github.andrewhnn.agent.task.Work
 import io.github.andrewhnn.agent.task.watch.Watch
 import io.github.andrewhnn.agent.task.watch.WatchService
+import io.github.andrewhnn.agent.voice.Voice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -307,6 +308,7 @@ This conversation started on ${Plan.now(LocalDateTime.now())}."""
 
     @Synchronized private fun add(ctx: Context, talk: Long, turn: Turn) {
         load(ctx)
+        if (talks!!.with(turn.id) == null) Voice.asked(ctx, talk, turn.id)
         set(talks!!.add(turn, talk, System.currentTimeMillis()))
         save(ctx)
     }

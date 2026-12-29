@@ -1,0 +1,84 @@
+package io.github.andrewhnn.agent.voice
+
+import android.app.DownloadManager
+import android.content.Context
+import android.net.Uri
+import java.io.File
+import java.security.MessageDigest
+
+/** The files of the voice. They are downloaded once, when the user asks for them, and checked against what was tested. */
+object VoiceModel {
+    private class Part(val name: String, val bytes: Long, val sha256: String)
+
+    // PARTS
+    private const val FROM = ""
+    private val PARTS = listOf<Part>()
+
+    /** [news] is how the download stands, empty when there is none. */
+    class State(val ready: Boolean, val news: String, val busy: Boolean = false)
+
+    private fun folder(ctx: Context) = File(ctx.getExternalFilesDir(null), "voice")
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("voice", Context.MODE_PRIVATE)
+
+    fun files(ctx: Context): (String) -> String = { File(folder(ctx), it).path }
+    fun ready(ctx: Context) = PARTS.all { File(folder(ctx), it.name).length() == it.bytes }
+
+    /** Fetches what is missing with Android's own downloader, which goes on when Agent is closed. */
+    @Synchronized fun download(ctx: Context) {
+        val dm = ctx.getSystemService(DownloadManager::class.java)
+        if (ids(ctx).isNotEmpty()) dm.remove(*ids(ctx).values.toLongArray())
+        folder(ctx).mkdirs()
+        val ids = PARTS.filter { File(folder(ctx), it.name).length() != it.bytes }.associate { part ->
+            val file = partly(ctx, part).apply { delete() }
+            part.name to dm.enqueue(DownloadManager.Request(Uri.parse(FROM + part.name)).setTitle("Voice for Agent").setDestinationUri(Uri.fromFile(file)))
+        }
+        save(ctx, ids, failed = false)
+    }
+
+    /** Puts the files that have arrived in their place, and says how it stands. Not for the main thread. */
+    @Synchronized fun finish(ctx: Context): State {
+        val ids = ids(ctx).toMutableMap()
+        if (ids.isEmpty()) return State(ready(ctx), if (!ready(ctx) && prefs(ctx).getBoolean("failed", false)) FAILED else "")
+        val dm = ctx.getSystemService(DownloadManager::class.java)
+        var here = PARTS.filter { it.name !in ids }.sumOf { it.bytes }
+        var failed = false
+        for (part in PARTS) {
+            val id = ids[part.name] ?: continue
+            // One that is gone was cancelled in the notification.
+            var status = DownloadManager.STATUS_FAILED
+            var bytes = 0L
+            dm.query(DownloadManager.Query().setFilterById(id)).use { c ->
+                if (c.moveToFirst()) {
+                    status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                    bytes = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                }
+            }
+            when (status) {
+                DownloadManager.STATUS_SUCCESSFUL -> {
+                    val file = partly(ctx, part)
+                    if (file.length() == part.bytes && hash(file) == part.sha256 && file.renameTo(File(folder(ctx), part.name))) { ids -= part.name; here += part.bytes; dm.remove(id) } else failed = true
+                }
+                DownloadManager.STATUS_FAILED -> failed = true
+                else -> here += bytes
+            }
+        }
+        if (failed) { if (ids.isNotEmpty()) dm.remove(*ids.values.toLongArray()); ids.clear() }
+        save(ctx, ids, failed)
+        return State(ready(ctx), if (failed) FAILED else if (ids.isEmpty()) "" else "Downloading, ${here / 1_000_000} of ${PARTS.sumOf { it.bytes } / 1_000_000} MB", busy = ids.isNotEmpty())
+    }
+
+    private fun partly(ctx: Context, part: Part) = File(folder(ctx), part.name + ".part")
+    private fun ids(ctx: Context) = PARTS.mapNotNull { p -> prefs(ctx).getLong("download ${p.name}", -1).takeIf { it >= 0 }?.let { p.name to it } }.toMap()
+    private fun save(ctx: Context, ids: Map<String, Long>, failed: Boolean) = prefs(ctx).edit().apply {
+        for (p in PARTS) ids[p.name]?.let { putLong("download ${p.name}", it) } ?: remove("download ${p.name}")
+        putBoolean("failed", failed)
+    }.apply()
+
+    private fun hash(file: File): String {
+        val sha = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input -> val part = ByteArray(1 shl 16); while (true) { val n = input.read(part); if (n < 0) break; sha.update(part, 0, n) } }
+        return sha.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private const val FAILED = "The download didn’t work. Try again on Wi-Fi."
+}

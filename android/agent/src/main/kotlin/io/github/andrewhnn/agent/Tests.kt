@@ -53,6 +53,8 @@ import io.github.andrewhnn.agent.task.Screen
 import io.github.andrewhnn.agent.task.TaskService
 import io.github.andrewhnn.agent.task.Walk
 import io.github.andrewhnn.agent.task.Work
+import io.github.andrewhnn.agent.voice.Script
+import io.github.andrewhnn.agent.voice.Speaker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -152,6 +154,8 @@ fun TestsPage(intent: Intent, modifier: Modifier = Modifier) {
             "recall" -> start { say -> recall(ctx, intent.getIntExtra("wait", 60), say) }
             "models" -> start { say -> say(Agy.run(ctx, 60, "models").run { "$out $err" }) }
             "speech" -> start { speech(ctx, it) }
+            // voice: makes --es text "..." into sound, sentence by sentence, and saves it as test/voice.wav. Plays nothing.
+            "voice" -> start { say -> voice(ctx, intent.getStringExtra("text").orEmpty(), say) }
             "commands" -> start { say -> gemma(ctx, open, say, "", COMMAND_RULES) { savedClips(ctx).map { listOf(it) } } }
         }
     }
@@ -414,4 +418,18 @@ private suspend fun recall(ctx: Context, seconds: Int, say: (String) -> Unit) = 
         again = got.again
         delay(if (again) 500 else 2_000)
     }
+}
+
+/** How fast the voice is, and what it sounds like. */
+private suspend fun voice(ctx: Context, text: String, say: (String) -> Unit) {
+    val t0 = System.currentTimeMillis()
+    Speaker.load(ctx)
+    say("Loaded in ${System.currentTimeMillis() - t0} ms")
+    val sounds = Script.sentences(text).map { line ->
+        val t1 = System.currentTimeMillis()
+        Speaker.say(ctx, line).also { say("${line.length} characters: ${"%.1f".format(it.samples.size.toFloat() / it.rate)} s of sound in ${System.currentTimeMillis() - t1} ms") }
+    }
+    say("Memory: ${Debug.getPss() / 1_024} MB")
+    if (sounds.isNotEmpty()) com.k2fsa.sherpa.onnx.GeneratedAudio(sounds.flatMap { it.samples.asList() }.toFloatArray(), sounds[0].rate).save(File(ctx.getExternalFilesDir("test"), "voice.wav").path)
+    Speaker.release()
 }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -122,15 +124,15 @@ fun Group(title: String? = null, modifier: Modifier = Modifier, content: @Compos
 @Composable
 fun corner(round: Boolean): Dp = animateDpAsState(if (round) 24.dp else 4.dp, MaterialTheme.motionScheme.fastSpatialSpec()).value.coerceAtLeast(0.dp)
 
-/** One row of a [Group]. It gets round while it is pressed. */
+/** One row of a [Group]. It gets round while it is pressed. [selected] is for one of several to choose from. */
 @Composable
-fun Line(title: String, detail: String = "", icon: ImageVector? = null, back: Color = LocalLook.current.card, onClick: (() -> Unit)? = null, end: @Composable RowScope.() -> Unit = {}) {
+fun Line(title: String, detail: String = "", icon: ImageVector? = null, back: Color = LocalLook.current.card, onClick: (() -> Unit)? = null, selected: Boolean? = null, end: @Composable RowScope.() -> Unit = {}) {
     val look = LocalLook.current
     val touch = remember { MutableInteractionSource() }
     val pressed by touch.collectIsPressedAsState()
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(corner(pressed))).background(back)
-            .then(if (onClick != null) Modifier.clickable(touch, LocalIndication.current, onClick = onClick) else Modifier)
+            .then(if (onClick == null) Modifier else if (selected != null) Modifier.selectable(selected, touch, LocalIndication.current, role = Role.RadioButton, onClick = onClick) else Modifier.clickable(touch, LocalIndication.current, onClick = onClick))
             .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 12.dp),
         Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
     ) {

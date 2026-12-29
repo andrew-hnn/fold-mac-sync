@@ -85,6 +85,9 @@ import io.github.andrewhnn.agent.ui.Swap
 import io.github.andrewhnn.agent.ui.TaskPage
 import io.github.andrewhnn.agent.ui.Turning
 import io.github.andrewhnn.agent.ui.over
+import io.github.andrewhnn.agent.voice.Aloud
+import io.github.andrewhnn.agent.voice.Voice
+import io.github.andrewhnn.agent.voice.VoiceModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -196,12 +199,12 @@ private fun Pages(intent: Intent) {
             typed = null
             asking = true
         }
-        override fun again(work: Work) = ask(Request(work.goal, local = work.local, phone = work.local, ready = true))
+        override fun again(work: Work) { Voice.typed(); ask(Request(work.goal, local = work.local, phone = work.local, ready = true)) }
         override fun afresh(work: Work) { Trails.refuse(ctx, work.trail); again(work) }
         override fun stop() = TaskService.stop(ctx)
         override fun allow(yes: Boolean) = TaskService.answer(ctx, yes)
         override fun open(work: Work) { if (work.parked) TaskService.open(ctx) else Actions.run(ctx, Command.OpenApp(work.app)) }
-        override fun answer(work: Work, answer: String, remember: Boolean) { val talk = chats?.where(work)?.id ?: chat; Chat.answer(ctx, talk, work, answer, remember); open(talk) }
+        override fun answer(work: Work, answer: String, remember: Boolean) { Voice.typed(); val talk = chats?.where(work)?.id ?: chat; Chat.answer(ctx, talk, work, answer, remember); open(talk) }
         override fun showWork() { chats?.where(work)?.let { open(it.id) } ?: run { shown = null; page = MainActivity.TASK } }
         override fun showAsking() { chats?.all?.firstOrNull { it.waiting }?.let { open(it.id) } }
         override fun show(talk: Talk) = open(talk.id)
@@ -209,10 +212,12 @@ private fun Pages(intent: Intent) {
         override fun openWatch(watch: Watching) { WatchService.open(ctx, watch.id) }
         override fun stopWatching() { WatchService.stop(ctx) }
         override fun stopGemini() = AgyService.stop(ctx)
-        override fun stopAsking() = Chat.stop(ctx, chat)
+        override fun stopAsking() { Voice.hush(); Chat.stop(ctx, chat) }
+        override fun hush() = Voice.hush()
         override fun recall() { page = MainActivity.RECALL }
         override fun send(text: String) {
             val talk = chat
+            Voice.typed()
             // So that the chat also stays open on the small screen, when the phone is folded.
             page = MainActivity.CHAT
             // The card would come up over another chat when the user left this one meanwhile.
@@ -243,6 +248,10 @@ private fun Pages(intent: Intent) {
     var then by remember { mutableStateOf({}) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { then() }
 
+    // Also while its steps are shown, and through a fold of the phone.
+    ReadAloud(chat.takeIf { wide || page == MainActivity.CHAT || page == MainActivity.TASK })
+    val heard by Voice.now.collectAsState()
+
     val current = work.takeIf { it.goal.isNotEmpty() && (!it.over || it.outcome is Outcome.Question) }
     val home = Home(current, agy.working == AgyService.ASKING, watching, chats?.all, beside = wide, selected = chat.takeIf { wide })
 
@@ -263,7 +272,7 @@ private fun Pages(intent: Intent) {
     fun Talking(id: Long, modifier: Modifier, back: (() -> Unit)?) {
         val kept = remember { arrayOfNulls<Talk>(1) }
         chats?.get(id)?.let { kept[0] = it }
-        ChatPage(chats?.get(id) ?: kept[0].takeIf { id != chat }, work, on, back, if (id == chat) draft else "", { draft = it }, modifier)
+        ChatPage(chats?.get(id) ?: kept[0].takeIf { id != chat }, work, on, back, if (id == chat) draft else "", { draft = it }, modifier, heard)
     }
 
     // The first page and Setup are as the user left them when they come back from a page behind them.
@@ -329,7 +338,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
             assistant = ctx.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT),
         )
     }
-    var setup by remember { mutableStateOf(lastSetup.copy(hidden = TaskService.hidden(ctx), names = GlanceWidget.names(ctx), speaks = Speaking.languages(ctx)).now()) }
+    var setup by remember { mutableStateOf(lastSetup.copy(hidden = TaskService.hidden(ctx), names = GlanceWidget.names(ctx), aloud = Voice.aloud(ctx).ordinal, speaks = Speaking.languages(ctx)).now()) }
     lastSetup = setup
     var speechNews by remember { mutableStateOf("") }
     var ways by remember { mutableStateOf(Trails.any(ctx)) }
@@ -339,6 +348,8 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
         while (true) {
             val news = withContext(Dispatchers.IO) { Gemma.finishDownload(ctx); Gemma.available(ctx) to Gemma.downloaded(ctx) }
             setup = setup.now().copy(model = news.first, modelNews = news.second?.let { "Downloading, %.1f of 3.5 GB".format(it / 1e9) }.orEmpty())
+            val voice = withContext(Dispatchers.IO) { VoiceModel.finish(ctx) }
+            setup = setup.copy(voice = voice.ready, voiceNews = voice.news, voiceBusy = voice.busy)
             delay(2_000)
         }
     }
@@ -354,6 +365,8 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
         override fun notifications() = permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         override fun speaks(language: String, on: Boolean) { Speaking.use(ctx, language, on); setup = setup.copy(speaks = Speaking.languages(ctx)) }
         override fun words() = open(MainActivity.WORDS)
+        override fun aloud(choice: Int) { Voice.set(ctx, Aloud.entries[choice]); setup = setup.copy(aloud = choice) }
+        override fun voice() = VoiceModel.download(ctx)
         override fun vietnamese() = Speech.download(ctx, Speech.VIETNAMESE) { speechNews = it }
         override fun screenControl() { if (Phone.running()) Phone.askPermission() else ctx.packageManager.getLaunchIntentForPackage(Phone.SHIZUKU)?.let(ctx::go) }
         override fun hidden(on: Boolean) { TaskService.setHidden(ctx, on); setup = setup.copy(hidden = on) }
