@@ -14,17 +14,17 @@ def shot(n):
 log=subprocess.Popen('adb logcat -v time > /tmp/log.txt',shell=True)
 sh('settings put global disable_window_blurs '+os.environ.get('NOBLUR','1')); sh(f'am start -n {P}/.MainActivity'); time.sleep(10)
 ok=0
-for k in range(int(os.environ.get('TIMES','5'))):
+for k in range(int(os.environ.get('TIMES','6'))):
     sh(f"am start -n {P}/.suggest.AskTextActivity -a android.intent.action.PROCESS_TEXT -t text/plain --es try '{TRY}' --es android.intent.extra.PROCESS_TEXT 'Hop nhom luc 15:00' --ez android.intent.extra.PROCESS_TEXT_READONLY true"); time.sleep(5)
-    if k==0: shot('t-'+(TRY or 'now'))
+    if k==0: shot('t-'+os.environ['NOBLUR'])
     if not alive(): break
-    ok+=1; sh('input keyevent 4'); time.sleep(2)
+    ok+=1; sh('input keyevent 4'); time.sleep(2); (k==2 and sh('cmd uimode night yes'))
 over=0
 if alive() and os.environ.get('OVER'):
     sh(f'settings put secure voice_interaction_service {P}/{P}.assistant.AssistantService; settings put secure assistant {P}/{P}.assistant.AssistantService'); time.sleep(5)
-    for k in range(int(os.environ.get('TIMES','5'))):
+    for k in range(int(os.environ.get('TIMES','6'))):
         sh('input keyevent 3'); time.sleep(2); sh('input keyevent 219'); time.sleep(5)
-        if k==0: shot('o-'+(TRY or 'now'))
+        if k==0: shot('o-'+os.environ['NOBLUR'])
         if not alive(): break
         over+=1; sh('input keyevent 4'); time.sleep(3)
 print('RESULT try=%r text=%d over=%d alive=%s after %ds'%(TRY,ok,over,alive(),time.time()-T))

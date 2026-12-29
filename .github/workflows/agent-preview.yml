@@ -21,8 +21,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 12
-    strategy: { fail-fast: false, matrix: { try: ["", "m", "4", "g", "b", "mgb", "n"] } }
-    env: { TRY: "${{ matrix.try }}" }
+    strategy: { fail-fast: false, matrix: { noblur: ["0", "1"], gpu: [swiftshader_indirect, swangle_indirect] } }
+    env: { TRY: "", OVER: "1", NOBLUR: "${{ matrix.noblur }}" }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
@@ -35,5 +35,5 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_7
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back none -camera-front none
           script: adb install -g agent-debug.apk && python3 preview/walk.py

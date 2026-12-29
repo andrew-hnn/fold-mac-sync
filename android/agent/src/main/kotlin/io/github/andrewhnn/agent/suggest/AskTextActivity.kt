@@ -78,7 +78,7 @@ class AskTextActivity : ComponentActivity() {
         enableEdgeToEdge()
         // Otherwise Android draws a strip behind the navigation bar.
         window.isNavigationBarContrastEnforced = false
-        val behind = Behind(this, window).apply { io.github.andrewhnn.agent.ui.TRY = intent.getStringExtra("try").orEmpty(); if ('b' !in io.github.andrewhnn.agent.ui.TRY) begin() }
+        val behind = Behind(this, window).apply { begin() }
         this.behind = behind
         setContent { PhoneTheme { CompositionLocalProvider(LocalBlurred provides behind.blurred) { Page(text, own = !intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false), secret) } } }
     }
