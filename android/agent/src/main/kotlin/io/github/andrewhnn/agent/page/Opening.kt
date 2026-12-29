@@ -45,6 +45,26 @@ class Opening(val talk: Long, val since: Long, val enabled: Boolean) {
         set(value) { chosen.value = value }
     var consent = false
     val history = mutableListOf<Long>()
+    /** The last question about this screen went with its picture, so "and on the left?" is about it. */
+    var pictured = false
+        private set
+    /** The user took the text off the card. A question about the picture doesn't bring it back. */
+    var textOff = false
+
+    /** What the next question takes along, for the card to show. */
+    fun choose(picture: Boolean) {
+        attached = page.value?.kind == Kind.OPEN && !(picture && textOff)
+        if (attached) textOff = false
+        selected.value = picture
+        if (!picture) pictured = false
+    }
+
+    /** The question has gone. A tap on the picture's chip was for that one alone. */
+    fun sent(picture: Boolean) {
+        pictured = picture
+        selected.value = false
+        if (manual == true) manual = null
+    }
 
     fun deliver(value: Page?, home: Boolean = false) {
         if (closed || ready.value) return

@@ -31,7 +31,7 @@ fun blank(width: Int, height: Int, row: (Int, IntArray) -> Unit): Boolean {
     var left = across.count().toLong() * down.count() / 100
     for (y in down) {
         row(y, line)
-        for (x in across) if (line[x] and 0xFFFFFF != 0 && --left < 0) return false
+        for (x in across) if (line[x] and 0xFFFFFF != 0 && --left <= 0) return false
     }
     return true
 }

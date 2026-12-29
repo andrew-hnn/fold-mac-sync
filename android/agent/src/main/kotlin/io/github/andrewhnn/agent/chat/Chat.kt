@@ -206,10 +206,10 @@ object Chat {
         val command = if (web) null else withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }
         if (command != null) return if (!spoken && simple(ctx, talk, text, text, command, id)) null else Request(text)
         // "Try again" after a question about the page is that question once more.
-        if (opening != null && (opening.attached || opening.selected.value) && !web && Refer.again(text))
+        if (opening != null && (opening.attached || opening.pictured) && !web && Refer.again(text))
             turns.lastOrNull { it.id != id }?.takeIf { (it.work == null || it.id in opening.history) && !Refer.again(it.asked) }
                 ?.let { return route(ctx, talk, it.asked, spoken, false, id, opening, onShown) }
-        val follow = opening?.selected?.value == true && Refer.leans(text)
+        val follow = opening?.pictured == true && Refer.leans(text)
         if (opening != null && (opening.attached || follow || opening.manual == true || Pages.asks(text))) {
             val answered = turns.filter { it.answered }
             val other = withContext(Dispatchers.IO) {
@@ -239,8 +239,7 @@ object Chat {
                         did(ctx, talk, text, Work(text, local = true, outcome = Outcome.Failed(KEPT)), id)
                         return null
                     }
-                    opening.attached = page?.kind == Kind.OPEN
-                    opening.selected.value = picture
+                    opening.choose(picture)
                     if (route == Route.CONFIRM) return Request(text, ready = true, page = true)
                     ask(ctx, talk, text, web || Web.needs(text) || Web.goesOn(text, answered.lastOrNull()), id, opening)
                     return null

@@ -75,6 +75,28 @@ class PicturesTest {
         assertTrue(Page.read("com.android.chrome", "Chrome", emptyList(), browser = true, inspect = true)!!.picture)
     }
 
+    @Test fun oneQuestionAtATime() {
+        val opening = Opening(1, 0, true)
+        opening.deliver(Page.read("reader", "Reader", listOf("News"))!!)
+        opening.choose(true)
+        assertTrue(opening.attached && opening.selected.value)
+        opening.attached = false
+        opening.textOff = true
+        opening.manual = true
+        opening.sent(true)
+        assertTrue(opening.pictured)
+        assertFalse(opening.selected.value)
+        assertNull(opening.manual)
+        opening.choose(true)
+        assertFalse("the text stays off", opening.attached)
+        opening.choose(false)
+        assertTrue("a question about the text", opening.attached)
+        assertFalse(opening.pictured)
+        opening.manual = false
+        opening.sent(false)
+        assertEquals("taken off by the user", false, opening.manual)
+    }
+
     /** The parts go with the card, also when they are ready only after it closed. */
     @Test fun partsGoWithTheCard() {
         val card = Opening(1, 0, true)

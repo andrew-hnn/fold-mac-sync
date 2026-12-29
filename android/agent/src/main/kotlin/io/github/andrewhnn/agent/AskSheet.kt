@@ -324,6 +324,7 @@ private class Asker(
             }) {
             if (task?.checking != true) {
                 card.attached = !chosen
+                card.textOff = chosen
                 card.consent = !chosen
                 if (page?.kind == PageKind.PHONE) {
                     card.manual = false
@@ -362,8 +363,7 @@ private class Asker(
             if (card != null) card.consent = card.attached
             withNotifications {
                 Chat.ask(ctx, talk, text, web, opening = card, picture = picture, page = now.page)
-                // The tap on the chip was for this question.
-                if (card?.manual == true) card.manual = null
+                card?.sent(picture)
                 rest()
             }
         }
