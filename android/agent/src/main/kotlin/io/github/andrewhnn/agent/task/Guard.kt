@@ -28,6 +28,8 @@ object Guard {
     /** Shows no words to the user, or a name from the app's code among them, so what it does is only a guess. */
     fun unnamed(item: Screen.Item) = !item.field && (item.icon || CODE.containsMatchIn(item.label))
 
+    /** Only for the name of a field: other text can just speak of it. */
+    private val ONCE = Regex("one[- ]time (?:code|password|passcode|pin)|mã một lần", RegexOption.IGNORE_CASE)
     private val CHECK = Regex("captcha|\\botp\\b|mã xác (?:minh|thực)|verification code|unusual activity|hoạt động bất thường", RegexOption.IGNORE_CASE)
 
     /** Takes the nearest driver at once. Grab shows "GrabNow" right next to "Book". */
@@ -149,7 +151,7 @@ object Guard {
 
     /** A login or a security check, or null. */
     fun locked(screen: Screen): String? = "The app asks for a login or a security check. Only you can do that."
-        .takeIf { screen.secret || screen.items.any { CHECK.containsMatchIn(it.label) } }
+        .takeIf { screen.secret || screen.items.any { CHECK.containsMatchIn(it.label) || it.field && ONCE.containsMatchIn(it.label) } }
 
     /** Why nothing may be done on this screen, or null. */
     fun stop(screen: Screen): String? = locked(screen) ?: when {

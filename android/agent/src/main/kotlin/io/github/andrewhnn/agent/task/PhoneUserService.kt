@@ -144,7 +144,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         if (near != null && page) near.letters = (near.letters ?: 0) + if (web && seen) n.text?.length ?: 0 else 0
         return Node(
             app = n.packageName?.toString().orEmpty(),
-            text = if (seen) (n.text?.takeIf { it.isNotBlank() } ?: n.contentDescription ?: "").toString() else "",
+            text = if (seen) (n.text?.takeIf { it.isNotBlank() } ?: n.contentDescription?.takeIf { it.isNotBlank() } ?: if (writes(n)) called(n) else "").toString() else "",
             name = n.viewIdResourceName?.substringAfter('/').orEmpty(),
             left = b.left, top = b.top, right = b.right, bottom = b.bottom,
             tappable = seen && n.isClickable, field = seen && writes(n), on = n.isChecked || n.isSelected || n.stateDescription?.let(ON::matches) == true, secret = seen && n.isPassword,
