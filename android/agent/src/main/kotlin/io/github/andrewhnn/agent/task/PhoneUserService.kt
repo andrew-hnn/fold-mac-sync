@@ -488,12 +488,12 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         val end = SystemClock.uptimeMillis() + BACK_MS
         var done = swap(app, was, text)
         // Android leaves out windows that another one covers, and Agent's card has only just let go of the screen.
-        while (done == 3 && SystemClock.uptimeMillis() < end) {
+        while (done >= 3 && SystemClock.uptimeMillis() < end) {
             Thread.sleep(150)
             if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
             done = swap(app, was, text)
         }
-        done
+        if (done == UNSEEN) 0 else done
     } catch (e: Exception) { error("Typing failed: $e") }
 
     private fun swap(app: String, was: String, text: String): Int {
@@ -506,17 +506,21 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             return (if (own) listOf(n to page) else emptyList()) + (0 until n.childCount).mapNotNull { n.getChild(it) }.flatMap { fields(it, page) }
         }
         val found = windows(HiddenScreen.REAL).mapNotNull { it.root }.filter { it.packageName?.toString() == app }.flatMap { fields(it, false) }
-        val (field, web) = found.singleOrNull() ?: (null to found.any { it.second })
+        // The user selected the text in the field with the cursor. The same words can stand in another one, or in the address bar.
+        val (field, web) = found.singleOrNull { it.first.isFocused } ?: (null to false)
         val all = field?.let { Picks.swap(it.text.toString(), was, text) }
         fun same(a: String, b: String) = a.replace(SPACES, " ").trim() == b.replace(SPACES, " ").trim()
         return when {
-            // The same words can stand in a browser's address bar while its page is hidden, so the field must have the cursor.
-            !pages && found.none { it.first.isFocused } -> 3
-            found.isNotEmpty() && !web -> 2
+            field == null -> if (pages) UNSEEN else 3
+            !web -> 2
             // A field with parts holds links, pictures or bold words, and those would be lost.
-            field == null || all == null || field.childCount > 0 -> 0
-            set(field, all) && (1..10).any { Thread.sleep(100); field.refresh() && same(field.text?.toString().orEmpty(), all) } -> 1
-            else -> 0
+            all == null || field.childCount > 0 -> 0
+            else -> {
+                val old = field.text.toString()
+                if (set(field, all) && (1..20).any { Thread.sleep(100); field.refresh() && same(field.text?.toString().orEmpty(), all) }) 1
+                // A page can cut or change what is put in. The user is told to paste, so it has to be as before.
+                else { set(field, old); 0 }
+            }
         }
     }
 
@@ -679,6 +683,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         const val SOON_MS = 800L
         /** How long an app may take to come back from behind Agent's card. */
         const val BACK_MS = 1_500L
+        /** There is a web page, but in none of its fields the cursor stands in that text. */
+        const val UNSEEN = 4
         val SPACES = Regex("[\\s\u00a0]+")
         /** Only [field] waits for these. They don't mean that the page has changed. */
         const val FIELD_EVENTS = AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED

@@ -106,7 +106,8 @@ to show over other apps.
 - When the field is empty and stands still, `Chips` reads the page in the same way as the memory does, with the same private apps, pages and
   protected windows. `Cues` then looks for an earlier page that belongs to it. No model runs, and nothing leaves the phone.
 - `Fit` decides what a field takes. Passwords, log-in codes, vouchers, cards, accounts, identity papers, user names and address bars take nothing, a booking code field
-  takes only codes, a phone field only phone numbers.
+  takes only codes, a phone field only phone numbers. On a page that asks for such things, only a field that
+  says what it is for gets one, or one for a message.
 - The chip lies inside the field, on the right. A tap types it through `PhoneUserService.fill`, which checks once more that it is the same
   field and still empty, looks whether the app kept the text, and never presses Enter. Undo stays for 5 seconds, and leaves alone what the
   user has changed since. A tap in the first 0.4 s doesn't count. Holding the chip shows where it is from, and can forget

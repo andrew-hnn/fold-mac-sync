@@ -138,9 +138,11 @@ class AskTextActivity : ComponentActivity() {
     private fun put(text: String, answer: String) {
         if (putting) return
         putting = true
-        // Android tells Agent nothing about the app behind as long as this window lies over all of it and takes the taps.
-        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         lifecycleScope.launch {
+            // The second tap of a double tap is not for the app behind.
+            delay(DOUBLE_MS)
+            // Android tells Agent nothing about that app as long as this window lies over all of it and takes the taps.
+            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
             val app = callingActivity?.packageName.orEmpty()
             val browsers = packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE), PackageManager.MATCH_ALL)
             val browser = browsers.any { it.activityInfo.packageName == app }
@@ -174,5 +176,6 @@ class AskTextActivity : ComponentActivity() {
         /** More than anyone reads in a card. */
         const val LONGEST = 100_000
         const val MINE = "mine"
+        const val DOUBLE_MS = 300L
     }
 }

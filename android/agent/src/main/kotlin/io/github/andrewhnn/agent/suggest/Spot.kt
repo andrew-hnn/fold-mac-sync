@@ -66,6 +66,9 @@ object Fit {
         }
     }
 
+    /** Whether [spot] says what it is for: a booking code, a phone number and the like, or a message. */
+    fun clear(spot: Spot, label: String) = kinds(spot, label).let { it.isNotEmpty() && it != ANY } || MESSAGE.containsMatchIn(plain(spot.said))
+
     /** What is typed for [clue]: the same as the user would copy. */
     fun takes(spot: Spot, label: String, clue: Clue): Boolean = clue.kind in kinds(spot, label) &&
         (spot.type and CLASS != NUMBER || clue.text.all { it.isDigit() })
@@ -74,6 +77,7 @@ object Fit {
     private val CAMEL = Regex("(?<=[a-z])(?=[A-Z])")
     private val BAR = words("url|url bar|location bar|address bar|omnibox|search or type|web address|dia chi web")
     private val CODE = words("booking|reservation|confirmation (?:number|no)|pnr|reference|tracking|order (?:number|no|id|code)|ma dat cho|ma don(?: hang)?|ma ve|ma van don|so ve")
+    private val MESSAGE = words("messages?|chat|reply|comments?|notes?|nhan tin|tin nhan|tra loi|binh luan|ghi chu")
     private val SOME_CODE = words("codes?|ma")
     private val TO = words("recipients?|nguoi nhan")
     private val TO_ALONE = Regex("to|cc|bcc|den|toi")

@@ -17,7 +17,6 @@ import io.github.andrewhnn.agent.recall.Cues
 import io.github.andrewhnn.agent.recall.Memory
 import io.github.andrewhnn.agent.recall.Private
 import io.github.andrewhnn.agent.recall.RecallService
-import io.github.andrewhnn.agent.recall.plain
 import io.github.andrewhnn.agent.task.Work
 import io.github.andrewhnn.agent.ui.Chip
 import io.github.andrewhnn.agent.ui.Why
@@ -153,8 +152,8 @@ class Chips(private val ctx: Context, private val pause: () -> String?, private 
         // The same reading as for the memory, so a private page or window gets no suggestion either.
         val read = RecallService.read(ctx, phone)
         val page = read.page?.takeIf { it.app == spot.app } ?: return false.also { Log.i(TAG, "No chip: ${read.why.ifEmpty { "another app is in front" }}") }
-        // A field without a name, on a page about a password, a code or a card, is probably for that.
-        if (plain(spot.said).isEmpty() && (read.secrets || page.lines.any(Private::field))) return true.also { Log.i(TAG, "No chip: a nameless field on a page with secrets") }
+        // On a page about a password, a code or a card, a field that doesn't clearly say what it is for is probably for that.
+        if (!Fit.clear(spot, page.label) && (read.secrets || page.lines.any(Private::field))) return true.also { Log.i(TAG, "No chip: an unclear field on a page with secrets") }
         if (Fit.kinds(spot, page.label).isEmpty()) return true.also { Log.i(TAG, "No chip: not a field for one") }
         val out = Memory.leftOut(ctx)
         val cue = Cues.find(page, Memory.of(ctx)) { from, clue -> from.app !in out && !done(clue.text, page.time) && Fit.takes(spot, page.label, clue) } ?: return true.also { Log.i(TAG, "No chip: nothing fits") }
