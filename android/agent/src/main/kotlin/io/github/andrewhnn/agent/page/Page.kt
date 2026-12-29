@@ -44,6 +44,9 @@ class Page private constructor(val app: String, val label: String, val address: 
             found.value.split('%').drop(1).map { it.toInt(16).toByte() }.toByteArray().decodeToString()
         }
 
+        /** The address in a line that holds nothing else, such as the one in the address bar. */
+        private fun shown(line: String) = line.trim().takeIf { ' ' !in it }?.let(::uri)?.takeIf { '.' in it.host.orEmpty() }
+
         /** Whether it's a folder of a mail site, which can also be behind the # or the ?. */
         private fun folder(uri: Address?, sites: List<String>? = null) = uri != null && (sites == null || sites.any { uri.host.orEmpty().lowercase().trimEnd('.').removePrefix("www.") == it.removePrefix("www.") }) &&
             (inbox.containsMatchIn(uri.path.orEmpty().lowercase()) || inbox.containsMatchIn("/" + uri.fragment.orEmpty().lowercase().substringBefore('?')) ||
@@ -54,7 +57,7 @@ class Page private constructor(val app: String, val label: String, val address: 
             val uri = uri(address)
             val host = uri?.host.orEmpty().lowercase().trimEnd('.')
             // Android can give no address, or the one of a site inside the page. The address bar still tells a bank.
-            val shown = if (browser) lines.map { it.trim() }.firstOrNull { ' ' !in it && '.' in it && uri(it)?.host != null }?.let { uri(it)?.host } else null
+            val shown = if (browser) lines.firstNotNullOfOrNull { shown(it) }?.host else null
             // The strictest site decides for all the text.
             val hosts = sites.map { it.substringAfter("://").substringBefore('/').substringBefore(':').lowercase().trimEnd('.') } + host + shown.orEmpty().lowercase().trimEnd('.')
             if (secret || Private.app(app, label) || hosts.any { Private.app("", it) || money.containsMatchIn(it) } || lines.any { balance.matches(plain(it)) } || Private.picture(listOf(address, title) + lines) || login.containsMatchIn(plain(title)) ||
@@ -65,7 +68,7 @@ class Page private constructor(val app: String, val label: String, val address: 
             val phone = personal || personalApp.containsMatchIn(app.lowercase()) || personalApp.containsMatchIn(plain(label)) ||
                 hosts.any { personalSite.containsMatchIn(it) } || folder(uri) ||
                 // Android can give the domain alone while the address bar shows the rest.
-                web && lines.any { line -> line.trim().let { ' ' !in it && '.' in it && folder(uri(it), hosts) } } ||
+                web && lines.any { folder(shown(it), hosts) } ||
                 web && (lines + title.split(Regex(" [-–—|·] "))).any { mailbox.matches(plain(it).trim()) }
             val clean = Private.clean(lines).filter { it.isNotBlank() }
             if (!inspect && clean.isEmpty()) return null

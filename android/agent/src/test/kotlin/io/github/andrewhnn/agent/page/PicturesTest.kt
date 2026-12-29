@@ -100,6 +100,7 @@ class PicturesTest {
             assertFalse(address, page(address).picture)
         assertTrue(page("https://example.org/photos/[1]").picture)
         assertEquals("one that the address bar shows", Kind.PRIVATE, Page.read("com.android.chrome", "Chrome", listOf("chase.com/accounts/[123]", "Welcome back"), "https://frame.example.net", browser = true)!!.kind)
+        assertEquals("with its dot escaped", Kind.PRIVATE, Page.read("com.android.chrome", "Chrome", listOf("https://chase%2Ecom/accounts", "Welcome back"), "https://frame.example.net", browser = true)!!.kind)
     }
 
     @Test fun latePicture() {
@@ -110,7 +111,7 @@ class PicturesTest {
         assertEquals("a window hasn't reported", Opening.LATE, opening.why())
         opening.judge(0, 1, Page.read("reader", "Reader", emptyList(), inspect = true))
         assertEquals(Opening.NOTHING, opening.why())
-        val blocked = Opening(1, 0, true).also { it.deliver(null); it.judge(0, 1, null) }
+        val blocked = Opening(1, 0, true).also { it.judge(0, 1, null) }
         assertEquals("no picture will come", Opening.NOTHING, blocked.why())
         assertEquals("There’s no page on the home screen.", Opening(1, 0, true).also { it.deliver(null, home = true) }.why())
     }

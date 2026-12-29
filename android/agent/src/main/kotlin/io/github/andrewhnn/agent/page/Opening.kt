@@ -29,8 +29,9 @@ class Opening(val talk: Long, val since: Long, val enabled: Boolean) {
     }
 
     private fun publish() {
-        if (!windows.done || !ready.value) return
-        if (!windows.allowed) pending = null
+        if (!windows.done) return
+        // An app that gives nothing at all never gets as far as [deliver].
+        if (!windows.allowed) pending = null else if (!ready.value) return
         picture.value = pending
         settled.value = received || !windows.allowed
     }
