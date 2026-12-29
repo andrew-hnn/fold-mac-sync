@@ -27,13 +27,15 @@ data class Node(
     val button: Boolean = false,
     /** One choice of several, which counts as soon as it is tapped. */
     val choice: Boolean = false,
+    /** A web page begins here. */
+    val web: Boolean = false,
 ) {
     /** The same page without what says [words], for tests: the answer to a question about it is then that it isn't there. */
     fun without(words: String): Node = copy(children = children.filter { !it.text.contains(words, ignoreCase = true) }.map { it.without(words) })
 
     fun json(): JSONObject = JSONObject().put("a", app).put("t", if (secret) "" else text).put("n", name).apply { if (does.isNotEmpty()) put("d", does) }
         .put("b", "$left $top $right $bottom")
-        .put("f", (if (tappable) "t" else "") + (if (field) "f" else "") + (if (on) "o" else "") + (if (secret) "s" else "") + (if (switch) "w" else "") + (if (spoken) "d" else "") + (if (heading) "h" else "") + (if (entry) "r" else "") + (if (spins) "l" else "") + (if (filled) "u" else "") + (if (guarded) "g" else "") + (if (button) "b" else "") + (if (choice) "c" else ""))
+        .put("f", (if (tappable) "t" else "") + (if (field) "f" else "") + (if (on) "o" else "") + (if (secret) "s" else "") + (if (switch) "w" else "") + (if (spoken) "d" else "") + (if (heading) "h" else "") + (if (entry) "r" else "") + (if (spins) "l" else "") + (if (filled) "u" else "") + (if (guarded) "g" else "") + (if (button) "b" else "") + (if (choice) "c" else "") + (if (web) "p" else ""))
         .put("c", JSONArray().also { a -> children.forEach { a.put(it.json()) } })
 
     companion object {
@@ -42,7 +44,7 @@ data class Node(
             val f = o.getString("f")
             val c = o.getJSONArray("c")
             return Node(o.getString("a"), o.getString("t"), o.getString("n"), l, t, r, b, 't' in f, 'f' in f, 'o' in f, 's' in f, 'w' in f,
-                (0 until c.length()).map { parse(c.getJSONObject(it)) }, 'd' in f, 'h' in f, 'r' in f, 'l' in f, 'u' in f, o.optString("d"), 'g' in f, 'b' in f, 'c' in f)
+                (0 until c.length()).map { parse(c.getJSONObject(it)) }, 'd' in f, 'h' in f, 'r' in f, 'l' in f, 'u' in f, o.optString("d"), 'g' in f, 'b' in f, 'c' in f, 'p' in f)
         }
     }
 }
@@ -87,6 +89,13 @@ class Screen private constructor(val app: String, val width: Int, val height: In
 
     /** Something on the page is still loading. */
     var spins = false
+        private set
+
+    /**
+     * A browser is in front, and there is nothing to read between its bars, not even an empty web page. Chrome hides its pages like that while no
+     * accessibility service is on. A page that only begins to load can look the same for a moment, see [Hands.hides].
+     */
+    var hides = false
         private set
 
     fun item(id: Int) = items.firstOrNull { it.id == id }
@@ -279,6 +288,13 @@ class Screen private constructor(val app: String, val width: Int, val height: In
         /** Some apps leave a picture's name from the code where its description belongs. It would come before the real name of a row. */
         private val ICON_NAME = Regex("[A-Za-z]*[a-z]Icon(?:Button)?|[a-z_]+_icon")
 
-        fun of(root: Node) = Screen(root.app, root.right, root.bottom).apply { walk(root) }
+        /** The page that [root] shows, in a [browser] or in any other app. */
+        fun of(root: Node, browser: Boolean = false) = Screen(root.app, root.right, root.bottom).apply {
+            walk(root)
+            // The browser's own pages, its questions and its suggestions have lines there.
+            val middle = (root.bottom - root.top) / 4
+            hides = browser && !web(root) && items.none { it.y in root.top + middle..root.bottom - middle }
+        }
+        private fun web(n: Node): Boolean = n.web || n.children.any(::web)
     }
 }

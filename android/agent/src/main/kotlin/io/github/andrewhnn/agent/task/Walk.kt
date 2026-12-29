@@ -45,7 +45,15 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
     var options: List<Option> = emptyList()
         private set
 
-    suspend fun run(app: String, phone: Hands): String {
+    /** The browser hid a page on the way. */
+    private var hid = false
+
+    suspend fun run(app: String, phone: Hands): String = steps(app, phone).let {
+        // Not a question of where to look, and Gemini couldn't read it either.
+        if (lost && hid) Guard.HIDDEN.also { lost = false } else it
+    }
+
+    private suspend fun steps(app: String, phone: Hands): String {
         var before = ""
         var last: Move? = null
         var same = 0
@@ -78,6 +86,13 @@ class Walk(private val plan: Plan, private val ask: Ask, private val say: (Strin
             // The user can undo it at once, as long as they know.
             (last as? Move.Tap)?.item?.takeIf { Guard.switched(it, screen) }?.let { return "I need you: my tap switched \"${Wish.name(it)}\" ${if (it.text.endsWith("(on)")) "off" else "on"}. I expected a page to open. Please check it." }
             if (screen.loading) return "The page didn't load."
+            // For anything but a question, the browser's own buttons can be enough.
+            if (screen.hides && plan.kind == Plan.Kind.LOOKUP) {
+                if (phone.hides(app)) return Guard.HIDDEN
+                next = null
+                continue
+            }
+            hid = hid || screen.hides
             val now = screen.outline()
             if (now == before && (misses > 0 || last == Move.Wait)) {
                 // Nothing was done here, so nothing could change.

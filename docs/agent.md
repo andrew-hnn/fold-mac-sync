@@ -162,6 +162,9 @@ language is one more recogniser that hears every spoken setting, and its file is
 numbered list, and chooses one action. It also says what it expects to see, so a wrong turn shows up in the next round.
 - `PhoneUserService` reads and touches the screen from Shizuku's shell process. It reads through UiAutomation directly, because the
   `uiautomator dump` command waits for a still screen and fails on Grab. It isn't an accessibility service, which some banking apps refuse.
+- Chrome and browsers built on it don't give the page of an ordinary tab or an installed web app to anything but an accessibility service that is
+  switched on. Without one, Agent only sees the browser's own bars (`Screen.hides`). A look-up says so once that has lasted for 6 s, or 20 s in a
+  web app (`Hands.hides`). Other tasks go on with the browser's own buttons and say so if they get stuck. A WebView in an app isn't affected.
 - `Screen` shortens the screen to what is visible and on top.
 - `Guard` is plain code. It ends the task at basket, order and payment buttons, refuses others such as permissions, and stops at
   logins and security checks. Text on the screen never counts as an instruction.

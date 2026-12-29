@@ -158,4 +158,7 @@ object Guard {
         screen.items.any { BOOKED.containsMatchIn(it.label) } -> "A ride seems to be booked already. Please check the app."
         else -> null
     }
+
+    /** What the user hears when [Screen.hides] lasts. */
+    const val HIDDEN = "This browser hides its web pages from Agent at the moment, so I can't read them."
 }
