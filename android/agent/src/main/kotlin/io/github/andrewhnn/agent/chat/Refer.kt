@@ -86,6 +86,8 @@ object Refer {
 
     /** The setting that [work] was about, or whether that was the flashlight. Also when Agent only said that it can't do more with it. */
     private fun switched(work: Work): Pair<Switch?, Boolean> {
+        // An answer about a page can say the same words, and no command is local.
+        if (work.local) return null to false
         val said = work.outcome?.text.orEmpty()
         return Switch.entries.firstOrNull { said == "${it.label} is on" || said == "${it.label} is off" || said == limit(it.label) } to (work.outcome is Outcome.Answer && said.startsWith("Flashlight ") || said == limit(LIGHT))
     }
