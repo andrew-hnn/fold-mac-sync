@@ -245,8 +245,10 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         val on = AssistantService.screen(context)
         val blocked = AssistantService.blocked(context)
         opening = Opening(Chat.begin(), lastClose, on && !blocked)
-        val requested = on && showFlags and SHOW_WITH_SCREENSHOT != 0 && disabled != null && disabled and SHOW_WITH_SCREENSHOT == 0
-        screenshots.show(requested, shown)
+        // The side key asks for one even when Agent's own switch is off.
+        val asked = showFlags and SHOW_WITH_SCREENSHOT != 0 && (disabled == null || disabled and SHOW_WITH_SCREENSHOT == 0)
+        val requested = on && asked && disabled != null
+        screenshots.show(asked, shown, requested)
         if (!requested) opening.screenshot(null)
         if (!on) opening.missing = "Turn on “Use what’s on the screen” in Agent’s Setup."
         else if (blocked) opening.missing = "Turn on “Use text from screen” in Android’s assistant settings."

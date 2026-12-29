@@ -36,6 +36,15 @@ class PicturesTest {
         assertTrue(replies.received())
     }
 
+    /** Android takes one for the side key even while Agent's switch is off. It must not pass as the next card's. */
+    @Test fun screenshotWhileOff() {
+        val replies = Screenshots()
+        replies.show(true, 0, usable = false)
+        replies.show(true, 1000)
+        assertFalse(replies.received())
+        assertFalse(replies.received())
+    }
+
     /** "What is this?" after an answer is about that answer, unless a picture was already asked about. */
     @Test fun afterAnAnswer() {
         assertTrue(Pages.picture("What is this?", false))
@@ -77,7 +86,11 @@ class PicturesTest {
         var seen = 0
         assertThrows(IllegalStateException::class.java) { SeeScreen({ seen++ }) { error("closed") }.content("see_screen", JSONObject()) }
         assertEquals(0, seen)
-        SeeScreen({ seen++ }) { listOf(byteArrayOf(1)) }.content("see_screen", JSONObject())
+        val screen = SeeScreen({ seen++ }) { listOf(byteArrayOf(1)) }
+        screen.sent("see_screen")
+        screen.content("see_screen", JSONObject())
+        assertEquals(0, seen)
+        screen.sent("see_screen")
         assertEquals(1, seen)
     }
 

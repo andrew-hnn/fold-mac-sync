@@ -8,10 +8,11 @@ class Screenshots {
     private val waiting = ArrayDeque<Long>()
     private var alone = false
 
-    fun show(requested: Boolean, now: Long) {
+    /** [asked]: Android takes one. [usable]: this card may have it. */
+    fun show(asked: Boolean, now: Long, usable: Boolean = asked) {
         waiting.removeAll { now - it >= LOST_MS }
-        alone = requested && waiting.isEmpty()
-        if (requested) waiting += now
+        alone = asked && usable && waiting.isEmpty()
+        if (asked) waiting += now
     }
 
     fun received(): Boolean {
