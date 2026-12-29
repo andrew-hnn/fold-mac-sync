@@ -159,6 +159,8 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
     private var fallback: AssistState? = null
     private val received = mutableSetOf<Int>()
     private var focused = false
+    /** The app in front gave nothing. The one beside it must not answer for it. */
+    private var blank = false
 
     private fun reads(current: Opening) = current === opening && !current.closed && AssistantService.screen(context) && !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
@@ -171,12 +173,13 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
             if (stale == true || focused || !reads(current)) return@launch
             received += state.index
             val empty = stale == null
+            if (empty && state.isFocused) blank = true
             if (!empty && state.index < (fallback?.index ?: Int.MAX_VALUE)) fallback = state
             val front = if (state.isFocused && !empty) state else {
                 if (received.size < state.count) return@launch
                 // An empty one can be for the last card. Leave the one in front time to arrive.
                 delay(300)
-                if (focused || !reads(current)) return@launch
+                if (focused || blank || !reads(current)) return@launch
                 fallback ?: return@launch
             }
             focused = true
@@ -208,6 +211,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         shown = SystemClock.uptimeMillis()
         received.clear()
         focused = false
+        blank = false
         runCatching { AssistantService.disabled(context, userDisabledShowContext) }
         val on = AssistantService.screen(context)
         val blocked = AssistantService.blocked(context)

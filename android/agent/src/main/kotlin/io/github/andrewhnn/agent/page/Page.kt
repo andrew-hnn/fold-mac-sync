@@ -24,7 +24,9 @@ class Page private constructor(val app: String, val label: String, val address: 
         /** Whether a field with this hint or name asks who signs in. An email field can be for a newsletter. */
         fun account(field: String) = username.containsMatchIn(plain(field).trim())
 
-        private fun uri(address: String) = runCatching { URI(if ("://" in address) address else "https://$address") }.getOrNull()
+        /** Only at the start: a query can hold another address. */
+        private val scheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*://")
+        private fun uri(address: String) = runCatching { URI(if (scheme.containsMatchIn(address)) address else "https://$address") }.getOrNull()
 
         /** Whether it's a folder of a mail site, which can also be behind the # or the ?. */
         private fun folder(uri: URI?, site: String? = null) = uri != null && (site == null || uri.host.orEmpty().lowercase().removePrefix("www.") == site.removePrefix("www.")) &&
@@ -86,7 +88,7 @@ class Page private constructor(val app: String, val label: String, val address: 
             if (recent.isNotEmpty()) append("Earlier turns:\n$recent")
         }
         if (title.isNotBlank()) append("Title: $title")
-        runCatching { URI(if ("://" in address) address else "https://$address").host }.getOrNull()?.let { append("Site: $it") }
+        uri(address)?.host?.let { append("Site: $it") }
         val before = body.length
         val whole = lines.all(::append)
         return Reading(start + body + end, !whole, body.length == before)
