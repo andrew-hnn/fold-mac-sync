@@ -38,6 +38,9 @@ data class Setup(
     val reader: Int = 0,
     /** The volume is at zero, so a sample can't be heard. */
     val silent: Boolean = false,
+    /** The apps that play music on request, and which of them is the usual one. */
+    val players: List<String> = emptyList(),
+    val player: Int = 0,
     val voice: Boolean? = null,
     /** How the download of the voice stands, empty when there is none. */
     val voiceNews: String = "",
@@ -68,6 +71,7 @@ interface SetupActions {
     fun words()
     fun aloud(choice: Int)
     fun reader(choice: Int)
+    fun player(choice: Int)
     fun voice()
     fun screenControl()
     fun hidden(on: Boolean)
@@ -104,6 +108,11 @@ fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modi
             if (setup.voice == true) Group("Agent’s voice") {
                 READERS.forEachIndexed { i, (title, detail) ->
                     Line(title, "$detail. " + if (setup.silent) "Turn the volume up to hear it." else "Tap to hear it.", onClick = { on.reader(i) }, selected = setup.reader == i) { if (setup.reader == i) Icon(Icons.Check, null, Modifier.size(22.dp), tint = LocalLook.current.main) }
+                }
+            }
+            if (setup.players.size > 1) Group("Playing music") {
+                setup.players.forEachIndexed { i, title ->
+                    Line(title, if (setup.player == i) "Plays when you name no app" else "", onClick = { on.player(i) }, selected = setup.player == i) { if (setup.player == i) Icon(Icons.Check, null, Modifier.size(22.dp), tint = LocalLook.current.main) }
                 }
             }
             Group("Working inside other apps") {

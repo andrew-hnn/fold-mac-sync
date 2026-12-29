@@ -27,6 +27,16 @@ object Ears {
         return null
     }
 
+    /**
+     * What to do with music that one recogniser [found], after all of them [heard] it. When one caught a time or a second wish, its words count, and they
+     * are no simple command. When two would play different things, one of them wrote a name in the wrong language, so nothing plays until Gemma or the user has said which.
+     */
+    fun music(found: Heard, heard: List<List<String>>, apps: Collection<String>): Heard {
+        heard.mapNotNull { it.firstOrNull() }.firstOrNull(Music::later)?.let { return Heard(it, null, whole = true) }
+        val names = heard.mapNotNull { texts -> texts.firstNotNullOfOrNull { Commands.match(it, apps) as? Command.Play } }.distinctBy { Commands.plain(it.what) to it.on }
+        return if (found.command is Command.Play && names.size > 1) Heard(found.text, null) else found
+    }
+
     /** Whether [text] has a time, a condition or a second wish next to the name of a setting. */
     fun more(text: String) = Words.now.more(Commands.normalize(text))
     /** "Bluetooth off" typed is a wish. Spoken, it can be all that is left of a question. */

@@ -592,6 +592,9 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         Class.forName("android.app.IUiModeManager").getMethod("setNightModeActivated", Boolean::class.javaPrimitiveType).invoke(modes, on)
     }
 
+    override fun players(): String = run(listOf("dumpsys", "media_session")).take(MOST_PLAYERS)
+    override fun loud(level: Int) { run(listOf("cmd", "media_session", "volume", "--stream", "3", "--set", "$level")) }
+
     override fun functions() = shell.list()
     override fun call(app: String, id: String, arguments: String) = shell.call(app, id, arguments)
 
@@ -687,6 +690,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
 
     private companion object {
         const val SHELL = "com.android.shell"
+        /** The answer goes through Binder, which fails near 1 MB. */
+        const val MOST_PLAYERS = 200_000
         const val IME_HIDE = 2
         /** An event can come before the page says so itself. So while there is a field, it is looked at this often anyway. */
         const val CURSOR_MS = 250L

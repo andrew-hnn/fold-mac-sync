@@ -32,6 +32,8 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <!-- Which apps play music on request, see Players. -->
+        <intent><action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" /></intent>
         <!-- Which apps are browsers, see Actions.browser. -->
         <intent><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.BROWSABLE" /><data android:scheme="https" /></intent>
     </queries>
