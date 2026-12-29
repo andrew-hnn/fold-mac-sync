@@ -65,6 +65,8 @@ class PageTest {
         for (it in listOf("Email address", "Search", "", "login help", "user ideas")) assertFalse(it, Page.account(it))
         for (it in listOf("Inbox", "Inbox (12)", "Inbox • 3 unread", "Compose email", "Hộp thư đến 3", "Soạn thư")) assertEquals(it, Kind.PHONE, web("https://portal.example.org", it).kind)
         assertEquals(Kind.OPEN, web("https://portal.example.org", "How to reach inbox zero").kind)
+        for (it in listOf("portal.example.org/inbox", "https://www.portal.example.org/#/inbox")) assertEquals(it, Kind.PHONE, web("https://portal.example.org", it).kind)
+        for (it in listOf("other.example.org/inbox", "portal.example.org/news")) assertEquals(it, Kind.OPEN, web("https://portal.example.org", it).kind)
         val login = List(30) { "Line $it" } + "Sign in"
         assertEquals(Kind.PRIVATE, Page.read("example", "Example", login, account = true)!!.kind)
         assertEquals(Kind.OPEN, Page.read("example", "Example", login)!!.kind)

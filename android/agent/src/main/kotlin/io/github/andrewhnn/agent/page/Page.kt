@@ -24,9 +24,16 @@ class Page private constructor(val app: String, val label: String, val address: 
         /** Whether a field with this hint or name asks who signs in. An email field can be for a newsletter. */
         fun account(field: String) = username.containsMatchIn(plain(field).trim())
 
+        private fun uri(address: String) = runCatching { URI(if ("://" in address) address else "https://$address") }.getOrNull()
+
+        /** Whether it's a folder of a mail site, which can also be behind the # or the ?. */
+        private fun folder(uri: URI?, site: String? = null) = uri != null && (site == null || uri.host.orEmpty().lowercase().removePrefix("www.") == site.removePrefix("www.")) &&
+            (inbox.containsMatchIn(uri.path.orEmpty().lowercase()) || inbox.containsMatchIn("/" + uri.fragment.orEmpty().lowercase().substringBefore('?')) ||
+                folder.containsMatchIn(uri.query.orEmpty().lowercase()))
+
         fun read(app: String, label: String, lines: List<String>, address: String = "", title: String = "", personal: Boolean = false, browser: Boolean = false, secret: Boolean = false, account: Boolean = false, sites: Set<String> = emptySet()): Page? {
             if (app.isBlank() || Private.system(app) || lines.none { it.isNotBlank() }) return null
-            val uri = runCatching { URI(if ("://" in address) address else "https://$address") }.getOrNull()
+            val uri = uri(address)
             val host = uri?.host.orEmpty().lowercase().trimEnd('.')
             // The strictest site decides for all the text.
             val hosts = sites.map { it.substringAfter("://").substringBefore('/').substringBefore(':').lowercase().trimEnd('.') } + host
@@ -36,9 +43,9 @@ class Page private constructor(val app: String, val label: String, val address: 
                 return Page("", label, "", "", emptyList(), Kind.PRIVATE, false)
             val web = browser || address.isNotBlank() || Regex("chrome|browser|firefox|brave|sbrowser|edge|opera").containsMatchIn(app.lowercase())
             val phone = personal || personalApp.containsMatchIn(app.lowercase()) || personalApp.containsMatchIn(plain(label)) || web && host.isEmpty() ||
-                hosts.any { personalSite.containsMatchIn(it) } || inbox.containsMatchIn(uri?.path.orEmpty().lowercase()) ||
-                // A mail site can keep the folder behind the # or the ?.
-                inbox.containsMatchIn("/" + uri?.fragment.orEmpty().lowercase().substringBefore('?')) || folder.containsMatchIn(uri?.query.orEmpty().lowercase()) ||
+                hosts.any { personalSite.containsMatchIn(it) } || folder(uri) ||
+                // Android can give the domain alone while the address bar shows the rest.
+                web && lines.any { line -> line.trim().let { ' ' !in it && '/' in it && folder(uri(it), host) } } ||
                 web && lines.any { mailbox.matches(plain(it).trim()) }
             val clean = Private.clean(lines).filter { it.isNotBlank() }
             if (clean.isEmpty()) return null

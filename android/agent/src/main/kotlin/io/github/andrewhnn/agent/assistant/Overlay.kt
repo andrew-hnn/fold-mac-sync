@@ -197,10 +197,15 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
 
     // The app can start taking the structure before this session gets onShow.
     private var lastClose = 0L
+    private var shown = 0L
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        // Shown again without a close: the app can already be taking the new structure, so only what's older than the last card is late.
+        val live = !opening.closed && opening.talk != 0L
         forget()
+        if (live) lastClose = shown
+        shown = SystemClock.uptimeMillis()
         received.clear()
         focused = false
         runCatching { AssistantService.disabled(context, userDisabledShowContext) }
