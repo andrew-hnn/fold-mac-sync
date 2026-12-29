@@ -53,6 +53,17 @@ class PageTest {
         assertEquals(Kind.PHONE, web("https://www.instagram.com/p/1").kind)
     }
 
+    @Test fun addresses() {
+        assertEquals(Kind.PRIVATE, web("https://secure.chase.com/account").kind)
+        assertEquals(Kind.PRIVATE, web("https://my.example.org", "Available balance").kind)
+        assertEquals(Kind.PRIVATE, web("https://my.example.org", "Số dư khả dụng: 1.000.000 đ").kind)
+        assertEquals(Kind.OPEN, web("https://purchase.com").kind)
+        assertEquals(Kind.PHONE, web("https://portal.example.org/inbox").kind)
+        val login = List(30) { "Line $it" } + "Sign in"
+        assertEquals(Kind.PRIVATE, Page.read("example", "Example", login, account = true)!!.kind)
+        assertEquals(Kind.OPEN, Page.read("example", "Example", login)!!.kind)
+    }
+
     @Test fun personal() {
         assertEquals(Kind.OPEN, news.kind)
         assertEquals(Kind.PHONE, Page.read("com.google.android.gm", "Gmail", listOf("Inbox"))!!.kind)

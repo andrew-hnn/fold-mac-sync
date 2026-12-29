@@ -12,18 +12,22 @@ class Page private constructor(val app: String, val label: String, val address: 
         private val login = Regex("\\b(?:log ?in|sign ?in|dang nhap|password|mat khau|security code|one time (?:code|password)|ma bao mat|ma xac (?:minh|thuc))\\b")
 
         private const val SHORT = 25
+        /** Banks whose address doesn't say so. The label of a balance gives away the ones that aren't here. */
+        private val money = Regex("(^|[.])(?:chase|citi|wellsfargo|capitalone|americanexpress|schwab|fidelity|barclays|natwest|lloyds|monzo|starling|santander|nationwide|anz|commbank|westpac|nab|dbs|ocbc|maybank|n26|ing|stripe)[.](?:com?|co[.][a-z]{2}|com[.][a-z]{2}|[a-z]{2})$")
+        private val balance = Regex("(?:your )?(?:available|account|current|total) balance(?: .*\\d.*)?|so du(?: (?:kha dung|tai khoan|hien tai))?(?: .*\\d.*)?")
+        private val inbox = Regex("/(?:inbox|mail|webmail|email|messages?|chats?|calendar)(?:/|$)")
 
-        fun read(app: String, label: String, lines: List<String>, address: String = "", title: String = "", personal: Boolean = false, browser: Boolean = false, secret: Boolean = false): Page? {
+        fun read(app: String, label: String, lines: List<String>, address: String = "", title: String = "", personal: Boolean = false, browser: Boolean = false, secret: Boolean = false, account: Boolean = false): Page? {
             if (app.isBlank() || Private.system(app) || lines.none { it.isNotBlank() }) return null
             val uri = runCatching { URI(if ("://" in address) address else "https://$address") }.getOrNull()
             val host = uri?.host.orEmpty().lowercase().trimEnd('.')
-            if (secret || Private.app(app, label) || Private.app("", host) || Private.picture(listOf(address, title) + lines) || login.containsMatchIn(plain(title)) ||
+            if (secret || Private.app(app, label) || Private.app("", host) || money.containsMatchIn(host) || lines.any { balance.matches(plain(it)) } || Private.picture(listOf(address, title) + lines) || login.containsMatchIn(plain(title)) ||
                 // Most sites have a "Sign in" button. A page to sign in or enter a code has little else.
-                lines.size <= SHORT && lines.any { Guard.check(it, true) || login.matches(plain(it)) })
+                lines.size <= SHORT && lines.any { Guard.check(it, true) } || (account || lines.size <= SHORT) && lines.any { login.matches(plain(it)) })
                 return Page("", label, "", "", emptyList(), Kind.PRIVATE, false)
             val web = browser || address.isNotBlank() || Regex("chrome|browser|firefox|brave|sbrowser|edge|opera").containsMatchIn(app.lowercase())
             val phone = personal || personalApp.containsMatchIn(app.lowercase()) || personalApp.containsMatchIn(plain(label)) || web && host.isEmpty() ||
-                personalSite.containsMatchIn(host)
+                personalSite.containsMatchIn(host) || inbox.containsMatchIn(uri?.path.orEmpty().lowercase())
             val clean = Private.clean(lines).filter { it.isNotBlank() }
             if (clean.isEmpty()) return null
             return Page(app, label, address, title.takeUnless { Private.has(it) || '/' in it && ' ' !in it }.orEmpty(), clean, if (phone) Kind.PHONE else Kind.OPEN, web)

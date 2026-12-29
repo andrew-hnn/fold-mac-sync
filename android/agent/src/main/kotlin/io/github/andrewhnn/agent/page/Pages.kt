@@ -12,13 +12,13 @@ enum class Route { USUAL, MISSING, PRIVATE, PHONE, CONFIRM, GEMINI }
 object Pages {
     private const val PAGE = "(?:web ?page|page|screen|article|website|tab)"
     /** "The website of X" and "my screen is dim" are about something else, so those words need a verb that goes with a page. */
-    private val named = Regex("\\b(?:(?:this|current) $PAGE|this (?:email|mail|chat|message)|(?:whats|what is|see|read|shown|showing) (?:shown |open )?on (?:the |my )?screen" +
+    private val named = Regex("\\b(?:(?:this|current) $PAGE(?! (?:flicker\\w*|protector|size|time|brightness|resolution|record\\w*|burn\\w*|problem|issue)\\b)|this (?:email|mail|chat|message)|(?:whats|what is|see|read|shown|showing) (?:shown |open )?on (?:the |my )?screen" +
         "|(?:summari[sz]e|translate|explain|describe|read) (?:the|my) $PAGE|what does (?:the|my) $PAGE say" +
         "|(?:trang(?: web)?|bai(?: viet| bao)?|email|tin nhan|doan chat|man hinh) nay|tren man hinh(?: (?:co|dang|la|noi|viet|hien)| *$)|man hinh (?:dang )?(?:co|hien|noi) gi" +
         "|(?:tom tat|dich|giai thich|doc) (?:noi dung )?man hinh)\\b")
     private val question = Regex("\\b(?:summari[sz]e|summary|describe|translate|explain|read|what|whats|how|why|who|is|does|tell me|tom tat|dich|giai thich|doc|gi|sao|khong)\\b")
     /** Something that was read before, or something to do with the page. "Does this page say when they open?" is still a question. */
-    private val other = Regex("\\b(?:yesterday|last week|did i (?:read|see)|hom qua|tuan truoc|(?:and|then|va|roi) (?:send|save|share|gui|luu))\\b" +
+    private val other = Regex("\\b(?:yesterday|last week|did i (?:read|see)|hom qua|tuan truoc|fix|(?:and|then|va|roi) (?:send|save|share|gui|luu))\\b" +
         "|^(?:(?:please|can you|could you|hay|giup toi) )*(?:send|save|share|email|play|turn|open|close|tat|mo|gui|luu|dong)\\b")
     private val bare = Regex("(?:.* )?(?:(?:summari[sz]e|translate|explain|read) (?:this|that|it)(?: (?:to|into|in) [a-z]+)?|what (?:does (?:this|that|it) (?:say|mean)|is this)|whats this|whats (?:this|it) about|(?:tom tat|dich|giai thich|doc) (?:cai )?nay(?: sang tieng [a-z]+)?|cai nay (?:la|noi) gi)(?: please| nhe| giup toi)?")
 

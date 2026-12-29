@@ -14,7 +14,7 @@ class PagesTest {
             "translate good morning to Vietnamese", "how do I say this in French: good morning", "who won this year",
             "what did I read on my screen yesterday", "save this to my calendar", "send this to Minh", "tắt cái này", "mở bài này",
             "tat cai nay", "mo bai nay", "tóm tắt email mới nhất của tôi", "Summarise my last email", "What is the website of Springboard?", "Why is my screen so dim?", "what is the screen size of the iPhone 17",
-            "màn hình Samsung có tốt không", "summarise this page and send it to Minh", "share this page, what is it").forEach { assertFalse(it, Pages.asks(it)) }
+            "màn hình Samsung có tốt không", "summarise this page and send it to Minh", "share this page, what is it", "How do I fix this screen flicker?", "how do I stop this screen flickering").forEach { assertFalse(it, Pages.asks(it)) }
     }
 
     @Test fun choosing() {

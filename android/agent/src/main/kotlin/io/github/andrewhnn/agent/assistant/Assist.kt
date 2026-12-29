@@ -25,6 +25,7 @@ internal fun AssistState.read(ctx: Context, since: Long): Pair<Page?, Boolean> {
     if (Private.app(app, label)) return Page.read(app, label, listOf(label), secret = true) to false
     var address = assistContent?.webUri?.toString().orEmpty()
     var secret = false
+    var account = false
     var heading: String? = null
     val lines = mutableListOf<String>()
     fun visit(node: ViewNode, parents: Set<String>) {
@@ -35,6 +36,7 @@ internal fun AssistState.read(ctx: Context, since: Long): Pair<Page?, Boolean> {
             secret = true
             return
         }
+        if (node.autofillHints?.any { it.contains("username", true) } == true) account = true
         if (Guard.check(node.hint.orEmpty(), true)) secret = true
         if (address.isBlank()) node.webDomain?.let { address = (node.webScheme ?: "https") + "://" + it }
         val own = listOfNotNull(node.text, node.contentDescription).flatMap { it.lines() }.map { it.trim() }.filter { it.isNotBlank() }.toSet()
@@ -45,7 +47,7 @@ internal fun AssistState.read(ctx: Context, since: Long): Pair<Page?, Boolean> {
     }
     windows.forEach { visit(it.rootViewNode, emptySet()) }
     val title = heading ?: windows.firstOrNull()?.title?.toString().orEmpty()
-    return Page.read(app, label, lines, address, title, Actions.personal(ctx, app), Actions.browser(ctx, app), secret) to false
+    return Page.read(app, label, lines, address, title, Actions.personal(ctx, app), Actions.browser(ctx, app), secret, account) to false
 }
 
 private val passwords = setOf(
