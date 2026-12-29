@@ -21,7 +21,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -33,7 +32,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -46,19 +49,25 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -166,27 +175,51 @@ private fun Modifier.pulled(away: State<Float>, fromLeft: Boolean) = graphicsLay
 /** How long a card of [Rising] takes to leave. */
 const val LEAVE_MS = 220L
 
-/** A card that rises over what is on the screen, and sinks when it is [leaving]. A tap beside it calls [onOutside]. A [pull] shrinks it. */
+/** Whether what lies behind a [Melting] surface is blurred. Android's battery saver turns that off, and the rest gets a little darker instead. */
+val LocalBlurred = staticCompositionLocalOf { true }
+
+/** Something that rises over what is on the screen, and sinks when it is [leaving]. A tap beside it calls [onOutside]. A [pull] shrinks it. */
 @Composable
-fun Rising(leaving: Boolean, onOutside: () -> Unit, dim: Boolean = true, pull: Pull? = null, content: @Composable () -> Unit) {
+fun Rising(leaving: Boolean, onOutside: () -> Unit, pull: Pull? = null, content: @Composable () -> Unit) {
     val motion = MaterialTheme.motionScheme
     val dimmed = remember { MutableTransitionState(false) }
     val up = remember { MutableTransitionState(false) }
     dimmed.targetState = !leaving
     up.targetState = !leaving
     Box(Modifier.fillMaxSize().touchable(!leaving)) {
-        if (dim) AnimatedVisibility(dimmed, enter = fadeIn(motion.defaultEffectsSpec()), exit = fadeOut(tween(LEAVE_MS.toInt()))) { Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = .32f - .12f * (pull?.at ?: 0f)) }) }
+        if (!LocalBlurred.current) AnimatedVisibility(dimmed, enter = fadeIn(motion.defaultEffectsSpec()), exit = fadeOut(tween(LEAVE_MS.toInt()))) { Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = .24f - .08f * (pull?.at ?: 0f)) }) }
         Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Close", onClick = onOutside))
         AnimatedVisibility(
             up, Modifier.align(Alignment.BottomCenter),
-            slideInVertically(motion.defaultSpatialSpec()) { it / 2 } + scaleIn(motion.defaultSpatialSpec(), .86f) + fadeIn(motion.fastEffectsSpec()),
-            slideOutVertically(tween(LEAVE_MS.toInt())) { it / 3 } + scaleOut(tween(LEAVE_MS.toInt()), .92f) + fadeOut(tween(LEAVE_MS.toInt())),
+            slideInVertically(motion.defaultSpatialSpec()) { it / 2 } + fadeIn(motion.defaultEffectsSpec()),
+            slideOutVertically(tween(LEAVE_MS.toInt())) { it / 3 } + fadeOut(tween(LEAVE_MS.toInt())),
         ) {
             Box(if (pull == null) Modifier else Modifier.graphicsLayer {
-                scaleX = 1 - .1f * pull.at
-                scaleY = scaleX
-                transformOrigin = TransformOrigin(.5f, 1f)
+                translationY = .12f * size.height * pull.at
+                alpha = 1 - .3f * pull.at
             }) { content() }
+        }
+    }
+}
+
+/**
+ * The surface behind what Agent says over another app. It has no edges: it is solid at the bottom of the screen and fades to nothing [fade] above
+ * [content], which so always stands where it is solid enough to read. With little room, as over the keyboard, only the part that fades gets smaller.
+ * Its gradients sway while something is [moving].
+ */
+@Composable
+fun Melting(moving: Boolean, fade: Dp = 130.dp, content: @Composable () -> Unit) {
+    val look = LocalLook.current
+    var above by remember { mutableIntStateOf(0) }
+    Box(Modifier.fillMaxWidth(), Alignment.BottomCenter) {
+        Box(Modifier.matchParentSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+            drawContent()
+            val solid = above + 60.dp.toPx()
+            drawRect(Brush.verticalGradient(0f to Color.Transparent, .1f to Color.Black.copy(alpha = .06f), .3f to Color.Black.copy(alpha = .34f), .5f to Color.Black.copy(alpha = .7f), .68f to Color.Black.copy(alpha = .92f), 1f to Color.Black, endY = solid), blendMode = BlendMode.DstIn)
+        }.background(look.ground).glow(Glow.CARD, moving))
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.weight(1f, fill = false).height(fade).onSizeChanged { above = it.height })
+            content()
         }
     }
 }

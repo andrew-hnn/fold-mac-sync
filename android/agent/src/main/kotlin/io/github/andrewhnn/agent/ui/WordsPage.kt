@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,9 +19,9 @@ data class OwnWords(val id: String, val label: String, val names: List<String>)
 @Composable
 fun WordsPage(settings: List<OwnWords>, onSave: (String, List<String>) -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier) {
     var open by rememberSaveable { mutableStateOf("") }
-    Column(modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(16.dp)) {
+    Column(modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
         PageTitle("Your words", onBack)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp), Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.weight(1f).scrolls().padding(vertical = EDGE), Arrangement.spacedBy(20.dp)) {
             Words("Agent knows the usual English and Vietnamese names. Add your own for a setting, and “turn on” or “bật” works with them too.", color = LocalLook.current.soft, modifier = Modifier.padding(horizontal = 8.dp))
             Group("Phone settings") {
                 for (s in settings) {

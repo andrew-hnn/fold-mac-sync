@@ -114,20 +114,22 @@ interface SuggestActions {
 /** What Agent does inside other apps, and where it stays away. */
 @Composable
 fun SuggestPage(now: Suggesting, on: SuggestActions, onBack: () -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp), Arrangement.spacedBy(20.dp)) {
+    Column(modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
         PageTitle("In other apps", onBack)
-        Group("While you type") {
-            Line("Suggestions in empty text fields", "Found on this phone, in what Agent remembers from your screen. A tap types it in and sends nothing. Hold it to see where it’s from.") { Toggle(now.on, on::turn) }
-            if (now.on && !now.allowed) Line("Show over other apps", "Android asks you to allow this for Agent") { Pill("Allow", on::allow, kind = Kind.SOFT) }
-            if (now.on && !now.memory) Line("Memory is off", "Suggestions come from what Agent remembers, so there are none yet") { Pill("Open", on::memory, kind = Kind.SOFT) }
-        }
-        Group("Never shown") {
-            Line("Passwords, cards and codes to log in", "Your password app keeps filling these")
-            Line("Banks, wallets and private tabs", "Agent doesn’t remember them at all")
-            for ((app, name) in now.quiet) Line(name, "Turned off by you") { Pill("Turn on", { on.take(app) }, kind = Kind.SOFT) }
-        }
-        Group("When you select text") {
-            Line("“Ask Agent” in the text menu", "Some apps don’t show it. Gemini gets the text only when you ask something or rewrite.") { Toggle(now.menu, on::menu) }
+        Column(Modifier.weight(1f).scrolls().padding(vertical = EDGE), Arrangement.spacedBy(28.dp)) {
+            Group("While you type") {
+                Line("Suggestions in empty text fields", "Found on this phone, in what Agent remembers from your screen. A tap types it in and sends nothing. Hold it to see where it’s from.") { Toggle(now.on, on::turn) }
+                if (now.on && !now.allowed) Line("Show over other apps", "Android asks you to allow this for Agent") { Pill("Allow", on::allow, kind = Kind.SOFT) }
+                if (now.on && !now.memory) Line("Memory is off", "Suggestions come from what Agent remembers, so there are none yet") { Pill("Open", on::memory, kind = Kind.SOFT) }
+            }
+            Group("Never shown") {
+                Line("Passwords, cards and codes to log in", "Your password app keeps filling these")
+                Line("Banks, wallets and private tabs", "Agent doesn’t remember them at all")
+                for ((app, name) in now.quiet) Line(name, "Turned off by you") { Pill("Turn on", { on.take(app) }, kind = Kind.SOFT) }
+            }
+            Group("When you select text") {
+                Line("“Ask Agent” in the text menu", "Some apps don’t show it. Gemini gets the text only when you ask something or rewrite.") { Toggle(now.menu, on::menu) }
+            }
         }
     }
 }

@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -52,9 +50,9 @@ fun ServicesPage(services: List<ServiceCard>, on: ServiceActions, onBack: () -> 
     var address by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
     var wrong by rememberSaveable { mutableStateOf("") }
-    Column(modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(16.dp)) {
+    Column(modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
         PageTitle("Services", onBack)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp), Arrangement.spacedBy(18.dp)) {
+        Column(Modifier.weight(1f).scrolls().padding(vertical = EDGE), Arrangement.spacedBy(28.dp)) {
             Words("Agent can ask these services directly, without opening an app. It looks things up, and changes something only after your yes. Gemma reads the answers on this phone.", color = look.soft, modifier = Modifier.padding(horizontal = 8.dp))
             if (services.isNotEmpty()) Group("Your services") {
                 for (s in services) Line(s.name, if (s.working) "Connecting…" else if (!s.connected) "Not connected" else if (!s.on) "Off" else "Connected", onClick = { on.show(s.id) }) { Icon(Icons.Next, null, Modifier.size(22.dp), tint = look.soft) }
@@ -74,9 +72,9 @@ fun ServicesPage(services: List<ServiceCard>, on: ServiceActions, onBack: () -> 
 @Composable
 fun ServicePage(service: ServiceCard, on: ServiceActions, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val look = LocalLook.current
-    Column(modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(16.dp)) {
+    Column(modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
         PageTitle(service.name, onBack)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp), Arrangement.spacedBy(18.dp)) {
+        Column(Modifier.weight(1f).scrolls().padding(vertical = EDGE), Arrangement.spacedBy(28.dp)) {
             Column {
                 Words(service.address, Type.small, look.soft, Modifier.padding(horizontal = 16.dp))
                 Swap(service, key = ServiceCard::stage) { Stage(it, on) }
@@ -108,7 +106,7 @@ private val ServiceCard.stage get() = when {
 @Composable
 private fun Stage(service: ServiceCard, on: ServiceActions) {
     val look = LocalLook.current
-    if (service.stage < 5) Column(Modifier.padding(top = 18.dp), Arrangement.spacedBy(18.dp)) {
+    if (service.stage < 5) Column(Modifier.padding(top = 18.dp), Arrangement.spacedBy(28.dp)) {
         when (service.stage) {
             0 -> TurnCard("Sign in in your browser", "Come back here when the page says you’re signed in.") {
                 Buttons { Pill("Stop", on::stop, Modifier.weight(1f), Kind.GHOST); Pill("Open page", on::page, Modifier.weight(1f), Kind.TURN) }
@@ -156,7 +154,7 @@ private fun Used(service: ServiceCard, on: ServiceActions) {
         Field(words, { words = it }, "For example: classes, lớp, dạy", Modifier.fillMaxWidth(), lines = 2)
         if (words.trim() != service.words) Pill("Save", { on.words(service.id, words) }, Modifier.fillMaxWidth(), Kind.SOFT)
     }
-    if (service.lookups.isNotEmpty()) Group("What it can look up") { for (l in service.lookups) Line(l, back = look.card) }
+    if (service.lookups.isNotEmpty()) Group("What it can look up") { for (l in service.lookups) Line(l, back = look.glass) }
 }
 
 /** The same sign as in the sign-in: the service can't say what can be allowed one by one. */

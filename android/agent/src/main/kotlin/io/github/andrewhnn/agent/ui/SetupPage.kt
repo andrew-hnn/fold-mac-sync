@@ -84,9 +84,9 @@ interface SetupActions {
 
 @Composable
 fun SetupPage(setup: Setup, on: SetupActions, onBack: () -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(16.dp)) {
+    Column(modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
         PageTitle("Setup", onBack)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp), Arrangement.spacedBy(18.dp)) {
+        Column(Modifier.weight(1f).scrolls().padding(vertical = EDGE), Arrangement.spacedBy(28.dp)) {
             Group("Apps, timers and calls") {
                 Line("Microphone", if (setup.wake) "Listens for “Okay Agent” while the phone is unlocked" else "Listens only when you ask") { State(setup.mic, "On", "Allow", on::mic) }
                 Line("Vietnamese", setup.speechNews.ifEmpty { "Speech to text on this phone" }) { if (setup.vietnamese != false) Speaks("vi", setup, on) else State(false, "Ready", "Download", on::vietnamese) }

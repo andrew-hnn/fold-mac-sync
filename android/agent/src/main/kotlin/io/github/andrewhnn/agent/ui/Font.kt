@@ -12,12 +12,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import io.github.andrewhnn.agent.R
 
-/** Drawn for Vietnamese, so stacked accents stay clear in small text. SIL Open Font License 1.1. */
-val BeVietnam = FontFamily(
-    Font(R.font.be_vietnam_regular, FontWeight.Normal),
-    Font(R.font.be_vietnam_medium, FontWeight.Medium),
-    Font(R.font.be_vietnam_semibold, FontWeight.SemiBold),
-    Font(R.font.be_vietnam_bold, FontWeight.Bold),
+/** Round and wide, with every Vietnamese letter, so stacked accents stay clear in small text. SIL Open Font License 1.1. */
+val Lexend = FontFamily(
+    Font(R.font.lexend_regular, FontWeight.Normal),
+    Font(R.font.lexend_medium, FontWeight.Medium),
+    Font(R.font.lexend_semibold, FontWeight.SemiBold),
+    Font(R.font.lexend_bold, FontWeight.Bold),
 )
 
 /** Agent's theme in the phone's own colours, which Android makes from the wallpaper or the palette that the user chose. */
@@ -27,5 +27,5 @@ fun PhoneTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     // Other colours come with a new configuration.
     val scheme = remember(ctx, dark, LocalConfiguration.current) { if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx) }
-    AgentTheme(BeVietnam, scheme, content)
+    AgentTheme(Lexend, scheme, content)
 }
