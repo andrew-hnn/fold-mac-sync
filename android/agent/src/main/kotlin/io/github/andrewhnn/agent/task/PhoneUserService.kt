@@ -486,6 +486,11 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
 
     override fun replace(app: String, was: String, text: String): Int = try {
+        // Without this Android gives no list of windows, and only the memory of the screen asked for it before.
+        if (follow()) replaced(app, was, text) else 5
+    } catch (e: Exception) { error("Typing failed: $e") }
+
+    private fun replaced(app: String, was: String, text: String): Int {
         val end = SystemClock.uptimeMillis() + BACK_MS
         var done = swap(app, was, text)
         // Android leaves out windows that another one covers, and Agent's card has only just let go of the screen.
@@ -494,8 +499,13 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
             if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
             done = swap(app, was, text)
         }
-        if (done == UNSEEN) 0 else done
-    } catch (e: Exception) { error("Typing failed: $e") }
+        // No text of the user's in the log.
+        if (done != 1) Log.i("AgentSuggest", "Not replaced: " + when (done) { 0 -> "the text can't be put in safely"; 2 -> "the app does it itself"; 3 -> "no web page to be seen"; else -> "no field with the cursor holds the text" })
+        return done
+    }
+
+    /** What Chrome says about a node beyond Android's own fields. */
+    private fun extra(n: AccessibilityNodeInfo, name: String) = n.extras.getCharSequence("AccessibilityNodeInfo.$name")?.toString().orEmpty()
 
     private fun swap(app: String, was: String, text: String): Int {
         var pages = false
@@ -514,8 +524,8 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         return when {
             field == null -> if (pages) UNSEEN else 3
             !web -> 2
-            // A field with parts holds links, pictures or bold words, and those would be lost.
-            all == null || field.childCount > 0 -> 0
+            // Chrome doesn't always show the parts of a field that has bold words, links or pictures, and those would be lost.
+            all == null || field.childCount > 0 || !Picks.plainField(field.inputType, extra(field, "chromeRole"), extra(field, "cssDisplay")) -> 0
             else -> {
                 val old = field.text.toString()
                 if (set(field, all) && (1..20).any { Thread.sleep(100); field.refresh() && same(field.text?.toString().orEmpty(), all) }) 1
@@ -684,7 +694,7 @@ class PhoneUserService(private val context: Context?) : IPhoneService.Stub() {
         const val SOON_MS = 800L
         /** How long an app may take to come back from behind Agent's card. */
         const val BACK_MS = 1_500L
-        /** There is a web page, but in none of its fields the cursor stands in that text. */
+        /** There is a web page, but in none of its fields the cursor stands in that text. A browser can take seconds to show them. */
         const val UNSEEN = 4
         val SPACES = Regex("[\\s\u00a0]+")
         /** Only [field] waits for these. They don't mean that the page has changed. */

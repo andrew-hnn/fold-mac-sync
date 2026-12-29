@@ -124,18 +124,20 @@ Any app can open it with any text, so nothing happens before a tap.
 - A question, or another wording of the user's own text (politer, shorter, English), goes to Gemini with the selected text and nothing else
   of the page. No chat or history keeps it (`Aside`).
 - What replaces the user's text goes back to the app the way Android means it. A web page puts it only in the place of the last word, so there
-  `PhoneUserService.replace` writes it into the field. When the text stands there twice, or the field has links or pictures, Agent copies the
-  new wording and says so. It does the same when a browser keeps its pages from Agent. Android doesn't list windows that another one covers,
-  so the card first lets go of touches and the focus.
+  `PhoneUserService.replace` writes it into the field. When the text stands there twice, or the field isn't surely plain text (an editor as in web
+  mail can hold bold words and links that Chrome doesn't mention), Agent copies the new wording and says so. It does the same when a browser keeps its pages from Agent. Android doesn't list windows that another one covers,
+  so over a browser the card closes first, and over other apps it lets go of touches and the focus.
 - A selected password, code or card number, or text from a private app, gets a warning before anything goes to Google.
 
 Tested on the Fold (Dec 28, made-up pages in Chrome): the first chip came 1.0 to 2.0 s after the tap, inside the field, and typing, Undo, the
 card with the source and going away all worked. Password and OTP fields got none. A page with a password field anywhere on it gets no
 suggestions at all, because the memory doesn't read such pages. With the page still, Agent and its shell process used 1.6 % of a core each.
 "Ask Agent" stands last in the text menu. The calendar form was right, and a question took 7 s. On Dec 29, with Canary's switch below, the chip
-came 0.9 to 1.8 s after moving from one field to another, and Undo and the memory's notification worked. In the next round the
-first field tapped on a page got its chip's window after about 1 s, but Android drew nothing in it (as in the assistant's card, see `Floating.stir`), and
-"Name on card" rightly got none. Changed since and not tested again: the drawing, and Replace, which only copied. Untested: fields of native apps and folding while a chip is there. When there is no chip, the log says why (tag AgentSuggest), without any text of the page.
+came 0.9 to 1.8 s after moving from one field to another, and Undo and the memory's notification worked. In the last round
+the first field tapped on a page showed its chip after 1.0 to 2.1 s (`Floating.stir` makes Android draw it), "Name on card" and a field for a 6-digit
+code got none, and Replace left repeated words and bold text alone. In a plain field it only copied, because Android gives a list of windows only
+to those who ask for it (`follow`). With that,
+Replace took 0.4 to 1.3 s, but removed bold and a link in an editor. Agent now copies there (`Picks.plainField`), not tested again. Untested: fields of native apps and folding while a chip is there. When there is no chip, the log says why (tag AgentSuggest), without any text of the page.
 
 Chrome (seen in Canary 162, the same in the code of 159) shares the pages in its own tabs only while an accessibility service is on.
 The connection from Shizuku's shell process doesn't count (`WebContentsAccessibilityImpl.getAccessibilityNodeProviderCompat`). Without one there

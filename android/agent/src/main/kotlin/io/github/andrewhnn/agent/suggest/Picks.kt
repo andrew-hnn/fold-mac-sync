@@ -72,8 +72,27 @@ object Picks {
     /** [all] with [text] in the place of [was]. Null when [was] isn't in it, or more than once. */
     fun swap(all: String, was: String, text: String): String? {
         val at = all.indexOf(was)
-        return if (was.isBlank() || at < 0 || all.indexOf(was, at + 1) >= 0) null else all.replaceRange(at, at + was.length, text)
+        return if (was.isBlank() || at < 0 || all.indexOf(was, at + 1) >= 0) null else all.replaceRange(at, at + was.length, inside(all.take(at), was, text, all.drop(at + was.length)))
     }
+
+    /** [text] without the capital and the full stop of a sentence of its own, where it stands in the middle of one between [before] and [after]. */
+    private fun inside(before: String, was: String, text: String, after: String): String {
+        fun first(s: String) = s.trimStart().takeWhile { it.isLetter() }
+        val runsOn = before.trimEnd(' ').lastOrNull().let { it != null && it !in ".!?…:\n" }
+        val goesOn = after.trimStart(' ').firstOrNull().let { it != null && it != '\n' }
+        val at = text.indexOfFirst { !it.isWhitespace() }
+        // Any other first word can be a name.
+        val small = if (runsOn && at >= 0 && first(was) != first(text) && first(was) == first(text).lowercase()) text.replaceRange(at, at + 1, text[at].lowercase()) else text
+        val end = small.trimEnd()
+        return if (goesOn && end.endsWith('.') && !end.endsWith("..") && !was.trimEnd().endsWith('.')) end.dropLast(1) + small.drop(end.length) else small
+    }
+
+    /**
+     * Whether a field of a web page surely holds plain text. An editor, as in web mail, can look the same but keep bold words and links, which
+     * would be lost. [type] is Android's `inputType`: Chrome gives one only to an input. [role] and [display] are Chrome's own words: a text
+     * area lies in the line unless its page says otherwise, an editor doesn't.
+     */
+    fun plainField(type: Int, role: String, display: String) = type != 0 || role == "textField" && display == "inline-block"
 
     /** [text] with the spaces and line breaks around it that [was] had, so that it doesn't grow together with its neighbours. */
     fun edged(was: String, text: String) = was.takeWhile { it.isWhitespace() } + text.trim() + was.takeLastWhile { it.isWhitespace() }
