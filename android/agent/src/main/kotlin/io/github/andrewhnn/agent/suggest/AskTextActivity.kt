@@ -2,11 +2,13 @@ package io.github.andrewhnn.agent.suggest
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.provider.CalendarContract
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -61,7 +63,7 @@ class AskTextActivity : ComponentActivity() {
         if (text.isBlank()) return finish()
         mine = savedInstanceState?.getLong(MINE) ?: 0
         val app = callingActivity?.packageName.orEmpty()
-        val secret = Private.has(text) || app.isNotEmpty() && Private.app(app, label(app))
+        secret = Private.has(text) || app.isNotEmpty() && Private.app(app, label(app))
         enableEdgeToEdge()
         // Otherwise Android draws a strip behind the navigation bar.
         window.isNavigationBarContrastEnforced = false
@@ -122,7 +124,10 @@ class AskTextActivity : ComponentActivity() {
         }
     }
 
-    private fun clip(text: String) = getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("From Agent", text))
+    private fun clip(text: String) = getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("From Agent", text).apply {
+        // Android doesn't show it on the screen then.
+        if (secret) description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    })
 
     /**
      * Puts [answer] in the place of the selected [text]. An app does that itself with what it gets back. A web page puts it only in the
@@ -138,13 +143,15 @@ class AskTextActivity : ComponentActivity() {
             val browser = browsers.any { it.activityInfo.packageName == app }
             val done = if (app.isEmpty()) 0 else withContext(Dispatchers.IO) {
                 try { if (Phone.problem() == null) Phone.use(this@AskTextActivity) { it.replace(app, text, answer) } else null } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-            } ?: if (browser) 0 else 2
+            }.let { if (it == null || it == 3) if (browser) 0 else 2 else it }
             if (done == 2) setResult(RESULT_OK, Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, answer))
             if (done == 0) { clip(answer); Toast.makeText(this@AskTextActivity, "Copied. Paste it over your text.", Toast.LENGTH_LONG).show() }
             finish()
         }
     }
     private var putting = false
+    /** The text looks private or comes from a private app. */
+    private var secret = false
 
     /** Opens the calendar's own page for a new event, where the user saves it. */
     private fun add(event: Event, text: String) {
