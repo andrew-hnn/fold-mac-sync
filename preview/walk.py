@@ -48,7 +48,7 @@ import os
 CASE=os.environ['CASE']; log=subprocess.Popen('adb logcat -v time > /tmp/log.txt',shell=True)
 alive('home'); settings()
 def assist(): sh(f'settings put secure voice_interaction_service {P}/{P}.assistant.AssistantService; settings put secure assistant {P}/{P}.assistant.AssistantService'); time.sleep(5); alive('assistant')
-if CASE!='shade' : sh('wm disable-blur 1'); time.sleep(3); alive('blur off'); print('BLUR',re.findall(r'.*[Bb]lur.*',sh('dumpsys window'))[:6],flush=True)
+if CASE!='shade' : sh('settings put global disable_window_blurs 1'); time.sleep(3); alive('blur off'); print('BLUR',re.findall(r'.*[Bb]lur.*',sh('dumpsys window'))[:6],flush=True)
 if CASE=='shade':
     sh('cmd statusbar expand-notifications'); time.sleep(4); alive('shade'); shot('shade')
 if CASE=='text': text('t-noblur'); alive('text'); sh('cmd uimode night yes'); time.sleep(4); text('t-night'); alive('night')

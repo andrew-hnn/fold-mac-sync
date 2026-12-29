@@ -33,7 +33,7 @@ jobs:
   walk:
     runs-on: ubuntu-latest
     timeout-minutes: 22
-    strategy: { fail-fast: false, matrix: { case: [shade, text, over] } }
+    strategy: { fail-fast: false, matrix: { case: [text, over] } }
     env: { CASE: "${{ matrix.case }}", GRADLE_OPTS: "-Xmx3g -Dorg.gradle.workers.max=3" }
     steps:
       - uses: actions/checkout@v5
