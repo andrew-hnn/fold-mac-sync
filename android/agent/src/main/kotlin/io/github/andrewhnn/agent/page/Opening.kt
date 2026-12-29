@@ -59,6 +59,12 @@ class Opening(val talk: Long, val since: Long, val enabled: Boolean) {
         if (!picture) pictured = false
     }
 
+    /** Whether the text can answer. What goes on about the picture alone needs the picture again. */
+    fun hasText(follow: Boolean) = page.value != null && !(follow && textOff)
+
+    /** A question about something else goes to another conversation. */
+    fun leave() { pictured = false }
+
     /** The question has gone. A tap on the picture's chip was for that one alone. */
     fun sent(picture: Boolean) {
         pictured = picture

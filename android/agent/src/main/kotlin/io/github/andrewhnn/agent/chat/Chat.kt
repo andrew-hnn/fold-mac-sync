@@ -217,7 +217,7 @@ object Chat {
                 !web && (way(ctx, text, false) != Way.GEMINI && !message ||
                     Refer.code(text, answered, { TaskService.own(ctx, it) }, { TaskService.calendar(ctx, it) }, { way(ctx, it, false) != Way.GEMINI }) != null)
             }
-            fun sees() = Pages.picture(text, opening.page.value != null, opening.manual, follow, answered.isNotEmpty())
+            fun sees() = Pages.picture(text, opening.hasText(follow), opening.manual, follow, answered.isNotEmpty())
             if (!other && !web && (answered.isEmpty() || Pages.explicit(text))) opening.await(::sees)
             val page = opening.page.value
             val picture = opening.picture.value != null && sees()
@@ -246,6 +246,8 @@ object Chat {
                 }
             }
         }
+        // What comes next is about this answer, not about the picture.
+        opening?.leave()
         val request = try { coroutineScope {
             reading[id] = coroutineContext.job
             understand(ctx, text, turns, web) { add(ctx, talk, Turn(id, text, web = web, reading = true)); onShown() }.let { if (spoken) it.aloud() else it }
