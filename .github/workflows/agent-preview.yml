@@ -48,5 +48,5 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_7
-          emulator-options: -no-window -gpu swiftshader -noaudio -no-boot-anim
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           script: adb install -g android/agent/build/outputs/apk/debug/agent-debug.apk && python3 preview/walk.py
