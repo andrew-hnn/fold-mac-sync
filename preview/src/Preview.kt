@@ -95,6 +95,11 @@ fun main() {
   p("about") { Page { AboutPage("Cà phê: sữa đá", 800, {}, {}) } }
   p("bighome", big = 1.6f) { Page(Glow.START) { HomePage(Home(run, true, watch, chats), on, hour = 20) } }
   p("wide", 760, 860) { Wide(Home(run, false, watch, chats, true, 3)) { ChatPage(asks, Work(), on, null, "", {}, it) } }
-  p("setup") { Page { SetupPage(set, sa, {}) } }
+  p("setup") { Page { SetupPage(set, sa, {}, {}) } }
+  p("setall") { Page { SetupPage(set.copy(contacts = true), sa, {}, {}) } }
+  for (x in SetupPart.entries) p("part" + x.name.lowercase()) { Page { SetupPartPage(x, set, sa, {}) } }
+  p("trouble") { Call(emptyList(), Asking.Trouble(ride, "Start Shizuku first", "It lets me work inside other apps, and it stops when the phone restarts.", "Open Shizuku", Missing.SHIZUKU)) }
+  p("pick") { Box(Modifier.fillMaxSize()) { App(); Rising(false, {}) { Melting(false) { PickCard(Picked("Họp nhóm thứ Sáu lúc 15:00 ở Highlands Phạm Ngọc Thạch", event = "Friday, 15:00", place = "Highlands Phạm Ngọc Thạch"), none<PickActions>(), Modifier.padding(20.dp)) } } } }
+  p("pickown") { Box(Modifier.fillMaxSize()) { App(); Rising(false, {}) { Melting(true) { PickCard(Picked("em xin nghỉ hôm nay", own = true, ways = listOf("More polite","Shorter","Fix mistakes"), way = "More polite", working = true), none<PickActions>(), Modifier.padding(20.dp)) } } } }
   println("ok")
 }
