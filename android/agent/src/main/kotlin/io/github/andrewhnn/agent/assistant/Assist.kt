@@ -26,7 +26,7 @@ internal fun AssistState.read(ctx: Context): Pair<Page?, Boolean> {
     // Not even its text is looked at.
     if (Private.app(app, label)) return Page.read(app, label, listOf(label), secret = true) to false
     // Android gives no text of a window that forbids screenshots, such as a private tab.
-    if (windows.any { it.rootViewNode.isAssistBlocked }) return Page.read(app, label, listOf(label), secret = true) to false
+    if (windows.isEmpty() || windows.any { it.rootViewNode.isAssistBlocked }) return Page.read(app, label, listOf(label), secret = true) to false
     var address = assistContent?.webUri?.toString().orEmpty()
     var secret = false
     var account = false
@@ -36,6 +36,7 @@ internal fun AssistState.read(ctx: Context): Pair<Page?, Boolean> {
     val sites = mutableSetOf<String>()
     fun visit(node: ViewNode, parents: Set<String>) {
         if (node.visibility != View.VISIBLE || node.alpha <= 0f) return
+        if (node.isAssistBlocked) secret = true
         val type = node.inputType and (InputType.TYPE_MASK_CLASS or InputType.TYPE_MASK_VARIATION)
         if (type in passwords || node.autofillHints?.any { it.contains("password", true) } == true ||
             node.htmlInfo?.attributes?.any { it.first.equals("type", true) && it.second.equals("password", true) } == true) {
@@ -58,7 +59,7 @@ internal fun AssistState.read(ctx: Context): Pair<Page?, Boolean> {
     }
     windows.forEach { visit(it.rootViewNode, emptySet()) }
     val title = heading ?: windows.firstOrNull()?.title?.toString().orEmpty()
-    return Page.read(app, label, lines, address, title, Actions.personal(ctx, app), Actions.browser(ctx, app), secret, account, sites) to false
+    return Page.read(app, label, lines, address, title, Actions.personal(ctx, app), Actions.browser(ctx, app), secret, account, sites, inspect = true) to false
 }
 
 /** What Chrome, Samsung Internet and Firefox call their address bar. */

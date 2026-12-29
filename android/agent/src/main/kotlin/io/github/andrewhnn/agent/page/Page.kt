@@ -5,7 +5,7 @@ import io.github.andrewhnn.agent.task.Guard
 import java.net.URI
 import java.util.UUID
 
-class Page private constructor(val app: String, val label: String, val address: String, val title: String, val lines: List<String>, val kind: Kind, val web: Boolean) {
+class Page private constructor(val app: String, val label: String, val address: String, val title: String, val lines: List<String>, val kind: Kind, val web: Boolean, val picture: Boolean = false) {
     companion object {
         private val personalSite = Regex("(^|[.])(?:mail|webmail|gmail|outlook|hotmail|calendar|onedrive|dropbox|icloud|messages|chat|whatsapp|messenger|telegram|slack|teams|discord|protonmail|fastmail|inbox|zoom|sharepoint|zalo|signal|facebook|instagram|threads)([.]|$)|(^|[.])(?:contacts|photos|drive|docs|sheets|slides|keep|meet)[.]google[.]com$")
         private val personalApp = Regex("mail|calendar|messag|messenger|chat|zalo|whatsapp|telegram|signal|slack|teams|discord|outlook|android[.]gm\\b|sms|mms|contacts|photos|gallery|drive|dropbox|lich|tin nhan|thu dien tu")
@@ -33,8 +33,8 @@ class Page private constructor(val app: String, val label: String, val address: 
             (inbox.containsMatchIn(uri.path.orEmpty().lowercase()) || inbox.containsMatchIn("/" + uri.fragment.orEmpty().lowercase().substringBefore('?')) ||
                 folder.containsMatchIn(uri.query.orEmpty().lowercase()))
 
-        fun read(app: String, label: String, lines: List<String>, address: String = "", title: String = "", personal: Boolean = false, browser: Boolean = false, secret: Boolean = false, account: Boolean = false, sites: Set<String> = emptySet()): Page? {
-            if (app.isBlank() || Private.system(app) || lines.none { it.isNotBlank() }) return null
+        fun read(app: String, label: String, lines: List<String>, address: String = "", title: String = "", personal: Boolean = false, browser: Boolean = false, secret: Boolean = false, account: Boolean = false, sites: Set<String> = emptySet(), inspect: Boolean = false): Page? {
+            if (app.isBlank() || Private.system(app) || !inspect && lines.none { it.isNotBlank() }) return null
             val uri = uri(address)
             val host = uri?.host.orEmpty().lowercase().trimEnd('.')
             // Android can give no address, or the one of a site inside the page. The address bar still tells a bank.
@@ -46,14 +46,16 @@ class Page private constructor(val app: String, val label: String, val address: 
                 lines.size <= SHORT && lines.any { Guard.check(it, true) } || lines.any { if (account) login.containsMatchIn(plain(it)) else lines.size <= SHORT && login.matches(plain(it)) })
                 return Page("", label, "", "", emptyList(), Kind.PRIVATE, false)
             val web = browser || address.isNotBlank() || Regex("chrome|browser|firefox|brave|sbrowser|edge|opera").containsMatchIn(app.lowercase())
-            val phone = personal || personalApp.containsMatchIn(app.lowercase()) || personalApp.containsMatchIn(plain(label)) || web && host.isEmpty() ||
+            val phone = personal || personalApp.containsMatchIn(app.lowercase()) || personalApp.containsMatchIn(plain(label)) ||
                 hosts.any { personalSite.containsMatchIn(it) } || folder(uri) ||
                 // Android can give the domain alone while the address bar shows the rest.
                 web && lines.any { line -> line.trim().let { ' ' !in it && '.' in it && folder(uri(it), hosts) } } ||
                 web && (lines + title.split(Regex(" [-–—|·] "))).any { mailbox.matches(plain(it).trim()) }
             val clean = Private.clean(lines).filter { it.isNotBlank() }
-            if (clean.isEmpty()) return null
-            return Page(app, label, address, title.takeUnless { Private.has(it) || '/' in it && ' ' !in it }.orEmpty(), clean, if (phone) Kind.PHONE else Kind.OPEN, web)
+            if (!inspect && clean.isEmpty()) return null
+            return Page(app, label, address, title.takeUnless { Private.has(it) || '/' in it && ' ' !in it }.orEmpty(), clean, if (phone || web && host.isEmpty()) Kind.PHONE else Kind.OPEN, web,
+                picture = !phone && !account && clean.size == lines.size && !Private.has(title) &&
+                    !login.containsMatchIn(plain(address)) && !(lines.size <= SHORT && lines.any { login.containsMatchIn(plain(it)) }))
         }
     }
 

@@ -1,6 +1,9 @@
 package io.github.andrewhnn.agent.ui
 
+import android.graphics.Bitmap
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,7 +54,7 @@ sealed interface Asking {
     /** More than a simple command. [app] is the app it names, or null. [first] is true until a first task was given to Gemini. [here] is true when it stays on the phone, [local] when Gemma tries it there first, [calendar] when the answer is in the calendar, [photos] when it is in Google Photos, [memory] when it was on the screen, and [service] names the services that are asked. [choices] are the apps that can do it alike, when it names none. [simple] is true for a command that Agent does at once after the tap, and [kept] when it goes back to something that Gemini doesn't get. [search] is true when the web can be searched for it instead, [web] when that fits best, and [picked] when the user wanted that. */
     data class Task(val text: String, val app: String?, val watch: Boolean = false, val first: Boolean = false, val here: Boolean = false, val local: Boolean = false, val calendar: Boolean = false, val photos: Boolean = false, val checking: Boolean = false,
         val choices: Pair<Purpose, List<String>>? = null, val service: String? = null, val finder: Boolean = false, val memory: Boolean = false,
-        val simple: Boolean = false, val kept: Boolean = false, val search: Boolean = false, val web: Boolean = false, val picked: Boolean = false, val page: String? = null) : Asking
+        val simple: Boolean = false, val kept: Boolean = false, val search: Boolean = false, val web: Boolean = false, val picked: Boolean = false, val page: Boolean = false, val picture: Boolean = false) : Asking
     /** Nothing is being asked. The chat above it shows what came of the last request, and the user can ask on. */
     data object Ready : Asking
     /** Something is missing. [fix] is the button that helps, and [text] can be corrected. */
@@ -154,7 +157,7 @@ private fun ColumnScope.Asked(asking: Asking, on: AskActions) {
                 on.PageChip()
                 Said(asking.text, on::edit)
                 when {
-                    asking.page != null -> Words("The page of ${asking.page} goes along to Gemini. Google gets this question and the text of the page.", color = look.soft)
+                    asking.page || asking.picture -> Unit
                     choices != null -> {
                         Group(choices.first.question) { for (app in choices.second) Line(app, back = look.glass, onClick = { if (!asking.checking) on.choose(app) }) { Icon(Icons.Next, null, Modifier.size(18.dp), tint = look.soft) } }
                         Words(if (asking.here) "What the app shows stays on this phone." else if (asking.local) "I work in it on this phone first. Only if Gemini has to take over, Google gets the text on the app’s screens and your About you." else "Gemini works in it. Google gets the text on the app’s screens and your About you.", color = look.soft)
@@ -187,7 +190,7 @@ private fun ColumnScope.Asked(asking: Asking, on: AskActions) {
             // The other way stands above the one that fits best.
             val searches = asking.search && (asking.picked || general && asking.web)
             if (asking.search && !general) Words("A web search gets the words above, and nothing from your phone.", Type.small, look.soft)
-            if (asking.page != null) Pill("Ask without the page", on::withoutPage, Modifier.fillMaxWidth(), Kind.SOFT, ready)
+            if (asking.page || asking.picture) Pill(if (asking.picture) "Ask with just the question" else "Ask without the page", on::withoutPage, Modifier.fillMaxWidth(), Kind.SOFT, ready)
             if (searches) { if (general) Pill("Ask without a search", on::askGemini, Modifier.fillMaxWidth(), Kind.SOFT, ready) else if (choices == null) Pill("Start on this phone", on::start, Modifier.fillMaxWidth(), Kind.SOFT, ready) }
             else if (asking.search) Pill(if (general) "Search the web" else "Search the web instead", on::searchWeb, Modifier.fillMaxWidth(), Kind.SOFT, ready)
             Buttons {
@@ -227,11 +230,22 @@ private fun Said(text: String, onText: (String) -> Unit) {
 }
 
 @Composable
-fun PageChip(label: String, web: Boolean, phone: Boolean, chosen: Boolean, tap: () -> Unit) {
+fun PageChip(label: String?, web: Boolean, phone: Boolean, chosen: Boolean, image: Bitmap?, selected: Boolean, togglePicture: () -> Unit, tap: () -> Unit) {
     val what = if (web) "page" else "screen"
-    val description = if (chosen) "Leave this page out" else "$label · Ask about this $what"
     Column {
-        Pill("$label · Ask about this $what" + if (chosen) "  ×" else "", tap, Modifier.semantics { contentDescription = description }, if (chosen) Kind.MAIN else Kind.SOFT)
-        Words(if (phone) "It stays on this phone." else if (chosen) "Google gets the page with your question." else "Tap to include the text of this page for Gemini.", Type.small)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (label != null && !(phone && selected)) {
+                val description = if (chosen) "Leave this page out" else "$label · Ask about this $what"
+                Pill((if (image == null) "$label · Ask about this $what" else "Page text") + if (chosen) "  ×" else "",
+                    tap, Modifier.semantics { contentDescription = description }, if (chosen) Kind.MAIN else Kind.SOFT)
+            }
+            if (image != null) Pill(if (selected) "Picture  ×" else "Picture", togglePicture, kind = if (selected) Kind.MAIN else Kind.SOFT)
+        }
+        if (image != null && selected) {
+            Words(if (chosen) "Google gets your question, the page text and this picture." else "Google gets your question and this picture.", Type.small)
+            Image(image.asImageBitmap(), "Picture of your screen", Modifier.fillMaxWidth().heightIn(max = 220.dp))
+        } else if (label != null) {
+            Words(if (phone) "The text stays on this phone." else if (chosen) "Google gets the page with your question." else "Tap to include the text of this page for Gemini.", Type.small)
+        }
     }
 }

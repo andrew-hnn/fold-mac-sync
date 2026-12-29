@@ -14,7 +14,17 @@ import kotlin.concurrent.thread
 /** Tools that agy may use, in the shape that MCP wants. */
 interface Offered {
     fun list(): JSONArray
-    fun call(name: String, args: JSONObject): String
+    fun call(name: String, args: JSONObject): String = error("No text answer")
+    fun content(name: String, args: JSONObject): JSONArray = JSONArray().put(block(call(name, args)))
+}
+
+private fun block(text: String) = JSONObject().put("type", "text").put("text", text)
+
+internal fun Offered.result(name: String, args: JSONObject): JSONObject {
+    val reply = runCatching { content(name, args) }
+    return JSONObject().put("isError", reply.isFailure).put("content", reply.getOrElse {
+        JSONArray().put(block("That failed: ${it.message}"))
+    })
 }
 
 /**
@@ -49,8 +59,9 @@ class McpServer(private val tools: Offered) : AutoCloseable {
         val body = ByteArray(size)
         var at = 0
         while (at < size) { val n = input.read(body, at, size - at); if (n < 0) return; at += n }
+        if (socket.isClosed) return
         val reply = reply(JSONObject(body.decodeToString())) ?: return answer(client, "202 Accepted")
-        answer(client, "200 OK", reply.toString())
+        if (!socket.isClosed) answer(client, "200 OK", reply.toString())
     }
 
     /** Null for a notification, which gets no answer. */
@@ -62,11 +73,7 @@ class McpServer(private val tools: Offered) : AutoCloseable {
                 .put("capabilities", JSONObject().put("tools", JSONObject()))
                 .put("serverInfo", JSONObject().put("name", "phone").put("version", "1"))
             "tools/list" -> JSONObject().put("tools", tools.list())
-            "tools/call" -> {
-                val text = runCatching { tools.call(params.optString("name"), params.optJSONObject("arguments") ?: JSONObject()) }
-                JSONObject().put("isError", text.isFailure).put("content", JSONArray().put(JSONObject().put("type", "text")
-                    .put("text", text.getOrElse { "That failed: ${it.message}" })))
-            }
+            "tools/call" -> tools.result(params.optString("name"), params.optJSONObject("arguments") ?: JSONObject())
             "ping" -> JSONObject()
             else -> return JSONObject().put("jsonrpc", "2.0").put("id", id).put("error", JSONObject().put("code", -32601).put("message", "Unknown method"))
         }

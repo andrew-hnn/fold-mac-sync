@@ -1,5 +1,6 @@
 package io.github.andrewhnn.agent.page
 
+import android.graphics.Bitmap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -7,6 +8,33 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** A worker holds the opening it started with, even after the next card appears. */
 class Opening(val talk: Long, val since: Long, val enabled: Boolean) {
     val page = MutableStateFlow<Page?>(null)
+    private val windows = Windows()
+    private var pending: Bitmap? = null
+    val picture = MutableStateFlow<Bitmap?>(null)
+    val selected = MutableStateFlow(false)
+    var manual: Boolean? = null
+    private var received = false
+    private val settled = MutableStateFlow(!enabled)
+
+    fun screenshot(value: Bitmap?) {
+        if (closed || !enabled) return
+        pending = value
+        received = true
+        publish()
+    }
+
+    fun judge(index: Int, count: Int, value: Page?) {
+        windows.read(index, count, value)
+        publish()
+    }
+
+    private fun publish() {
+        if (!windows.done || !ready.value) return
+        if (!windows.allowed) pending = null
+        picture.value = pending
+        settled.value = received || !windows.allowed
+    }
+
     private val ready = MutableStateFlow(!enabled)
     var missing = "This app didn’t give Agent any text."
     @Volatile var closed = false
@@ -21,14 +49,23 @@ class Opening(val talk: Long, val since: Long, val enabled: Boolean) {
     fun deliver(value: Page?, home: Boolean = false) {
         if (closed || ready.value) return
         if (home) missing = "There’s no page on the home screen."
-        page.value = value
+        page.value = value?.takeIf { it.kind == Kind.PRIVATE || it.lines.isNotEmpty() }
         ready.value = true
+        publish()
     }
 
-    suspend fun await() { withTimeoutOrNull(1500) { ready.first { it } } }
+    suspend fun await() {
+        withTimeoutOrNull(1500) {
+            ready.first { it }
+            settled.first { it }
+        }
+    }
 
     fun close() {
         closed = true
+        pending = null
+        picture.value = null
+        settled.value = true
         page.value = null
         ready.value = true
     }

@@ -1,0 +1,150 @@
+package io.github.andrewhnn.agent.page
+
+import io.github.andrewhnn.agent.task.Offered
+import io.github.andrewhnn.agent.task.result
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class PicturesTest {
+    private val open = Page.read("reader", "Reader", listOf("Headlines"))!!
+    private val blank = Page.read("reader", "Reader", emptyList(), inspect = true)!!
+
+    @Test fun late() {
+        val replies = Screenshots()
+        replies.show(true, 1L)
+        replies.show(true, 2L)
+        assertFalse(replies.received())
+        assertFalse(replies.received())
+        replies.show(true, 3L)
+        assertTrue(replies.received())
+        assertFalse(replies.received())
+        replies.show(true, 4L)
+        replies.show(false, 5L)
+        assertFalse(replies.received())
+    }
+
+    /** A card that closes early takes its request with it, and Android never answers that one. */
+    @Test fun lostScreenshot() {
+        val replies = Screenshots()
+        replies.show(true, 0)
+        replies.show(true, 1000)
+        assertFalse(replies.received())
+        replies.show(true, 1000 + Screenshots.LOST_MS)
+        assertTrue(replies.received())
+    }
+
+    /** "What is this?" after an answer is about that answer, unless a picture was already asked about. */
+    @Test fun afterAnAnswer() {
+        assertTrue(Pages.picture("What is this?", false))
+        assertFalse(Pages.picture("What is this?", false, answered = true))
+        assertFalse(Pages.picture("Explain this", false, answered = true))
+        assertTrue(Pages.picture("What is this?", false, follow = true, answered = true))
+        assertTrue(Pages.picture("Explain this chart", true, answered = true))
+        assertTrue(Pages.picture("Explain this", true, manual = true, answered = true))
+    }
+
+    @Test fun visibleApps() {
+        fun alone(page: Page?) = Windows().apply { read(0, 1, page) }.allowed
+        fun beside(page: Page?) = Windows().apply {
+            read(1, 2, open)
+            assertFalse(allowed)
+            read(0, 2, page)
+        }.allowed
+        assertTrue(alone(blank))
+        assertFalse(beside(blank))
+        assertTrue(beside(open))
+        val browser = Page.read("com.android.chrome", "Chrome", listOf("News"))!!
+        assertEquals(Kind.PHONE, browser.kind)
+        assertTrue(alone(browser))
+        assertFalse(beside(browser))
+        listOf(null, Page.read("reader", "Reader", listOf("News"), secret = true),
+            Page.read("reader", "Reader", listOf("Private tab")),
+            Page.read("reader", "Reader", listOf("Sign in")),
+            Page.read("reader", "Reader", emptyList(), secret = true, inspect = true),
+            Page.read("reader", "Reader", emptyList(), "https://chase.com", inspect = true),
+            Page.read("reader", "Reader", emptyList(), "https://mail.example.org", inspect = true),
+            Page.read("reader", "Reader", emptyList(), personal = true, inspect = true),
+            Page.read("com.android.bank", "Reader", emptyList(), inspect = true),
+            Page.read("com.google.android.gm", "Reader", emptyList(), inspect = true),
+            Page.read("reader", "Reader", listOf("News"), personal = true)).forEach {
+            assertFalse(alone(it))
+            assertFalse(beside(it))
+        }
+        val repeated = Windows()
+        repeated.read(0, 2, open)
+        repeated.read(0, 1, open)
+        assertFalse(repeated.allowed)
+    }
+
+    @Test fun questions() {
+        for (text in listOf("Who drew this?", "what is this", "Describe this photo", "What is in this picture?",
+            "Explain this chart", "Read the graph", "Where is this map from?", "What colour is this?",
+            "what color is it", "Ai vẽ cái này?", "ai ve buc tranh nay", "Đây là gì?", "cai nay la gi",
+            "Giải thích biểu đồ này", "doc do thi nay", "Mô tả bản đồ này", "Ảnh này có gì?", "cai nay mau gi"))
+            assertTrue(text, Pages.picture(text, true))
+        for (text in listOf("Read this page", "translate this", "tóm tắt trang này", "bai nay noi gi")) {
+            assertFalse(text, Pages.picture(text, true))
+            assertTrue(text, Pages.picture(text, false))
+        }
+        for (text in listOf("What is a map?", "What color is the sky?", "share this image", "open this map",
+            "What is this Friday's weather?", "mở ảnh này", "ai ve ban do Viet Nam", "What did I see yesterday?"))
+            assertFalse(text, Pages.picture(text, false))
+    }
+
+    @Test fun everyPictureNeedsATap() {
+        assertTrue(Pages.picture("What about the colours?", true, follow = true))
+        assertTrue(Pages.picture("And on the left?", false, follow = true))
+        assertFalse(Pages.picture("And why?", true, follow = true))
+        assertFalse(Pages.picture("Describe this photo", true, manual = false))
+        assertTrue(Pages.picture("What about the left side?", true, manual = true))
+        for (answered in listOf(false, true)) {
+            assertEquals(Route.CONFIRM, Pages.route("Who drew this?", Kind.OPEN, true, true, answered, false, false, picture = true))
+            assertEquals(Route.USUAL, Pages.route("My calendar", Kind.OPEN, true, true, answered, false, true, picture = true))
+            assertEquals(Route.PHONE, Pages.route("Who drew this?", Kind.PHONE, true, true, answered, false, false, picture = true))
+            assertEquals(Route.PRIVATE, Pages.route("Who drew this?", Kind.PRIVATE, true, true, answered, false, false, picture = true))
+        }
+    }
+
+    @Test fun cutting() {
+        for (height in listOf(1, 7, 8, 64, 101, 2160)) {
+            val covered = mutableListOf<Int>()
+            val parts = strips(height) { top, rows, quality ->
+                if (quality > 48 || rows > (height + 15) / 16) ByteArray(9001) else {
+                    covered.addAll(top until top + rows)
+                    ByteArray(9000)
+                }
+            }!!
+            assertEquals((0 until height).toList(), covered)
+            assertTrue(parts.size <= 16 && parts.all { it.size <= 9000 })
+        }
+        var tries = 0
+        assertNull(strips(2000) { _, _, _ -> tries++; ByteArray(9001) })
+        assertTrue(tries in 1..40)
+        assertNull(strips(100) { _, rows, _ -> ByteArray(if (rows == 1) 10 else 10000) })
+    }
+
+    @Test fun tools() {
+        val tool = SeeScreen { listOf(byteArrayOf(1), byteArrayOf(2)) }
+        assertEquals(1, tool.list().length())
+        assertTrue(tool.result("tap", JSONObject()).getBoolean("isError"))
+        assertTrue(tool.result("see_screen", JSONObject().put("x", 1)).getBoolean("isError"))
+        val reply = tool.result("see_screen", JSONObject())
+        assertFalse(reply.getBoolean("isError"))
+        val blocks = reply.getJSONArray("content")
+        assertEquals(4, blocks.length())
+        for (i in 0..1) {
+            assertEquals("Part ${i + 1} of 2, from top to bottom", blocks.getJSONObject(2 * i).getString("text"))
+            val image = blocks.getJSONObject(2 * i + 1)
+            assertEquals("image", image.getString("type"))
+            assertEquals("image/webp", image.getString("mimeType"))
+            assertEquals(listOf("AQ==", "Ag==")[i], image.getString("data"))
+        }
+        val phone = object : Offered {
+            override fun list() = JSONArray()
+            override fun call(name: String, args: JSONObject) = "Done"
+        }
+        assertEquals("Done", phone.result("tap", JSONObject()).getJSONArray("content").getJSONObject(0).getString("text"))
+    }
+}

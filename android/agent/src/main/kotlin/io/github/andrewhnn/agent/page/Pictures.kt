@@ -1,0 +1,38 @@
+package io.github.andrewhnn.agent.page
+
+/**
+ * Screenshots have no date, so one that comes while another is still on its way is discarded. Android drops the request of a card that
+ * closes early and never answers it: after [LOST_MS] it no longer counts.
+ */
+class Screenshots {
+    private val waiting = ArrayDeque<Long>()
+    private var alone = false
+
+    fun show(requested: Boolean, now: Long) {
+        waiting.removeAll { now - it >= LOST_MS }
+        alone = requested && waiting.isEmpty()
+        if (requested) waiting += now
+    }
+
+    fun received(): Boolean {
+        waiting.removeFirstOrNull() ?: return false
+        return alone.also { alone = false }
+    }
+
+    companion object { const val LOST_MS = 5000L }
+}
+
+/** One dated response per visible app. A missing response never counts as permission. */
+class Windows {
+    private val seen = mutableSetOf<Int>()
+    private var expected = 0
+    private var safe = true
+    val done get() = !safe || expected > 0 && expected == seen.size
+    val allowed get() = safe && done
+
+    fun read(index: Int, count: Int, page: Page?) {
+        if (expected == 0) expected = count
+        if (count != expected || index !in 0 until count || !seen.add(index) ||
+            page?.picture != true || count > 1 && (page.lines.isEmpty() || page.kind != Kind.OPEN)) safe = false
+    }
+}
