@@ -29,7 +29,7 @@ class Page private constructor(val app: String, val label: String, val address: 
         private fun uri(address: String) = runCatching { URI(if (scheme.containsMatchIn(address)) address else "https://$address") }.getOrNull()
 
         /** Whether it's a folder of a mail site, which can also be behind the # or the ?. */
-        private fun folder(uri: URI?, sites: List<String>? = null) = uri != null && (sites == null || sites.any { uri.host.orEmpty().lowercase().removePrefix("www.") == it.removePrefix("www.") }) &&
+        private fun folder(uri: URI?, sites: List<String>? = null) = uri != null && (sites == null || sites.any { uri.host.orEmpty().lowercase().trimEnd('.').removePrefix("www.") == it.removePrefix("www.") }) &&
             (inbox.containsMatchIn(uri.path.orEmpty().lowercase()) || inbox.containsMatchIn("/" + uri.fragment.orEmpty().lowercase().substringBefore('?')) ||
                 folder.containsMatchIn(uri.query.orEmpty().lowercase()))
 
@@ -40,7 +40,7 @@ class Page private constructor(val app: String, val label: String, val address: 
             // Android can give no address, or the one of a site inside the page. The address bar still tells a bank.
             val shown = if (browser) lines.map { it.trim() }.firstOrNull { ' ' !in it && '.' in it && uri(it)?.host != null }?.let { uri(it)?.host } else null
             // The strictest site decides for all the text.
-            val hosts = sites.map { it.substringAfter("://").substringBefore('/').substringBefore(':').lowercase().trimEnd('.') } + host + shown.orEmpty().lowercase()
+            val hosts = sites.map { it.substringAfter("://").substringBefore('/').substringBefore(':').lowercase().trimEnd('.') } + host + shown.orEmpty().lowercase().trimEnd('.')
             if (secret || Private.app(app, label) || hosts.any { Private.app("", it) || money.containsMatchIn(it) } || lines.any { balance.matches(plain(it)) } || Private.picture(listOf(address, title) + lines) || login.containsMatchIn(plain(title)) ||
                 // Most sites have a "Sign in" button. A page to sign in or enter a code has little else.
                 lines.size <= SHORT && lines.any { Guard.check(it, true) } || lines.any { if (account) login.containsMatchIn(plain(it)) else lines.size <= SHORT && login.matches(plain(it)) })

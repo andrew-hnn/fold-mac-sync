@@ -48,7 +48,8 @@ internal fun AssistState.read(ctx: Context): Pair<Page?, Boolean> {
         // Even without text of its own: a parent can hold the text of a site inside it.
         node.webDomain?.takeIf { it.isNotBlank() }?.let { sites += it }
         if (address.isBlank()) node.webDomain?.let { address = (node.webScheme ?: "https") + "://" + it }
-        val own = listOfNotNull(node.text, node.contentDescription).flatMap { it.lines() }.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        // The description often repeats the text. A line that the text itself repeats counts each time.
+        val own = listOfNotNull(node.text, node.contentDescription).map { it.lines().map(String::trim).filter(String::isNotBlank) }.fold(emptyList<String>()) { all, next -> all + (next - all.toSet()) }
         if (heading == null && node.htmlInfo?.tag.equals("h1", ignoreCase = true)) heading = own.firstOrNull()
         // Page.read takes the first address for the one in the address bar.
         if (bar.containsMatchIn(node.idEntry.orEmpty())) lines.addAll(0, own) else lines.addAll(own - parents)

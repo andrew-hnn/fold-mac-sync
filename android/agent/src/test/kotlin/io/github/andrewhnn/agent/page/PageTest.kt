@@ -65,7 +65,7 @@ class PageTest {
         for (it in listOf("Email address", "Search", "", "login help", "user ideas")) assertFalse(it, Page.account(it))
         for (it in listOf("Inbox", "Inbox (12)", "Inbox • 3 unread", "Compose email", "Hộp thư đến 3", "Soạn thư")) assertEquals(it, Kind.PHONE, web("https://portal.example.org", it).kind)
         assertEquals(Kind.OPEN, web("https://portal.example.org", "How to reach inbox zero").kind)
-        for (it in listOf("portal.example.org/inbox", "portal.example.org?_mbox=INBOX", "portal.example.org/inbox?next=https://example.org", "https://www.portal.example.org/#/inbox")) assertEquals(it, Kind.PHONE, web("https://portal.example.org", it).kind)
+        for (it in listOf("portal.example.org/inbox", "portal.example.org./inbox", "portal.example.org?_mbox=INBOX", "portal.example.org/inbox?next=https://example.org", "https://www.portal.example.org/#/inbox")) assertEquals(it, Kind.PHONE, web("https://portal.example.org", it).kind)
         // The first address is the one in the address bar. A later one is a link.
         assertEquals(Kind.PHONE, web("https://ads.example.org", "other.example.org/inbox").kind)
         for (it in listOf("other.example.org/inbox", "portal.example.org/news"))
