@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.PersistableBundle
 import android.provider.CalendarContract
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -138,13 +139,17 @@ class AskTextActivity : ComponentActivity() {
         if (putting) return
         putting = true
         lifecycleScope.launch {
+            // The second tap of a double tap is not for the app behind.
+            delay(DOUBLE_MS)
+            // Android tells Agent nothing about that app as long as this window lies over all of it and takes the taps.
+            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
             val app = callingActivity?.packageName.orEmpty()
             val browser = Actions.browser(this@AskTextActivity, app)
             val done = if (app.isEmpty()) 0 else withContext(Dispatchers.IO) {
                 try { if (Phone.problem() == null) Phone.use(this@AskTextActivity) { it.replace(app, text, answer) } else null } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             }.let { if (it == null || it == 3) if (browser) 0 else 2 else it }
             if (done == 2) setResult(RESULT_OK, Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, answer))
-            if (done == 0) { clip(answer); Toast.makeText(this@AskTextActivity, "Copied. Paste it over your text.", Toast.LENGTH_LONG).show() }
+            if (done == 0) { clip(answer); Toast.makeText(this@AskTextActivity, "Copied. Select your text again and paste.", Toast.LENGTH_LONG).show() }
             finish()
         }
     }
@@ -170,5 +175,6 @@ class AskTextActivity : ComponentActivity() {
         /** More than anyone reads in a card. */
         const val LONGEST = 100_000
         const val MINE = "mine"
+        const val DOUBLE_MS = 300L
     }
 }

@@ -153,6 +153,11 @@ class SuggestTest {
             assertEquals(s, emptySet<Kind>(), kinds(spot(s)))
     }
 
+    @Test fun saysWhatItIsFor() {
+        for (s in listOf("Booking reference", "Phone number", "Nhắn tin", "Write a message", "Ghi chú")) assertTrue(s, Fit.clear(spot(s), "Chrome"))
+        for (s in listOf("", "1234 5678 9012 3456", "Number", "Name on card", "Enter details")) assertFalse(s, Fit.clear(spot(s), "Chrome"))
+    }
+
     @Test fun whoGetsAMailIsTheUsersChoice() {
         assertEquals(emptySet<Kind>(), kinds(spot("To", type = 0x21)))
         assertEquals(emptySet<Kind>(), kinds(spot("Recipients", type = 0x21)))
