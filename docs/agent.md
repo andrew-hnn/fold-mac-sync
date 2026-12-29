@@ -124,7 +124,7 @@ Any app can open it with any text, so nothing happens before a tap.
   of the page. No chat or history keeps it (`Aside`).
 - What replaces the user's text goes back to the app the way Android means it. A web page puts it only in the place of the last word, so there
   `PhoneUserService.replace` writes it into the field. When the text stands there twice, or the field has links or pictures, Agent copies the
-  new wording and says so.
+  new wording and says so. It does the same when a browser keeps its pages from Agent.
 - A selected password, code or card number, or text from a private app, gets a warning before anything goes to Google.
 
 Tested on the Fold (Dec 28, made-up pages in Chrome): the first chip came 1.0 to 2.0 s after the tap, inside the field, and typing, Undo, the
@@ -133,6 +133,10 @@ suggestions at all, because the memory doesn't read such pages. With the page st
 "Ask Agent" stands last in the text menu. The calendar form was right, and a question took 7 s. Not tested since the fix: moving from one
 field to another (the next chip came after 4 to 5 s) and replacing text in a browser. Untested: fields of native apps, folding while a chip
 is there, and the fixes that came from the list of edge cases in PR 45.
+
+Chrome (seen in Canary 162, the same in the code of 159) shares the pages in its own tabs only while an accessibility service is on.
+The connection from Shizuku's shell process doesn't count (`WebContentsAccessibilityImpl.getAccessibilityNodeProviderCompat`). Without one there
+are no suggestions in its pages, and the memory and tasks don't see them either. Web views in other apps are read as before.
 
 Known limits: a chip can lie over an app's own icon in its field, and others see it when the user shares the screen. In two windows of one
 browser the page can be read from the other window.
