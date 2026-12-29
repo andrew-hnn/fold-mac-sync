@@ -61,8 +61,10 @@ class PageTest {
         assertEquals(Kind.PHONE, web("https://portal.example.org/inbox").kind)
         for (it in listOf("#/inbox", "#inbox", "#/mail/42?read=1", "?_task=mail&_mbox=INBOX")) assertEquals(it, Kind.PHONE, web("https://portal.example.org/$it").kind)
         for (it in listOf("#pricing", "?utm_medium=mail", "?q=email")) assertEquals(it, Kind.OPEN, web("https://portal.example.org/$it").kind)
-        for (it in listOf("Username", "user_id", "Tên đăng nhập")) assertTrue(it, Page.account(it))
-        for (it in listOf("Email address", "Search", "")) assertFalse(it, Page.account(it))
+        for (it in listOf("Username", "user_id", "Tên đăng nhập", "Enter your username", "login_username", "login")) assertTrue(it, Page.account(it))
+        for (it in listOf("Email address", "Search", "", "login help", "user ideas")) assertFalse(it, Page.account(it))
+        for (it in listOf("Inbox", "Inbox (12)", "Hộp thư đến 3", "Soạn thư")) assertEquals(it, Kind.PHONE, web("https://portal.example.org", it).kind)
+        assertEquals(Kind.OPEN, web("https://portal.example.org", "How to reach inbox zero").kind)
         val login = List(30) { "Line $it" } + "Sign in"
         assertEquals(Kind.PRIVATE, Page.read("example", "Example", login, account = true)!!.kind)
         assertEquals(Kind.OPEN, Page.read("example", "Example", login)!!.kind)

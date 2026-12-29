@@ -17,10 +17,12 @@ class Page private constructor(val app: String, val label: String, val address: 
         private val balance = Regex("(?:your )?(?:available|account|current|total) balance(?: .*\\d.*)?|so du(?: (?:kha dung|tai khoan|hien tai))?(?: .*\\d.*)?")
         private val inbox = Regex("/(?:inbox|mail|webmail|email|messages?|chats?|calendar)(?:/|$)")
         private val folder = Regex("(?:^|&)(?!utm_)[^&=]*=(?:inbox|mail)(?:&|$)")
-        private val username = Regex("user[ _-]?(?:name|id)|login|ten dang nhap")
+        private val username = Regex("user[ _-]?(?:name|id)(?![a-z])|^login(?:[ _-]?(?:id|name))?$|ten dang nhap")
+        /** Android can give the domain alone. The buttons of a mail site give it away then. */
+        private val mailbox = Regex("(?:inbox|hop thu den)(?: [(]?\\d+[)]?)?|compose|soan thu")
 
         /** Whether a field with this hint or name asks who signs in. An email field can be for a newsletter. */
-        fun account(field: String) = username.matches(plain(field).trim())
+        fun account(field: String) = username.containsMatchIn(plain(field).trim())
 
         fun read(app: String, label: String, lines: List<String>, address: String = "", title: String = "", personal: Boolean = false, browser: Boolean = false, secret: Boolean = false, account: Boolean = false): Page? {
             if (app.isBlank() || Private.system(app) || lines.none { it.isNotBlank() }) return null
@@ -34,7 +36,8 @@ class Page private constructor(val app: String, val label: String, val address: 
             val phone = personal || personalApp.containsMatchIn(app.lowercase()) || personalApp.containsMatchIn(plain(label)) || web && host.isEmpty() ||
                 personalSite.containsMatchIn(host) || inbox.containsMatchIn(uri?.path.orEmpty().lowercase()) ||
                 // A mail site can keep the folder behind the # or the ?.
-                inbox.containsMatchIn("/" + uri?.fragment.orEmpty().lowercase().substringBefore('?')) || folder.containsMatchIn(uri?.query.orEmpty().lowercase())
+                inbox.containsMatchIn("/" + uri?.fragment.orEmpty().lowercase().substringBefore('?')) || folder.containsMatchIn(uri?.query.orEmpty().lowercase()) ||
+                web && lines.any { mailbox.matches(plain(it).trim()) }
             val clean = Private.clean(lines).filter { it.isNotBlank() }
             if (clean.isEmpty()) return null
             return Page(app, label, address, title.takeUnless { Private.has(it) || '/' in it && ' ' !in it }.orEmpty(), clean, if (phone) Kind.PHONE else Kind.OPEN, web)
