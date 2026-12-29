@@ -40,7 +40,7 @@ colour (tertiary) means that the user has to act, and only it and the step that 
 - `Glow.kt` holds the soft gradients behind each page. They are made of the phone's colours, and only move while Agent listens or thinks, so that a
   page that rests costs nothing. `Squiggle` is Android's wavy line: it follows the voice, and flows while Gemini thinks.
 - Over another app there is no card. `Melting` is a surface that is solid at the bottom of the screen and fades to nothing further up. Text only
-  stands on the solid part. Behind the assistant's overlay Android also blurs the app; in battery saver it doesn't, and the app is dimmed instead.
+  stands on the solid part. Android also blurs the app behind it (`Behind`); in battery saver it doesn't, and the app is dimmed instead.
 - `Motion.kt` holds how things move, with the theme's springs. `Swap` changes one thing for another, `Turning` turns pages, `Rising` brings
   up a card over an app. What is on its way out takes no more taps. What moves without an end is only shown while something is being done.
 - `MainActivity` holds the pages: the first page to ask on, with what is running, the list of chats, one chat, the steps of a task, Memory, About you, Setup,

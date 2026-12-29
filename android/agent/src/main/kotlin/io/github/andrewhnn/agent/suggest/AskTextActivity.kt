@@ -35,13 +35,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import io.github.andrewhnn.agent.Actions
+import io.github.andrewhnn.agent.Behind
 import io.github.andrewhnn.agent.MainActivity
 import io.github.andrewhnn.agent.backGesture
 import io.github.andrewhnn.agent.chat.Request
 import io.github.andrewhnn.agent.recall.Private
 import io.github.andrewhnn.agent.task.Event
 import io.github.andrewhnn.agent.task.Phone
-import io.github.andrewhnn.agent.ui.Behind
 import io.github.andrewhnn.agent.ui.LEAVE_MS
 import io.github.andrewhnn.agent.ui.LocalBlurred
 import io.github.andrewhnn.agent.ui.Melting

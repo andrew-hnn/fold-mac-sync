@@ -1,4 +1,4 @@
-package io.github.andrewhnn.agent.ui
+package io.github.andrewhnn.agent
 
 import android.content.Context
 import android.view.Window
