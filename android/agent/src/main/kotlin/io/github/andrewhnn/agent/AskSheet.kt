@@ -149,7 +149,7 @@ private class Asker(
     private suspend fun go(next: Request) {
         request = next
         if (next.page) {
-            asking = Asking.Task(next.text, null, page = opening?.page?.value?.label, search = true)
+            asking = Asking.Task(next.text, null, page = opening?.attached == true, picture = opening?.selected?.value == true, search = true, web = searched(next), picked = searched(next))
             return
         }
         next.answer?.let { return trouble(next.text, Missing.WORDS, "I can’t do that one", it, "Speak") }
@@ -216,6 +216,9 @@ private class Asker(
         asking = about(text, first = !prefs.getBoolean("explained", false))
     }
 
+    /** The user picked a web search for it, or said so. */
+    private fun searched(asked: Request) = asked.web || Web.asked(asked.text)
+
     private fun about(text: String, first: Boolean): Asking.Task {
         // Someone who picked a search doesn't want an app's own way. Only what is private keeps its way beside it.
         val picked = request.web || Web.asked(text)
@@ -247,7 +250,7 @@ private class Asker(
 
     override fun edit(text: String) {
         asking = when (val now = asking) {
-            is Asking.Task -> if (now.page != null) now.copy(text = text) else about(text, now.first)
+            is Asking.Task -> if (now.page || now.picture) now.copy(text = text) else about(text, now.first)
             is Asking.Trouble -> now.copy(text = text)
             else -> return
         }
@@ -307,31 +310,67 @@ private class Asker(
 
     @Composable override fun PageChip() {
         val card = opening ?: return
-        val page = card.page.collectAsState().value ?: return
-        if (page.kind == PageKind.PRIVATE) return
+        val page = card.page.collectAsState().value
+        // Collected values can come a frame late. The card counts what it shows as seen, so the preview has to be there from its first frame.
+        val image = card.picture.collectAsState().value ?: card.picture.value
         val chosen by card.chosen.collectAsState()
-        io.github.andrewhnn.agent.ui.PageChip(page.label, page.web, page.kind == PageKind.PHONE, chosen) {
-            card.attached = !chosen
-            // Taking the page away takes the yes back too.
-            card.consent = !chosen
-            val task = asking as? Asking.Task
-            if (chosen && task?.page != null) {
+        val picked by card.selected.collectAsState()
+        val task = asking as? Asking.Task
+        val selected = task?.picture ?: picked
+        if (page?.kind == PageKind.PRIVATE || page == null && image == null) return
+        fun update() {
+            // A tap on a chip puts it in, also after both were taken off.
+            val tapped = card.selected.value || card.attached && page?.kind == PageKind.OPEN
+            if (task == null || !task.page && !task.picture && !tapped) return
+            asking = if (card.attached || card.selected.value) {
+                request = request.copy(page = true)
+                Asking.Task(task.text, null, page = card.attached, picture = card.selected.value, search = true, web = searched(request), picked = searched(request))
+            } else {
                 request = request.copy(page = false)
-                asking = about(task.text, task.first)
+                about(task.text, task.first)
+            }
+        }
+        io.github.andrewhnn.agent.ui.PageChip(page?.label, page?.web == true, page?.kind == PageKind.PHONE, chosen,
+            // Someone who took it off can still put it back.
+            image.takeIf { task == null || task.page || task.picture || card.manual == false }, selected, togglePicture = {
+                if (task?.checking != true) {
+                    card.manual = !selected
+                    card.selected.value = !selected
+                    if (!selected && page?.kind == PageKind.PHONE) card.attached = false
+                    update()
+                }
+            }) {
+            if (task?.checking != true) {
+                card.attached = !chosen
+                card.textOff = chosen
+                card.consent = !chosen
+                if (page?.kind == PageKind.PHONE) {
+                    card.manual = false
+                    card.selected.value = false
+                }
+                update()
             }
         }
     }
 
     override fun withoutPage() {
         opening?.attached = false
+        opening?.consent = false
+        opening?.manual = false
+        opening?.selected?.value = false
         toGemini(false, without = true)
     }
 
-    override fun askGemini() { if ((asking as? Asking.Task)?.kept == false) toGemini(web = false) }
-    override fun searchWeb() { if ((asking as? Asking.Task)?.search == true) toGemini(web = true) }
+    override fun askGemini(shown: Asking.Task) { if (!shown.kept && still(shown)) toGemini(web = false) }
+    override fun searchWeb(shown: Asking.Task) { if (shown.search && still(shown)) toGemini(web = true) }
+
+    /** Two quick taps, on a chip and then on the button, can come before the card shows what the first one added. */
+    private fun still(shown: Asking.Task) = (asking as? Asking.Task)?.let { it.page == shown.page && it.picture == shown.picture && it.text == shown.text && !it.checking } == true
 
     private fun toGemini(web: Boolean, without: Boolean = false) {
         val now = asking as? Asking.Task ?: return
+        val picture = !without && now.picture
+        if (picture && opening?.picture?.value == null) return
         asking = now.copy(checking = true)
         run {
             val text = now.text.trim()
@@ -341,9 +380,14 @@ private class Asker(
             request = now(text).copy(web = web)
             if (!signedIn()) return@run trouble(text, Missing.SIGN_IN, "Sign in to Gemini first", "It answers questions like this one.", "Sign in")
             // Only from a card that said so. The others promise that Google gets the question alone.
-            val card = opening?.takeIf { !without && now.page != null && it.attached && it.page.value?.kind == PageKind.OPEN }
-            if (card != null) card.consent = true
-            withNotifications { Chat.ask(ctx, talk, text, web, opening = card); rest() }
+            val card = opening?.takeIf { !without && (picture || now.page && it.page.value?.kind == PageKind.OPEN) }
+            if (card != null) card.consent = card.attached
+            withNotifications {
+                Chat.ask(ctx, talk, text, web, opening = card, picture = picture, page = now.page)
+                // What comes after a question without the page is about that one.
+                if (card != null) card.sent(picture) else opening?.leave()
+                rest()
+            }
         }
     }
 

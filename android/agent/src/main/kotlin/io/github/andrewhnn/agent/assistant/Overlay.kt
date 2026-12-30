@@ -3,6 +3,7 @@ package io.github.andrewhnn.agent.assistant
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
 import android.os.SystemClock
@@ -32,7 +33,10 @@ import io.github.andrewhnn.agent.AskSheet
 import io.github.andrewhnn.agent.Behind
 import io.github.andrewhnn.agent.Front
 import io.github.andrewhnn.agent.chat.Chat
+import io.github.andrewhnn.agent.page.Page
 import io.github.andrewhnn.agent.page.Opening
+import io.github.andrewhnn.agent.page.Screenshots
+import io.github.andrewhnn.agent.page.useful
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -156,7 +160,8 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
 
     private var opening = Opening(0, 0, false)
     private val assist = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var fallback: AssistState? = null
+    private var fallback: Pair<Page?, Boolean>? = null
+    private var first = Int.MAX_VALUE
     private val received = mutableSetOf<Int>()
     private var expected = 0
     private var focused = false
@@ -164,6 +169,18 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
     private var blank = false
 
     private fun reads(current: Opening) = current === opening && !current.closed && AssistantService.screen(context) && !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
+    private val screenshots = Screenshots()
+
+    override fun onHandleScreenshot(screenshot: Bitmap?) {
+        val alone = screenshots.received()
+        val current = opening
+        if (!reads(current)) return
+        assist.launch {
+            val picture = withContext(Dispatchers.Default) { runCatching { screenshot?.takeIf { alone }?.useful() }.getOrNull() }
+            if (reads(current)) current.screenshot(picture)
+        }
+    }
 
     override fun onHandleAssist(state: AssistState) {
         val current = opening
@@ -173,13 +190,20 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
             val stale = withContext(Dispatchers.IO) { runCatching { state.stale(current.since) }.getOrNull() }
             if (stale == true || !reads(current)) return@launch
             val empty = stale == null
+            val result = withContext(Dispatchers.IO) { runCatching { state.read(context) }.getOrDefault(null to false) }
+            val dated = !empty && state.assistStructure?.acquisitionStartTime?.let { it > current.since } == true
+            if (!reads(current)) return@launch
             // An empty one has no time, so it can be for the last card and doesn't count.
             if (!empty) received += state.index
             expected = state.count
+            current.judge(state.index, state.count, result.first.takeIf { dated })
             if (focused) return@launch
             if (empty && state.isFocused) blank = true
-            if (!empty && state.index < (fallback?.index ?: Int.MAX_VALUE)) fallback = state
-            val front = if (state.isFocused && !empty) state else {
+            if (!empty && state.index < first) {
+                first = state.index
+                fallback = result
+            }
+            val front = if (state.isFocused && !empty) result else {
                 if (received.size < state.count) return@launch
                 // Leave an empty one from the app in front time to arrive.
                 delay(300)
@@ -188,8 +212,7 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
             }
             focused = true
             fallback = null
-            val result = withContext(Dispatchers.IO) { runCatching { front.read(context) }.getOrDefault(null to false) }
-            if (reads(current)) current.deliver(result.first, result.second)
+            current.deliver(front.first, front.second)
         }
     }
 
@@ -214,14 +237,22 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         if (live) lastClose = shown
         shown = SystemClock.uptimeMillis()
         received.clear()
+        first = Int.MAX_VALUE
         focused = false
         blank = false
-        runCatching { AssistantService.disabled(context, userDisabledShowContext) }
+        val disabled = runCatching { userDisabledShowContext }.getOrNull()
+        if (disabled != null) AssistantService.disabled(context, disabled)
         val on = AssistantService.screen(context)
         val blocked = AssistantService.blocked(context)
         opening = Opening(Chat.begin(), lastClose, on && !blocked)
+        // The side key asks for one even when Agent's own switch is off.
+        val asked = showFlags and SHOW_WITH_SCREENSHOT != 0 && (disabled == null || disabled and SHOW_WITH_SCREENSHOT == 0)
+        val requested = on && asked && disabled != null
+        screenshots.show(asked, shown, requested)
+        if (!requested) opening.screenshot(null)
         if (!on) opening.missing = "Turn on “Use what’s on the screen” in Agent’s Setup."
         else if (blocked) opening.missing = "Turn on “Use text from screen” in Android’s assistant settings."
+        else if (!requested) opening.missing = "This app didn’t give Agent any text. For a picture, turn on “Use screenshot” in Android’s assistant settings."
         Front.card = true
         // Someone else could be holding a locked phone.
         if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return close()
