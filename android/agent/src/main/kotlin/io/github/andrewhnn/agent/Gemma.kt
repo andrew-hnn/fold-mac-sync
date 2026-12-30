@@ -3,6 +3,7 @@ package io.github.andrewhnn.agent
 import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.system.Os
 import android.util.Log
 import com.google.ai.edge.litertlm.Backend
@@ -40,7 +41,9 @@ object Gemma {
     private fun npuFile(ctx: Context, small: Boolean) =
         File(ctx.getExternalFilesDir(null), "gemma-4-${if (small) "E2B" else "E4B"}-it_Qualcomm_SM8650.litertlm")
 
-    fun npuReady(ctx: Context) = npuFile(ctx, small = true).exists()
+    /** The file alone isn't enough: copied to another phone it would fail at every question. */
+    fun npuReady(ctx: Context) = fits(Build.SOC_MODEL) && npuFile(ctx, small = true).exists()
+    fun fits(chip: String) = chip.startsWith("SM8650", ignoreCase = true)
 
     /** The smaller E2B for any phone, on the GPU. It does Agent's own questions where there is no build for the NPU. */
     const val SMALL_FILE = "gemma-4-E2B-it.litertlm"
@@ -67,9 +70,9 @@ object Gemma {
     fun model(ctx: Context) = File(ctx.getExternalFilesDir(null), FILE)
     fun available(ctx: Context) = model(ctx).length() >= MIN_BYTES
 
-    /** Bytes so far while the model downloads, else null. */
-    fun downloaded(ctx: Context): Long? = part(model(ctx)).takeIf { it.exists() }?.length()
-    fun smallDownloaded(ctx: Context): Long? = part(small(ctx)).takeIf { it.exists() }?.length()
+    /** Bytes so far while the model downloads or waits for a network, else null. */
+    fun downloaded(ctx: Context): Long? = if (prefs(ctx).contains(BIG)) part(model(ctx)).length() else null
+    fun smallDownloaded(ctx: Context): Long? = if (prefs(ctx).contains(SMALL)) part(small(ctx)).length() else null
     private fun part(file: File) = File(file.path + ".part")
 
     fun status(ctx: Context): String {
@@ -86,7 +89,7 @@ object Gemma {
     fun download(ctx: Context) { if (!available(ctx)) fetch(ctx, model(ctx), URL, BIG) }
     fun downloadSmall(ctx: Context) { if (!ready(ctx)) fetch(ctx, small(ctx), SMALL_URL, SMALL) }
 
-    private fun fetch(ctx: Context, to: File, url: String, key: String) {
+    @Synchronized private fun fetch(ctx: Context, to: File, url: String, key: String) {
         val dm = ctx.getSystemService(DownloadManager::class.java)
         // A second tap must not leave two downloads writing to one file.
         prefs(ctx).getLong(key, -1).takeIf { it >= 0 }?.let { dm.remove(it) }
@@ -115,7 +118,8 @@ object Gemma {
             else if (part(to).length() >= bytes) DownloadManager.STATUS_SUCCESSFUL else DownloadManager.STATUS_FAILED
         }
         if (status == DownloadManager.STATUS_SUCCESSFUL) {
-            if (part(to).renameTo(to)) Log.i(TAG, "model ready: ${to.length()} bytes")
+            // Without its line Setup offers the download again.
+            if (part(to).renameTo(to)) Log.i(TAG, "model ready: ${to.length()} bytes") else Log.w(TAG, "${to.name} couldn't be put in place")
             prefs(ctx).edit().remove(key).apply()
         } else if (status == DownloadManager.STATUS_FAILED) {
             // Failed, or cancelled from its notification: Setup offers it again.

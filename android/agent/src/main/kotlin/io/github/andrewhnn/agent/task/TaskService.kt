@@ -237,7 +237,7 @@ class TaskService : Service() {
         var asked = fitting[0]
         try {
             if (fitting.none { it.connected }) throw SignInNeeded()
-            if (!Gemma.ready(this)) return "Reading what ${fitting[0].name} says needs Gemma, which isn't on this phone."
+            if (!Gemma.ready(this)) return "Reading what ${fitting[0].name} says needs Gemma, which isn't on this phone. Download it in Setup."
             var out: io.github.andrewhnn.agent.mcp.Service? = null
             for (service in fitting) {
                 if (!service.connected) { out = out ?: service; continue }
@@ -280,7 +280,7 @@ class TaskService : Service() {
         if (!Memory.wanted(this) && memory.size() == 0) return Recollect.OFF
         Work.update { it.copy(route = Route.FUNCTION) }
         step("Looking through what you saw")
-        val loaded = lazy { check(Gemma.ready(this)) { "Finding this in what you saw needs Gemma, which isn't on this phone. You can search under Memory." }; Gemma.openReady(this) }
+        val loaded = lazy { check(Gemma.ready(this)) { "Finding this in what you saw needs Gemma, which isn't on this phone. Download it in Setup, or search under Memory." }; Gemma.openReady(this) }
         try {
             return Recollect.answer(goal, LocalDateTime.now(), java.time.ZoneId.systemDefault(), { rules, situation, shape -> check(!stopped); Gemma.decide(loaded.value.engine, rules, situation, shape) }, memory::find, ::say)
         } finally { if (loaded.isInitialized()) loaded.value.engine.close() }
@@ -294,7 +294,7 @@ class TaskService : Service() {
         step("Reading your calendar")
         val now = LocalDateTime.now()
         val days = Agenda.days(goal, now.toLocalDate())
-        val loaded = lazy { check(Gemma.ready(this)) { "Finding one event needs Gemma, which isn't on this phone." }; Gemma.openReady(this) }
+        val loaded = lazy { check(Gemma.ready(this)) { "Finding one event needs Gemma, which isn't on this phone. Download it in Setup." }; Gemma.openReady(this) }
         try {
             return Agenda.answer(goal, Calendar.events(this, days), days, now) { rules, situation, shape -> Gemma.decide(loaded.value.engine, rules, situation, shape) }
         } finally { if (loaded.isInitialized()) loaded.value.engine.close() }
@@ -327,7 +327,7 @@ class TaskService : Service() {
     private suspend fun byMails(goal: String): String? {
         if (!mails(this, goal)) return null
         Phone.problem()?.let { return it }
-        val loaded = lazy { check(Gemma.ready(this)) { "Choosing among your mails needs Gemma, which isn't on this phone." }; Gemma.openReady(this) }
+        val loaded = lazy { check(Gemma.ready(this)) { "Choosing among your mails needs Gemma, which isn't on this phone. Download it in Setup." }; Gemma.openReady(this) }
         return inApp(label(Mails.APP), Mails.APP) { hands ->
             step("Looking through your mails")
             try {
