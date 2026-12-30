@@ -210,7 +210,7 @@ object Chat {
         // "Try again" after a question about the page is that question once more.
         if (opening != null && (opening.attached || opening.pictured) && !web && Refer.again(text))
             turns.lastOrNull { it.id != id }?.takeIf { (it.work == null || it.id in opening.history) && !Refer.again(it.asked) }
-                ?.let { return route(ctx, talk, it.asked, spoken, false, id, opening, true, onShown) }
+                ?.let { return route(ctx, talk, it.asked, spoken, it.web, id, opening, true, onShown) }
         val follow = opening?.pictured == true && (again || Refer.leans(text))
         if (opening != null && (opening.attached || follow || opening.manual == true || Pages.asks(text))) {
             val answered = turns.filter { it.answered }
@@ -221,12 +221,12 @@ object Chat {
             }
             fun sees() = opening.sees(text, follow, answered.isNotEmpty(), again)
             // Someone who put the picture in for a search wants it to go along. Without that a search is about the words.
-            val both = web && opening.manual == true && way(ctx, text, true) == Way.GEMINI
+            val both = web && (opening.manual == true || again && opening.pictured && opening.manual == null) && withContext(Dispatchers.IO) { way(ctx, text, true) } == Way.GEMINI
             if (!other && !web && (answered.isEmpty() || Pages.explicit(text))) opening.await(::sees)
             val page = opening.page.value
-            val picture = opening.picture.value != null && sees()
+            val picture = opening.picture.value != null && (if (web) both else sees())
             val kind = if (picture) Kind.OPEN else page?.kind
-            when (val route = Pages.route(text, kind, opening.attached, opening.consent, answered.isNotEmpty(), web && !(both && picture), other, picture)) {
+            when (val route = Pages.route(text, kind, opening.attached, opening.consent, answered.isNotEmpty(), web && !picture, other, picture)) {
                 Route.USUAL -> Unit
                 Route.MISSING, Route.PRIVATE -> {
                     val answer = if (page == null) opening.why() else "I don’t read this screen of ${page.label}. It’s private, or the app protects it."
