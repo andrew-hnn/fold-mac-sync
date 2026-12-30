@@ -60,9 +60,10 @@ class Page private constructor(val app: String, val label: String, val address: 
             val shown = if (browser) lines.firstNotNullOfOrNull { shown(it) }?.host else null
             // A heading can stand in for the title, and only the window's own title may say "Incognito".
             val titles = windows + title
+            val parts = titles.flatMap { it.split(Regex(" [-–—|·] ")) }
             // The strictest site decides for all the text.
             val hosts = sites.map { (uri(it)?.host ?: it).lowercase().trimEnd('.') } + host + shown.orEmpty().lowercase().trimEnd('.')
-            if (secret || Private.app(app, label) || hosts.any { Private.app("", it) || money.containsMatchIn(it) } || lines.any { balance.matches(plain(it)) } || Private.picture(listOf(address, title) + lines) || Private.picture(windows) || titles.any { login.containsMatchIn(plain(it)) } ||
+            if (secret || Private.app(app, label) || hosts.any { Private.app("", it) || money.containsMatchIn(it) } || (lines + parts).any { balance.matches(plain(it).trim()) } || Private.picture(listOf(address, title) + lines) || Private.picture(windows) || titles.any { login.containsMatchIn(plain(it)) } ||
                 // Most sites have a "Sign in" button. A page to sign in or enter a code has little else.
                 lines.size <= SHORT && lines.any { Guard.check(it, true) } || lines.any { if (account) login.containsMatchIn(plain(it)) else lines.size <= SHORT && login.matches(plain(it)) })
                 return Page("", label, "", "", emptyList(), Kind.PRIVATE, false)
@@ -71,7 +72,7 @@ class Page private constructor(val app: String, val label: String, val address: 
                 hosts.any { personalSite.containsMatchIn(it) } || folder(uri) ||
                 // Android can give the domain alone while the address bar shows the rest.
                 web && lines.any { folder(shown(it), hosts) } ||
-                web && (lines + titles.flatMap { it.split(Regex(" [-–—|·] ")) }).any { mailbox.matches(plain(it).trim()) }
+                web && (lines + parts).any { mailbox.matches(plain(it).trim()) }
             val clean = Private.clean(lines).filter { it.isNotBlank() }
             if (!inspect && clean.isEmpty()) return null
             return Page(app, label, address, title.takeUnless { Private.has(it) || '/' in it && ' ' !in it }.orEmpty(), clean, if (phone || web && host.isEmpty()) Kind.PHONE else Kind.OPEN, web,

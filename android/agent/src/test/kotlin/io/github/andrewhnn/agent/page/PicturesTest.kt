@@ -135,7 +135,7 @@ class PicturesTest {
     @Test fun titlesOfAllWindows() {
         fun read(vararg windows: String) = Page.read("com.android.chrome", "Chrome", listOf("example.org", "A long article"), "https://example.org", "Gardens in spring", browser = true, inspect = true, windows = windows.toList())!!
         assertTrue(read("com.android.chrome/Main", "Gardens in spring").picture)
-        for (private in listOf("Incognito tab", "Sign in")) for (page in listOf(read(private), read("Chrome", private))) {
+        for (private in listOf("Incognito tab", "Sign in", "Available balance", "Account balance - Chrome")) for (page in listOf(read(private), read("Chrome", private))) {
             assertEquals(private, Kind.PRIVATE, page.kind)
             assertFalse(private, page.picture)
         }

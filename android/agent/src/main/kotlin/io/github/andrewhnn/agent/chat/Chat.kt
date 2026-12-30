@@ -234,6 +234,7 @@ object Chat {
                 Route.PHONE -> {
                     opening.attached = true
                     local(ctx, opening, text, id, turns)
+                    opening.leave()
                     return null
                 }
                 Route.CONFIRM, Route.GEMINI -> {
@@ -244,6 +245,8 @@ object Chat {
                     opening.choose(picture)
                     if (route == Route.CONFIRM) return Request(text, ready = true, page = true)
                     ask(ctx, talk, text, web || Web.needs(text) || Web.goesOn(text, answered.lastOrNull()), id, opening)
+                    // Only a tap sends a picture, so this one was about the text.
+                    opening.leave()
                     return null
                 }
             }
