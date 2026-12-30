@@ -100,6 +100,8 @@ class PicturesTest {
             assertFalse(address, page(address).picture)
         assertTrue(page("https://example.org/photos/[1]").picture)
         assertEquals("one that the address bar shows", Kind.PRIVATE, Page.read("com.android.chrome", "Chrome", listOf("chase.com/accounts/[123]", "Welcome back"), "https://frame.example.net", browser = true)!!.kind)
+        for (site in listOf("chase%2Ecom", "https://www.chase.com:443/[1]", "chase.com."))
+            assertEquals("a site inside the page", Kind.PRIVATE, Page.read("com.android.chrome", "Chrome", listOf("Welcome back"), "https://example.org", browser = true, sites = setOf(site))!!.kind)
         assertEquals("with its dot escaped", Kind.PRIVATE, Page.read("com.android.chrome", "Chrome", listOf("https://chase%2Ecom/accounts", "Welcome back"), "https://frame.example.net", browser = true)!!.kind)
     }
 

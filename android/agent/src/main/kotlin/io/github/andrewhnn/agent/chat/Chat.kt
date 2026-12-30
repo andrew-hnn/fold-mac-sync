@@ -227,7 +227,7 @@ object Chat {
             when (val route = Pages.route(text, kind, opening.attached, opening.consent, answered.isNotEmpty(), web, other, picture)) {
                 Route.USUAL -> Unit
                 Route.MISSING, Route.PRIVATE -> {
-                    val answer = if (page == null) opening.why() else "I don’t read pages of ${page.label}."
+                    val answer = if (page == null) opening.why() else "I don’t read this screen of ${page.label}. It’s private, or the app protects it."
                     did(ctx, talk, text, Work(text, outcome = Outcome.Answer(answer)), id)
                     return null
                 }

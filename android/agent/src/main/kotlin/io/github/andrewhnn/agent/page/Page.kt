@@ -59,7 +59,7 @@ class Page private constructor(val app: String, val label: String, val address: 
             // Android can give no address, or the one of a site inside the page. The address bar still tells a bank.
             val shown = if (browser) lines.firstNotNullOfOrNull { shown(it) }?.host else null
             // The strictest site decides for all the text.
-            val hosts = sites.map { it.substringAfter("://").substringBefore('/').substringBefore(':').lowercase().trimEnd('.') } + host + shown.orEmpty().lowercase().trimEnd('.')
+            val hosts = sites.map { (uri(it)?.host ?: it).lowercase().trimEnd('.') } + host + shown.orEmpty().lowercase().trimEnd('.')
             if (secret || Private.app(app, label) || hosts.any { Private.app("", it) || money.containsMatchIn(it) } || lines.any { balance.matches(plain(it)) } || Private.picture(listOf(address, title) + lines) || login.containsMatchIn(plain(title)) ||
                 // Most sites have a "Sign in" button. A page to sign in or enter a code has little else.
                 lines.size <= SHORT && lines.any { Guard.check(it, true) } || lines.any { if (account) login.containsMatchIn(plain(it)) else lines.size <= SHORT && login.matches(plain(it)) })
