@@ -9,8 +9,10 @@ import io.github.andrewhnn.agent.Actions
 import io.github.andrewhnn.agent.Agy
 import io.github.andrewhnn.agent.AgyService
 import io.github.andrewhnn.agent.page.Opening
+import io.github.andrewhnn.agent.page.Kind
 import io.github.andrewhnn.agent.page.Pages
 import io.github.andrewhnn.agent.page.Route
+import io.github.andrewhnn.agent.page.parts
 import io.github.andrewhnn.agent.Calendar
 import io.github.andrewhnn.agent.Command
 import io.github.andrewhnn.agent.Commands
@@ -199,33 +201,42 @@ object Chat {
         add(ctx, talk, Turn(id, text, web = web, trouble = why, done = true))
     }
 
-    private suspend fun route(ctx: Context, talk: Long, text: String, spoken: Boolean, web: Boolean, id: Long, opening: Opening?, onShown: () -> Unit): Request? {
+    private suspend fun route(ctx: Context, talk: Long, text: String, spoken: Boolean, web: Boolean, id: Long, opening: Opening?, again: Boolean = false, onShown: () -> Unit): Request? {
         val turns = withContext(Dispatchers.IO) { turns(ctx, talk) }
         val command = if (web) null else withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }
+        // What comes after it is about that, not about the picture.
+        if (command != null) opening?.leave()
         if (command != null) return if (!spoken && simple(ctx, talk, text, text, command, id)) null else Request(text)
         // "Try again" after a question about the page is that question once more.
-        if (opening != null && opening.attached && !web && Refer.again(text))
+        if (opening != null && (opening.attached || opening.pictured) && !web && Refer.again(text))
             turns.lastOrNull { it.id != id }?.takeIf { (it.work == null || it.id in opening.history) && !Refer.again(it.asked) }
-                ?.let { return route(ctx, talk, it.asked, spoken, false, id, opening, onShown) }
-        if (opening != null && (opening.attached || Pages.asks(text))) {
+                ?.let { return route(ctx, talk, it.asked, spoken, it.web, id, opening, true, onShown) }
+        val follow = opening?.pictured == true && (again || Refer.leans(text))
+        if (opening != null && (opening.attached || follow || opening.manual == true || Pages.asks(text))) {
             val answered = turns.filter { it.answered }
             val other = withContext(Dispatchers.IO) {
                 val message = Pages.message(text) && !Watch.asked(text) && !Plan.saysRide(text) && !TaskService.calendar(ctx, text) && !TaskService.memory(ctx, text)
                 !web && (way(ctx, text, false) != Way.GEMINI && !message ||
                     Refer.code(text, answered, { TaskService.own(ctx, it) }, { TaskService.calendar(ctx, it) }, { way(ctx, it, false) != Way.GEMINI }) != null)
             }
-            if (!other && !web && (answered.isEmpty() || Pages.explicit(text))) opening.await()
+            fun sees() = opening.sees(text, follow, answered.isNotEmpty(), again)
+            // Someone who put the picture in for a search wants it to go along. Without that a search is about the words.
+            val both = web && (opening.manual == true || again && opening.pictured && opening.manual == null) && withContext(Dispatchers.IO) { way(ctx, text, true) } == Way.GEMINI
+            if (!other && !web && (answered.isEmpty() || Pages.explicit(text))) opening.await(::sees)
             val page = opening.page.value
-            when (Pages.route(text, page?.kind, opening.attached, opening.consent, answered.isNotEmpty(), web, other)) {
+            val picture = opening.picture.value != null && (if (web) both else sees())
+            val kind = if (picture) Kind.OPEN else page?.kind
+            when (val route = Pages.route(text, kind, opening.attached, opening.consent, answered.isNotEmpty(), web && !picture, other, picture)) {
                 Route.USUAL -> Unit
                 Route.MISSING, Route.PRIVATE -> {
-                    val answer = if (page == null) opening.missing else "I don’t read pages of ${page.label}."
+                    val answer = if (page == null) opening.why() else "I don’t read this screen of ${page.label}. It’s private, or the app protects it."
                     did(ctx, talk, text, Work(text, outcome = Outcome.Answer(answer)), id)
                     return null
                 }
                 Route.PHONE -> {
                     opening.attached = true
                     local(ctx, opening, text, id, turns)
+                    opening.leave()
                     return null
                 }
                 Route.CONFIRM, Route.GEMINI -> {
@@ -233,13 +244,17 @@ object Chat {
                         did(ctx, talk, text, Work(text, local = true, outcome = Outcome.Failed(KEPT)), id)
                         return null
                     }
-                    opening.attached = true
-                    if (!opening.consent) return Request(text, ready = true, page = true)
+                    opening.choose(picture)
+                    if (route == Route.CONFIRM) return Request(text, ready = true, page = true, web = web)
                     ask(ctx, talk, text, web || Web.needs(text) || Web.goesOn(text, answered.lastOrNull()), id, opening)
+                    // Only a tap sends a picture, so this one was about the text.
+                    opening.leave()
                     return null
                 }
             }
         }
+        // What comes next is about this answer, not about the picture.
+        opening?.leave()
         val request = try { coroutineScope {
             reading[id] = coroutineContext.job
             understand(ctx, text, turns, web) { add(ctx, talk, Turn(id, text, web = web, reading = true)); onShown() }.let { if (spoken) it.aloud() else it }
@@ -328,15 +343,28 @@ object Chat {
     }
 
     // The service looks up the opening by turn id. Closing it drops the page even if the service hasn't started.
-    private val pages = ConcurrentHashMap<Long, Opening>()
+    private class Attachment(val opening: Opening, val text: Boolean, val picture: Boolean)
+    private val pages = ConcurrentHashMap<Long, Attachment>()
+    fun usingPicture(id: Long) = pages[id]?.picture == true
+    /** What Gemini gets of the picture, or null once the card has closed. */
+    fun picture(id: Long): List<ByteArray>? {
+        val opening = pages[id]?.takeIf { it.picture }?.opening ?: return null
+        opening.parts?.let { return it }
+        opening.keep(opening.picture.value?.parts() ?: return null)
+        return opening.parts
+    }
     private val held = mutableMapOf<String, Long>()
     private val cleaning = Mutex()
     /** The page question that may take back its note, because no earlier page still waits for its copy. Another one can still hear from agy after it has ended. */
     private var noting: Long? = null
 
-    fun page(id: Long) = pages[id]?.page?.value
+    fun page(id: Long) = pages[id]?.takeIf { it.text }?.opening?.page?.value
     fun usingPage(id: Long) = pages.containsKey(id)
     @Synchronized fun marked(id: String?) = id != null && talks?.clean?.contains(id) == true
+    /** The conversations that have the page's text. One that got only a picture doesn't, and they all go with their card. */
+    private val texts = ConcurrentHashMap.newKeySet<String>()
+    fun told(id: String?) = id != null && id in texts
+    fun tell(id: String?) { if (id != null) texts += id }
 
     /** Notes on disk that a page is about to go to agy, so that its copy also goes when Agent is killed meanwhile. Null when that can't be written: then the page must not go. What it returns takes the note back, for when agy didn't even start. */
     @Synchronized fun note(ctx: Context, turn: Long, conversation: String?): (() -> Unit)? {
@@ -345,7 +373,7 @@ object Chat {
         set(old.swept(there).noted(there, conversation))
         if (!save(ctx)) { set(old); return null }
         noting = turn.takeIf { old.before == null }
-        val opening = pages[turn]
+        val opening = pages[turn]?.opening
         if (conversation != null && opening != null && !opening.closed) held[conversation] = opening.talk
         return { synchronized(this) {
             set(talks!!.unsent(old, conversation))
@@ -364,7 +392,7 @@ object Chat {
     @Synchronized fun mark(ctx: Context, turn: Long, id: String) {
         val late = turn != noting
         if (id in held && talks?.before?.let { late && id in it } != false) return
-        val opening = pages[turn]
+        val opening = pages[turn]?.opening
         if (opening != null) held[id] = opening.talk
         set(talks!!.known(id, late))
         // When this fails, the note from before the question is still on disk.
@@ -402,8 +430,9 @@ object Chat {
     }
 
     /** Gives a question to Gemini, which knows its own earlier answers in this chat and nothing else of it. With [web] it has to search first. */
-    fun ask(ctx: Context, talk: Long, text: String, web: Boolean, id: Long = fresh(), opening: Opening? = null) {
+    fun ask(ctx: Context, talk: Long, text: String, web: Boolean, id: Long = fresh(), opening: Opening? = null, picture: Boolean = false, page: Boolean = true) {
         val app = ctx.applicationContext
+        val attachment = opening?.let { Attachment(it, page, picture) }
         scope.launch {
             val talks = withContext(Dispatchers.IO) { load(app) }
             // It answers one question at a time, also when they are in two chats. Its own turn can be there already, from when the follow-up was read.
@@ -415,7 +444,7 @@ object Chat {
             // The user can have stopped or removed it meanwhile.
             if (all.value?.with(id)?.turns?.none { it.id == id && !it.done } != false) return@launch
             val conversation = all.value?.resume(talk, opening != null)
-            if (opening != null) pages[id] = opening
+            if (attachment != null) pages[id] = attachment
             AgyService.ask(app, id, text, conversation, web)
         }
     }
@@ -437,7 +466,7 @@ This conversation started on ${Plan.now(LocalDateTime.now())}."""
         synchronized(this) {
             load(ctx)
             // The user may have removed it meanwhile.
-            val opening = pages.remove(id)
+            val opening = pages.remove(id)?.opening
             val failed = opening != null && (trouble != null || text == null)
             val lost = text == null && trouble.orEmpty().contains("conversation", ignoreCase = true)
             if (opening != null && opening.closed) held.entries.removeAll { it.value == opening.talk }

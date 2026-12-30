@@ -1,6 +1,9 @@
 package io.github.andrewhnn.agent.ui
 
+import android.graphics.Bitmap
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,13 +27,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -40,8 +50,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.andrewhnn.agent.chat.Turn
+import io.github.andrewhnn.agent.page.Viewed
 import io.github.andrewhnn.agent.task.Purpose
 import io.github.andrewhnn.agent.task.Work
+import kotlinx.coroutines.launch
 
 /** Where a spoken or typed request stands, before it becomes a task. */
 sealed interface Asking {
@@ -51,7 +63,7 @@ sealed interface Asking {
     /** More than a simple command. [app] is the app it names, or null. [first] is true until a first task was given to Gemini. [here] is true when it stays on the phone, [local] when Gemma tries it there first, [calendar] when the answer is in the calendar, [photos] when it is in Google Photos, [memory] when it was on the screen, and [service] names the services that are asked. [choices] are the apps that can do it alike, when it names none. [simple] is true for a command that Agent does at once after the tap, and [kept] when it goes back to something that Gemini doesn't get. [search] is true when the web can be searched for it instead, [web] when that fits best, and [picked] when the user wanted that. */
     data class Task(val text: String, val app: String?, val watch: Boolean = false, val first: Boolean = false, val here: Boolean = false, val local: Boolean = false, val calendar: Boolean = false, val photos: Boolean = false, val checking: Boolean = false,
         val choices: Pair<Purpose, List<String>>? = null, val service: String? = null, val finder: Boolean = false, val memory: Boolean = false,
-        val simple: Boolean = false, val kept: Boolean = false, val search: Boolean = false, val web: Boolean = false, val picked: Boolean = false, val page: String? = null) : Asking
+        val simple: Boolean = false, val kept: Boolean = false, val search: Boolean = false, val web: Boolean = false, val picked: Boolean = false, val page: Boolean = false, val picture: Boolean = false) : Asking
     /** Nothing is being asked. The chat above it shows what came of the last request, and the user can ask on. */
     data object Ready : Asking
     /** Something is missing. [fix] is the button that helps, and [text] can be corrected. */
@@ -82,9 +94,10 @@ interface AskActions {
     fun start()
     /** One of [Asking.Task.choices]. */
     fun choose(app: String)
-    fun askGemini()
+    /** [shown] is what the card said when it was tapped. */
+    fun askGemini(shown: Asking.Task)
     /** Gives it to Gemini as a web search. */
-    fun searchWeb()
+    fun searchWeb(shown: Asking.Task)
     fun fix(kind: Missing)
 }
 
@@ -125,8 +138,8 @@ fun ChatCard(turns: List<Turn>, now: Work, asking: Asking, on: AskActions, turn:
 
 /** What the card says. It scrolls when there is little room, as over the keyboard, so that the buttons below it stay on the screen. */
 @Composable
-private fun ColumnScope.Told(content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), Arrangement.spacedBy(20.dp), content = content)
+private fun ColumnScope.Told(scroll: ScrollState = rememberScrollState(), content: @Composable ColumnScope.() -> Unit) =
+    Column(Modifier.weight(1f, fill = false).verticalScroll(scroll), Arrangement.spacedBy(20.dp), content = content)
 
 @Composable
 private fun ColumnScope.Asked(asking: Asking, on: AskActions) {
@@ -150,11 +163,22 @@ private fun ColumnScope.Asked(asking: Asking, on: AskActions) {
         }
         is Asking.Task -> {
             val choices = asking.choices
-            Told {
-                on.PageChip()
+            val scroll = rememberScrollState()
+            val scope = rememberCoroutineScope()
+            // With little room the picture can reach below the edge. It only goes once the user could see all of it.
+            var seen by remember(asking.picture) { mutableStateOf(!asking.picture) }
+            val viewed = remember(asking.picture) { Viewed() }
+            var end by remember { mutableIntStateOf(0) }
+            Told(scroll) {
+                Box(Modifier.onGloballyPositioned {
+                    end = it.size.height
+                    val shown = it.boundsInWindow()
+                    val top = it.positionInWindow().y
+                    if (viewed.show(shown.top - top, shown.bottom - top, end)) seen = true
+                }) { on.PageChip() }
                 Said(asking.text, on::edit)
                 when {
-                    asking.page != null -> Words("The page of ${asking.page} goes along to Gemini. Google gets this question and the text of the page.", color = look.soft)
+                    asking.page || asking.picture -> Unit
                     choices != null -> {
                         Group(choices.first.question) { for (app in choices.second) Line(app, back = look.glass, onClick = { if (!asking.checking) on.choose(app) }) { Icon(Icons.Next, null, Modifier.size(18.dp), tint = look.soft) } }
                         Words(if (asking.here) "What the app shows stays on this phone." else if (asking.local) "I work in it on this phone first. Only if Gemini has to take over, Google gets the text on the app’s screens and your About you." else "Gemini works in it. Google gets the text on the app’s screens and your About you.", color = look.soft)
@@ -184,17 +208,19 @@ private fun ColumnScope.Asked(asking: Asking, on: AskActions) {
             // Neither the phone nor an app does it.
             val general = choices == null && asking.app == null && !asking.simple && !asking.calendar && !asking.memory && asking.service == null
             val ready = !asking.checking && asking.text.isNotBlank()
+            val sends = ready && seen
             // The other way stands above the one that fits best.
             val searches = asking.search && (asking.picked || general && asking.web)
             if (asking.search && !general) Words("A web search gets the words above, and nothing from your phone.", Type.small, look.soft)
-            if (asking.page != null) Pill("Ask without the page", on::withoutPage, Modifier.fillMaxWidth(), Kind.SOFT, ready)
-            if (searches) { if (general) Pill("Ask without a search", on::askGemini, Modifier.fillMaxWidth(), Kind.SOFT, ready) else if (choices == null) Pill("Start on this phone", on::start, Modifier.fillMaxWidth(), Kind.SOFT, ready) }
-            else if (asking.search) Pill(if (general) "Search the web" else "Search the web instead", on::searchWeb, Modifier.fillMaxWidth(), Kind.SOFT, ready)
+            if (asking.page || asking.picture) Pill(if (asking.picture) "Ask with just the question" else "Ask without the page", on::withoutPage, Modifier.fillMaxWidth(), Kind.SOFT, ready)
+            if (searches) { if (general) Pill("Ask without a search", { on.askGemini(asking) }, Modifier.fillMaxWidth(), Kind.SOFT, sends) else if (choices == null) Pill("Start on this phone", on::start, Modifier.fillMaxWidth(), Kind.SOFT, ready) }
+            else if (asking.search) Pill(if (general) "Search the web" else "Search the web instead", { on.searchWeb(asking) }, Modifier.fillMaxWidth(), Kind.SOFT, sends)
             Buttons {
                 Pill("Cancel", on::close, Modifier.weight(1f), Kind.PAGE)
                 // A tap on an app starts it.
-                if (searches) Pill("Search the web", on::searchWeb, Modifier.weight(1f), enabled = ready)
-                else if (choices != null) {} else if (general) Pill("Ask Gemini", on::askGemini, Modifier.weight(1f), enabled = ready && !asking.kept)
+                if (!seen) Pill("See the picture", { scope.launch { scroll.animateScrollTo(minOf(viewed.to.toInt(), end - scroll.viewportSize).coerceAtLeast(0)) } }, Modifier.weight(1f))
+                else if (searches) Pill("Search the web", { on.searchWeb(asking) }, Modifier.weight(1f), enabled = ready)
+                else if (choices != null) {} else if (general) Pill("Ask Gemini", { on.askGemini(asking) }, Modifier.weight(1f), enabled = ready && !asking.kept)
                 else Pill(if (asking.checking) "Checking…" else "Start", on::start, Modifier.weight(1f), enabled = !asking.checking)
             }
         }
@@ -227,11 +253,22 @@ private fun Said(text: String, onText: (String) -> Unit) {
 }
 
 @Composable
-fun PageChip(label: String, web: Boolean, phone: Boolean, chosen: Boolean, tap: () -> Unit) {
+fun PageChip(label: String?, web: Boolean, phone: Boolean, chosen: Boolean, image: Bitmap?, selected: Boolean, togglePicture: () -> Unit, tap: () -> Unit) {
     val what = if (web) "page" else "screen"
-    val description = if (chosen) "Leave this page out" else "$label · Ask about this $what"
     Column {
-        Pill("$label · Ask about this $what" + if (chosen) "  ×" else "", tap, Modifier.semantics { contentDescription = description }, if (chosen) Kind.MAIN else Kind.SOFT)
-        Words(if (phone) "It stays on this phone." else if (chosen) "Google gets the page with your question." else "Tap to include the text of this page for Gemini.", Type.small)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (label != null && !(phone && selected)) {
+                val description = if (chosen) "Leave this page out" else "$label · Ask about this $what"
+                Pill((if (image == null) "$label · Ask about this $what" else "Page text") + if (chosen) "  ×" else "",
+                    tap, Modifier.semantics { contentDescription = description }, if (chosen) Kind.MAIN else Kind.SOFT)
+            }
+            if (image != null) Pill(if (selected) "Picture  ×" else "Picture", togglePicture, kind = if (selected) Kind.MAIN else Kind.SOFT)
+        }
+        if (image != null && selected) {
+            Words(if (chosen) "Google gets your question, the page text and this picture." else "Google gets your question and this picture.", Type.small)
+            Image(image.asImageBitmap(), "Picture of your screen", Modifier.fillMaxWidth().heightIn(max = 220.dp))
+        } else if (label != null) {
+            Words(if (phone) "The text stays on this phone." else if (chosen) "Google gets the page with your question." else "Tap to include the text of this page for Gemini.", Type.small)
+        }
     }
 }

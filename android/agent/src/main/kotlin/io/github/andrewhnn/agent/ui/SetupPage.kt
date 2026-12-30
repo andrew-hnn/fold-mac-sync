@@ -227,7 +227,7 @@ fun SetupPartPage(part: SetupPart, setup: Setup, on: SetupActions, onBack: () ->
                 }
                 SetupPart.KEY -> Group {
                     Line("Assistant app", "Hold the side key to talk to Agent, over any app. It takes Gemini’s place there.") { State(setup.assistant, "On", "Choose", on::assistant) }
-                    Line("Use what’s on the screen", "Agent reads text to answer questions only when you call it up, and Google gets the page only when you say yes.") { Toggle(setup.screenText, on::screenText) }
+                    Line("Use what’s on the screen", "When you call up Agent, it can read the page. After a tap, Google can get the text and a picture of the screen. For pictures, turn on “Use screenshot” in Android’s assistant settings.") { Toggle(setup.screenText, on::screenText) }
                     if (setup.blockedText) Line("Use text from screen", "Android has this turned off.") { State(false, "On", "Settings", on::assistant) }
                     Line("“Okay Agent”", if (setup.assistant) "Or “Hello Agent”. Listens while the phone is unlocked, with the green microphone dot, and uses some battery." else "Choose Agent as the assistant app first") {
                         if (setup.assistant) Toggle(setup.wake, on::wake)

@@ -145,13 +145,24 @@ object Agy {
 
     private fun deny(ctx: Context) = rule(ctx) { put("deny", JSONArray(DENIED)) }
 
-    private fun <T> offering(ctx: Context, url: String, token: String, block: () -> T): T {
+    internal fun <T> offering(ctx: Context, url: String, token: String, block: () -> T): T {
         val gemini = File(home(ctx), ".gemini")
         val servers = File(gemini, "config/mcp_config.json").apply { parentFile?.mkdirs() }
-        servers.writeText(JSONObject().put("mcpServers", JSONObject().put("phone", JSONObject().put("serverUrl", url)
-            .put("headers", JSONObject().put("Authorization", "Bearer $token")).put("timeoutSeconds", 60))).toString())
-        rule(ctx) { put("allow", JSONArray().put("mcp(phone/*)")) }
-        return try { block() } finally { servers.delete() }
+        var allow: Any? = null
+        var changed = false
+        try {
+            servers.writeText(JSONObject().put("mcpServers", JSONObject().put("phone", JSONObject().put("serverUrl", url)
+                .put("headers", JSONObject().put("Authorization", "Bearer $token")).put("timeoutSeconds", 60))).toString())
+            rule(ctx) {
+                allow = opt("allow")
+                changed = true
+                put("allow", JSONArray().put("mcp(phone/*)"))
+            }
+            return block()
+        } finally {
+            servers.delete()
+            if (changed) rule(ctx) { put("allow", allow) }
+        }
     }
 
     private fun builder(ctx: Context, command: List<String>): ProcessBuilder {
