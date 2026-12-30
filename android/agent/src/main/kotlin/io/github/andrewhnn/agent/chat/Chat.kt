@@ -144,9 +144,9 @@ object Chat {
         if (last == null && Refer.further(text, turns) { it.local || TaskService.own(ctx, it.goal) }) return@withContext alone.copy(phone = true)
         if (!leans && !near || last == null && !whole(text)) return@withContext alone
         val unread = if (last == null) alone else alone.copy(phone = true)
-        if (busy() || !Gemma.npuReady(ctx)) return@withContext unread
+        if (busy() || !Gemma.ready(ctx)) return@withContext unread
         onRead()
-        val answer = try { gemma.withLock { if (busy()) return@withContext unread; Gemma.openNpu(ctx, small = true).engine.use { engine -> ensureActive(); Gemma.decide(engine, Refer.RULES, Refer.situation(text, turns, Plan.now()), Refer.SHAPE) } } }
+        val answer = try { gemma.withLock { if (busy()) return@withContext unread; Gemma.openReady(ctx).engine.use { engine -> ensureActive(); Gemma.decide(engine, Refer.RULES, Refer.situation(text, turns, Plan.now()), Refer.SHAPE) } } }
             catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("AgentProbe", "The follow-up couldn't be read", e); return@withContext unread }
         ensureActive()
         if (Plan.json(answer)?.optString("request").isNullOrBlank()) return@withContext unread
@@ -302,9 +302,9 @@ object Chat {
 
     /** Whether nothing is missing for a question of Agent's own. What is missing for the memory of the screen, the answer says. A service only needs Gemma. Photos and mails are looked for in their apps. */
     private fun ready(ctx: Context, goal: String) = if (TaskService.memory(ctx, goal)) true
-        else if (TaskService.services(ctx, goal).isNotEmpty()) Gemma.npuReady(ctx)
+        else if (TaskService.services(ctx, goal).isNotEmpty()) Gemma.ready(ctx)
         else if (TaskService.calendar(ctx, goal)) Calendar.allowed(ctx)
-        else Phone.problem() == null && (TaskService.photos(ctx, goal) || Gemma.npuReady(ctx))
+        else Phone.problem() == null && (TaskService.photos(ctx, goal) || Gemma.ready(ctx))
 
     /** Keep the engine under the same lock as a follow-up. Only the answer goes in the chat. */
     private fun local(ctx: Context, opening: Opening, text: String, id: Long, turns: List<Turn>) {
@@ -318,11 +318,11 @@ object Chat {
                 val answer = withContext(Dispatchers.IO) {
                     gemma.withLock {
                         if (busy()) return@withLock "Gemma is busy on this phone. Try again when the task ends."
-                        if (!Gemma.npuReady(app)) return@withLock "Download Gemma in Setup to ask about this page on your phone."
+                        if (!Gemma.ready(app)) return@withLock "Download Gemma in Setup to ask about this page on your phone."
                         val earlier = prior.map { "User: ${it.asked}\nAnswer: ${it.work?.outcome?.text}" }
                         val part = opening.page.value?.phone(text, earlier.joinToString("\n")) ?: return@withLock "The page has closed."
                         if (part.empty) return@withLock "The first line is too long to read on this phone."
-                        Gemma.openNpu(app, small = true).engine.use {
+                        Gemma.openReady(app).engine.use {
                             ensureActive()
                             part.answer(Gemma.answer(it, emptyList(), part.prompt).ifBlank { "Gemma gave no answer." })
                         }

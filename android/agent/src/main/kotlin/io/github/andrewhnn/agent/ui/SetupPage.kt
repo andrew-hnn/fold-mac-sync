@@ -57,6 +57,9 @@ data class Setup(
     val geminiBusy: Boolean = false,
     val model: Boolean = false,
     val modelNews: String = "",
+    /** The small model that Agent's own questions need. Null where the build for the NPU does them. */
+    val small: Boolean? = null,
+    val smallNews: String = "",
     val assistant: Boolean = false,
     val screenText: Boolean = true, val blockedText: Boolean = false,
     val wake: Boolean = false,
@@ -83,6 +86,7 @@ interface SetupActions {
     fun hidden(on: Boolean)
     fun gemini()
     fun model()
+    fun small()
     fun assistant()
     fun screenText(on: Boolean) {}
     fun wake(on: Boolean)
@@ -240,7 +244,10 @@ fun SetupPartPage(part: SetupPart, setup: Setup, on: SetupActions, onBack: () ->
                         }
                     }
                     Group {
-                        Line("Gemma on this phone", setup.modelNews.ifEmpty { "3.5 GB. For recaps, and for watching an app without Gemini." }) { State(setup.model.takeIf { setup.modelNews.isEmpty() }, "Ready", "Download", on::model) }
+                        setup.small?.let { small ->
+                            Line("Gemma for your questions", setup.smallNews.ifEmpty { "2.6 GB. Reads your mails, events and pages on this phone." }) { State(small.takeIf { setup.smallNews.isEmpty() }, "Ready", "Download", on::small) }
+                        }
+                        Line(if (setup.small == null) "Gemma on this phone" else "Gemma for recaps", setup.modelNews.ifEmpty { "3.5 GB. For recaps, and for watching an app without Gemini." }) { State(setup.model.takeIf { setup.modelNews.isEmpty() }, "Ready", "Download", on::model) }
                         var sure by remember { mutableStateOf(false) }
                         if (setup.history) Line(if (sure) "Clear all chats?" else "Chats", if (sure) "This can’t be undone" else "Kept on this phone only. Clearing it also forgets the ways through apps that Agent learned.") {
                             if (sure) Pill("Keep", { sure = false }, kind = Kind.PLAIN)

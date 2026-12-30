@@ -51,7 +51,7 @@ object Profile {
     /** The lines that fit a kind of task, for Gemini. Without Gemma no line is ever sorted, and then all of them count. */
     fun fitting(ctx: Context, kind: Plan.Kind): List<String> {
         val known = known(ctx)
-        return lines(ctx).filter { line -> !Gemma.npuReady(ctx) || known.getString(line, null)?.let { About.parse(line, it) }?.let { kind in it.type.kinds } == true }
+        return lines(ctx).filter { line -> !Gemma.ready(ctx) || known.getString(line, null)?.let { About.parse(line, it) }?.let { kind in it.type.kinds } == true }
     }
 
     /** Before a number: how often a line couldn't be sorted. */
