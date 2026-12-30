@@ -350,8 +350,11 @@ private class Asker(
         toGemini(false, without = true)
     }
 
-    override fun askGemini() { if ((asking as? Asking.Task)?.kept == false) toGemini(web = false) }
-    override fun searchWeb() { if ((asking as? Asking.Task)?.search == true) toGemini(web = true) }
+    override fun askGemini(shown: Asking.Task) { if (!shown.kept && still(shown)) toGemini(web = false) }
+    override fun searchWeb(shown: Asking.Task) { if (shown.search && still(shown)) toGemini(web = true) }
+
+    /** Two quick taps, on a chip and then on the button, can come before the card shows what the first one added. */
+    private fun still(shown: Asking.Task) = (asking as? Asking.Task)?.let { it.page == shown.page && it.picture == shown.picture && it.text == shown.text && !it.checking } == true
 
     private fun toGemini(web: Boolean, without: Boolean = false) {
         val now = asking as? Asking.Task ?: return

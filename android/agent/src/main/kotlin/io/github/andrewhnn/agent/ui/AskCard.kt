@@ -94,9 +94,10 @@ interface AskActions {
     fun start()
     /** One of [Asking.Task.choices]. */
     fun choose(app: String)
-    fun askGemini()
+    /** [shown] is what the card said when it was tapped. */
+    fun askGemini(shown: Asking.Task)
     /** Gives it to Gemini as a web search. */
-    fun searchWeb()
+    fun searchWeb(shown: Asking.Task)
     fun fix(kind: Missing)
 }
 
@@ -212,14 +213,14 @@ private fun ColumnScope.Asked(asking: Asking, on: AskActions) {
             val searches = asking.search && (asking.picked || general && asking.web)
             if (asking.search && !general) Words("A web search gets the words above, and nothing from your phone.", Type.small, look.soft)
             if (asking.page || asking.picture) Pill(if (asking.picture) "Ask with just the question" else "Ask without the page", on::withoutPage, Modifier.fillMaxWidth(), Kind.SOFT, ready)
-            if (searches) { if (general) Pill("Ask without a search", on::askGemini, Modifier.fillMaxWidth(), Kind.SOFT, sends) else if (choices == null) Pill("Start on this phone", on::start, Modifier.fillMaxWidth(), Kind.SOFT, ready) }
-            else if (asking.search) Pill(if (general) "Search the web" else "Search the web instead", on::searchWeb, Modifier.fillMaxWidth(), Kind.SOFT, sends)
+            if (searches) { if (general) Pill("Ask without a search", { on.askGemini(asking) }, Modifier.fillMaxWidth(), Kind.SOFT, sends) else if (choices == null) Pill("Start on this phone", on::start, Modifier.fillMaxWidth(), Kind.SOFT, ready) }
+            else if (asking.search) Pill(if (general) "Search the web" else "Search the web instead", { on.searchWeb(asking) }, Modifier.fillMaxWidth(), Kind.SOFT, sends)
             Buttons {
                 Pill("Cancel", on::close, Modifier.weight(1f), Kind.PAGE)
                 // A tap on an app starts it.
                 if (!seen) Pill("See the picture", { scope.launch { scroll.animateScrollTo(minOf(viewed.to.toInt(), end - scroll.viewportSize).coerceAtLeast(0)) } }, Modifier.weight(1f))
-                else if (searches) Pill("Search the web", on::searchWeb, Modifier.weight(1f), enabled = ready)
-                else if (choices != null) {} else if (general) Pill("Ask Gemini", on::askGemini, Modifier.weight(1f), enabled = ready && !asking.kept)
+                else if (searches) Pill("Search the web", { on.searchWeb(asking) }, Modifier.weight(1f), enabled = ready)
+                else if (choices != null) {} else if (general) Pill("Ask Gemini", { on.askGemini(asking) }, Modifier.weight(1f), enabled = ready && !asking.kept)
                 else Pill(if (asking.checking) "Checking…" else "Start", on::start, Modifier.weight(1f), enabled = !asking.checking)
             }
         }
