@@ -223,7 +223,7 @@ private class Asker(
         // Someone who picked a search doesn't want an app's own way. Only what is private keeps its way beside it.
         val picked = request.web || Web.asked(text)
         val app = !picked || Chat.personal(ctx, text)
-        return Asking.Task(text, if (app) app(text) else null, app && Watch.asked(text), first, here = request.local || TaskService.here(ctx, text), local = Gemma.npuReady(ctx),
+        return Asking.Task(text, if (app) app(text) else null, app && Watch.asked(text), first, here = request.local || TaskService.here(ctx, text), local = Gemma.ready(ctx),
         calendar = TaskService.calendar(ctx, text), photos = TaskService.photos(ctx, text), memory = TaskService.memory(ctx, text), choices = if (app) TaskService.choices(ctx, text) else null,
         service = TaskService.services(ctx, text).takeIf { it.isNotEmpty() }?.joinToString(" and ") { it.name }, finder = !request.local && TaskService.services(ctx, text).any { it.gemini },
         search = !request.phone && !request.local && !simple(text), web = picked || Web.needs(text), picked = picked, simple = simple(text), kept = request.phone)
@@ -265,7 +265,7 @@ private class Asker(
             // One that the phone didn't take directly came back here, and goes through Settings now.
             (if (now.picked) null else command(text) ?: withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) })?.takeIf { it !is Command.Set || text != refused }?.let { return@run act(text, it) }
             if (now.memory) return@run begin(text)
-            if (now.service != null) return@run if (Gemma.npuReady(ctx)) begin(text) else trouble(text, Missing.PERSON, "I can’t do this one yet", "Gemma reads what ${now.service} says, and it isn’t installed for this phone’s chip.", "Try again")
+            if (now.service != null) return@run if (Gemma.ready(ctx)) begin(text) else trouble(text, Missing.MODEL, "I can’t do this one yet", "Gemma reads what ${now.service} says, and it isn’t on this phone. Download it in Setup.", "Open Setup")
             if (now.calendar || Plan.saysRide(text) && Agenda.event(text)) {
                 val go = { if (now.calendar) begin(text) else start(text, now) }
                 return@run when {
@@ -298,7 +298,7 @@ private class Asker(
                 Phone.problem() != null && !Phone.running() ->
                     trouble(text, Missing.SHIZUKU, "Start Shizuku first", "It lets me work inside other apps, and it stops when the phone restarts. Apps, timers and calls still work.", "Open Shizuku")
                 Phone.problem() != null -> trouble(text, Missing.PERMISSION, "Allow screen control", "I need it to work in ${now.app}.", "Allow")
-                now.here && !now.photos && !Gemma.npuReady(ctx) -> trouble(text, Missing.PERSON, "I can’t do this one yet", "What ${now.app} shows stays on this phone, so Gemini doesn’t get it, and Gemma isn’t installed for this phone’s chip.", "Try again")
+                now.here && !now.photos && !Gemma.ready(ctx) -> trouble(text, Missing.MODEL, "I can’t do this one yet", "What ${now.app} shows stays on this phone, so Gemini doesn’t get it, and Gemma isn’t on this phone. Download it in Setup.", "Open Setup")
                 !now.here && !now.local && !signedIn() -> trouble(text, Missing.SIGN_IN, "Sign in to Gemini first", "It does the tapping inside ${now.app}. Apps, timers and calls work without it.", "Sign in")
                 else -> {
                     if (!now.here) prefs.edit().putBoolean("explained", true).apply()
@@ -397,7 +397,7 @@ private class Asker(
             Missing.WORDS -> speak()
             Missing.PERSON -> read(now(text))
             Missing.MIC -> { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); onClose() }
-            Missing.SPEECH -> open(MainActivity.SETUP, null)
+            Missing.SPEECH, Missing.MODEL -> open(MainActivity.SETUP, null)
             Missing.LINK -> open(MainActivity.CHAT, null)
             Missing.SIGN_IN -> open(MainActivity.SIGN_IN, now(text))
             Missing.SHIZUKU -> {

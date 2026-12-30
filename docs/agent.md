@@ -88,7 +88,7 @@ It ignores the picture. The home screen, lock screen, system windows, Agent itse
 Banks and other private apps aren't read at all. Private tabs, logins and security checks leave only the app name. Agent takes out card numbers and codes.
 
 - Mail, messages, calendars and other personal pages stay on the phone. That includes webmail and a browser with no known address.
-  Gemma uses the NPU and up to three earlier exchanges about this page. It has 4,096 tokens for everything.
+  Gemma uses the NPU (the GPU on a phone without its NPU build) and up to three earlier exchanges about this page. It has 4,096 tokens for everything.
   Agent allows about 6,000 characters for the prompt, fewer for Vietnamese. When Gemma is busy or missing the answer says so.
 - For other pages Google gets the question and page text after a tap on the chip or “Ask Gemini”.
   Agent sends up to 30,000 characters and 90,000 UTF-8 bytes. It stops at a line and says when it read only part.
@@ -455,6 +455,9 @@ The same 20 computer-voiced commands on the Fold, 24 December:
 | Load | 4 to 5 s | 11 to 13 s | 3 to 8 s |
 | Right action, rules in the message with a sample command | 11 of 20 | 17 of 20 | not run |
 | Right action, rules as system prompt, no sample | not run | 20 of 20 | 17 of 20 (Vietnamese 7 of 10) |
+
+Agent's own questions use E2B on the NPU where the Fold6's file (SM8650) is there. Any other phone, such as a Pixel, downloads the normal E2B file in Setup
+and runs it on the GPU, or on the CPU when the GPU fails (`Gemma.way`). Not measured on a Pixel yet.
 
 A sample command in the prompt leaked into answers, so the prompt has none. The NPU build stays a test option.
 
