@@ -65,7 +65,7 @@ object Gemma {
     }
 
     /** Loads the small model the way this phone can. */
-    fun openReady(ctx: Context): Loaded = if (way(ctx) == Way.NPU) openNpu(ctx, small = true) else open(ctx, file = small(ctx))
+    fun openReady(ctx: Context): Loaded = if (way(ctx) == Way.NPU) openNpu(ctx, small = true) else open(ctx, file = small(ctx), tried = true)
 
     fun model(ctx: Context) = File(ctx.getExternalFilesDir(null), FILE)
     fun available(ctx: Context) = model(ctx).length() >= MIN_BYTES
@@ -136,8 +136,8 @@ object Gemma {
 
     class Loaded(val engine: Engine, val backend: String, val loadMs: Long)
 
-    /** Loads the model: text on the GPU, else the CPU; audio always on the CPU. The caller closes the engine. */
-    fun open(ctx: Context, tokens: Int = DEFAULT_TOKENS, file: File = model(ctx)): Loaded {
+    /** Loads the model: text on the GPU, else the CPU; audio always on the CPU. The caller closes the engine. [tried] asks the GPU for one word first, because one that loads can still fail at a question. */
+    fun open(ctx: Context, tokens: Int = DEFAULT_TOKENS, file: File = model(ctx), tried: Boolean = false): Loaded {
         check(file.exists()) { "${file.name} isn't on the phone" }
         val t0 = System.currentTimeMillis()
         fun make(gpu: Boolean) = Engine(EngineConfig(
@@ -148,12 +148,18 @@ object Gemma {
             cacheDir = ctx.cacheDir.path,
         )).also { it.initialize() }
         var backend = "GPU"
-        val engine = runCatching { make(gpu = true) }.getOrElse {
+        val engine = runCatching { make(gpu = true).also { if (tried) tryOut(it) } }.getOrElse {
             Log.w(TAG, "GPU engine failed, using CPU", it)
             backend = "CPU"
             make(gpu = false)
         }
         return Loaded(engine, backend, System.currentTimeMillis() - t0)
+    }
+
+    private fun tryOut(engine: Engine) {
+        try {
+            engine.createConversation(ConversationConfig(maxOutputToken = 1)).use { it.sendMessage(Contents.of(Content.Text("Hi"))) }
+        } catch (e: Throwable) { engine.close(); throw e }
     }
 
     /** Loads the NPU build: text on the NPU, audio on the CPU. No fallback, so a test can't pass on another backend. [vision] is where pictures are read: npu, gpu or cpu. */
