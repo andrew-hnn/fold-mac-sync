@@ -64,6 +64,10 @@ class Opening(val talk: Long, val since: Long, val enabled: Boolean) {
     /** Whether the text can answer. What goes on about the picture alone needs the picture again. */
     fun hasText(follow: Boolean) = page.value != null && !(follow && textOff)
 
+    /** Whether [text] needs the picture. One that is asked [again] needs it once more, whatever its words. */
+    fun sees(text: String, follow: Boolean, answered: Boolean, again: Boolean = false) =
+        manual ?: (again && pictured || Pages.picture(text, hasText(follow), null, follow, answered))
+
     /** A question about something else goes to another conversation. */
     fun leave() { pictured = false }
 

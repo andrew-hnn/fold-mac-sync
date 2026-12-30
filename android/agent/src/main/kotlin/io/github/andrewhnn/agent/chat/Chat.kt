@@ -201,7 +201,7 @@ object Chat {
         add(ctx, talk, Turn(id, text, web = web, trouble = why, done = true))
     }
 
-    private suspend fun route(ctx: Context, talk: Long, text: String, spoken: Boolean, web: Boolean, id: Long, opening: Opening?, onShown: () -> Unit): Request? {
+    private suspend fun route(ctx: Context, talk: Long, text: String, spoken: Boolean, web: Boolean, id: Long, opening: Opening?, again: Boolean = false, onShown: () -> Unit): Request? {
         val turns = withContext(Dispatchers.IO) { turns(ctx, talk) }
         val command = if (web) null else withContext(Dispatchers.IO) { Commands.match(text, Actions.apps(ctx)) }
         // What comes after it is about that, not about the picture.
@@ -210,8 +210,8 @@ object Chat {
         // "Try again" after a question about the page is that question once more.
         if (opening != null && (opening.attached || opening.pictured) && !web && Refer.again(text))
             turns.lastOrNull { it.id != id }?.takeIf { (it.work == null || it.id in opening.history) && !Refer.again(it.asked) }
-                ?.let { return route(ctx, talk, it.asked, spoken, false, id, opening, onShown) }
-        val follow = opening?.pictured == true && Refer.leans(text)
+                ?.let { return route(ctx, talk, it.asked, spoken, false, id, opening, true, onShown) }
+        val follow = opening?.pictured == true && (again || Refer.leans(text))
         if (opening != null && (opening.attached || follow || opening.manual == true || Pages.asks(text))) {
             val answered = turns.filter { it.answered }
             val other = withContext(Dispatchers.IO) {
@@ -219,12 +219,14 @@ object Chat {
                 !web && (way(ctx, text, false) != Way.GEMINI && !message ||
                     Refer.code(text, answered, { TaskService.own(ctx, it) }, { TaskService.calendar(ctx, it) }, { way(ctx, it, false) != Way.GEMINI }) != null)
             }
-            fun sees() = Pages.picture(text, opening.hasText(follow), opening.manual, follow, answered.isNotEmpty())
+            fun sees() = opening.sees(text, follow, answered.isNotEmpty(), again)
+            // Someone who put the picture in for a search wants it to go along. Without that a search is about the words.
+            val both = web && opening.manual == true && way(ctx, text, true) == Way.GEMINI
             if (!other && !web && (answered.isEmpty() || Pages.explicit(text))) opening.await(::sees)
             val page = opening.page.value
             val picture = opening.picture.value != null && sees()
             val kind = if (picture) Kind.OPEN else page?.kind
-            when (val route = Pages.route(text, kind, opening.attached, opening.consent, answered.isNotEmpty(), web, other, picture)) {
+            when (val route = Pages.route(text, kind, opening.attached, opening.consent, answered.isNotEmpty(), web && !(both && picture), other, picture)) {
                 Route.USUAL -> Unit
                 Route.MISSING, Route.PRIVATE -> {
                     val answer = if (page == null) opening.why() else "I don’t read this screen of ${page.label}. It’s private, or the app protects it."
@@ -243,7 +245,7 @@ object Chat {
                         return null
                     }
                     opening.choose(picture)
-                    if (route == Route.CONFIRM) return Request(text, ready = true, page = true)
+                    if (route == Route.CONFIRM) return Request(text, ready = true, page = true, web = web)
                     ask(ctx, talk, text, web || Web.needs(text) || Web.goesOn(text, answered.lastOrNull()), id, opening)
                     // Only a tap sends a picture, so this one was about the text.
                     opening.leave()

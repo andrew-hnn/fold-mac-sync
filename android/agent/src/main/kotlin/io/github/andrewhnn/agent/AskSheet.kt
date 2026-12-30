@@ -141,7 +141,7 @@ private class Asker(
     private suspend fun go(next: Request) {
         request = next
         if (next.page) {
-            asking = Asking.Task(next.text, null, page = opening?.attached == true, picture = opening?.selected?.value == true, search = true)
+            asking = Asking.Task(next.text, null, page = opening?.attached == true, picture = opening?.selected?.value == true, search = true, web = searched(next), picked = searched(next))
             return
         }
         next.answer?.let { return trouble(next.text, Missing.WORDS, "I can’t do that one", it, "Speak") }
@@ -207,6 +207,9 @@ private class Asker(
         request = request.copy(text = text)
         asking = about(text, first = !prefs.getBoolean("explained", false))
     }
+
+    /** The user picked a web search for it, or said so. */
+    private fun searched(asked: Request) = asked.web || Web.asked(asked.text)
 
     private fun about(text: String, first: Boolean): Asking.Task {
         // Someone who picked a search doesn't want an app's own way. Only what is private keeps its way beside it.
@@ -313,7 +316,7 @@ private class Asker(
             if (task == null || !task.page && !task.picture && !tapped) return
             asking = if (card.attached || card.selected.value) {
                 request = request.copy(page = true)
-                Asking.Task(task.text, null, page = card.attached, picture = card.selected.value, search = true)
+                Asking.Task(task.text, null, page = card.attached, picture = card.selected.value, search = true, web = searched(request), picked = searched(request))
             } else {
                 request = request.copy(page = false)
                 about(task.text, task.first)

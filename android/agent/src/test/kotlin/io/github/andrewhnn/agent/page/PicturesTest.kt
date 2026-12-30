@@ -142,6 +142,19 @@ class PicturesTest {
         assertFalse(read("Inbox - Mail").picture)
     }
 
+    /** "Try again" after a question about the picture: its words alone would be about the last answer. */
+    @Test fun askedAgain() {
+        val opening = Opening(1, 0, true)
+        assertFalse("no picture went before", opening.sees("What is this?", follow = false, answered = true, again = true))
+        opening.sent(true)
+        assertTrue(opening.sees("What is this?", follow = true, answered = true, again = true))
+        assertTrue(opening.sees("Why?", follow = true, answered = true, again = true))
+        opening.manual = false
+        assertFalse("taken off by the user", opening.sees("What is this?", follow = true, answered = true, again = true))
+        opening.manual = true
+        assertTrue(opening.sees("Why?", follow = false, answered = true))
+    }
+
     @Test fun oneQuestionAtATime() {
         val opening = Opening(1, 0, true)
         opening.deliver(Page.read("reader", "Reader", listOf("News"))!!)
