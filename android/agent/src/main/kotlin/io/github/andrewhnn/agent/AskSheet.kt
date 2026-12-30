@@ -300,10 +300,12 @@ private class Asker(
     @Composable override fun PageChip() {
         val card = opening ?: return
         val page = card.page.collectAsState().value
-        val image = card.picture.collectAsState().value
+        // Collected values can come a frame late. The card counts what it shows as seen, so the preview has to be there from its first frame.
+        val image = card.picture.collectAsState().value ?: card.picture.value
         val chosen by card.chosen.collectAsState()
-        val selected by card.selected.collectAsState()
+        val picked by card.selected.collectAsState()
         val task = asking as? Asking.Task
+        val selected = task?.picture ?: picked
         if (page?.kind == PageKind.PRIVATE || page == null && image == null) return
         fun update() {
             // A tap on a chip puts it in, also after both were taken off.

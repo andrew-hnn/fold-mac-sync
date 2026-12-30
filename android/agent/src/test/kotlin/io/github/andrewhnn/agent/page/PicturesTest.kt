@@ -115,7 +115,11 @@ class PicturesTest {
         assertEquals(Opening.NOTHING, opening.why())
         val blocked = Opening(1, 0, true).also { it.judge(0, 1, null) }
         assertEquals("no picture will come", Opening.NOTHING, blocked.why())
-        assertEquals("There’s no page on the home screen.", Opening(1, 0, true).also { it.deliver(null, home = true) }.why())
+        assertEquals("There’s no page on the home screen.", Opening(1, 0, true).also { it.judge(0, 1, null); it.deliver(null, home = true) }.why())
+        val off = Opening(1, 0, true).also { it.missing = "Turn on screenshots."; it.screenshot(null) }
+        assertEquals("the text is still on its way", Opening.LATE, off.why())
+        off.judge(0, 1, null)
+        assertEquals("Turn on screenshots.", off.why())
     }
 
     /** Android gave the address of a frame, and the address bar has the mail folder. */

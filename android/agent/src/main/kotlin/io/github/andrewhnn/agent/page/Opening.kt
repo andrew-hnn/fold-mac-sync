@@ -39,7 +39,7 @@ class Opening(val talk: Long, val since: Long, val enabled: Boolean) {
     private val ready = MutableStateFlow(!enabled)
     var missing = NOTHING
     /** Why there is nothing to answer from. */
-    fun why() = if (!settled.value && missing == NOTHING) LATE else missing
+    fun why() = if (!settled.value) LATE else missing
     @Volatile var closed = false
         private set
     val chosen = MutableStateFlow(false)
