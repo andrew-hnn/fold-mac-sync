@@ -35,21 +35,42 @@ object Gemma {
 
     /**
      * Unofficial builds for the Fold's NPU (SM8650 only, 4096 tokens), from huggingface.co/dfkozlov/gemma-4-E4B-it-litert-lm
-     * and gemma-4-E2B-it-litert-lm. For tests: pushed over adb into the same folder.
+     * and gemma-4-E2B-it-litert-lm. Pushed over adb into the same folder.
      */
     private fun npuFile(ctx: Context, small: Boolean) =
         File(ctx.getExternalFilesDir(null), "gemma-4-${if (small) "E2B" else "E4B"}-it_Qualcomm_SM8650.litertlm")
 
     fun npuReady(ctx: Context) = npuFile(ctx, small = true).exists()
 
-    /** The smaller E2B, to test as a lighter backup for commands. Pushed over adb into the same folder. */
-    fun small(ctx: Context) = File(ctx.getExternalFilesDir(null), "gemma-4-E2B-it.litertlm")
+    /** The smaller E2B for any phone, on the GPU. It does Agent's own questions where there is no build for the NPU. */
+    const val SMALL_FILE = "gemma-4-E2B-it.litertlm"
+    const val SMALL_URL = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/$SMALL_FILE"
+    private const val MIN_SMALL_BYTES = 2_400_000_000L
+    fun small(ctx: Context) = File(ctx.getExternalFilesDir(null), SMALL_FILE)
+
+    enum class Way { NPU, GPU }
+
+    /** How Agent's own questions run: on the NPU where its build is there, else on the GPU once the small model is whole. Null without either. */
+    fun way(npu: Boolean, smallBytes: Long): Way? = if (npu) Way.NPU else if (smallBytes >= MIN_SMALL_BYTES) Way.GPU else null
+    private fun way(ctx: Context) = way(npuReady(ctx), small(ctx).length())
+
+    /** Whether Agent's own questions can stay on this phone. */
+    fun ready(ctx: Context): Boolean {
+        // The download may have ended while Setup was closed.
+        if (way(ctx) == null && prefs(ctx).contains(SMALL)) finish(ctx, small(ctx), SMALL, MIN_SMALL_BYTES)
+        return way(ctx) != null
+    }
+
+    /** Loads the small model the way this phone can. */
+    fun openReady(ctx: Context): Loaded = if (way(ctx) == Way.NPU) openNpu(ctx, small = true) else open(ctx, file = small(ctx))
 
     fun model(ctx: Context) = File(ctx.getExternalFilesDir(null), FILE)
     fun available(ctx: Context) = model(ctx).length() >= MIN_BYTES
 
     /** Bytes so far while the model downloads, else null. */
-    fun downloaded(ctx: Context): Long? = File(model(ctx).path + ".part").takeIf { it.exists() }?.length()
+    fun downloaded(ctx: Context): Long? = part(model(ctx)).takeIf { it.exists() }?.length()
+    fun smallDownloaded(ctx: Context): Long? = part(small(ctx)).takeIf { it.exists() }?.length()
+    private fun part(file: File) = File(file.path + ".part")
 
     fun status(ctx: Context): String {
         val f = model(ctx)
@@ -62,32 +83,50 @@ object Gemma {
     }
 
     /** Starts the model download with the system download manager (survives the app closing; shows progress). */
-    fun download(ctx: Context) {
-        if (available(ctx)) return
+    fun download(ctx: Context) { if (!available(ctx)) fetch(ctx, model(ctx), URL, BIG) }
+    fun downloadSmall(ctx: Context) { if (!ready(ctx)) fetch(ctx, small(ctx), SMALL_URL, SMALL) }
+
+    private fun fetch(ctx: Context, to: File, url: String, key: String) {
         val dm = ctx.getSystemService(DownloadManager::class.java)
-        val part = File(model(ctx).path + ".part").apply { delete() }
-        val id = dm.enqueue(DownloadManager.Request(Uri.parse(URL))
+        // A second tap must not leave two downloads writing to one file.
+        prefs(ctx).getLong(key, -1).takeIf { it >= 0 }?.let { dm.remove(it) }
+        val part = part(to).apply { delete() }
+        val id = dm.enqueue(DownloadManager.Request(Uri.parse(url))
             .setTitle("Gemma 4 for Agent")
             .setDestinationUri(Uri.fromFile(part))
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED))
-        prefs(ctx).edit().putLong("gemma_download", id).apply()
+        prefs(ctx).edit().putLong(key, id).apply()
         Log.i(TAG, "download $id started")
     }
 
-    /** Renames the finished download into place. Called when the app opens and before processing. */
+    /** Renames the finished downloads into place. Called when the app opens and before processing. */
     fun finishDownload(ctx: Context) {
-        val part = File(model(ctx).path + ".part")
-        val id = prefs(ctx).getLong("gemma_download", -1)
-        if (id < 0 || !part.exists()) return
+        finish(ctx, model(ctx), BIG, MIN_BYTES)
+        finish(ctx, small(ctx), SMALL, MIN_SMALL_BYTES)
+    }
+
+    @Synchronized private fun finish(ctx: Context, to: File, key: String, bytes: Long) {
+        val id = prefs(ctx).getLong(key, -1)
+        if (id < 0) return
         val dm = ctx.getSystemService(DownloadManager::class.java)
-        dm.query(DownloadManager.Query().setFilterById(id)).use { c ->
-            if (c.moveToFirst() && c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) == DownloadManager.STATUS_SUCCESSFUL) {
-                part.renameTo(model(ctx))
-                prefs(ctx).edit().remove("gemma_download").apply()
-                Log.i(TAG, "model ready: ${model(ctx).length()} bytes")
-            }
+        val status = dm.query(DownloadManager.Query().setFilterById(id)).use { c ->
+            if (c.moveToFirst()) c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) 
+            // Its line is gone when the user cleared or cancelled it. Only a whole file counts then.
+            else if (part(to).length() >= bytes) DownloadManager.STATUS_SUCCESSFUL else DownloadManager.STATUS_FAILED
+        }
+        if (status == DownloadManager.STATUS_SUCCESSFUL) {
+            if (part(to).renameTo(to)) Log.i(TAG, "model ready: ${to.length()} bytes")
+            prefs(ctx).edit().remove(key).apply()
+        } else if (status == DownloadManager.STATUS_FAILED) {
+            // Failed, or cancelled from its notification: Setup offers it again.
+            Log.w(TAG, "download $id didn't finish")
+            part(to).delete()
+            prefs(ctx).edit().remove(key).apply()
         }
     }
+
+    private const val BIG = "gemma_download"
+    private const val SMALL = "gemma_small_download"
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("agent", Context.MODE_PRIVATE)
 

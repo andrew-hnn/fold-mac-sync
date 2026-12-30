@@ -231,13 +231,13 @@ class TaskService : Service() {
         val fitting = services(this, goal)
         if (fitting.isEmpty()) return null
         Work.update { it.copy(route = Route.FUNCTION, app = fitting[0].name) }
-        var loaded = lazy { Gemma.openNpu(this, small = true) }
+        var loaded = lazy { Gemma.openReady(this) }
         val ask = Ask { rules, situation, shape -> check(!stopped); Gemma.decide(loaded.value.engine, rules, situation, shape) }
         val close = { if (loaded.isInitialized()) loaded.value.engine.close() }
         var asked = fitting[0]
         try {
             if (fitting.none { it.connected }) throw SignInNeeded()
-            if (!Gemma.npuReady(this)) return "Reading what ${fitting[0].name} says needs Gemma, which isn't on this phone."
+            if (!Gemma.ready(this)) return "Reading what ${fitting[0].name} says needs Gemma, which isn't on this phone."
             var out: io.github.andrewhnn.agent.mcp.Service? = null
             for (service in fitting) {
                 if (!service.connected) { out = out ?: service; continue }
@@ -245,7 +245,7 @@ class TaskService : Service() {
                 step("Asking ${service.name}")
                 val lookup = Services.lookup(this, service, ask, ::say, { stopped })
                 // Gemma isn't needed any more after the user's yes, which can take a while.
-                val change = if (service.changes) Services.change(this, service, ask, { text -> close(); loaded = lazy { Gemma.openNpu(this, small = true) }; runBlocking(task) { confirm(text) } }, ::say, { stopped }) { i, all -> sent = "$i of $all changes had been sent by then" } else null
+                val change = if (service.changes) Services.change(this, service, ask, { text -> close(); loaded = lazy { Gemma.openReady(this) }; runBlocking(task) { confirm(text) } }, ::say, { stopped }) { i, all -> sent = "$i of $all changes had been sent by then" } else null
                 val ways = listOf(lookup::answer) + listOfNotNull(change).map { it::make }
                 for (way in if (Change.question(goal)) ways else ways.reversed()) way(goal)?.let { return it }
                 if (!service.gemini || Work.now.value.local || !Agy.signedIn(this) || stopped) continue
@@ -253,7 +253,7 @@ class TaskService : Service() {
                 if (!names.sure) continue
                 // Gemma and Gemini's tool don't fit in memory together.
                 close()
-                loaded = lazy { Gemma.openNpu(this, small = true) }
+                loaded = lazy { Gemma.openReady(this) }
                 step("Gemini looks for the right request")
                 val client = Services.client(this, service).apply { start() }
                 val finder = Finder(service.tools) { tool, arguments -> check(!stopped); client.call(tool, arguments) }
@@ -280,7 +280,7 @@ class TaskService : Service() {
         if (!Memory.wanted(this) && memory.size() == 0) return Recollect.OFF
         Work.update { it.copy(route = Route.FUNCTION) }
         step("Looking through what you saw")
-        val loaded = lazy { check(Gemma.npuReady(this)) { "Finding this in what you saw needs Gemma, which isn't on this phone. You can search under Memory." }; Gemma.openNpu(this, small = true) }
+        val loaded = lazy { check(Gemma.ready(this)) { "Finding this in what you saw needs Gemma, which isn't on this phone. You can search under Memory." }; Gemma.openReady(this) }
         try {
             return Recollect.answer(goal, LocalDateTime.now(), java.time.ZoneId.systemDefault(), { rules, situation, shape -> check(!stopped); Gemma.decide(loaded.value.engine, rules, situation, shape) }, memory::find, ::say)
         } finally { if (loaded.isInitialized()) loaded.value.engine.close() }
@@ -294,7 +294,7 @@ class TaskService : Service() {
         step("Reading your calendar")
         val now = LocalDateTime.now()
         val days = Agenda.days(goal, now.toLocalDate())
-        val loaded = lazy { check(Gemma.npuReady(this)) { "Finding one event needs Gemma, which isn't on this phone." }; Gemma.openNpu(this, small = true) }
+        val loaded = lazy { check(Gemma.ready(this)) { "Finding one event needs Gemma, which isn't on this phone." }; Gemma.openReady(this) }
         try {
             return Agenda.answer(goal, Calendar.events(this, days), days, now) { rules, situation, shape -> Gemma.decide(loaded.value.engine, rules, situation, shape) }
         } finally { if (loaded.isInitialized()) loaded.value.engine.close() }
@@ -327,7 +327,7 @@ class TaskService : Service() {
     private suspend fun byMails(goal: String): String? {
         if (!mails(this, goal)) return null
         Phone.problem()?.let { return it }
-        val loaded = lazy { check(Gemma.npuReady(this)) { "Choosing among your mails needs Gemma, which isn't on this phone." }; Gemma.openNpu(this, small = true) }
+        val loaded = lazy { check(Gemma.ready(this)) { "Choosing among your mails needs Gemma, which isn't on this phone." }; Gemma.openReady(this) }
         return inApp(label(Mails.APP), Mails.APP) { hands ->
             step("Looking through your mails")
             try {
@@ -337,9 +337,9 @@ class TaskService : Service() {
         }
     }
 
-    /** Tries the functions other apps offer. Null when none fits. Only Gemma on the NPU chooses, because the GPU makes Android close other apps. */
+    /** Tries the functions other apps offer. Null when none fits. Gemma chooses. */
     private suspend fun byFunction(goal: String): String? {
-        if (Watch.asked(goal) || !Gemma.npuReady(this) || Phone.problem() != null) return null
+        if (Watch.asked(goal) || !Gemma.ready(this) || Phone.problem() != null) return null
         val app = Actions.appIn(this, goal)?.second
         return Phone.use(this) { phone ->
             val functions = try { Functions(phone.functions(), !quiet) { a, b, c -> check(!stopped); phone.call(a, b, c) } } catch (e: Exception) { say("${e.message}"); return@use null }
@@ -347,7 +347,7 @@ class TaskService : Service() {
             Work.update { it.copy(route = Route.FUNCTION) }
             step("Looking for a way without the screen")
             // Only loaded for a question.
-            val loaded = lazy { Gemma.openNpu(this, small = true) }
+            val loaded = lazy { Gemma.openReady(this) }
             try {
                 FunctionRoute(functions, { rules, situation, shape -> check(!stopped); Gemma.decide(loaded.value.engine, rules, situation, shape) }, ::confirm, ::say, learned).run(goal, app, ::label)
             } finally { if (loaded.isInitialized()) loaded.value.engine.close() }
@@ -577,8 +577,8 @@ class TaskService : Service() {
         if (here(this, goal) || !Actions.open(this, packageName)) return "What $label shows stays on this phone, so Gemini doesn't work in it."
         if (!Agy.signedIn(this)) return "Sign in to Gemini in Agent first."
         // So that Gemini only gets the lines that fit. The model is gone again before agy starts.
-        if (Profile.unsorted(this) && Gemma.npuReady(this)) runCatching {
-            Gemma.openNpu(this, small = true).engine.use { engine -> Profile.sorted(this, Ask { rules, situation, shape -> Gemma.decide(engine, rules, situation, shape) }) }
+        if (Profile.unsorted(this) && Gemma.ready(this)) runCatching {
+            Gemma.openReady(this).engine.use { engine -> Profile.sorted(this, Ask { rules, situation, shape -> Gemma.decide(engine, rules, situation, shape) }) }
         }.onFailure { say("About you wasn't sorted: ${it.message}") }
         return inApp(label, packageName) { hands ->
             val tools = PhoneTools(packageName, hands, goal, ::progress, { Profile.fitting(this, it) }, ::say)
@@ -755,7 +755,7 @@ class TaskService : Service() {
         /** Starts the task with Gemma on the phone. Gemini only gets it when Gemma finds nothing, or isn't on this phone, and never when the [goal] holds something [local], see [Work.local]. */
         fun begin(ctx: Context, goal: String, local: Boolean = false) {
             val here = local || here(ctx, goal)
-            if (here || Gemma.npuReady(ctx)) start(ctx, goal, small = true, npu = true, fallback = !here, local = local) else startGemini(ctx, goal, AGY_MODEL)
+            if (here || Gemma.ready(ctx)) start(ctx, goal, small = true, npu = Gemma.npuReady(ctx), fallback = !here, local = local) else startGemini(ctx, goal, AGY_MODEL)
         }
 
         /** Gives the task to Gemini. An empty [model] is agy's own choice. */

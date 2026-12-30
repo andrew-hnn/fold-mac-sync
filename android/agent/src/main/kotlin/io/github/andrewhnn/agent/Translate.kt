@@ -41,11 +41,11 @@ object Translate : English {
         val prefs = ctx.getSharedPreferences("agent", Context.MODE_PRIVATE)
         if (prefs.getBoolean(DROPPED, false)) return
         val dm = ctx.getSystemService(DownloadManager::class.java)
-        // An app only sees its own downloads. Gemma's is the only other one here.
+        // An app only sees its own downloads. Gemma's are the only other ones here.
         dm.query(DownloadManager.Query().setFilterByStatus(DownloadManager.STATUS_PENDING or DownloadManager.STATUS_PAUSED)).use { c ->
             while (c.moveToNext()) {
                 val from = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_URI))
-                if (from != Gemma.URL) { dm.remove(c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID))); Log.i(TAG, "Dropped the old download of the translator's model") }
+                if (from != Gemma.URL && from != Gemma.SMALL_URL) { dm.remove(c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID))); Log.i(TAG, "Dropped the old download of the translator's model") }
             }
         }
         prefs.edit().putBoolean(DROPPED, true).apply()

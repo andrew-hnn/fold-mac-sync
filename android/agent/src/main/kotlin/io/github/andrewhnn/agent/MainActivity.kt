@@ -384,7 +384,8 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
     LaunchedEffect(Unit) {
         while (true) {
             val news = withContext(Dispatchers.IO) { Gemma.finishDownload(ctx); Gemma.available(ctx) to Gemma.downloaded(ctx) }
-            setup = setup.now().copy(model = news.first, modelNews = news.second?.let { "Downloading, %.1f of 3.5 GB".format(it / 1e9) }.orEmpty())
+            val small = withContext(Dispatchers.IO) { (if (Gemma.npuReady(ctx)) null else Gemma.ready(ctx)) to Gemma.smallDownloaded(ctx) }
+            setup = setup.now().copy(model = news.first, modelNews = news.second?.let { "Downloading, %.1f of 3.5 GB".format(it / 1e9) }.orEmpty(), small = small.first, smallNews = small.second?.let { "Downloading, %.1f of 2.6 GB".format(it / 1e9) }.orEmpty())
             val voice = withContext(Dispatchers.IO) { VoiceModel.finish(ctx) }
             setup = setup.copy(silent = Voice.silent(ctx), voice = voice.ready, voiceNews = voice.news, voiceBusy = voice.busy)
             delay(2_000)
@@ -420,6 +421,7 @@ private fun SetUp(open: (String) -> Unit, onBack: () -> Unit, modifier: Modifier
         override fun hidden(on: Boolean) { TaskService.setHidden(ctx, on); setup = setup.copy(hidden = on) }
         override fun gemini() = open(MainActivity.SIGN_IN)
         override fun model() = Gemma.download(ctx)
+        override fun small() = Gemma.downloadSmall(ctx)
         override fun assistant() = ctx.go(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
         override fun screenText(on: Boolean) { AssistantService.screen(ctx, on); setup = setup.copy(screenText = on) }
         override fun wake(on: Boolean) {

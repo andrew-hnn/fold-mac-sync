@@ -39,13 +39,13 @@ object Hearing {
     private fun music(text: String, apps: List<String>) = Commands.match(text, apps).let { it is Command.Play || it is Command.Control || it is Command.Volume }
 
     /**
-     * Gemma hears the recording itself, on the phone, with what the recognisers [heard] beside it. Its text half runs on the NPU and the part
+     * Gemma hears the recording itself, on the phone, with what the recognisers [heard] beside it. Its text half runs on the NPU or the GPU and the part
      * that listens on the CPU. Null when it isn't on this phone, is busy with a task, or heard nothing.
      */
     suspend fun byGemma(ctx: Context, wav: ByteArray, apps: List<String>, heard: List<List<String>>, say: (String) -> Unit = {}): Heard? = withContext(Dispatchers.IO) {
         // Two of them don't fit in memory.
-        if (!Gemma.npuReady(ctx) || Work.now.value.let { it.goal.isNotEmpty() && it.outcome == null }) return@withContext null
-        val loaded = Gemma.openNpu(ctx, small = true)
+        if (!Gemma.ready(ctx) || Work.now.value.let { it.goal.isNotEmpty() && it.outcome == null }) return@withContext null
+        val loaded = Gemma.openReady(ctx)
         try {
             ensureActive()
             val t0 = System.currentTimeMillis()
