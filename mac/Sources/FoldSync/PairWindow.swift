@@ -27,7 +27,10 @@ struct PairView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            if case .paired(let name) = state.pairing {
+            if let error = state.pairError {
+                Text(error).multilineTextAlignment(.center)
+                Button("Try Again") { state.startPairing() }
+            } else if case .paired(let name) = state.pairing {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 48))
                     .foregroundStyle(.green)

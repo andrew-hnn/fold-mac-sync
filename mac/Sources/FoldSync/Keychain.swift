@@ -1,3 +1,4 @@
+import FoldSyncCore
 import Foundation
 import Security
 
@@ -43,62 +44,48 @@ enum Keychain {
         }
     }
 
+    private static func store(_ account: String) -> KeychainStore {
+        func perform(_ dp: Bool, _ operation: () -> OSStatus) -> OSStatus {
+            if dp && !useDP { return errSecMissingEntitlement }
+            let status = operation()
+            if dp { note(status) }
+            return status
+        }
+
+        return KeychainStore(add: { dp, data in
+            var q = baseQuery(account, dp: dp)
+            q[kSecValueData as String] = data
+            if dp { q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly }
+            return perform(dp) { SecItemAdd(q as CFDictionary, nil) }
+        }, update: { dp, data in
+            let changes = [kSecValueData as String: data]
+            return perform(dp) { SecItemUpdate(baseQuery(account, dp: dp) as CFDictionary, changes as CFDictionary) }
+        }, remove: { dp in
+            perform(dp) { SecItemDelete(baseQuery(account, dp: dp) as CFDictionary) }
+        }, copy: { dp in
+            var q = baseQuery(account, dp: dp)
+            q[kSecReturnData as String] = true
+            q[kSecMatchLimit as String] = kSecMatchLimitOne
+            var result: CFTypeRef?
+            let status = perform(dp) { SecItemCopyMatching(q as CFDictionary, &result) }
+            return (status, result as? Data)
+        }, failure: { operation, status in
+            appLog.error("keychain: \(operation, privacy: .public) failed for \(account, privacy: .public): \(status)")
+        })
+    }
+
     @discardableResult
     static func save(_ data: Data, account: String) -> Bool {
-        delete(account: account)
-        if useDP {
-            var q = baseQuery(account, dp: true)
-            q[kSecValueData as String] = data
-            q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            let s = SecItemAdd(q as CFDictionary, nil)
-            note(s)
-            if s == errSecSuccess { return true }
-        }
-        var q = baseQuery(account, dp: false)
-        q[kSecValueData as String] = data
-        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+        store(account).save(data)
     }
 
     /// May block on a macOS keychain access prompt (legacy keychain): call off the main thread.
     static func load(account: String) -> Data? {
-        if useDP {
-            let (s, d) = copy(baseQuery(account, dp: true))
-            note(s)
-            if let d { return d }
-        }
-        let (_, legacy) = copy(baseQuery(account, dp: false))
-        // One-time move to the data-protection keychain, where later builds are never asked.
-        if let legacy, useDP {
-            var q = baseQuery(account, dp: true)
-            q[kSecValueData as String] = legacy
-            q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            let s = SecItemAdd(q as CFDictionary, nil)
-            note(s)
-            if s == errSecSuccess {
-                SecItemDelete(baseQuery(account, dp: false) as CFDictionary)
-                appLog.info("keychain: moved \(account, privacy: .public) to the data-protection keychain")
-            }
-        }
-        return legacy
-    }
-
-    private static func copy(_ base: [String: Any]) -> (OSStatus, Data?) {
-        var q = base
-        q[kSecReturnData as String] = true
-        q[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: CFTypeRef?
-        let s = SecItemCopyMatching(q as CFDictionary, &result)
-        return (s, s == errSecSuccess ? result as? Data : nil)
+        store(account).load()
     }
 
     @discardableResult
     static func delete(account: String) -> Bool {
-        var ok = true
-        for dp in useDP ? [true, false] : [false] {
-            let s = SecItemDelete(baseQuery(account, dp: dp) as CFDictionary)
-            note(s)
-            if s != errSecSuccess && s != errSecItemNotFound && s != errSecMissingEntitlement { ok = false }
-        }
-        return ok
+        store(account).delete()
     }
 }

@@ -57,6 +57,7 @@ final class AppState: ObservableObject {
     @Published private(set) var ble: BleState = .off
     /// Only set while a pairing QR is on screen (it contains the key).
     @Published private(set) var pairURI: String?
+    @Published private(set) var pairError: String?
     @Published var paused = false {
         didSet {
             defaults.set(paused, forKey: Keys.paused)
@@ -390,12 +391,15 @@ final class AppState: ObservableObject {
 
     /// New 32-byte key, replaces any previous pairing (one pair only in v1).
     func startPairing() {
+        defer { pairWindow.show(state: self) }
+        pairURI = nil
         guard let key = Self.randomKey() else {
             appLog.error("SecRandomCopyBytes failed")
+            pairError = "Bridge couldn’t generate a pairing key."
             return
         }
         guard Keychain.save(key, account: Keys.keychainPairKey) else {
-            appLog.error("Keychain save failed")
+            pairError = "Bridge couldn’t save the pairing key in your keychain."
             return
         }
         defaults.removeObject(forKey: Keys.peerDeviceId)
@@ -406,7 +410,7 @@ final class AppState: ObservableObject {
         pairing = .waitingForPhone
         pairURI = PairInfo(macDeviceId: deviceId, name: macName, pairKey: key).uri
         central.restart()
-        pairWindow.show(state: self)
+        pairError = nil
     }
 
     /// "Use my phone": Fold Mirroring.app when it is installed (its own Dock icon), else the Fold's screen in

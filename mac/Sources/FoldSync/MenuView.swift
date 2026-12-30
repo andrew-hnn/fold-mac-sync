@@ -59,7 +59,17 @@ struct MenuView: View {
             }
         case .paired(let name):
             if state.ble != .connected {
-                MenuCard(icon: "iphone.slash", title: "\(name) isn’t connected", subtitle: linkProblem) { EmptyView() }
+                HStack(alignment: .top, spacing: 10) {
+                    MenuIcon(name: "iphone.slash", active: false)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("\(name) isn’t connected").font(.system(size: 13, weight: .semibold))
+                        Text(linkProblem).font(.system(size: 11)).foregroundStyle(.secondary)
+                        Button("Pair New Phone…") { state.startPairing() }.controlSize(.small)
+                        Text("Replaces the current phone.").font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .menuCard()
             }
             if state.paused {
                 MenuCard(icon: "pause.fill", title: "Sync is paused") {
