@@ -373,7 +373,8 @@ private class Asker(
             if (card != null) card.consent = card.attached
             withNotifications {
                 Chat.ask(ctx, talk, text, web, opening = card, picture = picture, page = now.page)
-                card?.sent(picture)
+                // What comes after a question without the page is about that one.
+                if (card != null) card.sent(picture) else opening?.leave()
                 rest()
             }
         }

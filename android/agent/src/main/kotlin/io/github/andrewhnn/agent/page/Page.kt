@@ -52,15 +52,17 @@ class Page private constructor(val app: String, val label: String, val address: 
             (inbox.containsMatchIn(uri.path.orEmpty().lowercase()) || inbox.containsMatchIn("/" + uri.fragment.orEmpty().lowercase().substringBefore('?')) ||
                 folder.containsMatchIn(uri.query.orEmpty().lowercase()))
 
-        fun read(app: String, label: String, lines: List<String>, address: String = "", title: String = "", personal: Boolean = false, browser: Boolean = false, secret: Boolean = false, account: Boolean = false, sites: Set<String> = emptySet(), inspect: Boolean = false): Page? {
+        fun read(app: String, label: String, lines: List<String>, address: String = "", title: String = "", personal: Boolean = false, browser: Boolean = false, secret: Boolean = false, account: Boolean = false, sites: Set<String> = emptySet(), inspect: Boolean = false, windows: List<String> = emptyList()): Page? {
             if (app.isBlank() || Private.system(app) || !inspect && lines.none { it.isNotBlank() }) return null
             val uri = uri(address)
             val host = uri?.host.orEmpty().lowercase().trimEnd('.')
             // Android can give no address, or the one of a site inside the page. The address bar still tells a bank.
             val shown = if (browser) lines.firstNotNullOfOrNull { shown(it) }?.host else null
+            // A heading can stand in for the title, and only the window's own title may say "Incognito".
+            val titles = windows + title
             // The strictest site decides for all the text.
             val hosts = sites.map { (uri(it)?.host ?: it).lowercase().trimEnd('.') } + host + shown.orEmpty().lowercase().trimEnd('.')
-            if (secret || Private.app(app, label) || hosts.any { Private.app("", it) || money.containsMatchIn(it) } || lines.any { balance.matches(plain(it)) } || Private.picture(listOf(address, title) + lines) || login.containsMatchIn(plain(title)) ||
+            if (secret || Private.app(app, label) || hosts.any { Private.app("", it) || money.containsMatchIn(it) } || lines.any { balance.matches(plain(it)) } || Private.picture(listOf(address, title) + lines) || Private.picture(windows) || titles.any { login.containsMatchIn(plain(it)) } ||
                 // Most sites have a "Sign in" button. A page to sign in or enter a code has little else.
                 lines.size <= SHORT && lines.any { Guard.check(it, true) } || lines.any { if (account) login.containsMatchIn(plain(it)) else lines.size <= SHORT && login.matches(plain(it)) })
                 return Page("", label, "", "", emptyList(), Kind.PRIVATE, false)
@@ -69,12 +71,12 @@ class Page private constructor(val app: String, val label: String, val address: 
                 hosts.any { personalSite.containsMatchIn(it) } || folder(uri) ||
                 // Android can give the domain alone while the address bar shows the rest.
                 web && lines.any { folder(shown(it), hosts) } ||
-                web && (lines + title.split(Regex(" [-–—|·] "))).any { mailbox.matches(plain(it).trim()) }
+                web && (lines + titles.flatMap { it.split(Regex(" [-–—|·] ")) }).any { mailbox.matches(plain(it).trim()) }
             val clean = Private.clean(lines).filter { it.isNotBlank() }
             if (!inspect && clean.isEmpty()) return null
             return Page(app, label, address, title.takeUnless { Private.has(it) || '/' in it && ' ' !in it }.orEmpty(), clean, if (phone || web && host.isEmpty()) Kind.PHONE else Kind.OPEN, web,
                 // Text that stays on the phone keeps its picture there too.
-                picture = !phone && !(web && host.isEmpty() && clean.isNotEmpty()) && !account && clean.size == lines.size && !Private.has(title) &&
+                picture = !phone && !(web && host.isEmpty() && clean.isNotEmpty()) && !account && clean.size == lines.size && titles.none(Private::has) &&
                     !login.containsMatchIn(plain(address)) && !(lines.size <= SHORT && lines.any { login.containsMatchIn(plain(it)) }))
         }
     }

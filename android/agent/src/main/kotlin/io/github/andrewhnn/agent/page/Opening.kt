@@ -59,7 +59,6 @@ class Opening(val talk: Long, val since: Long, val enabled: Boolean) {
         attached = page.value?.kind == Kind.OPEN && !(picture && textOff)
         if (attached) textOff = false
         selected.value = picture
-        if (!picture) pictured = false
     }
 
     /** Whether the text can answer. What goes on about the picture alone needs the picture again. */

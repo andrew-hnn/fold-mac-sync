@@ -58,8 +58,9 @@ internal fun AssistState.read(ctx: Context): Pair<Page?, Boolean> {
         repeat(node.childCount) { visit(node.getChildAt(it), seen) }
     }
     windows.forEach { visit(it.rootViewNode, emptySet()) }
-    val title = heading ?: windows.firstOrNull()?.title?.toString().orEmpty()
-    return Page.read(app, label, lines, address, title, Actions.personal(ctx, app), Actions.browser(ctx, app), secret, account, sites, inspect = true) to false
+    val titles = windows.mapNotNull { it.title?.toString() }
+    val title = heading ?: titles.firstOrNull().orEmpty()
+    return Page.read(app, label, lines, address, title, Actions.personal(ctx, app), Actions.browser(ctx, app), secret, account, sites, inspect = true, windows = titles) to false
 }
 
 /** What Chrome, Samsung Internet and Firefox call their address bar. */

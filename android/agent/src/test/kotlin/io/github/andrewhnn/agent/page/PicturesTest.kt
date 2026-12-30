@@ -131,6 +131,17 @@ class PicturesTest {
         }
     }
 
+    /** The heading of an article stands in for the title, but a window's own title still counts. */
+    @Test fun titlesOfAllWindows() {
+        fun read(vararg windows: String) = Page.read("com.android.chrome", "Chrome", listOf("example.org", "A long article"), "https://example.org", "Gardens in spring", browser = true, inspect = true, windows = windows.toList())!!
+        assertTrue(read("com.android.chrome/Main", "Gardens in spring").picture)
+        for (private in listOf("Incognito tab", "Sign in")) for (page in listOf(read(private), read("Chrome", private))) {
+            assertEquals(private, Kind.PRIVATE, page.kind)
+            assertFalse(private, page.picture)
+        }
+        assertFalse(read("Inbox - Mail").picture)
+    }
+
     @Test fun oneQuestionAtATime() {
         val opening = Opening(1, 0, true)
         opening.deliver(Page.read("reader", "Reader", listOf("News"))!!)
@@ -152,9 +163,10 @@ class PicturesTest {
         opening.sent(true)
         opening.choose(false)
         assertTrue("a question about the text", opening.attached)
-        assertFalse(opening.pictured)
+        assertTrue("nothing has gone yet", opening.pictured)
         opening.manual = false
         opening.sent(false)
+        assertFalse(opening.pictured)
         assertEquals("taken off by the user", false, opening.manual)
     }
 

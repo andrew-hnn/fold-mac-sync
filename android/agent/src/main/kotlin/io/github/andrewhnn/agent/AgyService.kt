@@ -213,6 +213,7 @@ class AgyService : Service() {
             !looked.get() && stream.text.isNotBlank() -> BLIND
             whole -> null
             stream.text.isBlank() && !Agy.signedIn(this) -> SIGNED_OUT
+            r.code == -1 && !looked.get() -> SLOW_BLIND
             r.code == -1 -> "Gemini took longer than 5 minutes."
             !looked.get() -> BLIND
             pageTurn != null -> "Gemini couldn’t finish this answer."
@@ -255,9 +256,10 @@ class AgyService : Service() {
         const val SIGNED_OUT = "Sign in to Gemini first."
         /** Its answer isn't shown: it can only be a guess. */
         const val BLIND = "Gemini didn’t look at the picture. Ask again."
+        const val SLOW_BLIND = "Gemini took longer than 5 minutes and didn’t look at the picture. Ask again."
         const val CLOSED = "The page has closed."
         /** What a question about the page may show of a failure. Any other message could hold something of the page. */
-        val PLAIN = setOf(SIGNED_OUT, FULL, CLOSED, TOO_LARGE, UNREADABLE, BLIND)
+        val PLAIN = setOf(SIGNED_OUT, FULL, CLOSED, TOO_LARGE, UNREADABLE, BLIND, SLOW_BLIND)
         /** What a question about a page gets when Agent can't note that agy's copy has to go. */
         private const val FULL = "The phone’s storage is full, so I didn’t send the page. Free some space, then ask again."
         private const val CHANNEL = "working"
