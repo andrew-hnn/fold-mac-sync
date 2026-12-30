@@ -26,6 +26,13 @@ class FunctionsTest {
         assertTrue(ran.isEmpty())
     }
 
+    @Test fun onlyReadingBeginsAgainWhenShizukuStops() {
+        val gone = Functions("[]") { _, _, _ -> error(LOST) }
+        assertEquals(LOST, runCatching { gone.run(contacts, "{}") }.exceptionOrNull()?.message)
+        val ask = (gone.run(call, "{}") as FunctionResult.NeedsConfirm).ask
+        assertTrue(gone.run(call, ask.arguments, ask) is FunctionResult.Failed)
+    }
+
     @Test fun nothingThatDeletesOrClearsIsAllowed() {
         Functions.listedLevels.forEach { (fn, level) ->
             if (Regex("^(delete|clear|remove|erase)", RegexOption.IGNORE_CASE).containsMatchIn(fn.name)) assertEquals(fn.id, Level.BLOCKED, level)

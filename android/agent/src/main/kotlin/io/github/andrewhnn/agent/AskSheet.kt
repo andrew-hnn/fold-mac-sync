@@ -29,6 +29,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.andrewhnn.agent.assistant.AssistantService
+import io.github.andrewhnn.agent.assistant.Link
 import io.github.andrewhnn.agent.chat.Chat
 import io.github.andrewhnn.agent.chat.Refer
 import io.github.andrewhnn.agent.chat.Request
@@ -77,7 +79,7 @@ private class Asker(
     /** What the card is about, with what the chat said about it. */
     private var request = Request("")
     /** One that listens says so from its first moment. */
-    var asking by mutableStateOf<Asking>(if (listens && granted(Manifest.permission.RECORD_AUDIO)) Asking.Listening() else Asking.Thinking)
+    var asking by mutableStateOf<Asking>(if (listens && granted(Manifest.permission.RECORD_AUDIO) && (!stays || AssistantService.ready)) Asking.Listening() else Asking.Thinking)
         private set
     private var job: Job? = null
     @Volatile private var enough = false
@@ -97,8 +99,14 @@ private class Asker(
         }
         enough = false
         Voice.spoke(talk)
-        asking = Asking.Listening()
+        // Agent's own page has the microphone by itself, the assistant's card only through Android's link.
+        val linked = !stays || AssistantService.ready
+        asking = if (linked) Asking.Listening() else Asking.Thinking
         run {
+            if (!linked) {
+                if (!Link.mend(ctx, open = true)) return@run trouble("", Missing.LINK, "I can’t hear you here", "Android lost its link to Agent. You can speak on Agent’s own page.", "Open Agent")
+                asking = Asking.Listening()
+            }
             val turns = withContext(Dispatchers.IO) { Chat.turns(ctx, talk) }
             val wav = Mic.listen({ level -> scope.launch { if (asking is Asking.Listening) asking = Asking.Listening(level) } }, { enough })
                 ?: return@run unheard()
@@ -390,6 +398,7 @@ private class Asker(
             Missing.PERSON -> read(now(text))
             Missing.MIC -> { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); onClose() }
             Missing.SPEECH, Missing.MODEL -> open(MainActivity.SETUP, null)
+            Missing.LINK -> open(MainActivity.CHAT, null)
             Missing.SIGN_IN -> open(MainActivity.SIGN_IN, now(text))
             Missing.SHIZUKU -> {
                 open(MainActivity.CHAT, now(text))

@@ -71,7 +71,7 @@ sealed interface Asking {
 }
 
 /** What [Asking.Trouble] is about. */
-enum class Missing { WORDS, SPEECH, MODEL, MIC, PERSON, SHIZUKU, PERMISSION, SIGN_IN, BUSY }
+enum class Missing { WORDS, SPEECH, MODEL, MIC, LINK, PERSON, SHIZUKU, PERMISSION, SIGN_IN, BUSY }
 
 interface AskActions {
     @Composable fun PageChip() {}

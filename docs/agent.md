@@ -61,6 +61,10 @@ colour (tertiary) means that the user has to act, and only it and the step that 
 - `Overlay` shows `AskSheet` in Android's assistant window, so the app underneath keeps running. It asks for a see-through navigation
   bar itself, because Android otherwise paints it black there. That window can't ask for permissions; what needs one goes on in
   `MainActivity`. It doesn't open over the lock screen.
+- Only Android's link to `AssistantService` gives the card the microphone. An update of Agent ended that link on the Fold (One UI 9, Dec 30):
+  Android bound the service, stopped it once more for the same update, and never tried again. The card still opened but heard silence
+  ("silencing record" in the log, `mService=null` in `dumpsys voiceinteraction`). `Link` finds that out after each update and before the card
+  listens, and has the shell user make Android link again. Without Shizuku the card says so and offers Agent's own page.
 - `SpeechRelay` exists because Android requires a speech service from an assistant and may make it the phone's default for other apps. It
   passes requests on to Android's recogniser on the phone.
 - `WakeService` listens for "Okay Agent" and "Hello Agent". It is off until the user turns it on in Setup, and only listens while the phone
@@ -213,6 +217,9 @@ What was started, paused or made louder isn't read aloud. Not on a phone yet.
 numbered list, and chooses one action. It also says what it expects to see, so a wrong turn shows up in the next round.
 - `PhoneUserService` reads and touches the screen from Shizuku's shell process. It reads through UiAutomation directly, because the
   `uiautomator dump` command waits for a still screen and fails on Grab. It isn't an accessibility service, which some banking apps refuse.
+- Shizuku can stop in the middle, because a tool that hides debugging from a banking app ends it for a while. `surviving` then waits up to 5
+  minutes and begins a look-up again. A task that did anything else is never repeated, and says that it was stopped. A watch waits 10 minutes and
+  opens its app again. A result that was there already is kept.
 - Chrome and browsers built on it don't give the page of an ordinary tab or an installed web app to anything but an accessibility service that is
   switched on. Without one, Agent only sees the browser's own bars (`Screen.hides`). A look-up says so once that has lasted for 6 s, or 20 s in a
   web app (`Hands.hides`). Other tasks go on with the browser's own buttons and say so if they get stuck. A WebView in an app isn't affected.

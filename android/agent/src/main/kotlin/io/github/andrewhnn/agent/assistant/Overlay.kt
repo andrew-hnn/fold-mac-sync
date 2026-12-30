@@ -267,6 +267,12 @@ class Overlay(ctx: Context) : VoiceInteractionSession(ctx), SavedStateRegistryOw
         if (card != null) window.window?.let(::readable)
     }
 
+    /** Every end but the one that [Link] causes: the user's own, a dark screen or another page. */
+    override fun hide() {
+        Link.closed()
+        super.hide()
+    }
+
     /** Also when another app or the lock screen covers the card, so that it never listens unseen. */
     override fun onHide() {
         forget()
