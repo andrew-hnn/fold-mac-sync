@@ -108,11 +108,13 @@ class SyncService : Service(), BleGattServer.Listener {
 
         /** Must be called while the app may start a foreground service (foreground UI, boot, etc.). */
         fun start(context: Context) {
-            if (canRun(context) && ui(context).getBoolean(KEY_WANTED, true)) context.startForegroundService(Intent(context, SyncService::class.java))
+            if (canRun(context) && isWanted(context)) context.startForegroundService(Intent(context, SyncService::class.java))
         }
 
         /** The owner's switch. Off also keeps opening Bridge, folding the phone and a restart from starting the service. */
         fun setWanted(context: Context, on: Boolean) = ui(context).edit().putBoolean(KEY_WANTED, on).apply()
+
+        private fun isWanted(context: Context) = ui(context).getBoolean(KEY_WANTED, true)
 
         private fun ui(context: Context) = context.getSharedPreferences("ui", Context.MODE_PRIVATE)
 
@@ -128,7 +130,7 @@ class SyncService : Service(), BleGattServer.Listener {
 
         /** Re-reads the Shizuku toggle/permission and attaches or detaches the clipboard listener. */
         fun refreshShizuku(context: Context) {
-            if (canRun(context)) {
+            if (canRun(context) && isWanted(context)) {
                 context.startForegroundService(Intent(context, SyncService::class.java).setAction(ACTION_SHIZUKU_REFRESH))
             }
         }

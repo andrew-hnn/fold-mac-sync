@@ -293,7 +293,7 @@ class MainActivity : ComponentActivity(), BridgeActions {
     // region Watch
 
     override fun lockMac() {
-        lifecycleScope.launch { if (!WatchLink.lockMac(this@MainActivity)) say("The Mac was not locked. The watch can't reach it.") }
+        lifecycleScope.launch { if (!WatchLink.lockMac(this@MainActivity)) say("The watch didn't confirm it, so check whether the Mac is locked") }
     }
     override fun lookForWatch() { WatchLink.startOver(); lifecycleScope.launch { WatchLink.refresh(this@MainActivity) } }
 
