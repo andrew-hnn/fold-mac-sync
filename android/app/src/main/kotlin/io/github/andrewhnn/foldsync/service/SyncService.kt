@@ -560,6 +560,7 @@ class SyncService : Service(), BleGattServer.Listener {
                 }
             }
             MacHandoffMessages.OFFER -> main.post {
+                Log.i(TAG, "Mac offer: ${if (msg.body.length() == 0) "none" else "app"}, icon=${msg.body.has("icon")}, ${System.currentTimeMillis() - msg.ts} ms old")
                 MacHandoffInbox.receiveOffer(applicationContext, msg.body)
             }
             MacHandoffMessages.TARGET -> main.post { MacHandoffInbox.receiveTarget(msg.body) }

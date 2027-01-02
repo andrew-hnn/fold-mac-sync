@@ -125,6 +125,16 @@ final class ChunkTests: XCTestCase {
         XCTAssertNil(r.add(chunks.last!, now: t0.addingTimeInterval(6)))
     }
 
+    func testSlowMessageThatKeepsComing() throws {
+        let envelope = Data((0..<100).map { UInt8($0) })
+        var r = Reassembler()
+        var result: Data?
+        for (i, c) in try Chunker.split(envelope, seq: 1, maxWriteLength: 23).enumerated() {
+            result = r.add(c, now: Date(timeIntervalSince1970: Double(i) * 4))
+        }
+        XCTAssertEqual(result, envelope)
+    }
+
     func testInterleavedSequences() throws {
         let a = Data(repeating: 0xAA, count: 50)
         let b = Data(repeating: 0xBB, count: 50)

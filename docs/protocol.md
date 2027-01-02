@@ -68,7 +68,8 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 A Fold that supports this feature includes `"macHandoff":true` in `hello`. The offer contains
 the app display name, whether it is a browser or else the Android app that goes with it (`pkg`), an opaque ID and an optional PNG app icon. Android can advertise
 `"macHandoffIconBytes":20480` to receive icons up to 128 pixels on a side. The previous default is
-3 KiB at 32 pixels. The Mac sizes the PNG to fit the transport and periodically resends it with the same offer.
+3 KiB at 32 pixels. The Mac sizes the PNG to fit the transport. It sends a new offer without the icon, so that it arrives at once, and the icon a
+second later and periodically after that, with the same offer.
 The Mac refreshes a live offer every
 25 seconds and clears it on lock, sleep, or a switch to an unsupported app. The Fold forgets offers
 after 70 seconds without a refresh or at disconnect. A user action on the Fold requests the target
@@ -513,7 +514,7 @@ hands them over (`IScreenService.controlFrame`), and encrypts the service's fram
   `maximumWriteValueLength(for: .withResponse)`). Android uses the MTU from `onMtuChanged`, default 23.
 - **Chunking**: each envelope is split into chunks; every chunk is
   `[msgSeq u8][index u8][count u8][payload...]`, payload size = (writable length - 3).
-  `count` max 255. Receiver reassembles by `msgSeq`, drops partial messages after 5 s.
+  `count` max 255. Receiver reassembles by `msgSeq`, drops partial messages 5 s after their last chunk.
   `msgSeq` wraps per sender.
 - On connect, both sides send `hello`. Either side may send `ping`; no reply needed beyond the
   BLE link-layer.

@@ -30,7 +30,18 @@ final class MacHandoffSource {
         }
     }
 
-    private var offer: Offer?
+    private var offer: Offer? {
+        didSet {
+            // macOS slows an app in the background down, and the Fold drops an offer it doesn't hear of for 70 s.
+            if offer != nil, awake == nil {
+                awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Handoff to the Fold")
+            } else if offer == nil, let token = awake {
+                ProcessInfo.processInfo.endActivity(token)
+                awake = nil
+            }
+        }
+    }
+    private var awake: NSObjectProtocol?
     private var locked = false
     private var sessionActive = true
     private var screenAwake = true
@@ -102,23 +113,30 @@ final class MacHandoffSource {
         if newOffer {
             let sizes = iconBytes > 3072 ? [128, 112, 96, 80, 64, 48, 32] : [32]
             let icon = Self.encodeIcon(app.icon, sizes: sizes, maximumBytes: iconBytes)
-            offer = Offer(pid: app.processIdentifier, name: name, bundleID: bundleID, icon: icon)
+            let next = Offer(pid: app.processIdentifier, name: name, bundleID: bundleID, icon: icon)
+            offer = next
             heartbeatsSinceIcon = 0
+            tell(next, icon: false)
+            // The icon takes seconds over Bluetooth, so it goes after the offer, and not for an app that is only passed by.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.offer?.id == next.id, next.icon != nil else { return }
+                    self.tell(next, icon: true)
+                }
+            }
         } else if heartbeat {
             heartbeatsSinceIcon += 1
-        } else {
-            return
+            if let offer { tell(offer, icon: heartbeatsSinceIcon >= 3) }
+            if heartbeatsSinceIcon >= 3 { heartbeatsSinceIcon = 0 }
         }
-        if let offer {
-            var body: [String: JSONValue] = ["offerId": .string(offer.id.uuidString), "app": .string(offer.name)]
-            if Self.browsers.contains(offer.bundleID) { body["browser"] = .bool(true) }
-            else if let app = MacHandoffProtocol.companion(for: offer.bundleID) { body["pkg"] = .string(app.package) }
-            if newOffer || heartbeatsSinceIcon >= 3 {
-                if let icon = offer.icon { body["icon"] = .string(icon) }
-                heartbeatsSinceIcon = 0
-            }
-            send?(MacHandoffProtocol.offer, body)
-        }
+    }
+
+    private func tell(_ offer: Offer, icon: Bool) {
+        var body: [String: JSONValue] = ["offerId": .string(offer.id.uuidString), "app": .string(offer.name)]
+        if Self.browsers.contains(offer.bundleID) { body["browser"] = .bool(true) }
+        else if let app = MacHandoffProtocol.companion(for: offer.bundleID) { body["pkg"] = .string(app.package) }
+        if icon, let data = offer.icon { body["icon"] = .string(data) }
+        send?(MacHandoffProtocol.offer, body)
     }
 
     private static func encodeIcon(_ image: NSImage?, sizes: [Int], maximumBytes: Int) -> String? {
