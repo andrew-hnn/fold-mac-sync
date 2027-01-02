@@ -52,6 +52,7 @@ final class AppState: ObservableObject {
         static let handoffInDock = "handoffInDock"
         static let handoffToFold = "handoffToFold"
         static let filesOnFold = "filesOnFold"
+        static let batteryOnFold = "batteryOnFold"
     }
 
     @Published private(set) var pairing: PairingState = .unpaired
@@ -118,6 +119,19 @@ final class AppState: ObservableObject {
         }
     }
     @Published private(set) var handsFreeStatus: HandsFree.Status = .off
+    /// This Mac's battery in the phone's Battery widget, over the same hands-free link. Off at first.
+    @Published var batteryOnFold = false {
+        didSet {
+            defaults.set(batteryOnFold, forKey: Keys.batteryOnFold)
+            // No guess by name: an old phone may still be paired. The picker asks.
+            applyHandsFree()
+        }
+    }
+    /// A Mac without a battery has no switch.
+    let hasBattery = MacBattery.read() != nil
+    private let batteryWatcher = MacBatteryWatcher()
+    /// Calls the Fold reported, also while they aren't mirrored: the battery link stays out of them.
+    private var phoneCalls = Set<String>()
     /// v5: allow a call's audio on the Mac (streamed by the Fold over Wi-Fi). Only calls answered on the Mac,
     /// or moved with "Move audio to Mac", stream; others stay on the Fold.
     @Published var hearCallsOnMac = true {
@@ -221,6 +235,7 @@ final class AppState: ObservableObject {
         mirrorCalls = defaults.bool(forKey: Keys.mirrorCalls)
         handsFreeAddress = defaults.string(forKey: Keys.handsFreeAddress)
         useMacForCallAudio = defaults.bool(forKey: Keys.useMacForCallAudio)
+        batteryOnFold = defaults.bool(forKey: Keys.batteryOnFold)
         defaults.register(defaults: [Keys.hearCallsOnMac: true])
         hearCallsOnMac = defaults.bool(forKey: Keys.hearCallsOnMac)
         useMacMicInCalls = defaults.bool(forKey: Keys.useMacMicInCalls)
@@ -257,7 +272,12 @@ final class AppState: ObservableObject {
         dockHandoff.fallbackIcon = { [weak self] pkg in
             self?.notifier.icon(pkg: pkg).flatMap { NSImage(data: $0) }
         }
-        central.onReady = { [weak self] in self?.sendHello() }
+        central.onReady = { [weak self] in
+            // The Fold re-sends the calls in progress; one that ended while the link was down is gone.
+            self?.phoneCalls.removeAll()
+            self?.handsFree.setCallOn(false)
+            self?.sendHello()
+        }
         central.onEnvelope = { [weak self] data in self?.handleEnvelope(data) }
         files.deviceId = deviceId
         files.send = { [weak self] msg in self?.send(msg) ?? false }
@@ -321,6 +341,11 @@ final class AppState: ObservableObject {
         watcher.start()
         // Delegate + dismiss category only; permission is requested when the first `notif` arrives.
         notifier.setUp()
+        if hasBattery {
+            batteryWatcher.onChange = { [weak self] in self?.handsFree.battery = MacBattery.read() }
+            batteryWatcher.start()
+            handsFree.battery = MacBattery.read()
+        }
         applyHandsFree()
 
         live.endStaleActivities()
@@ -717,6 +742,8 @@ final class AppState: ObservableObject {
     // MARK: Calls (v3)
 
     private func handleCall(_ call: CallInfo) {
+        if call.state == .ended { phoneCalls.remove(call.id) } else { phoneCalls.insert(call.id) }
+        handsFree.setCallOn(!phoneCalls.isEmpty)
         if call.state == .ended {
             calls[call.id] = nil
             callRoute.ended(call.id)
@@ -833,7 +860,7 @@ final class AppState: ObservableObject {
     }
 
     private func applyHandsFree() {
-        handsFree.configure(enabled: useMacForCallAudio, address: handsFreeAddress)
+        handsFree.configure(calls: useMacForCallAudio, battery: batteryOnFold && hasBattery, address: handsFreeAddress)
     }
 
     /// Classic Bluetooth devices paired with the Mac, for the call-audio picker.
@@ -849,6 +876,7 @@ final class AppState: ObservableObject {
         case .connected: return "Connected"
         case .connectedNoAudio: return "Connected, but macOS refused call audio: it stays on the Fold"
         case .disconnected: return "Not connected (retrying)"
+        case .pausedForCall: return "Disconnected during a call"
         }
     }
 

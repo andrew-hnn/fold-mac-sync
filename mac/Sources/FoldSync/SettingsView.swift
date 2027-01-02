@@ -126,6 +126,21 @@ private struct GeneralSettings: View {
                     .help("Stops sending and applying clipboard changes until turned back on.")
             }
 
+            if state.hasBattery {
+                Section {
+                    Toggle("Show this Mac's battery on the Fold", isOn: $state.batteryOnFold)
+                    if state.batteryOnFold {
+                        // With the call switch on, its picker on the Calls tab chooses for both.
+                        if !state.useMacForCallAudio { HandsFreePhonePicker() }
+                        LabeledContent("Hands-free", value: state.handsFreeText)
+                    }
+                } footer: {
+                    Text("Pair the phone in System Settings > Bluetooth first.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             Section {
                 HotspotRow()
             } header: {
@@ -288,8 +303,17 @@ private struct CallsSettings: View {
     }
 }
 
-/// Picks the Fold among the Mac's paired classic-Bluetooth devices (pair it in System Settings first).
 private struct HandsFreeRow: View {
+    @EnvironmentObject private var state: AppState
+
+    var body: some View {
+        HandsFreePhonePicker()
+        LabeledContent("Hands-free", value: state.handsFreeText)
+    }
+}
+
+/// Picks the Fold among the Mac's paired classic-Bluetooth devices (pair it in System Settings first).
+private struct HandsFreePhonePicker: View {
     @EnvironmentObject private var state: AppState
 
     var body: some View {
@@ -306,7 +330,6 @@ private struct HandsFreeRow: View {
                 }
             }
         }
-        LabeledContent("Hands-free", value: state.handsFreeText)
     }
 }
 
