@@ -7,8 +7,7 @@ import java.nio.ByteBuffer
 
 /**
  * The messages of Android 17's own Handoff (task continuity), as far as Bridge needs them: a companion device says which
- * task it has open, the phone asks for it after a tap on the taskbar, and the device answers with a web address
- * or with the app component to start.
+ * task it has open, the phone asks for it after a tap on the taskbar, and the device answers.
  * A frame is type, sequence and length (big-endian ints) and then a protobuf message with one field set.
  */
 internal object ContinuityWire {
@@ -24,18 +23,9 @@ internal object ContinuityWire {
     /** Nothing is open on the Mac. */
     fun nothing(): ByteArray = bytes(TASKS, ByteArray(0))
 
-    fun page(task: Int, url: String): ByteArray =
-        bytes(RESULT, number(1, 0) + number(2, task.toLong()) + bytes(3, bytes(2, url.toByteArray())))
-
     /**
-     * [component] is "package/full.ClassName" of an exported activity, [extras] a PersistableBundle as its writeToStream
-     * writes it. Never leave the extras out: Android's system process dies of it, which restarts the whole phone.
+     * The only answer Bridge gives (ContinuityShell.answer says why). Android's own answers would carry a page or an app.
      */
-    fun app(task: Int, component: String, extras: ByteArray): ByteArray {
-        require(extras.isNotEmpty())
-        return bytes(RESULT, number(1, 0) + number(2, task.toLong()) + bytes(3, bytes(1, component.toByteArray()) + bytes(3, extras)))
-    }
-
     fun failed(task: Int, status: Int): ByteArray = bytes(RESULT, number(1, status.toLong()) + number(2, task.toLong()))
 
     fun frame(type: Int, sequence: Int, message: ByteArray): ByteArray =

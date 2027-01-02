@@ -42,7 +42,6 @@ internal class TaskbarHandoff(private val context: Context, private val shizuku:
                 val asked = page?.takeIf { it.task == task && MacHandoffInbox.offer.value?.id == it.offer.id }
                 // For an app the Mac only has the service's front page, which isn't worth the wait.
                 val url = asked?.takeIf { it.app == null }?.let { MacHandoffInbox.request(it.offer) }?.url
-                // Never with an address: the phone would open both when the app was already running.
                 val component = asked?.app?.let { startable(context, it) }
                 val found = url != null || component != null
                 // The launcher says nothing when a tap leads nowhere.
@@ -127,10 +126,7 @@ internal class TaskbarHandoff(private val context: Context, private val shizuku:
         private fun named(context: Context, offer: MacHandoffMessages.Offer): String? =
             offer.pkg?.takeIf { it != context.packageName && context.packageManager.getLaunchIntentForPackage(it) != null }
 
-        /**
-         * The activity that opens [pkg], if anyone may start it: Android starts it from its system process, which wouldn't
-         * survive a refusal.
-         */
+        /** The activity that opens [pkg], if the shell may start it. */
         private fun startable(context: Context, pkg: String): String? {
             val component = context.packageManager.getLaunchIntentForPackage(pkg)?.component ?: return null
             val activity = runCatching { context.packageManager.getActivityInfo(component, 0) }.getOrNull() ?: return null

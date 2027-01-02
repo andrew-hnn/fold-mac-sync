@@ -84,7 +84,9 @@ device, attaches a local socket pair as its link and offers a task there, and a 
 The Mac only makes offers for browsers and for the apps in its own list (`MacHandoffProtocol.companion`).
 Any other offer is shown as the Android app named in `pkg`, or else a launcher app with the Mac app's name
 (not at all if there is neither), and opens that app, whether or not the Mac answers; the Mac's address is not
-used. Turning it off removes the companion device and puts Android's Handoff setting back.
+used. The shell service opens it itself (`am start`) and answers Android that there is nothing to hand over: Android 17 starts
+what it is handed with a default configuration, which resets the phone's text size, and crashes on answers it doesn't expect.
+Turning it off removes the companion device and puts Android's Handoff setting back.
 
 
 ### Notifications (v2)
