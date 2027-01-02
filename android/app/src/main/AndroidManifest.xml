@@ -277,6 +277,22 @@
             </intent-filter>
         </receiver>
 
+        <!-- The watch's battery for Google's battery widget: a value from the watch, and the watch coming or going. -->
+        <service android:name=".watch.WatchBattery$Listener" android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/bridge/battery" />
+            </intent-filter>
+        </service>
+        <receiver
+            android:name=".watch.WatchBattery$Receiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Notification mirroring (protocol v2). Grant with:
              adb shell cmd notification allow_listener io.github.andrewhnn.foldsync/io.github.andrewhnn.foldsync.notif.NotifListener -->
         <service

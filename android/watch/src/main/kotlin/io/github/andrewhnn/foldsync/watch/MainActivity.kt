@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!UnlockService.start(this)) askPermissions.launch(UnlockService.PERMISSIONS)
+        BatterySend.schedule(this)
         setContent { MaterialTheme { AppScaffold { Home() } } }
     }
 

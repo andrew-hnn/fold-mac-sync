@@ -19,7 +19,7 @@ import rikka.shizuku.Shizuku
 import java.util.concurrent.Executors
 
 /**
- * Keeps the phone's own battery display in step with the AirPods, through Shizuku. Binds [PodsUserService] only to
+ * Keeps the phone's own battery display in step with the AirPods and the watch (watch/WatchBattery.kt), through Shizuku. Binds [PodsUserService] only to
  * write, and lets it go soon after. Without Shizuku nothing is written; once Shizuku is back the newest value is.
  * Lives as long as the process, so a value can still be removed after [PodsService] ended. [BatteryPlan] remembers
  * across processes what may still be there. Main thread.
@@ -59,8 +59,8 @@ object PodsBattery {
     private var bound = false
     private var shell: IPodsShell? = null
 
-    fun show(context: Context, address: String, level: Int, charging: Boolean) {
-        plan(context).show(BatteryPlan.Entry(address, level, charging))
+    fun show(context: Context, address: String, level: Int, charging: Boolean, of: BatteryPlan.Of = BatteryPlan.Of.PODS) {
+        plan(context).show(BatteryPlan.Entry(address, level, charging), of)
         again()
     }
 
@@ -95,10 +95,10 @@ object PodsBattery {
         }
     }
 
-    /** Removes every value Bridge wrote, also one from an earlier process. */
-    fun clear(context: Context) {
-        hold = false
-        plan(context).clear()
+    /** Removes the value of [of], and every one from an earlier process that nobody has shown again. */
+    fun clear(context: Context, of: BatteryPlan.Of = BatteryPlan.Of.PODS) {
+        if (of == BatteryPlan.Of.PODS) hold = false
+        plan(context).clear(of)
         again()
     }
 

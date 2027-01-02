@@ -32,6 +32,7 @@ import android.os.Looper
 import android.os.ParcelUuid
 import android.os.PowerManager
 import android.util.Log
+import io.github.andrewhnn.foldsync.watch.BatterySend
 import io.github.andrewhnn.foldsync.watch.MainActivity
 import io.github.andrewhnn.foldsync.watch.R
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,6 +92,11 @@ class UnlockService : Service() {
         override fun onReceive(context: Context, intent: Intent) = refreshAdvertising()
     }
 
+    /** The battery for the phone. This broadcast only reaches a running app, and comes often. */
+    private val batteryState = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = BatterySend.send(context, onlyChanged = true)
+    }
+
     /** In case a broadcast is missed. Doesn't wake the watch. */
     private val checkLockState = object : Runnable {
         override fun run() {
@@ -119,6 +125,7 @@ class UnlockService : Service() {
                 addAction(Intent.ACTION_SCREEN_OFF)
             },
         )
+        registerReceiver(batteryState, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         main.postDelayed(checkLockState, LOCK_CHECK_MS)
         update { it.copy(running = true, paired = mac.key != null) }
     }
@@ -139,6 +146,7 @@ class UnlockService : Service() {
         instance = null
         unregisterReceiver(adapterState)
         unregisterReceiver(lockState)
+        unregisterReceiver(batteryState)
         main.removeCallbacksAndMessages(null)
         close()
         state.value = UnlockState(paired = mac.key != null)
@@ -441,6 +449,7 @@ class AnswerReceiver : BroadcastReceiver() {
 /** Starts again after a restart or an update, once a Mac is paired. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        BatterySend.schedule(context)
         if (PairedMac(context).key != null) UnlockService.start(context)
     }
 }

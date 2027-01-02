@@ -44,7 +44,7 @@ fun First(tab: Tab, state: Bridge, on: BridgeActions) = when (tab) {
 /** The half of a page that does things. */
 @Composable
 fun Second(tab: Tab, state: Bridge, on: BridgeActions) = when (tab) {
-    Tab.WATCH -> WatchRows(state.watch)
+    Tab.WATCH -> WatchRows(state, on)
     Tab.HEADPHONES -> HeadphonesRows(state.headphones, on)
     Tab.DEVICE -> DeviceRows(state.device, on)
     Tab.CONFIG -> ConfigChoices(state.config, on)
@@ -76,7 +76,8 @@ private fun WatchHero(w: Watch, on: BridgeActions) {
 }
 
 @Composable
-private fun WatchRows(w: Watch) {
+private fun WatchRows(state: Bridge, on: BridgeActions) {
+    val w = state.watch
     if (w.link == Watch.Link.NO_BRIDGE) Group(rows = listOf {
         InfoRow(Icons.Sync, "Open or update Bridge on the watch", "An older version there can still unlock the Mac, but can't talk to this page.", Tone.WAITING)
     })
@@ -90,6 +91,9 @@ private fun WatchRows(w: Watch) {
         }
         Group("Mac unlock", rows = listOf({ InfoRow(Icons.Lock, "Unlock the Mac from the watch", text, tone) }))
     }
+    Group("Battery", state.watchProblem, listOf {
+        SwitchRow(Icons.Battery, "Watch battery in Google's battery widget", on = state.watchWidget, onChange = on::watchWidget)
+    })
     Group("How it works", rows = listOf(
         { InfoRow(Icons.Watch, "You always tap on the watch", "The phone can lock the Mac through the watch, never unlock it.") },
         { InfoRow(Icons.Laptop, "Settings are on the Mac", "Distance and locking when you leave: Bridge Settings, Watch Unlock.") },
