@@ -1,29 +1,29 @@
 package io.github.andrewhnn.foldsync.ui.theme
 
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Typography
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 
-// Material 3 type scale. Based on the defaults with the title/label roles nudged a little heavier so
-// card headers and section labels carry more weight in the settings UI.
-private val base = Typography()
-
-val Typography = base.copy(
-    headlineSmall = base.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-    titleLarge = base.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-    titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-    labelLarge = base.labelLarge.copy(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = 0.1.sp,
-    ),
-    labelMedium = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.5.sp,
-    ),
-)
+/**
+ * Material 3's type scale in the phone's fonts: [headline] for the large roles, [body] for the rest, as Android itself does.
+ * Titles are a little heavier than the defaults, so that card headers carry more weight.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+fun typography(body: FontFamily, headline: FontFamily): Typography {
+    val base = Typography(body)
+    return base.copy(
+        displayLarge = base.displayLarge.copy(fontFamily = headline),
+        displayMedium = base.displayMedium.copy(fontFamily = headline),
+        displaySmall = base.displaySmall.copy(fontFamily = headline),
+        headlineLarge = base.headlineLarge.copy(fontFamily = headline),
+        headlineMedium = base.headlineMedium.copy(fontFamily = headline),
+        headlineSmall = base.headlineSmall.copy(fontFamily = headline, fontWeight = FontWeight.SemiBold),
+        titleLarge = base.titleLarge.copy(fontFamily = headline, fontWeight = FontWeight.SemiBold),
+        titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+        headlineLargeEmphasized = base.headlineLargeEmphasized.copy(fontFamily = headline),
+        headlineMediumEmphasized = base.headlineMediumEmphasized.copy(fontFamily = headline),
+        headlineSmallEmphasized = base.headlineSmallEmphasized.copy(fontFamily = headline),
+        titleLargeEmphasized = base.titleLargeEmphasized.copy(fontFamily = headline),
+    )
+}
