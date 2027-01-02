@@ -164,7 +164,7 @@ fun TestsPage(intent: Intent, modifier: Modifier = Modifier) {
                 val number = intent.getStringExtra("number")
                 val found = if (number == null) CallCard.SAMPLE else withContext(Dispatchers.IO) { Caller.look(ctx, number) }
                 say(found?.facts?.joinToString { it.kind.name } ?: "Nothing to show")
-                if (found != null) withContext(Dispatchers.Main) { CallCard.show(ctx, found); delay(intent.getIntExtra("time", 20) * 1_000L); CallCard.close() }
+                if (found != null) withContext(Dispatchers.Main) { CallCard.show(ctx, found, number == null); delay(intent.getIntExtra("time", 20) * 1_000L); CallCard.close() }
             }
             "models" -> start { say -> say(Agy.run(ctx, 60, "models").run { "$out $err" }) }
             "speech" -> start { speech(ctx, it) }

@@ -19,8 +19,8 @@ import java.time.LocalDate
 
 /** Reads what the phone has about a number: the contact, the calendar, the call history and the memory of the screen. Each only when the user allowed it. */
 object Caller {
-    /** What the card shows: who it is, as in Contacts, and the facts. */
-    data class Found(val name: String, val company: String, val facts: List<Fact>)
+    /** What the card shows: who it is, and the facts. */
+    data class Found(val title: String, val company: String, val facts: List<Fact>)
 
     fun look(ctx: Context, said: String, now: Long = System.currentTimeMillis()): Found? {
         val number = Number.of(said) ?: return null
@@ -31,7 +31,7 @@ object Caller {
         val calls = tried("calls") { calls(ctx, said) }.orEmpty()
         val pages = tried("memory") { pages(ctx, number, person.name) }.orEmpty()
         val facts = Brief.facts(person, number, events, calls, pages, now)
-        return if (facts.isEmpty()) null else Found(person.name, person.company, facts)
+        return if (facts.isEmpty()) null else Found(person.name.ifEmpty { if (person.shared) "Shared by several contacts" else "Not in your contacts" }, person.company, facts)
     }
 
     private fun <T> tried(what: String, read: () -> T?): T? = try { read() } catch (e: RuntimeException) {
@@ -49,7 +49,8 @@ object Caller {
             while (c.moveToNext()) people[c.getLong(0)] = c.getString(1).orEmpty().trim()
         }
         // A number that several people share doesn't say who calls.
-        val (id, name) = people.entries.singleOrNull() ?: return null
+        if (people.size > 1) return Person(shared = true)
+        val (id, name) = people.entries.firstOrNull() ?: return null
         var company = ""
         var note = ""
         val emails = mutableSetOf<String>()

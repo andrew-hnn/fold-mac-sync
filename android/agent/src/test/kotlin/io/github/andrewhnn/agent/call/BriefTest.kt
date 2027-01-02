@@ -63,7 +63,9 @@ class BriefTest {
         val mai = Person("Mai")
         assertEquals(1, facts(mai, listOf(event("Gặp Mai ở quán", 3) to false)).size)
         assertTrue(facts(mai, listOf(event("Họp sáng mai", 3) to false)).isEmpty())
-        assertTrue(facts(mai, listOf(event("Gặp Maika", 3) to false)).isEmpty())
+        for (t in listOf("Gặp Maika", "Mai họp phụ huynh", "Cà phê với Mai Anh")) assertTrue(t, facts(mai, listOf(event(t, 3) to false)).isEmpty())
+        assertTrue(facts(Person("Nam"), listOf(event("Du lịch miền Nam", 3) to false)).isEmpty())
+        assertEquals(1, facts(events = listOf(event("Sinh nhật Lê Thu Linh", 3) to false)).size)
         assertTrue(facts(mai, listOf(event("Gặp Mai", -5) to false)).isEmpty())
         // Invited by their address.
         assertEquals(1, facts(mai, listOf(event("Weekly", 3) to true)).size)
@@ -83,6 +85,28 @@ class BriefTest {
         val parcel = page("Shopee", "Đơn hàng đang giao", "Đơn hàng đang giao", "Tài xế Nguyễn Văn A", "0912 345 678", "Mua lại")
         val fact = facts(Person(), pages = listOf(parcel)).single()
         assertEquals("Đơn hàng đang giao · Tài xế Nguyễn Văn A", fact.text)
+    }
+
+    @Test fun anotherPersonsChatIsNotTheirs() {
+        assertTrue(facts(Person("Lê Hà"), pages = listOf(page("Zalo", "Lê Hạ", "Lê Hạ", "Đừng nói với Hà nhé"))).isEmpty())
+        assertTrue(facts(Person("An"), pages = listOf(page("Food", "An", "An", "Quán mới mở gần bạn"))).isEmpty())
+    }
+
+    @Test fun aListDoesNotGiveANeighboursName() {
+        val list = page("Notes", "Phụ huynh lớp 5", "Phụ huynh lớp 5", "0911 111 111", "Nguyễn Văn A", "0912 345 678", "Trần Thị B")
+        assertEquals("Phụ huynh lớp 5", facts(Person(), pages = listOf(list)).single().text)
+    }
+
+    @Test fun aForeignNumberIsAnotherOne() {
+        val uk = Number.of("+447912345678")!!
+        assertFalse(uk.on("Tài xế 0912 345 678"))
+        assertTrue(uk.on("+44 7912 345 678"))
+        assertTrue("44 7912 345 678" in uk.words())
+        assertFalse("0912345678" in uk.words())
+        for (s in listOf("+44 7912 345 678", "+81 912 345 678")) assertFalse(s, number.on(s))
+        val hanoi = Number.of("02438251234")!!
+        assertTrue(hanoi.on("(024) 3825 1234") && hanoi.on("+84 24 3825 1234") && "024 3825 1234" in hanoi.words())
+        assertTrue("1900 1234" in Number.of("19001234")!!.words())
     }
 
     @Test fun aNameOnAPageNeedsADayToCome() {
@@ -114,7 +138,8 @@ class BriefTest {
         for (known in listOf(true, false)) {
             val c = Calls()
             if (known) c.on(Calls.State.TALKING, "1")
-            assertEquals(Calls.Do.Keep, c.on(Calls.State.RINGING, null, onCall = true))
+            // The second caller can hide the number, so the first one's card goes at once.
+            assertEquals(Calls.Do.Close, c.on(Calls.State.RINGING, null, onCall = true))
             assertEquals(Calls.Do.Show("2"), c.on(Calls.State.RINGING, "2", onCall = true))
             assertEquals(Calls.Do.Close, c.on(Calls.State.TALKING, null))
             assertEquals(Calls.Do.Keep, c.on(Calls.State.TALKING, "2"))

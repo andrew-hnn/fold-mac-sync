@@ -192,11 +192,14 @@ Setup > In other apps > During phone calls (`call/`). Off until the user turns i
 shows what this phone has about the other side. It can't hear the call, no model runs, and nothing leaves the phone.
 - `CallReceiver` gets Android's `PHONE_STATE`, which starts Agent when needed, so no service waits for calls. Android only adds the number with
   `READ_PHONE_STATE` and `READ_CALL_LOG`. Agent isn't the call screening app, that stays with Google's.
-- `Caller` reads, and `Brief` picks at most four facts: the note in Contacts, events of the next 14 days whose title has the contact's full name or that
+- `Caller` reads, and `Brief` picks at most four facts: the note in Contacts, events of the next 14 days whose title names the contact or that
   they are invited to, pages from the memory of the screen with them or their number (a chat, a driver, a parcel), and the last or missed call.
 - The last call alone brings no card, because then one would come on each call. Calls missed in the last day do.
 - A number that several contacts share names nobody. A hidden number gets no card, and short ones such as 113 neither.
-- `Calls` follows the state. After a second call rang during the first, Android doesn't say which one goes on, so the card closes.
+- `Calls` follows the state. After a second call rang during the first, Android doesn't say which one goes on, so the card closes. When the user adds a second call themselves, Android says nothing, and
+  the card still has the first one's name.
+- After 20 seconds of talking only its top row stays, so that the buttons of the call are free. A tap opens it again. It can stand over other apps too,
+  but it isn't in screenshots, recordings or shared screens.
 - On a locked phone the card only says that there is something, and shows the rest once the phone is unlocked. A switch shows all at once.
 - SMS aren't read: that permission is what scam apps ask for, and bank apps and Play Protect look for it.
 - Calls in apps such as Zalo or Messenger don't send this broadcast, so they get no card.
