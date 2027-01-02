@@ -35,6 +35,9 @@ android {
 
     buildTypes {
         debug {
+            // This is the build that runs on the phone every day. Android runs a debuggable app much slower, Compose most of
+            // all. For a debugger or run-as, set it back to true.
+            isDebuggable = false
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
@@ -48,6 +51,9 @@ android {
 
     // Android's Log does nothing in unit tests, instead of throwing.
     testOptions { unitTests.isReturnDefaultValues = true }
+    // Android's build plugin adds this check, meant for the Play Store, to every build that isn't debuggable.
+    lint { checkReleaseBuilds = false }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

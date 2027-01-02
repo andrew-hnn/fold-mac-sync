@@ -1,10 +1,12 @@
 package io.github.andrewhnn.foldsync.ui
 
+import androidx.compose.runtime.Immutable
 import io.github.andrewhnn.foldsync.pods.NoiseMode
 
 /*
  * What the pages show and what they can ask for. Nothing in here, nor in the pages, is Android's own, so the pages can also be
- * drawn without a phone. MainActivity fills it in.
+ * drawn without a phone. MainActivity fills it in, every few seconds anew. @Immutable makes Compose compare the values, so only
+ * what changed is drawn again.
  */
 
 enum class Tab(val label: String) { WATCH("Watch"), HEADPHONES("Headphones"), DEVICE("Device"), CONFIG("Config") }
@@ -12,14 +14,14 @@ enum class Tab(val label: String) { WATCH("Watch"), HEADPHONES("Headphones"), DE
 /** How a thing is doing, which decides its colour. */
 enum class Tone { GOOD, WAITING, OFF }
 
-data class Bridge(
+@Immutable data class Bridge(
     val watch: Watch = Watch(),
     val headphones: Headphones = Headphones(),
     val device: Device = Device(),
     val config: Config = Config(),
 )
 
-data class Watch(
+@Immutable data class Watch(
     val link: Link = Link.LOOKING,
     val name: String? = null,
     val battery: Int? = null,
@@ -36,7 +38,7 @@ data class Watch(
     enum class Link { LOOKING, NO_WATCH, NO_BRIDGE, READY }
 }
 
-data class Headphones(
+@Immutable data class Headphones(
     /** AirPods are paired with this phone. */
     val hasPods: Boolean = false,
     val enabled: Boolean = true,
@@ -50,7 +52,7 @@ data class Headphones(
     /** Why the phone's own screens don't get the battery. */
     val problem: String? = null,
 ) {
-    data class Pods(
+    @Immutable data class Pods(
         val name: String,
         val status: String,
         /** Noise control can be set. */
@@ -61,11 +63,11 @@ data class Headphones(
         /** The mode that is on, or the one just asked for. */
         val mode: NoiseMode? = null,
     )
-    data class Other(val name: String, val battery: Int? = null)
+    @Immutable data class Other(val name: String, val battery: Int? = null)
 }
 
 /** The Mac on the other side. */
-data class Device(
+@Immutable data class Device(
     val paired: Boolean = false,
     val name: String = "Mac",
     val status: String = "",
@@ -83,9 +85,9 @@ data class Device(
     val connected get() = tone == Tone.GOOD
 }
 
-data class Line(val text: String = "", val tone: Tone = Tone.OFF)
+@Immutable data class Line(val text: String = "", val tone: Tone = Tone.OFF)
 
-data class Config(
+@Immutable data class Config(
     val bluetooth: Boolean = true,
     val paired: Boolean = false,
     val syncing: Boolean = false,
@@ -106,10 +108,10 @@ data class Config(
     val taskbarProblem: String? = null,
     val tiles: Boolean = true,
 ) {
-    data class Shizuku(val text: String = "", val tone: Tone = Tone.OFF, val on: Boolean = false, val canSwitch: Boolean = false, val ask: Boolean = false)
+    @Immutable data class Shizuku(val text: String = "", val tone: Tone = Tone.OFF, val on: Boolean = false, val canSwitch: Boolean = false, val ask: Boolean = false)
     /** One kind of Bridge's own notifications. [waiting]: to be hidden, and still there because Shizuku doesn't run. */
-    data class Notice(val id: String, val label: String, val about: String, val shown: Boolean, val waiting: Boolean = false)
-    data class App(val id: String, val label: String, val on: Boolean, /** Tells two with the same name apart. */ val about: String? = null)
+    @Immutable data class Notice(val id: String, val label: String, val about: String, val shown: Boolean, val waiting: Boolean = false)
+    @Immutable data class App(val id: String, val label: String, val on: Boolean, /** Tells two with the same name apart. */ val about: String? = null)
 }
 
 interface BridgeActions {
