@@ -48,12 +48,6 @@
             android:name=".BatterySend$Job"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
-        <receiver android:name=".BatterySend$PowerReceiver" android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
-                <action android:name="android.intent.action.ACTION_POWER_DISCONNECTED" />
-            </intent-filter>
-        </receiver>
 
         <receiver android:name=".unlock.AnswerReceiver" android:exported="false" />
 

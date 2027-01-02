@@ -20,7 +20,6 @@ import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.PutDataRequest
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
-import io.github.andrewhnn.foldsync.pods.BatteryPlan
 import io.github.andrewhnn.foldsync.pods.PodsBattery
 import io.github.andrewhnn.foldsync.pods.PodsLink
 import io.github.andrewhnn.foldsync.pods.PodsPrefs
@@ -37,12 +36,12 @@ const val WATCH_MAX_AGE_MS = 2 * 60 * 60_000L
 private const val CLOCK_SLACK_MS = 5 * 60_000L
 
 /**
- * The sample to show, or null. With more than one watch, in the samples or paired ([severalWatches]), it has to be
- * the one that is [nearby] now.
+ * The sample to show, or null. It has to come from the watch that is [nearby] now, so that an old watch's level does
+ * not land on a new one. Only a single sample of a single watch counts also when no watch is listed as nearby.
  */
 fun pickWatchSample(samples: List<WatchSample>, now: Long, nearby: Set<String>, severalWatches: Boolean): WatchSample? {
     val fresh = samples.filter { it.level in 0..100 && now - it.at in -CLOCK_SLACK_MS..<WATCH_MAX_AGE_MS }
-    return if (fresh.size == 1 && !severalWatches) fresh[0] else fresh.singleOrNull { it.node in nearby }
+    return if (fresh.size == 1 && !severalWatches && nearby.isEmpty()) fresh[0] else fresh.singleOrNull { it.node in nearby }
 }
 
 /**
@@ -65,8 +64,8 @@ object WatchBattery {
     fun refresh(context: Context, done: () -> Unit = {}) {
         val app = context.applicationContext
         if (!isOn(app)) {
-            // Only if something of the watch may be left: otherwise this is none of the battery writer's business.
-            if (mayBeLeft(app)) PodsBattery.clear(app, BatteryPlan.Of.WATCH)
+            // Also drops a value that still waits to be written.
+            if (PodsBattery.hasWatch(app)) PodsBattery.clear(app, PodsBattery.Kind.WATCH)
             expire(app, if (mayBeLeft(app)) RETRY_MS else null)
             return done()
         }
@@ -96,11 +95,10 @@ object WatchBattery {
         val now = System.currentTimeMillis()
         val sample = pickWatchSample(samples, now, nearby, watches.size > 1)
         if (watch != null && sample != null) {
-            prefs(app).edit().putString("address", watch.address).apply()
-            PodsBattery.show(app, watch.address, sample.level, sample.charging, BatteryPlan.Of.WATCH)
+            PodsBattery.show(app, watch.address, sample.level, sample.charging, PodsBattery.Kind.WATCH)
             expire(app, sample.at + WATCH_MAX_AGE_MS - now)
         } else {
-            PodsBattery.clear(app, BatteryPlan.Of.WATCH)
+            PodsBattery.clear(app, PodsBattery.Kind.WATCH)
             expire(app, if (mayBeLeft(app)) RETRY_MS else null)
         }
     }
@@ -115,7 +113,7 @@ object WatchBattery {
         false
     }
 
-    private fun mayBeLeft(context: Context) = prefs(context).getString("address", null) in PodsPrefs(context).batteryLeft
+    private fun mayBeLeft(context: Context) = PodsPrefs(context).watchLeft.isNotEmpty()
 
     /** One alarm to look again, also after the process is gone. It need not be exact. Null: none. */
     private fun expire(context: Context, inMs: Long?) {

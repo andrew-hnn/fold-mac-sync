@@ -1,7 +1,6 @@
 package io.github.andrewhnn.foldsync.pods
 
 import io.github.andrewhnn.foldsync.pods.BatteryPlan.Entry
-import io.github.andrewhnn.foldsync.pods.BatteryPlan.Of
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -90,60 +89,5 @@ class BatteryPlanTest {
         p.write(gone)
         p.show(at80)
         p.write(at80)
-    }
-
-    private val watch = Entry("W", 60, false)
-    private val watchGone = Entry("W", -1, false)
-
-    private fun both() = plan().apply {
-        show(at80)
-        write(at80)
-        show(watch, Of.WATCH)
-        write(watch)
-    }
-
-    @Test fun twoDevicesAtOnce() {
-        val p = both()
-        p.write(null)
-        assertEquals(setOf("A", "W"), left)
-        val lower = Entry("W", 59, false)
-        p.show(lower, Of.WATCH)
-        p.write(lower)
-        p.write(null)
-    }
-
-    @Test fun oneLeavesAndTheOtherStays() {
-        val p = both()
-        p.clear(Of.WATCH)
-        p.write(watchGone)
-        p.write(null)
-        assertEquals(setOf("A"), left)
-        p.show(watch, Of.WATCH)
-        p.write(watch)
-        p.clear()
-        p.write(gone)
-        p.write(null)
-        assertEquals(setOf("W"), left)
-    }
-
-    @Test fun aDeathWithBothRemovesBoth() {
-        both()
-        val p = plan()
-        p.starting(p.next()!!)
-        p.done(p.next()!!)
-        p.starting(p.next()!!)
-        p.done(p.next()!!)
-        p.write(null)
-        assertEquals(emptySet<String>(), left)
-    }
-
-    @Test fun aDeathWithBothKeepsTheOneShownAgain() {
-        both()
-        val p = plan()
-        p.show(watch, Of.WATCH)
-        p.write(gone)
-        p.write(watch)
-        p.write(null)
-        assertEquals(setOf("W"), left)
     }
 }

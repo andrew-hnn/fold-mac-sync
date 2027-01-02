@@ -54,6 +54,7 @@ import io.github.andrewhnn.foldsync.notif.NotifPrefs
 import io.github.andrewhnn.foldsync.notif.QuietNotices
 import io.github.andrewhnn.foldsync.pods.NoiseMode
 import io.github.andrewhnn.foldsync.pods.OtherHeadphones
+import io.github.andrewhnn.foldsync.pods.PodsBattery
 import io.github.andrewhnn.foldsync.pods.PodsPrefs
 import io.github.andrewhnn.foldsync.pods.PodsService
 import io.github.andrewhnn.foldsync.pods.PodsState
@@ -125,6 +126,7 @@ class MainActivity : ComponentActivity(), BridgeActions {
         }
         val states = combine(look, SyncState.status, PodsState.status, CastStatus.receiver, CastStatus.connecting) { _, _, _, _, _ -> }
             .combine(MacHandoffInbox.offer) { _, _ -> }
+            .combine(PodsBattery.watchProblem) { _, _ -> }
             .conflate().map { read() }.flowOn(Dispatchers.Default)
             .combine(WatchLink.state) { state, watch -> state.copy(watch = watch) }
         val folds = WindowInfoTracker.getOrCreate(this).windowLayoutInfo(this)
@@ -184,7 +186,7 @@ class MainActivity : ComponentActivity(), BridgeActions {
             when {
                 !watchWidget -> null
                 !ShizukuClipboard.usable() -> "Needs Shizuku or Curtain running"
-                else -> PodsState.status.value.widgetProblem
+                else -> PodsBattery.watchProblem.value
             },
         )
     }

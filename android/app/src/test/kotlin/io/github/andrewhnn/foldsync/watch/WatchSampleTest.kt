@@ -18,10 +18,15 @@ class WatchSampleTest {
         assertNull(pick(a.copy(level = -1)))
     }
 
+    @Test fun anotherWatchesLevelIsNotShown() {
+        assertNull(pick(a, nearby = setOf("b")))
+        assertEquals(a, pick(a, nearby = setOf("a")))
+    }
+
     @Test fun severalWatchesNeedTheNearbyOne() {
         assertNull(pick(a, b))
         assertNull(pick(a, b, nearby = setOf("a", "b")))
         assertEquals(b, pick(a, b, nearby = setOf("b")))
-        assertNull(pick(a, nearby = setOf("b"), several = true))
+        assertNull(pick(a, several = true))
     }
 }

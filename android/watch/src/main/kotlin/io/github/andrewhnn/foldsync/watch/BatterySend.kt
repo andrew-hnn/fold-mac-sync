@@ -4,17 +4,15 @@ import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
-import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.os.BatteryManager
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 
 /**
  * Tells Bridge on the phone (android/app, watch/WatchBattery.kt) the watch's battery, as one Data Layer item. Sent on
- * a change while the unlock service runs and is awake, on plugging in and out, and by a job every half hour. The job
+ * a change while the unlock service runs and is awake, and by a job every half hour. The job
  * sends an unchanged level too: its time says the value is still true.
  */
 object BatterySend {
@@ -24,9 +22,9 @@ object BatterySend {
 
     private var last: Pair<Int, Boolean>? = null
 
-    fun send(context: Context, charging: Boolean? = null, onlyChanged: Boolean = false, done: () -> Unit = {}) {
+    fun send(context: Context, onlyChanged: Boolean = false, done: () -> Unit = {}) {
         val battery = context.getSystemService(BatteryManager::class.java)
-        val now = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) to (charging ?: battery.isCharging)
+        val now = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) to battery.isCharging
         if (onlyChanged && now == last) return done()
         last = now
         val request = PutDataMapRequest.create("/bridge/battery").apply {
@@ -57,19 +55,5 @@ object BatterySend {
         }
 
         override fun onStopJob(params: JobParameters) = false
-    }
-
-    /** Plugged in or out, which starts the app if it has to. The battery may not say "charging" yet. */
-    class PowerReceiver : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            val charging = when (intent.action) {
-                Intent.ACTION_POWER_CONNECTED -> true
-                Intent.ACTION_POWER_DISCONNECTED -> false
-                else -> return
-            }
-            schedule(context)
-            val pending = goAsync()
-            send(context, charging) { pending.finish() }
-        }
     }
 }

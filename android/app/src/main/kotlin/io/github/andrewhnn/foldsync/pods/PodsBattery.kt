@@ -15,14 +15,16 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.andrewhnn.foldsync.BuildConfig
 import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
+import kotlinx.coroutines.flow.MutableStateFlow
 import rikka.shizuku.Shizuku
 import java.util.concurrent.Executors
 
 /**
- * Keeps the phone's own battery display in step with the AirPods and the watch (watch/WatchBattery.kt), through Shizuku. Binds [PodsUserService] only to
- * write, and lets it go soon after. Without Shizuku nothing is written; once Shizuku is back the newest value is.
- * Lives as long as the process, so a value can still be removed after [PodsService] ended. [BatteryPlan] remembers
- * across processes what may still be there. Main thread.
+ * Keeps the phone's own battery display in step with the AirPods and the watch (watch/WatchBattery.kt), through
+ * Shizuku. Binds [PodsUserService] only to write, and lets it go soon after. Without Shizuku nothing is written; once
+ * Shizuku is back the newest value is.
+ * Lives as long as the process, so a value can still be removed after [PodsService] ended. A [BatteryPlan] for each
+ * [Kind] remembers across processes what may still be there. Main thread.
  */
 @SuppressLint("StaticFieldLeak") // application context
 object PodsBattery {
@@ -37,12 +39,26 @@ object PodsBattery {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { Thread(it, "pods-battery") }
     private var app: Context? = null
-    private var plan: BatteryPlan? = null
+
+    enum class Kind { PODS, WATCH }
+
+    private class Battery(val plan: BatteryPlan) {
+        /** A write failed and waits for the retry. */
+        var failed = false
+    }
+
+    /**
+     * Only of the kinds shown or cleared in this process: a plan removes old values as soon as it exists, and one kind
+     * speaking says nothing about the other.
+     */
+    private val batteries = mutableMapOf<Kind, Battery>()
+
+    /** Why the watch's value doesn't get there. The AirPods' reason is [PodsState.Status.widgetProblem]. */
+    val watchProblem = MutableStateFlow<String?>(null)
     private var failures = 0
     private var pages: PagePlan? = null
 
-    /** One kind of write failed and waits for the retry; the other kind goes on. */
-    private var batteryFailed = false
+    /** Like [Battery.failed], for the settings page. */
     private var pageFailed = false
     private var writing = false
 
@@ -59,14 +75,14 @@ object PodsBattery {
     private var bound = false
     private var shell: IPodsShell? = null
 
-    fun show(context: Context, address: String, level: Int, charging: Boolean, of: BatteryPlan.Of = BatteryPlan.Of.PODS) {
-        plan(context).show(BatteryPlan.Entry(address, level, charging), of)
+    fun show(context: Context, address: String, level: Int, charging: Boolean, kind: Kind = Kind.PODS) {
+        battery(context, kind).plan.show(BatteryPlan.Entry(address, level, charging))
         again()
     }
 
     /** Moves the phone's sound. [done] gets the answer of [IPodsShell.setSound]; without Shizuku an error, at once. */
     fun moveSound(context: Context, address: String, toAirPods: Boolean, done: (String) -> Unit) {
-        plan(context)
+        start(context)
         failSound("error replaced")
         hold = !toAirPods
         sound = Sound(address, toAirPods, done)
@@ -87,7 +103,7 @@ object PodsBattery {
             main.post {
                 writing = false
                 Log.i(TAG, "sound: toAirPods=${s.toAirPods} $result")
-                if (!result.startsWith("error") && !batteryFailed && !pageFailed) problem(null)
+                if (!result.startsWith("error") && !podsFailed() && !pageFailed) problem(null)
                 s.done(result)
                 letGoSoon()
                 sync()
@@ -95,12 +111,15 @@ object PodsBattery {
         }
     }
 
-    /** Removes the value of [of], and every one from an earlier process that nobody has shown again. */
-    fun clear(context: Context, of: BatteryPlan.Of = BatteryPlan.Of.PODS) {
-        if (of == BatteryPlan.Of.PODS) hold = false
-        plan(context).clear(of)
+    /** Removes every value Bridge wrote for [kind], also one from an earlier process. */
+    fun clear(context: Context, kind: Kind = Kind.PODS) {
+        if (kind == Kind.PODS) hold = false
+        battery(context, kind).plan.clear()
         again()
     }
+
+    /** A value of the watch may be in the phone, or on its way there. */
+    fun hasWatch(context: Context): Boolean = Kind.WATCH in batteries || PodsPrefs(context).watchLeft.isNotEmpty()
 
     /** Puts Bridge behind the AirPods' page in Bluetooth settings. Others write there too, so call it again at times. */
     fun takePage(context: Context, address: String) {
@@ -115,7 +134,7 @@ object PodsBattery {
     }
 
     private fun pages(context: Context): PagePlan = pages ?: run {
-        plan(context)
+        start(context)
         val prefs = PodsPrefs(context)
         PagePlan(prefs.pagesOurs) { prefs.pagesOurs = it }.also { pages = it }
     }
@@ -138,11 +157,12 @@ object PodsBattery {
                     if (!job.take) prefs.setPageBefore(job.address, null)
                     else if (before != ours) prefs.setPageBefore(job.address, before)
                     Log.i(TAG, "settings page: take=${job.take} was ours=${before == ours}")
-                    if (!batteryFailed) problem(null)
+                    if (!podsFailed()) problem(null)
                 } else {
                     Log.w(TAG, "settings page: $result")
                     pageFailed = true
-                    failed("The phone refused the change to its Bluetooth settings")
+                    problem("The phone refused the change to its Bluetooth settings")
+                    retryLater()
                 }
                 letGoSoon()
                 sync()
@@ -155,22 +175,32 @@ object PodsBattery {
         main.postDelayed(letGo, if (hold) HOLD_MS else IDLE_MS)
     }
 
-    private fun plan(context: Context): BatteryPlan = plan ?: run {
+    private fun start(context: Context) {
+        if (app != null) return
         val c = context.applicationContext
         app = c
-        val prefs = PodsPrefs(c)
-        BatteryPlan(prefs.batteryLeft) { prefs.batteryLeft = it }.also {
-            plan = it
-            Shizuku.addBinderReceivedListener({
-                again()
-                onShizuku?.invoke()
-            }, main)
-            Shizuku.addBinderDeadListener({ drop() }, main)
-            ContextCompat.registerReceiver(
-                c, bluetoothOn, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED,
-            )
-        }
+        Shizuku.addBinderReceivedListener({
+            again()
+            onShizuku?.invoke()
+        }, main)
+        Shizuku.addBinderDeadListener({ drop() }, main)
+        ContextCompat.registerReceiver(
+            c, bluetoothOn, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED,
+        )
     }
+
+    private fun battery(context: Context, kind: Kind): Battery = batteries.getOrPut(kind) {
+        start(context)
+        val prefs = PodsPrefs(context)
+        Battery(
+            when (kind) {
+                Kind.PODS -> BatteryPlan(prefs.batteryLeft) { prefs.batteryLeft = it }
+                Kind.WATCH -> BatteryPlan(prefs.watchLeft) { prefs.watchLeft = it }
+            },
+        )
+    }
+
+    private fun podsFailed() = batteries[Kind.PODS]?.failed == true
 
     private val bluetoothOn = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -183,15 +213,28 @@ object PodsBattery {
         retry.run()
     }
 
+    /** The next battery write, the AirPods' first. A kind that failed waits. */
+    private fun due(): Pair<Kind, BatteryPlan.Entry>? = Kind.entries.firstNotNullOfOrNull { kind ->
+        batteries[kind]?.takeUnless { it.failed }?.plan?.next()?.let { kind to it }
+    }
+
+    /** Puts [text] where those who wait for a write will see it. */
+    private fun tellWaiting(text: String) {
+        val watch = batteries[Kind.WATCH]?.plan?.next() != null
+        if (watch) watchProblem.value = text
+        if (sound != null || pages?.next() != null || batteries[Kind.PODS]?.plan?.next() != null) problem(text)
+    }
+
     private fun sync() {
-        val plan = plan ?: return
         if (writing) return
-        val entry = if (batteryFailed) null else plan.next()
+        // Nothing left to write for the watch, so an old reason no longer holds.
+        batteries[Kind.WATCH]?.let { if (!it.failed && it.plan.next() == null) watchProblem.value = null }
+        val battery = due()
         val pages = pages
         val job = if (pageFailed) null else pages?.next()
-        if (entry == null && job == null && sound == null) return
+        if (battery == null && job == null && sound == null) return
         if (!ShizukuClipboard.usable()) {
-            problem("Needs Shizuku or Curtain running")
+            tellWaiting("Needs Shizuku or Curtain running")
             failSound("error no Shizuku")
             return
         }
@@ -205,25 +248,29 @@ object PodsBattery {
             writeSound(svc, it)
             return
         }
-        if (entry == null) {
+        if (battery == null) {
             if (pages != null && job != null) writePage(svc, pages, job)
             return
         }
+        val (kind, entry) = battery
+        val target = batteries.getValue(kind)
         writing = true
-        plan.starting(entry)
+        target.plan.starting(entry)
         io.execute {
             val result = runCatching { svc.setBattery(entry.address, entry.level, entry.charging) }
                 .getOrElse { "error ${it.javaClass.simpleName}" }
             main.post {
                 writing = false
                 if (result == "ok") {
-                    plan.done(entry)
-                    if (!pageFailed) problem(null)
+                    target.plan.done(entry)
+                    if (kind == Kind.WATCH) watchProblem.value = null else if (!pageFailed) problem(null)
                     refreshWidget()
                 } else {
-                    Log.w(TAG, "battery: $result")
-                    batteryFailed = true
-                    failed("The phone refused the battery value")
+                    Log.w(TAG, "battery: $kind $result")
+                    target.failed = true
+                    val text = "The phone refused the battery value"
+                    if (kind == Kind.WATCH) watchProblem.value = text else problem(text)
+                    retryLater()
                 }
                 letGoSoon()
                 sync()
@@ -234,14 +281,13 @@ object PodsBattery {
     private val retry = object : Runnable {
         override fun run() {
             main.removeCallbacks(this)
-            batteryFailed = false
+            batteries.values.forEach { it.failed = false }
             pageFailed = false
             sync()
         }
     }
 
-    private fun failed(text: String) {
-        problem(text)
+    private fun retryLater() {
         main.removeCallbacks(retry)
         RETRY_S.getOrNull(failures++)?.let { main.postDelayed(retry, it * 1_000L) }
     }
@@ -284,8 +330,9 @@ object PodsBattery {
 
     private val giveUp = Runnable {
         Log.w(TAG, "battery: shell service did not start")
+        tellWaiting("Shizuku did not start the helper")
         release()
-        failed("Shizuku did not start the helper")
+        retryLater()
     }
     private val letGo = Runnable { release() }
 
@@ -298,7 +345,8 @@ object PodsBattery {
             main.postDelayed(giveUp, BIND_TIMEOUT_MS)
         } catch (t: Throwable) {
             Log.w(TAG, "battery: bind failed", t)
-            failed("Shizuku did not start the helper")
+            tellWaiting("Shizuku did not start the helper")
+            retryLater()
             failSound("error no helper")
         }
     }

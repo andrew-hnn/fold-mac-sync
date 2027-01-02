@@ -81,6 +81,11 @@ class PodsPrefs(context: Context) {
         get() = prefs.getStringSet("battery_left", null).orEmpty().toSet()
         set(v) = prefs.edit(commit = true) { putStringSet("battery_left", v) }
 
+    /** The same for the watch. */
+    var watchLeft: Set<String>
+        get() = prefs.getStringSet("watch_left", null).orEmpty().toSet()
+        set(v) = prefs.edit(commit = true) { putStringSet("watch_left", v) }
+
     /** When Bridge paused for the AirPods coming off, in ms since boot. Null after a reboot. */
     var pausedAt: Long?
         get() = prefs.getLong("paused_at", -1).takeIf { it >= 0 && prefs.getInt("paused_boot", -1) == boot }
