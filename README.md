@@ -7,6 +7,7 @@ on-demand LAN fallback. Built to coexist with Quick Share <-> AirDrop, which KDE
 
 - `docs/protocol.md`: the shared wire protocol. Change it first, then both apps.
 - `docs/kde-connect-diagnosis.md`: milestone 1 findings and the rules they imply.
+- The Mac's battery in Google's Battery widget (not tested on a phone yet): `docs/protocol.md`, "The Mac's battery".
 - `docs/airpods.md`: AirPods Max on the phone: noise control, ear detection and battery.
 - `android/`: Kotlin app (foreground service, GATT server, QS tile, share target). CI builds the APK.
 - `mac/`: Swift menu bar app (SwiftPM + `scripts/bundle.sh`). Build on the Mac.

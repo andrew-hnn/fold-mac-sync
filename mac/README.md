@@ -212,21 +212,16 @@ its own Dock icon instead. While it is shown Bridge also appears in Cmd-Tab.
 ## The Mac's battery on the phone
 
 **Show this Mac's battery on the Fold** (Settings > General, off at first, only on a Mac with a battery) puts the
-level in Google's Battery widget. Pair the phone in System Settings > Bluetooth first. The widget lists only paired
-classic-Bluetooth devices with a connected profile and a level, so Bridge connects to the phone as a hands-free unit
-(`HandsFree.swift`, shared with the legacy call switch) and sends the level as Apple's headsets do (`AT+XAPL`, then
-`AT+IPHONEACCEV`). The phone shows steps of ten, 10 % at the lowest. Charging is left out: these commands have no
-field that Android reads as charging.
+level and charging in Google's Battery widget. Pair the phone in System Settings > Bluetooth and pick it under the
+switch; it also needs Shizuku running on the phone. The level goes over Bridge's own link (`docs/protocol.md`,
+"The Mac's battery"). The widget lists only devices with a connected profile, so the Mac also connects to the phone as
+a hands-free unit, after the phone has marked it as a watch so that it isn't used for calls (`docs/call-audio-routing.md`:
+macOS refuses the call audio link on Apple Silicon, so a call sent to the Mac would be silent).
 
-**Risk with calls.** To the phone the Mac is now a headset, and macOS refuses the call audio link on Apple Silicon
-(`docs/call-audio-routing.md`), so a call routed to the Mac would be silent there. With only this switch on, Bridge
-never answers, ends or asks for audio through the link. It drops the link when the phone reports a call, over the link
-or in Bridge's call messages, and connects again 10 seconds after the call ends. The phone may still pick the Mac in
-the moment before the drop. If only the link saw the call (no phone link, or an app's call), Bridge can't see it end
-and connects again after 10 minutes, which can be during a long call. Turning off "Phone calls" for the Mac on the
-phone would likely take the battery away too.
+With the legacy **Bluetooth hands-free** switch on as well, the Mac takes part in calls as before and no mark is set.
 
-**Untested on the Pixel**: that the widget lists a computer, and where calls go while the link is up.
+**Not tested on a phone yet**: that the widget lists the Mac, that the mark and the refusal command keep calls off it,
+and what happens when the phone connects to the Mac by itself.
 
 ## Instant hotspot (v4)
 

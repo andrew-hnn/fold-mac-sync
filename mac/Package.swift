@@ -25,7 +25,7 @@ let package = Package(
             linkerSettings: [.linkedFramework("CoreGraphics")]
         ),
         // Menu bar app (SwiftUI + AppKit + CoreBluetooth + IOBluetooth).
-        // IOBluetooth: hands-free (HFP: legacy call audio, the Mac's battery), HandsFree.swift only.
+        // IOBluetooth: hands-free (HFP: legacy call audio, the Mac's battery on the phone), HandsFree.swift only.
         // AVFoundation + Network: call audio over Wi-Fi (protocol v5), CallAudio.swift only.
         // CoreWLAN + CoreLocation: joining the Fold's instant hotspot, HotspotController.swift only.
         // ScreenCaptureKit + VideoToolbox + CoreMedia (+ AVFoundation, Network): screen sharing.

@@ -20,9 +20,9 @@ import rikka.shizuku.Shizuku
 import java.util.concurrent.Executors
 
 /**
- * Keeps the phone's own battery display in step with the AirPods and the watch (watch/WatchBattery.kt), through
- * Shizuku. Binds [PodsUserService] only to write, and lets it go soon after. Without Shizuku nothing is written; once
- * Shizuku is back the newest value is.
+ * Keeps the phone's own battery display in step with the AirPods, the watch (watch/WatchBattery.kt) and the Mac
+ * (macbattery/MacBatteryWidget.kt), through Shizuku. Binds [PodsUserService] only to write, and lets it go soon after.
+ * Without Shizuku nothing is written; once Shizuku is back the newest value is.
  * Lives as long as the process, so a value can still be removed after [PodsService] ended. A [BatteryPlan] for each
  * [Kind] remembers across processes what may still be there. Main thread.
  */
@@ -40,7 +40,7 @@ object PodsBattery {
     private val io = Executors.newSingleThreadExecutor { Thread(it, "pods-battery") }
     private var app: Context? = null
 
-    enum class Kind { PODS, WATCH }
+    enum class Kind { PODS, WATCH, MAC }
 
     private class Battery(val plan: BatteryPlan) {
         /** A write failed and waits for the retry. */
@@ -63,6 +63,11 @@ object PodsBattery {
     private var writing = false
 
     private class Sound(val address: String, val toAirPods: Boolean, val done: (String) -> Unit)
+
+    private class Type(val write: MarkPlan.Write, val done: (String) -> Unit)
+
+    /** The Mac's device type, waiting for the shell. */
+    private val types = mutableListOf<Type>()
 
     /** Waits for the shell. Goes before the other writes: someone is listening. */
     private var sound: Sound? = null
@@ -87,6 +92,35 @@ object PodsBattery {
         hold = !toAirPods
         sound = Sound(address, toAirPods, done)
         again()
+    }
+
+    /** [done] gets the answer of [IPodsShell.setType]; without Shizuku an error, at once. */
+    fun setType(context: Context, write: MarkPlan.Write, done: (String) -> Unit) {
+        start(context)
+        types += Type(write, done)
+        again()
+    }
+
+    private fun failTypes(why: String) {
+        val waiting = types.toList()
+        types.clear()
+        waiting.forEach { it.done(why) }
+    }
+
+    private fun writeType(svc: IPodsShell, t: Type) {
+        types.remove(t)
+        writing = true
+        val w = t.write
+        io.execute {
+            val result = runCatching { svc.setType(w.address, w.value, w.onlyOver) }.getOrElse { "error ${it.javaClass.simpleName}" }
+            main.post {
+                writing = false
+                if (!result.startsWith("ok")) Log.w(TAG, "device type: $result")
+                t.done(result)
+                letGoSoon()
+                sync()
+            }
+        }
     }
 
     private fun failSound(why: String) {
@@ -196,6 +230,7 @@ object PodsBattery {
             when (kind) {
                 Kind.PODS -> BatteryPlan(prefs.batteryLeft) { prefs.batteryLeft = it }
                 Kind.WATCH -> BatteryPlan(prefs.watchLeft) { prefs.watchLeft = it }
+                Kind.MAC -> BatteryPlan(prefs.macLeft) { prefs.macLeft = it }
             },
         )
     }
@@ -232,10 +267,13 @@ object PodsBattery {
         val battery = due()
         val pages = pages
         val job = if (pageFailed) null else pages?.next()
-        if (battery == null && job == null && sound == null) return
+        // The mark comes off after the level.
+        val type = types.firstOrNull { it.write.onlyOver == null || batteries[Kind.MAC]?.plan?.next() == null }
+        if (battery == null && job == null && sound == null && type == null) return
         if (!ShizukuClipboard.usable()) {
             tellWaiting("Needs Shizuku or Curtain running")
             failSound("error no Shizuku")
+            failTypes("error no Shizuku")
             return
         }
         main.removeCallbacks(letGo)
@@ -246,6 +284,10 @@ object PodsBattery {
         }
         sound?.let {
             writeSound(svc, it)
+            return
+        }
+        type?.let {
+            writeType(svc, it)
             return
         }
         if (battery == null) {
@@ -263,13 +305,15 @@ object PodsBattery {
                 writing = false
                 if (result == "ok") {
                     target.plan.done(entry)
-                    if (kind == Kind.WATCH) watchProblem.value = null else if (!pageFailed) problem(null)
+                    if (kind == Kind.WATCH) watchProblem.value = null
+                    else if (kind == Kind.PODS && !pageFailed) problem(null)
                     refreshWidget()
                 } else {
                     Log.w(TAG, "battery: $kind $result")
                     target.failed = true
                     val text = "The phone refused the battery value"
-                    if (kind == Kind.WATCH) watchProblem.value = text else problem(text)
+                    if (kind == Kind.WATCH) watchProblem.value = text
+                    else if (kind == Kind.PODS) problem(text)
                     retryLater()
                 }
                 letGoSoon()
@@ -331,7 +375,7 @@ object PodsBattery {
     private val giveUp = Runnable {
         Log.w(TAG, "battery: shell service did not start")
         tellWaiting("Shizuku did not start the helper")
-        release()
+        release() // also fails what waits for an answer
         retryLater()
     }
     private val letGo = Runnable { release() }
@@ -348,6 +392,7 @@ object PodsBattery {
             tellWaiting("Shizuku did not start the helper")
             retryLater()
             failSound("error no helper")
+            failTypes("error no helper")
         }
     }
 
@@ -364,5 +409,6 @@ object PodsBattery {
         bound = false
         shell = null
         failSound("error no helper")
+        failTypes("error no helper")
     }
 }

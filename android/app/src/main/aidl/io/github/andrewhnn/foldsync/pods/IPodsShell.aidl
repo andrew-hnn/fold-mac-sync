@@ -23,4 +23,7 @@ interface IPodsShell {
      * are. Returns "ok", "elsewhere" when there was nothing to move, or "error <reason>".
      */
     String setSound(String address, boolean toDevice) = 3;
+
+    /** Like [setPage], for the device type in the record of [address]. */
+    String setType(String address, String value, String onlyOver) = 4;
 }

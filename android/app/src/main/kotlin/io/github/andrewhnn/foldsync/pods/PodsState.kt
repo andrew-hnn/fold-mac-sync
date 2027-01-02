@@ -86,6 +86,20 @@ class PodsPrefs(context: Context) {
         get() = prefs.getStringSet("watch_left", null).orEmpty().toSet()
         set(v) = prefs.edit(commit = true) { putStringSet("watch_left", v) }
 
+    /** The same for the Mac. */
+    var macLeft: Set<String>
+        get() = prefs.getStringSet("mac_left", null).orEmpty().toSet()
+        set(v) = prefs.edit(commit = true) { putStringSet("mac_left", v) }
+
+    /** Addresses whose device type Bridge may have written (MarkPlan), and what was there before. */
+    var macMarked: Set<String>
+        get() = prefs.getStringSet("mac_marked", null).orEmpty().toSet()
+        set(v) = prefs.edit(commit = true) { putStringSet("mac_marked", v) }
+    fun typeBefore(address: String): String? = prefs.getString("type_before_$address", null)
+    fun setTypeBefore(address: String, value: String?) = prefs.edit {
+        if (value == null) remove("type_before_$address") else putString("type_before_$address", value)
+    }
+
     /** When Bridge paused for the AirPods coming off, in ms since boot. Null after a reboot. */
     var pausedAt: Long?
         get() = prefs.getLong("paused_at", -1).takeIf { it >= 0 && prefs.getInt("paused_boot", -1) == boot }

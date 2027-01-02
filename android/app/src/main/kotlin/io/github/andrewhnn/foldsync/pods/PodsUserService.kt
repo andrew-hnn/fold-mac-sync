@@ -14,7 +14,8 @@ import kotlin.system.exitProcess
 /**
  * Shizuku UserService (shell, uid 2000) for the one call the app may not make: BluetoothDevice.setMetadata needs
  * BLUETOOTH_PRIVILEGED. Pixel's battery widget reads these values. Main battery alone gives one entry; the keys for
- * earbuds would give a left and a right one. The same call names the app behind the page in Bluetooth settings.
+ * earbuds would give a left and a right one. The same call names the app behind the page in Bluetooth settings, and
+ * the Mac's device type.
  *
  * Must keep a public no-argument constructor (Shizuku instantiates it reflectively).
  */
@@ -57,19 +58,23 @@ class PodsUserService : IPodsShell.Stub() {
         (BluetoothAdapter::class.java.getMethod("getActiveDevices", Int::class.javaPrimitiveType)
             .invoke(adapter, BluetoothProfile.A2DP) as List<*>).mapNotNull { (it as? BluetoothDevice)?.address }
 
-    override fun setPage(address: String, value: String, onlyOver: String?): String {
+    override fun setPage(address: String, value: String, onlyOver: String?): String = swap(address, PAGE, value, onlyOver)
+
+    override fun setType(address: String, value: String, onlyOver: String?): String = swap(address, DEVICE_TYPE, value, onlyOver)
+
+    private fun swap(address: String, key: Int, value: String, onlyOver: String?): String {
         val token = Binder.clearCallingIdentity()
         return try {
             val adapter = manager.adapter
             if (!adapter.isEnabled) return "error Bluetooth is off"
             val device = adapter.getRemoteDevice(address)
-            val before = get(device, PAGE)
+            val before = get(device, key)
             if (onlyOver != null && before != onlyOver) return "ok $before"
-            if (before != value) set(device, PAGE, value)
-            if (get(device, PAGE) == value) "ok $before" else "error the page entry did not change"
+            if (before != value) set(device, key, value)
+            if (get(device, key) == value) "ok $before" else "error the entry did not change"
         } catch (t: Throwable) {
             val cause = t.cause ?: t
-            Log.w("BridgePods", "page not written", cause)
+            Log.w("BridgePods", "metadata $key not written", cause)
             "error ${cause.javaClass.simpleName}: ${cause.message}"
         } finally {
             Binder.restoreCallingIdentity(token)
@@ -121,6 +126,9 @@ class PodsUserService : IPodsShell.Stub() {
         /** BluetoothDevice.METADATA_MAIN_BATTERY and METADATA_MAIN_CHARGING. */
         const val MAIN_BATTERY = 18
         const val MAIN_CHARGING = 19
+
+        /** BluetoothDevice.METADATA_DEVICE_TYPE. */
+        const val DEVICE_TYPE = 17
 
         /** BluetoothDevice.METADATA_FAST_PAIR_CUSTOMIZED_FIELDS. */
         const val PAGE = 25

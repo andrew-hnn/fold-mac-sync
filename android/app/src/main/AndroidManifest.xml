@@ -293,6 +293,16 @@
             </intent-filter>
         </receiver>
 
+        <!-- The Mac's battery in Google's battery widget: its hands-free link or pairing going. -->
+        <receiver
+            android:name=".macbattery.MacBatteryWidget$Receiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED" />
+                <action android:name="android.bluetooth.device.action.BOND_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Notification mirroring (protocol v2). Grant with:
              adb shell cmd notification allow_listener io.github.andrewhnn.foldsync/io.github.andrewhnn.foldsync.notif.NotifListener -->
         <service

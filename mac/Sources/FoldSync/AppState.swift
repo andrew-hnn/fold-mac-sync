@@ -104,6 +104,8 @@ final class AppState: ObservableObject {
     @Published var useMacForCallAudio = false {
         didSet {
             defaults.set(useMacForCallAudio, forKey: Keys.useMacForCallAudio)
+            phoneMarked = false // the Fold is asked again, for the other use of the link
+            defer { sendMacBattery() }
             if useMacForCallAudio, handsFreeAddress == nil, let guess = HandsFree.guessFoldAddress() {
                 handsFreeAddress = guess // its didSet applies the change
             } else {
@@ -119,19 +121,23 @@ final class AppState: ObservableObject {
         }
     }
     @Published private(set) var handsFreeStatus: HandsFree.Status = .off
-    /// This Mac's battery in the phone's Battery widget, over the same hands-free link. Off at first.
+    /// This Mac's battery in the Fold's Battery widget. Off at first.
     @Published var batteryOnFold = false {
         didSet {
             defaults.set(batteryOnFold, forKey: Keys.batteryOnFold)
-            // No guess by name: an old phone may still be paired. The picker asks.
-            applyHandsFree()
+            phoneMarked = false
+            phoneMarkError = nil
+            applyHandsFree() // off: the link goes before the Fold hears of it
+            sendMacBattery()
         }
     }
     /// A Mac without a battery has no switch.
     let hasBattery = MacBattery.read() != nil
     private let batteryWatcher = MacBatteryWatcher()
-    /// Calls the Fold reported, also while they aren't mirrored: the battery link stays out of them.
-    private var phoneCalls = Set<String>()
+    /// The Fold said that it won't use this Mac for calls. Without the call switch, only then is the link opened.
+    @Published private(set) var phoneMarked = false
+    @Published private(set) var phoneMarkError: String?
+    private var sentBattery: MacBatteryReport?
     /// v5: allow a call's audio on the Mac (streamed by the Fold over Wi-Fi). Only calls answered on the Mac,
     /// or moved with "Move audio to Mac", stream; others stay on the Fold.
     @Published var hearCallsOnMac = true {
@@ -272,12 +278,7 @@ final class AppState: ObservableObject {
         dockHandoff.fallbackIcon = { [weak self] pkg in
             self?.notifier.icon(pkg: pkg).flatMap { NSImage(data: $0) }
         }
-        central.onReady = { [weak self] in
-            // The Fold re-sends the calls in progress; one that ended while the link was down is gone.
-            self?.phoneCalls.removeAll()
-            self?.handsFree.setCallOn(false)
-            self?.sendHello()
-        }
+        central.onReady = { [weak self] in self?.sendHello() }
         central.onEnvelope = { [weak self] data in self?.handleEnvelope(data) }
         files.deviceId = deviceId
         files.send = { [weak self] msg in self?.send(msg) ?? false }
@@ -306,7 +307,11 @@ final class AppState: ObservableObject {
         notifier.onOpenApp = { [weak self] key, pkg, app in self?.screen.openApp(notifKey: key, pkg: pkg, name: app) }
         notifier.onCallAction = { [weak self] id, action in self?.handleCallAction(id: id, action: action) }
         notifier.onMoveAudioToMac = { [weak self] id in self?.moveAudioToMac(callId: id) }
-        handsFree.onStatus = { [weak self] s in self?.handsFreeStatus = s }
+        handsFree.onStatus = { [weak self] s in
+            self?.handsFreeStatus = s
+            // Later: this can be called from inside configure().
+            Task { @MainActor [weak self] in self?.handsFreeChanged(s) }
+        }
         callAudio.onStatus = { [weak self] s in self?.callAudioStatus = s }
         hotspot.onLocationChange = { [weak self] status in self?.hotspotLocationChanged(status) }
 
@@ -341,12 +346,15 @@ final class AppState: ObservableObject {
         watcher.start()
         // Delegate + dismiss category only; permission is requested when the first `notif` arrives.
         notifier.setUp()
-        if hasBattery {
-            batteryWatcher.onChange = { [weak self] in self?.handsFree.battery = MacBattery.read() }
-            batteryWatcher.start()
-            handsFree.battery = MacBattery.read()
-        }
         applyHandsFree()
+        if hasBattery {
+            batteryWatcher.onChange = { [weak self] in self?.sendMacBattery(onlyChanges: true) }
+            batteryWatcher.start()
+            // The Fold removes what it was told 2 hours ago, also when nothing changed since.
+            Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.sendMacBattery() }
+            }
+        }
 
         live.endStaleActivities()
 
@@ -509,6 +517,13 @@ final class AppState: ObservableObject {
             handleScreenAsk(msg.string("mode"))
         case MessageType.call:
             if let call = CallInfo(message: msg) { handleCall(call) }
+        case MessageType.macBatteryState:
+            // With the switch off, or on a call link, there is nothing to wait for.
+            if batteryOnFold, !useMacForCallAudio, let state = MacBatteryState(message: msg) {
+                phoneMarked = state.marked
+                phoneMarkError = state.error
+                applyHandsFree()
+            }
         case MessageType.hotspotState:
             if let s = HotspotState(message: msg) { handleHotspotState(s) }
         case MessageType.live:
@@ -742,8 +757,6 @@ final class AppState: ObservableObject {
     // MARK: Calls (v3)
 
     private func handleCall(_ call: CallInfo) {
-        if call.state == .ended { phoneCalls.remove(call.id) } else { phoneCalls.insert(call.id) }
-        handsFree.setCallOn(!phoneCalls.isEmpty)
         if call.state == .ended {
             calls[call.id] = nil
             callRoute.ended(call.id)
@@ -860,7 +873,49 @@ final class AppState: ObservableObject {
     }
 
     private func applyHandsFree() {
-        handsFree.configure(calls: useMacForCallAudio, battery: batteryOnFold && hasBattery, address: handsFreeAddress)
+        handsFree.batteryOnly = !useMacForCallAudio
+        handsFree.configure(enabled: useMacForCallAudio || phoneMarked, address: handsFreeAddress)
+    }
+
+    /// What the Fold should show for this Mac. Off is said too, so that it removes what it wrote.
+    private func sendMacBattery(onlyChanges: Bool = false) {
+        guard hasBattery else { return }
+        var report: MacBatteryReport?
+        if batteryOnFold {
+            guard let battery = MacBattery.read(), let address = HandsFree.ownAddress() else { return }
+            report = MacBatteryReport(level: battery.percent, charging: battery.charging, address: address,
+                                      mark: !useMacForCallAudio)
+        }
+        if onlyChanges, report == sentBattery { return }
+        if send(Message.macBattery(from: deviceId, report)) { sentBattery = report }
+    }
+
+    private func handsFreeChanged(_ status: HandsFree.Status) {
+        guard batteryOnFold else { return }
+        switch status {
+        case .connected:
+            sendMacBattery() // the Fold forgets the level when the link drops
+        case .disconnected where !useMacForCallAudio:
+            // The Fold takes its mark off when the link is gone, so ask again before connecting.
+            phoneMarked = false
+            applyHandsFree()
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                self?.sendMacBattery()
+            }
+        default:
+            break
+        }
+    }
+
+    var batteryNote: String? {
+        if useMacForCallAudio { return "Bluetooth hands-free for calls is on too, so this Mac takes part in the Fold's calls." }
+        switch phoneMarkError {
+        case "not_paired": return "The Fold isn't paired with this Mac."
+        case "shizuku": return "Needs Shizuku running on the Fold."
+        case nil: return phoneMarked ? nil : "Waiting for the Fold…"
+        default: return "The Fold couldn't set this up."
+        }
     }
 
     /// Classic Bluetooth devices paired with the Mac, for the call-audio picker.
@@ -876,7 +931,6 @@ final class AppState: ObservableObject {
         case .connected: return "Connected"
         case .connectedNoAudio: return "Connected, but macOS refused call audio: it stays on the Fold"
         case .disconnected: return "Not connected (retrying)"
-        case .pausedForCall: return "Disconnected during a call"
         }
     }
 
@@ -915,6 +969,7 @@ final class AppState: ObservableObject {
         macHandoff.iconBytes = min(max(0, Int(clamping: iconBytes)), 20 * 1024, linkBudget)
         macHandoff.connected = msg.body["macHandoff"] == .bool(true)
         files.tell()
+        sendMacBattery()
         pairURI = nil
         appLog.info("hello from \(name, privacy: .public)")
     }

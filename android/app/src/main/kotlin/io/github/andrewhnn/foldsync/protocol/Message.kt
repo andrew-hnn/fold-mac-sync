@@ -38,6 +38,9 @@ class Message(
         const val T_LIVE = "live"
         /** Mac pressed a live card's button: `{"key","i"}`, Mac -> Fold (protocol v7). */
         const val T_LIVE_ACTION = "live_action"
+        /** The Mac's battery for the Battery widget, Mac -> Fold, and the answer. */
+        const val T_MAC_BATTERY = "mac_battery"
+        const val T_MAC_BATTERY_STATE = "mac_battery_state"
 
         const val PROTO = 1
         /** Clip text larger than this (UTF-8 bytes) is not sent. */

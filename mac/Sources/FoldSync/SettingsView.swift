@@ -133,6 +133,11 @@ private struct GeneralSettings: View {
                         // With the call switch on, its picker on the Calls tab chooses for both.
                         if !state.useMacForCallAudio { HandsFreePhonePicker() }
                         LabeledContent("Hands-free", value: state.handsFreeText)
+                        if let note = state.batteryNote {
+                            Text(note)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 } footer: {
                     Text("Pair the phone in System Settings > Bluetooth first.")
