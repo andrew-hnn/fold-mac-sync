@@ -31,8 +31,9 @@ Code: `android/app/src/main/kotlin/io/github/andrewhnn/foldsync/pods/`.
 ## Sound while they are off the head
 
 AirPods Max stay connected off the head, and Android keeps sending the sound there. One second after they come off,
-Bridge calls the hidden `BluetoothAdapter.removeActiveDevice` as shell, for media and calls apart. Putting them on calls
-`setActiveDevice`. The audio connection and the control channel stay open, so ear detection goes on.
+Bridge calls the hidden `BluetoothAdapter.removeActiveDevice` as shell, for the media. Putting them on calls
+`setActiveDevice`. Calls and the microphone stay on them: taking the calls away too makes Android send both back within
+a second (Pixel 9 Pro Fold, Android 17). The audio connection and the control channel stay open, so ear detection goes on.
 
 ## The page in Bluetooth settings
 

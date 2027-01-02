@@ -133,6 +133,7 @@ class PodsService : Service() {
     private fun attach(d: BluetoothDevice) {
         device = d
         attachedAt = SystemClock.elapsedRealtime()
+        sentBack = 0
         PodsState.update { PodsState.Status(link = PodsState.Link.CONNECTING, address = d.address, name = d.alias ?: d.name) }
         lateinit var l: PodsLink
         // Events of a link that was replaced or closed are dropped.
@@ -272,6 +273,9 @@ class PodsService : Service() {
     private var otherActive: BluetoothDevice? = null
     private var attachedAt = 0L
 
+    /** How often Android sent the media back to the AirPods by itself. Bridge gives up rather than fight over it. */
+    private var sentBack = 0
+
     /**
      * The media now goes to [now]. When that is the AirPods, Android may have done it by itself: just after they
      * connected, or because the other device went away. Otherwise the owner picked them, and that stays.
@@ -286,7 +290,7 @@ class PodsService : Service() {
         val fallback = otherActive?.let { !PodsLink.isConnected(it) } == true
         otherActive = null
         // Bringing it back ourselves is no news either.
-        if (fresh || fallback) move(sound.lookAgain(prefs.soundToPhone, sentByAndroid = true))
+        if ((fresh || fallback) && sentBack++ < 3) move(sound.lookAgain(prefs.soundToPhone, sentByAndroid = true))
     }
 
     /** Plays once the sound goes to the AirPods, so that it never starts on the phone's speaker. */
