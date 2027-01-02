@@ -35,6 +35,9 @@ android {
 
     buildTypes {
         debug {
+            // This is the build that runs on the phone every day. Android runs a debuggable app much slower, Compose most of
+            // all. For a debugger or run-as, set it back to true.
+            isDebuggable = false
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
