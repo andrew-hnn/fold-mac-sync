@@ -33,6 +33,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import io.github.andrewhnn.foldsync.FoldSyncApp
 import io.github.andrewhnn.foldsync.R
+import io.github.andrewhnn.foldsync.notif.QuietNotices
 import io.github.andrewhnn.foldsync.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 
 /**
@@ -74,6 +77,7 @@ class PodsService : Service() {
             Log.w(TAG, "can't run in the foreground", e)
             false
         }
+        QuietNotices.apply(this)
         ContextCompat.registerReceiver(
             this, disconnects,
             IntentFilter(BluetoothDevice.ACTION_ACL_DISCONNECTED).apply {
@@ -84,7 +88,7 @@ class PodsService : Service() {
             ContextCompat.RECEIVER_EXPORTED,
         )
         audio.registerAudioPlaybackCallback(playback, main)
-        PodsState.status.drop(1).onEach {
+        merge(PodsState.status.drop(1), QuietNotices.postAgain.map { PodsState.status.value }).onEach {
             if (device != null) getSystemService(NotificationManager::class.java).notify(ID, notification(it))
         }.launchIn(scope)
     }

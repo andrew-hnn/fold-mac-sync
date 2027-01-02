@@ -1,7 +1,6 @@
 package io.github.andrewhnn.foldsync.handoff
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -22,7 +21,8 @@ import java.util.UUID
 /** The current offer and request live only in memory. All entry points run on the main thread. */
 internal object MacHandoffInbox {
     const val EXTRA_OFFER = "offer"
-    private const val CHANNEL = "mac_handoff"
+    /** Made in FoldSyncApp. */
+    const val CHANNEL = "mac_handoff"
     private const val NOTIFICATION = 28
     private const val OFFER_TIMEOUT_MS = 70_000L
     private const val REQUEST_TIMEOUT_MS = 5_000L
@@ -115,9 +115,6 @@ internal object MacHandoffInbox {
         changed: Boolean,
     ) {
         if (!manager.areNotificationsEnabled()) return
-        manager.createNotificationChannel(NotificationChannel(
-            CHANNEL, context.getString(R.string.mac_handoff_channel), NotificationManager.IMPORTANCE_LOW,
-        ).apply { setShowBadge(false) })
         val intent = Intent(context, ContinueFromMacActivity::class.java)
             .putExtra(EXTRA_OFFER, offer.id.toString())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

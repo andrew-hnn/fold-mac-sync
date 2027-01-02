@@ -31,7 +31,7 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
-    <!-- Call mirroring (protocol v3). Never requested at runtime: grant silently with
+    <!-- Call mirroring (protocol v3). Asked for on the Config tab, or grant with
          adb shell pm grant io.github.andrewhnn.foldsync android.permission.<NAME>
          Without READ_PHONE_STATE the feature is inactive; the others add number, actions and contact names. -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
@@ -100,6 +100,7 @@
 
         <activity
             android:name=".ui.MainActivity"
+            android:enableOnBackInvokedCallback="true"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

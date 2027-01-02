@@ -35,6 +35,7 @@ import io.github.andrewhnn.foldsync.handoff.MacHandoffMessages
 import io.github.andrewhnn.foldsync.hotspot.HotspotManager
 import io.github.andrewhnn.foldsync.hotspot.HotspotMessages
 import io.github.andrewhnn.foldsync.notif.NotifBridge
+import io.github.andrewhnn.foldsync.notif.QuietNotices
 import io.github.andrewhnn.foldsync.notif.LiveMessages
 import io.github.andrewhnn.foldsync.notif.NotifListener
 import io.github.andrewhnn.foldsync.notif.NotifMessages
@@ -56,6 +57,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 import org.json.JSONObject
 
@@ -81,6 +83,7 @@ class SyncService : Service(), BleGattServer.Listener {
         private const val CLEANUP_PREFS = "cleanup"
         private const val KEY_HOVER_SERVICE_REMOVED = "hover_service_removed"
         private const val NOTIFICATION_ID = 1
+        private const val KEY_WANTED = "sync"
         private const val ACTION_SEND_CLIP = "io.github.andrewhnn.foldsync.SEND_CLIP"
         private const val ACTION_SEND_HELLO = "io.github.andrewhnn.foldsync.SEND_HELLO"
         private const val ACTION_SHIZUKU_REFRESH = "io.github.andrewhnn.foldsync.SHIZUKU_REFRESH"
@@ -106,8 +109,15 @@ class SyncService : Service(), BleGattServer.Listener {
 
         /** Must be called while the app may start a foreground service (foreground UI, boot, etc.). */
         fun start(context: Context) {
-            if (canRun(context)) context.startForegroundService(Intent(context, SyncService::class.java))
+            if (canRun(context) && isWanted(context)) context.startForegroundService(Intent(context, SyncService::class.java))
         }
+
+        /** The owner's switch. Off also keeps opening Bridge, folding the phone and a restart from starting the service. */
+        fun setWanted(context: Context, on: Boolean) = ui(context).edit().putBoolean(KEY_WANTED, on).apply()
+
+        private fun isWanted(context: Context) = ui(context).getBoolean(KEY_WANTED, true)
+
+        private fun ui(context: Context) = context.getSharedPreferences("ui", Context.MODE_PRIVATE)
 
         fun stop(context: Context) {
             context.stopService(Intent(context, SyncService::class.java))
@@ -121,7 +131,7 @@ class SyncService : Service(), BleGattServer.Listener {
 
         /** Re-reads the Shizuku toggle/permission and attaches or detaches the clipboard listener. */
         fun refreshShizuku(context: Context) {
-            if (canRun(context)) {
+            if (canRun(context) && isWanted(context)) {
                 context.startForegroundService(Intent(context, SyncService::class.java).setAction(ACTION_SHIZUKU_REFRESH))
             }
         }
@@ -229,13 +239,14 @@ class SyncService : Service(), BleGattServer.Listener {
             this, screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         inForeground = true
+        QuietNotices.apply(this)
         transfers = transferManager
         running = this
         SyncState.status.map { it.ble }.distinctUntilChanged().onEach {
             if (it != SyncState.Ble.SUBSCRIBED && ble?.isSubscribed != true) transferManager.setSupported(false)
         }.launchIn(scope)
         SyncState.update { it.copy(serviceRunning = true) }
-        SyncState.status
+        merge(SyncState.status, QuietNotices.postAgain.map { SyncState.status.value })
             .onEach { getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(it)) }
             .launchIn(scope)
     }

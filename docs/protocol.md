@@ -115,7 +115,7 @@ For companion apps, the Fold tries the Android package first and uses the URL if
   (or declines a ringing one). Ids that are not the current call are ignored, and so is `hangup` while
   another call is ringing (Android's `endCall()` would reject the ringing call instead). The Fold uses
   `TelecomManager.acceptRingingCall()` / `endCall()` (ANSWER_PHONE_CALLS) and logs only the outcome.
-- Permissions on the Fold are never requested at runtime; they are granted with `adb shell pm grant`.
+- Permissions on the phone: Bridge's Config tab asks for them, or grant them with `adb shell pm grant`.
   Without READ_PHONE_STATE call mirroring is inactive. While it is active the notification listener skips
   `CATEGORY_CALL` notifications (the dialer's incoming/ongoing call) so the Mac doesn't get both.
 - The Mac shows `ringing` as a time-sensitive notification with Answer / Decline, `active` with Hang up,

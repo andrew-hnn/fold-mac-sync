@@ -3,32 +3,30 @@ package io.github.andrewhnn.foldsync
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import io.github.andrewhnn.foldsync.handoff.MacHandoffInbox
+import io.github.andrewhnn.foldsync.notif.QuietNotices
+import rikka.shizuku.Shizuku
 
 class FoldSyncApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        val channel = NotificationChannel(
-            CHANNEL_SYNC,
-            getString(R.string.channel_sync),
-            NotificationManager.IMPORTANCE_MIN, // silent and collapsed: the user wants no visible prompts
-        ).apply {
-            setShowBadge(false)
-        }
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel("airplay", "AirPlay", NotificationManager.IMPORTANCE_LOW).apply {
+        val manager = getSystemService(NotificationManager::class.java)
+        fun channel(id: String, name: String, importance: Int) = manager.createNotificationChannel(
+            NotificationChannel(id, name, importance).apply {
+                setShowBadge(false)
                 setSound(null, null)
             },
         )
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL_PODS, "AirPods", NotificationManager.IMPORTANCE_LOW).apply {
-                setShowBadge(false)
-            },
-        )
+        channel(CHANNEL_SYNC, getString(R.string.channel_sync), NotificationManager.IMPORTANCE_MIN)
+        channel(CHANNEL_CAST, "AirPlay", NotificationManager.IMPORTANCE_LOW)
+        channel(CHANNEL_PODS, "AirPods", NotificationManager.IMPORTANCE_LOW)
+        channel(MacHandoffInbox.CHANNEL, getString(R.string.mac_handoff_channel), NotificationManager.IMPORTANCE_LOW)
+        Shizuku.addBinderReceivedListenerSticky { QuietNotices.apply(this) }
     }
 
     companion object {
         const val CHANNEL_PODS = "pods"
         const val CHANNEL_SYNC = "sync"
+        const val CHANNEL_CAST = "airplay"
     }
 }

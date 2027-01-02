@@ -9,7 +9,7 @@ Code: `android/app/src/main/kotlin/io/github/andrewhnn/foldsync/pods/`.
 | `PodsLink.kt` | Opens and keeps the control channel (L2CAP, PSM 0x1001). |
 | `EarPause.kt` | Decides when to pause and when to play again. |
 | `SoundPlan.kt` | Decides when to move the phone's sound to the phone itself and back. |
-| `PodsService.kt` | Runs while AirPods Max are connected. Its notification has the noise control buttons. |
+| `PodsService.kt` | Runs while AirPods Max are connected. Its notification has the noise control buttons; it is hidden unless switched on under Config. |
 | `SettingsPageService.kt`, `PagePlan.kt` | The controls on the AirPods' page in Android's Bluetooth settings. |
 | `BatteryPlan.kt` | Decides which battery value to write or remove next. |
 | `PodsBattery.kt`, `PodsUserService.kt` | Write the battery into the phone's Bluetooth record, as shell. |

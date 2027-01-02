@@ -343,9 +343,8 @@ class UnlockService : Service() {
         update { it.copy(asking = false) }
     }
 
-    fun lockMac() {
-        sessionNonce?.let { say(Wire.Statement.LOCK, it) }
-    }
+    /** False if there is no line to an unlocked Mac. */
+    fun lockMac(): Boolean = peer != null && peer == subscribed && sessionNonce?.let { say(Wire.Statement.LOCK, it) } == true
 
     // endregion
     // region Pairing

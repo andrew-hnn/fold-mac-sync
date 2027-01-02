@@ -16,7 +16,9 @@ import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.henry.kite.airplay.discovery.AirPlayReceiver
+import io.github.andrewhnn.foldsync.FoldSyncApp
 import io.github.andrewhnn.foldsync.R
+import io.github.andrewhnn.foldsync.notif.QuietNotices
 import com.henry.kite.airplay.discovery.PairingPath
 import com.henry.kite.airplay.discovery.WifiNetworkResolver
 import com.henry.kite.airplay.session.AirPlay2AudioStream
@@ -61,6 +63,7 @@ class AudioCastService : Service() {
         }, "foldsync-cast")
     }.asCoroutineDispatcher()
     private var job: Job? = null
+    private var postAgain: Job? = null
     private var projection: MediaProjection? = null
     private var session: Closeable? = null
     private var source: Closeable? = null
@@ -112,6 +115,13 @@ class AudioCastService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
                 if (audio) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0,
         )
+        QuietNotices.apply(this)
+        postAgain?.cancel()
+        postAgain = scope.launch {
+            QuietNotices.postAgain.collect {
+                getSystemService(android.app.NotificationManager::class.java).notify(2201, notification(receiver.name, mode))
+            }
+        }
         acquireLocks()
         logSchedulingGroup()
         job = scope.launch(castDispatcher) {
@@ -488,7 +498,7 @@ class AudioCastService : Service() {
             this, 0, Intent(this, AudioCastService::class.java).setAction(STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(this, "airplay")
+        return NotificationCompat.Builder(this, FoldSyncApp.CHANNEL_CAST)
             .setSmallIcon(R.drawable.ic_airplay)
             .setContentTitle("AirPlay · $name")
             .setContentText(when (mode) {
