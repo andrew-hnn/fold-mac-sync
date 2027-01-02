@@ -29,8 +29,9 @@ class ContinuityShell {
         const val SHELL = "com.android.shell"
         /** Locally administered, so no real device has it. Tells our companion device from others. */
         const val ADDRESS = "02:00:00:00:00:77"
-        /** What Handoff was before Bridge turned it on, "on" or "off". Exists while Bridge's set-up does. */
+        /** What Handoff was before Bridge, "on" or "off", with [DONE] once Bridge turned it on. Exists while Bridge's set-up does. */
         val MARKER = File("/data/local/tmp/foldsync-handoff-before")
+        const val DONE = " done"
         /** Android's side of a new link isn't ready at once. */
         const val SETTLE_MS = 1_500L
         /** A page that was just opened stays away this long. */
@@ -61,12 +62,11 @@ class ContinuityShell {
 
     fun offer(user: Int, task: Int, pkg: String, callback: IContinuityCallback) = later("offer") {
         this.callback = callback
-        if (shown == task && link != null) return@later
         if (opened == task && SystemClock.elapsedRealtime() - openedAt < REST_MS) return@later
         val l = link ?: attach(user).also { link = it }
         l.send(ContinuityWire.offer(task, pkg, System.currentTimeMillis()))
+        if (shown != task) Log.i(TAG, "page offered")
         shown = task
-        Log.i(TAG, "page offered")
     }
 
     fun answer(task: Int, url: String?) = later("answer") {
@@ -93,7 +93,10 @@ class ContinuityShell {
             opened = null
             if (sdk() && MARKER.exists()) {
                 device(user)?.let { sh("cmd", "companiondevice", "disassociate", "$user", SHELL, ADDRESS) }
-                if (MARKER.readText().trim() == "off") setHandoff(user, false)
+                val before = MARKER.readText().removeSuffix(DONE)
+                // Without DONE, a set-up after a half finished undo turns Handoff on again.
+                MARKER.writeText(before)
+                if (before == "off") setHandoff(user, false)
                 MARKER.delete()
             }
             "ok"
@@ -119,15 +122,11 @@ class ContinuityShell {
     private fun attach(user: Int): Link {
         if (!sdk()) throw UnsupportedOperationException("needs Android 17")
         // Only once, so that turning Handoff off in Android's settings later stays the user's choice.
-        if (!MARKER.exists()) {
-            val before = handoffOn(user)
-            MARKER.writeText(if (before) "on" else "off")
-            try {
-                if (!before) setHandoff(user, true)
-            } catch (t: Throwable) {
-                MARKER.delete()
-                throw t
-            }
+        if (!MARKER.exists()) MARKER.writeText(if (handoffOn(user)) "on" else "off")
+        val before = MARKER.readText()
+        if (!before.endsWith(DONE)) {
+            setHandoff(user, true)
+            MARKER.writeText(before + DONE)
         }
         val device = device(user) ?: run {
             sh("cmd", "companiondevice", "associate", "$user", SHELL, ADDRESS)
@@ -211,9 +210,9 @@ class ContinuityShell {
 
     private fun sh(vararg cmd: String): String {
         val p = ProcessBuilder(*cmd).redirectErrorStream(true).start()
-        val text = p.inputStream.bufferedReader().readText()
+        // These say little, so they can end before anything is read.
         if (!p.waitFor(5, TimeUnit.SECONDS)) { p.destroyForcibly(); throw IOException("${cmd[1]} ${cmd[2]} timed out") }
         if (p.exitValue() != 0) throw IOException("${cmd[1]} ${cmd[2]} exited ${p.exitValue()}")
-        return text
+        return p.inputStream.bufferedReader().readText()
     }
 }

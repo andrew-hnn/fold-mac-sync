@@ -34,6 +34,7 @@ internal object MacHandoffInbox {
     private var expiresAt = 0L
     private var expiry: Runnable? = null
     private var pending: Request? = null
+    val fetching: Boolean get() = pending != null
     private var icon: Bitmap? = null
     private var knownIcon: String? = null
     private var shortcutInitialized = false

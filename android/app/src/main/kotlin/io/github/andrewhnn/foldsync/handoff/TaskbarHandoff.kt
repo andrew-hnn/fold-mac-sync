@@ -27,15 +27,21 @@ internal class TaskbarHandoff(private val context: Context, private val shizuku:
 
     private val user = Process.myUid() / 100_000 // UserHandle.PER_USER_RANGE
     private var page: Page? = null
+    private var fetching: Int? = null
 
     private val callback = object : IContinuityCallback.Stub() {
         override fun onRequested(task: Int) {
             scope.launch {
+                // The second tap of two.
+                if (fetching == task) return@launch
+                fetching = task
                 val asked = page?.takeIf { it.task == task }
                 val url = asked?.let { MacHandoffInbox.request(it.offer) }?.url
+                fetching = null
                 // The launcher says nothing when a tap leads nowhere.
                 if (url != null) MacHandoffInbox.dismiss(context)
-                else Toast.makeText(context, R.string.mac_handoff_unavailable, Toast.LENGTH_LONG).show()
+                // "Continue from Mac" was used meanwhile, and opens it.
+                else if (!MacHandoffInbox.fetching) Toast.makeText(context, R.string.mac_handoff_unavailable, Toast.LENGTH_LONG).show()
                 shizuku.withService { s -> runCatching { s?.continuityAnswer(task, url) } }
             }
         }
@@ -44,11 +50,10 @@ internal class TaskbarHandoff(private val context: Context, private val shizuku:
     fun start() {
         enabled.value = isEnabled(context)
         scope.launch {
-            combine(enabled, MacHandoffInbox.offer) { on, offer -> offer?.takeIf { on && isBrowser(it.app) } }
+            combine(enabled, MacHandoffInbox.offer) { on, offer -> offer?.takeIf { on && (it.browser || isBrowser(it.app)) } }
                 .distinctUntilChanged { a, b -> a?.id == b?.id }
                 .collectLatest { offer ->
-                    val browser = if (offer != null) browser() else null
-                    if (offer == null || browser == null) {
+                    if (offer == null) {
                         val was = page
                         page = null
                         if (was != null) shizuku.withService { s -> runCatching { s?.continuityClear() } }
@@ -57,8 +62,10 @@ internal class TaskbarHandoff(private val context: Context, private val shizuku:
                     val next = Page(offer, offer.id.hashCode() and Int.MAX_VALUE)
                     page = next
                     // Again and again, because the link ends when Shizuku does, and a page that was opened leaves the taskbar.
+                    // It is the same page to Android each time.
                     while (true) {
-                        shizuku.withService { s ->
+                        val browser = browser(context)
+                        if (browser != null) shizuku.withService { s ->
                             runCatching { s?.continuityOffer(user, next.task, browser, callback) }.onFailure { Log.w(TAG, "offer: ${it.javaClass.simpleName}") }
                         }
                         delay(AGAIN_MS)
@@ -67,32 +74,36 @@ internal class TaskbarHandoff(private val context: Context, private val shizuku:
         }
         scope.launch {
             enabled.collectLatest { on ->
-                shizuku.setHold(on, "taskbar handoff")
+                if (on) shizuku.setHold(true, HOLD)
                 while (!on && prefs(context).getBoolean(KEY_USED, false)) {
                     shizuku.withService { s ->
                         val result = runCatching { s?.continuityUndo(user) }.getOrNull()
                         if (result == "ok" && !isEnabled(context)) prefs(context).edit().remove(KEY_USED).apply()
                     }
-                    delay(AGAIN_MS)
+                    delay(UNDO_AGAIN_MS)
                 }
+                // Not before, or the service ends in the middle of it.
+                if (!on) shizuku.setHold(false, HOLD)
             }
         }
     }
 
-    /** The launcher only shows a task of an app it has, so it goes by the browser that will open it. */
-    private fun browser(): String? = context.packageManager
-        .resolveActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE), PackageManager.MATCH_DEFAULT_ONLY)
-        ?.activityInfo?.packageName?.takeIf { context.packageManager.getLaunchIntentForPackage(it) != null }
-
     companion object {
         private const val TAG = "FoldSyncTaskbar"
         private const val AGAIN_MS = 30_000L
+        private const val UNDO_AGAIN_MS = 5_000L
+        private const val HOLD = "taskbar handoff"
         private const val KEY = "taskbar_handoff"
         /** Set while something may have to be undone on the phone. */
         private const val KEY_USED = "taskbar_handoff_used"
         private val enabled = MutableStateFlow(false)
 
-        /** The Mac's names for the browsers in MacHandoffSource. Other apps have no page to hand over. */
+        /** The launcher only shows a task of an app it has, so it goes by the browser that will open it. Null without a default one. */
+        fun browser(context: Context): String? = context.packageManager
+            .resolveActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE), PackageManager.MATCH_DEFAULT_ONLY)
+            ?.activityInfo?.packageName?.takeIf { context.packageManager.getLaunchIntentForPackage(it) != null }
+
+        /** The Mac's names for the browsers in MacHandoffSource. Other apps have no page to hand over. For a Mac whose Bridge doesn't say "browser" yet. */
         private val BROWSERS = setOf(
             "Safari", "Safari Technology Preview", "Google Chrome", "Google Chrome Beta", "Google Chrome Canary",
             "Firefox", "Firefox Nightly", "Firefox Developer Edition", "Microsoft Edge", "Brave Browser", "Arc", "Opera", "Vivaldi", "Zen", "Zen Browser",

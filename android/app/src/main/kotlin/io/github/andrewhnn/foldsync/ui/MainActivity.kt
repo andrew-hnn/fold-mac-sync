@@ -247,7 +247,13 @@ class MainActivity : ComponentActivity(), BridgeActions {
             pointers = listOf(R.string.uc_cursor_arrow, R.string.uc_cursor_dot, R.string.uc_cursor_ring).map(::getString),
             pointer = ControlCursor.style(this).ordinal,
             canPin = getSystemService(ShortcutManager::class.java).isRequestPinShortcutSupported, tiles = Build.VERSION.SDK_INT >= 33,
-            taskbar = if (Build.VERSION.SDK_INT >= 37) TaskbarHandoff.isEnabled(this) else null, canTaskbar = ShizukuClipboard.usable(),
+            taskbar = if (Build.VERSION.SDK_INT >= 37) TaskbarHandoff.isEnabled(this) else null,
+            taskbarProblem = when {
+                !s.serviceRunning -> "Needs sync"
+                !ShizukuClipboard.usable() -> "Needs Shizuku"
+                TaskbarHandoff.browser(this) == null -> "Choose a default browser first"
+                else -> null
+            },
         )
     }
 

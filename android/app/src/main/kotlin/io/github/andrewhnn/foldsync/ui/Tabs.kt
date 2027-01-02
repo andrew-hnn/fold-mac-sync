@@ -239,7 +239,9 @@ private fun ConfigChoices(c: Config, on: BridgeActions) {
     if (c.paired && c.taskbar != null) rows += {
         SwitchRow(
             Icons.Laptop, "Mac's page in the taskbar",
-            if (c.canTaskbar) "On the inner screen, inside an app. Turns on Android's Handoff." else "Needs Shizuku", c.taskbar, c.canTaskbar || c.taskbar, onChange = on::taskbar,
+            c.taskbarProblem ?: "On the inner screen, inside an app. Turns on Android's Handoff.",
+            // Turning it off takes the running service too, which puts the phone back.
+            c.taskbar, c.syncing && (c.taskbarProblem == null || c.taskbar), onChange = on::taskbar,
         )
     }
     if (c.paired) rows += { InfoRow(Icons.Key, "Copy the automation key", "For Tasker. The README lists the actions.", onClick = on::copyKey) }

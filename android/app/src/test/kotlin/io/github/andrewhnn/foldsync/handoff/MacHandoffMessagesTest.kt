@@ -29,6 +29,12 @@ class MacHandoffMessagesTest {
         assertEquals("Safari", MacHandoffMessages.offer(body)?.app)
     }
 
+    @Test fun offerSaysWhetherItIsABrowser() {
+        val body = JSONObject().put("offerId", UUID.randomUUID().toString()).put("app", "Trình duyệt")
+        assertEquals(false, MacHandoffMessages.offer(body)?.browser)
+        assertEquals(true, MacHandoffMessages.offer(body.put("browser", true))?.browser)
+    }
+
     @Test fun targetAcceptsWebUrlsAndRejectsOtherSchemesAndCredentials() {
         val safe = "https://example.org/reading?next=2#resume"
         assertEquals(safe, MacHandoffMessages.target(JSONObject().put("url", safe))?.url)

@@ -102,8 +102,8 @@ data class Config(
     val canPin: Boolean = false,
     /** The Mac's page in the taskbar. Null when this Android has no Handoff of its own. */
     val taskbar: Boolean? = null,
-    /** The taskbar can be switched: Shizuku runs and Bridge may use it. */
-    val canTaskbar: Boolean = false,
+    /** Why it can't show there. */
+    val taskbarProblem: String? = null,
     val tiles: Boolean = true,
 ) {
     data class Shizuku(val text: String = "", val tone: Tone = Tone.OFF, val on: Boolean = false, val canSwitch: Boolean = false, val ask: Boolean = false)
