@@ -77,6 +77,7 @@ import io.github.andrewhnn.foldsync.call.CallMirror
 import io.github.andrewhnn.foldsync.data.PairingStore
 import io.github.andrewhnn.foldsync.notif.NotifListener
 import io.github.andrewhnn.foldsync.notif.NotifPrefs
+import io.github.andrewhnn.foldsync.pods.PodsService
 import io.github.andrewhnn.foldsync.protocol.PairingUri
 import io.github.andrewhnn.foldsync.screen.ControlCursor
 import io.github.andrewhnn.foldsync.service.SyncService
@@ -127,6 +128,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         refresh.intValue++
         SyncService.start(this) // no-op unless paired with permissions
+        PodsService.startIfConnected(this)
     }
 
     @SuppressLint("BatteryLife") // sideloaded personal app: direct exemption request is intended
@@ -565,6 +567,7 @@ class MainActivity : ComponentActivity() {
         ) {
             onChanged()
             SyncService.start(this)
+            PodsService.startIfConnected(this)
         }
 
         Scaffold(
@@ -637,6 +640,8 @@ class MainActivity : ComponentActivity() {
                 }
 
                 AirPlayCard()
+
+                if (PodsService.hasAirPods(this@MainActivity)) PodsCard()
 
                 if (missingPerms.isNotEmpty()) {
                     FilledTonalButton(

@@ -1,0 +1,36 @@
+# AirPods Max on the phone
+
+Bridge controls AirPods Max that are connected to the phone itself. It needs neither root nor the Mac.
+Code: `android/app/src/main/kotlin/io/github/andrewhnn/foldsync/pods/`.
+
+| Part | What it does |
+|---|---|
+| `Aap.kt` | The AirPods' control protocol: which bytes mean what. |
+| `PodsLink.kt` | Opens and keeps the control channel (L2CAP, PSM 0x1001). |
+| `EarPause.kt` | Decides when to pause and when to play again. |
+| `PodsService.kt` | Runs while AirPods Max are connected. Its notification has the noise control buttons. |
+| `BatteryPlan.kt` | Decides which battery value to write or remove next. |
+| `PodsBattery.kt`, `PodsUserService.kt` | Write the battery into the phone's Bluetooth record, as shell. |
+
+## What works where
+
+- **Control channel:** Android 17 opens it. On most Android 16 phones it stays closed. Android has no public API for
+  it, so Bridge calls the hidden `createL2capSocket` through HiddenApiBypass.
+- **Only one app can hold the channel.** LibrePods or CAPod on the same phone would take it.
+- **Battery in Pixel's battery widget:** needs Shizuku, because `setMetadata` needs BLUETOOTH_PRIVILEGED. Bridge
+  writes one main battery (keys 18 and 19), so the widget shows one entry. The Device details page in Settings shows
+  a battery only with the keys for earbuds, and then as left and right.
+- **AirPods Pro and others:** Bridge reads the model number once, remembers it and leaves them alone for now.
+- **Letting go:** an open control channel keeps the Bluetooth link up after the audio ends, so "Disconnect" in Settings
+  would not disconnect. Bridge closes the channel when the audio connection ends.
+- **Old battery values:** the phone keeps a value until someone removes it. Bridge remembers which AirPods still have
+  one, and removes it after a disconnect, also when its process died in between.
+
+## Measured on a Pixel 9 Pro Fold with AirPods Max (A2096), 2 January 2027
+
+- The channel opened in 0.2 to 0.5 seconds.
+- The AirPods confirmed noise cancellation and transparency within about 0.3 seconds, once after 1.3 seconds.
+- Off the head they never confirmed Off, and they report Off after every new connection whatever was set before.
+- They send a battery value only if the subscription mask is `FF FF FF FF`.
+
+The protocol layout comes from the LibrePods documentation. No code was taken from LibrePods, CAPod or GreenPods.

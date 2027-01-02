@@ -20,9 +20,15 @@ class FoldSyncApp : Application() {
                 setSound(null, null)
             },
         )
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL_PODS, "AirPods", NotificationManager.IMPORTANCE_LOW).apply {
+                setShowBadge(false)
+            },
+        )
     }
 
     companion object {
+        const val CHANNEL_PODS = "pods"
         const val CHANNEL_SYNC = "sync"
     }
 }

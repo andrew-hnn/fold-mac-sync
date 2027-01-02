@@ -1,0 +1,196 @@
+package io.github.andrewhnn.foldsync.pods
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.ServiceConnection
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.util.Log
+import androidx.core.content.ContextCompat
+import io.github.andrewhnn.foldsync.BuildConfig
+import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
+import rikka.shizuku.Shizuku
+import java.util.concurrent.Executors
+
+/**
+ * Keeps the phone's own battery display in step with the AirPods, through Shizuku. Binds [PodsUserService] only to
+ * write, and lets it go soon after. Without Shizuku nothing is written; once Shizuku is back the newest value is.
+ * Lives as long as the process, so a value can still be removed after [PodsService] ended. [BatteryPlan] remembers
+ * across processes what may still be there. Main thread.
+ */
+@SuppressLint("StaticFieldLeak") // application context
+object PodsBattery {
+    private const val TAG = "BridgePods"
+    private const val BIND_TIMEOUT_MS = 10_000L
+    private const val IDLE_MS = 15_000L
+
+    /** After a failed write. A new value, Bluetooth or Shizuku coming back tries at once. */
+    private val RETRY_S = intArrayOf(30, 120, 600)
+
+    private val main = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor { Thread(it, "pods-battery") }
+    private var app: Context? = null
+    private var plan: BatteryPlan? = null
+    private var failures = 0
+    private var writing = false
+    private var bound = false
+    private var shell: IPodsShell? = null
+
+    fun show(context: Context, address: String, level: Int, charging: Boolean) {
+        plan(context).show(BatteryPlan.Entry(address, level, charging))
+        again()
+    }
+
+    /** Removes every value Bridge wrote, also one from an earlier process. */
+    fun clear(context: Context) {
+        plan(context).clear()
+        again()
+    }
+
+    private fun plan(context: Context): BatteryPlan = plan ?: run {
+        val c = context.applicationContext
+        app = c
+        val prefs = PodsPrefs(c)
+        BatteryPlan(prefs.batteryLeft) { prefs.batteryLeft = it }.also {
+            plan = it
+            Shizuku.addBinderReceivedListener({ again() }, main)
+            Shizuku.addBinderDeadListener({ drop() }, main)
+            ContextCompat.registerReceiver(
+                c, bluetoothOn, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED,
+            )
+        }
+    }
+
+    private val bluetoothOn = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, 0) == BluetoothAdapter.STATE_ON) again()
+        }
+    }
+
+    private fun again() {
+        failures = 0
+        sync()
+    }
+
+    private fun sync() {
+        main.removeCallbacks(retry)
+        val plan = plan ?: return
+        if (writing) return
+        val entry = plan.next() ?: return
+        if (!ShizukuClipboard.usable()) {
+            problem("Needs Shizuku or Curtain running")
+            return
+        }
+        main.removeCallbacks(letGo)
+        val svc = shell
+        if (svc == null) {
+            bind()
+            return
+        }
+        writing = true
+        plan.starting(entry)
+        io.execute {
+            val result = runCatching { svc.setBattery(entry.address, entry.level, entry.charging) }
+                .getOrElse { "error ${it.javaClass.simpleName}" }
+            main.post {
+                writing = false
+                main.removeCallbacks(letGo)
+                main.postDelayed(letGo, IDLE_MS)
+                if (result == "ok") {
+                    plan.done(entry)
+                    failures = 0
+                    problem(null)
+                    refreshWidget()
+                    sync()
+                } else {
+                    Log.w(TAG, "battery: $result")
+                    failed("The phone refused the battery value")
+                }
+            }
+        }
+    }
+
+    private val retry = Runnable { sync() }
+
+    private fun failed(text: String) {
+        problem(text)
+        main.removeCallbacks(retry)
+        RETRY_S.getOrNull(failures++)?.let { main.postDelayed(retry, it * 1_000L) }
+    }
+
+    /** The widget doesn't watch these values; this is its own "read again", and it is open to every app. */
+    private fun refreshWidget() {
+        val pkg = "com.google.android.settings.intelligence"
+        runCatching {
+            app?.sendBroadcast(
+                Intent("batterywidget.impl.action.update_bluetooth_data")
+                    .setComponent(ComponentName(pkg, "$pkg.modules.batterywidget.impl.BatteryWidgetUpdateReceiver")),
+            )
+        }
+    }
+
+    private fun problem(text: String?) = PodsState.update { it.copy(widgetProblem = text) }
+
+    private fun args(context: Context) = Shizuku.UserServiceArgs(
+        ComponentName(BuildConfig.APPLICATION_ID, PodsUserService::class.java.name),
+    ).daemon(false).processNameSuffix("pods").debuggable(BuildConfig.DEBUG)
+        // A new number per install, so an older build's process is not reused (see ShizukuClipboard).
+        .version(
+            (context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime / 1000L).toInt() and Int.MAX_VALUE,
+        )
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            main.removeCallbacks(giveUp)
+            if (binder == null || !binder.pingBinder()) {
+                release()
+                return
+            }
+            shell = IPodsShell.Stub.asInterface(binder)
+            sync()
+            if (!writing) main.postDelayed(letGo, IDLE_MS)
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) = drop()
+    }
+
+    private val giveUp = Runnable {
+        Log.w(TAG, "battery: shell service did not start")
+        release()
+        failed("Shizuku did not start the helper")
+    }
+    private val letGo = Runnable { release() }
+
+    private fun bind() {
+        if (bound) return
+        val context = app ?: return
+        try {
+            Shizuku.bindUserService(args(context), connection)
+            bound = true
+            main.postDelayed(giveUp, BIND_TIMEOUT_MS)
+        } catch (t: Throwable) {
+            Log.w(TAG, "battery: bind failed", t)
+            failed("Shizuku did not start the helper")
+        }
+    }
+
+    private fun release() {
+        main.removeCallbacks(giveUp)
+        main.removeCallbacks(letGo)
+        val context = app
+        if (bound && context != null) runCatching { Shizuku.unbindUserService(args(context), connection, true) }
+        drop()
+    }
+
+    private fun drop() {
+        main.removeCallbacks(giveUp)
+        bound = false
+        shell = null
+    }
+}

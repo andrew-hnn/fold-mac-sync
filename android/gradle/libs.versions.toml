@@ -32,6 +32,9 @@ sherpaOnnx = "v2.0.1"
 appfunctions = "1.0.0"
 ksp = "2.3.15"
 
+# Opens the AirPods' control channel, which has no public API.
+hiddenApiBypass = "6.2"
+
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
@@ -43,6 +46,7 @@ androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
 play-services-code-scanner = { module = "com.google.android.gms:play-services-code-scanner", version.ref = "codeScanner" }
 material = { module = "com.google.android.material:material", version.ref = "material" }
 shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
+hiddenapibypass = { module = "org.lsposed.hiddenapibypass:hiddenapibypass", version.ref = "hiddenApiBypass" }
 shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizuku" }
 junit = { module = "junit:junit", version.ref = "junit" }
 org-json = { module = "org.json:json", version.ref = "orgJson" }
