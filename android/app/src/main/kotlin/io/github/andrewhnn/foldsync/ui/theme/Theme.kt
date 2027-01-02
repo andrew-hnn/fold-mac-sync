@@ -2,7 +2,9 @@ package io.github.andrewhnn.foldsync.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -76,6 +78,7 @@ private val DarkColors = darkColorScheme(
  * The app's Material 3 theme. Uses Material You dynamic color on Android 12+ (the Fold's floor is
  * API 31, so this is the normal path) and falls back to the static FoldSync-blue palette otherwise.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun FoldSyncTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -90,8 +93,9 @@ fun FoldSyncTheme(
         darkTheme -> DarkColors
         else -> LightColors
     }
-    MaterialTheme(
+    MaterialExpressiveTheme(
         colorScheme = colorScheme,
+        motionScheme = MotionScheme.expressive(),
         typography = Typography,
         shapes = Shapes,
         content = content,

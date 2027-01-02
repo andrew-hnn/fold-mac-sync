@@ -35,6 +35,7 @@ import io.github.andrewhnn.foldsync.handoff.MacHandoffMessages
 import io.github.andrewhnn.foldsync.hotspot.HotspotManager
 import io.github.andrewhnn.foldsync.hotspot.HotspotMessages
 import io.github.andrewhnn.foldsync.notif.NotifBridge
+import io.github.andrewhnn.foldsync.notif.QuietNotices
 import io.github.andrewhnn.foldsync.notif.LiveMessages
 import io.github.andrewhnn.foldsync.notif.NotifListener
 import io.github.andrewhnn.foldsync.notif.NotifMessages
@@ -229,6 +230,7 @@ class SyncService : Service(), BleGattServer.Listener {
             this, screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         inForeground = true
+        QuietNotices.apply(this)
         transfers = transferManager
         running = this
         SyncState.status.map { it.ble }.distinctUntilChanged().onEach {

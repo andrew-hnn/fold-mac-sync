@@ -33,6 +33,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import io.github.andrewhnn.foldsync.FoldSyncApp
 import io.github.andrewhnn.foldsync.R
+import io.github.andrewhnn.foldsync.notif.QuietNotices
 import io.github.andrewhnn.foldsync.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +72,7 @@ class PodsService : Service() {
             Log.w(TAG, "can't run in the foreground", e)
             false
         }
+        QuietNotices.apply(this)
         ContextCompat.registerReceiver(
             this, disconnects,
             IntentFilter(BluetoothDevice.ACTION_ACL_DISCONNECTED).apply {

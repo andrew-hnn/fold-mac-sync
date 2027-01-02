@@ -25,4 +25,4 @@ on-demand LAN fallback. Built to coexist with Quick Share <-> AirDrop, which KDE
   and Clipboard to Mac; a "Mac display" Quick Settings tile; and for Tasker / Modes and Routines, start the activity
   `io.github.andrewhnn.foldsync/.assistant.AutomationAction` with action
   `io.github.andrewhnn.foldsync.action.{USE_AS_MAC_DISPLAY,MIRROR_ON_MAC,STOP_SCREEN_SHARING,SEND_CLIPBOARD_TO_MAC,SEND_TEXT_TO_MAC}`
-  (text in `android.intent.extra.TEXT`) and extra `key` = the automation key (FoldSync → Shortcuts and automation → Copy key).
+  (text in `android.intent.extra.TEXT`) and extra `key` = the automation key (Bridge → Config → Copy the automation key).
