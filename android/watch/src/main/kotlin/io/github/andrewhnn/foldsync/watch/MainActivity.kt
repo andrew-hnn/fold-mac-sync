@@ -6,9 +6,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
@@ -43,6 +45,9 @@ class MainActivity : ComponentActivity() {
         val state by UnlockService.current.collectAsState()
         val service = UnlockService.instance
         val list = rememberScalingLazyListState()
+        // When the screen turns off, pairing ends (onStop).
+        val view = LocalView.current
+        LaunchedEffect(state.pairing) { view.keepScreenOn = state.pairing }
         ScreenScaffold(scrollState = list) { padding ->
             ScalingLazyColumn(state = list, contentPadding = padding) {
                 when {
@@ -71,6 +76,11 @@ class MainActivity : ComponentActivity() {
                         title("Pairing")
                         text("On the Mac, open Bridge Settings, Watch Unlock, and choose Pair.")
                         other("Cancel") { service?.setPairing(false) }
+                    }
+                    state.needsScreenLock -> {
+                        title("No PIN on the watch")
+                        text("Set a PIN or pattern in the watch's Settings first. Without one, anyone holding the watch could unlock your Mac.")
+                        main("OK") { service?.setPairing(false) }
                     }
                     else -> {
                         title("Bridge")

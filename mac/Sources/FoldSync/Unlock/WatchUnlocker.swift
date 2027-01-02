@@ -17,6 +17,8 @@ final class WatchUnlocker: ObservableObject {
     @Published private(set) var isPaired = false
     @Published private(set) var hasPassword = false
     @Published private(set) var pairState: PairState = .idle
+    /// Why pairing isn't getting anywhere.
+    @Published private(set) var pairProblem: String?
     @Published private(set) var checkingPassword = false
     @Published private(set) var passwordRejected = false
     /// Live while the settings are open.
@@ -99,6 +101,7 @@ final class WatchUnlocker: ObservableObject {
         central.onProof = { [weak self] in self?.proved() }
         central.onRefused = { [weak self] why in self?.refused(why) }
         central.onPairCode = { [weak self] key, code in
+            self?.pairProblem = nil
             self?.newWatchKey = key
             self?.pairState = .compare(code: code, mac: false, watch: false)
         }
@@ -240,6 +243,14 @@ final class WatchUnlocker: ObservableObject {
     }
 
     private func refused(_ why: WatchUnlock.Refusal) {
+        if pairState != .idle {
+            switch why {
+            case .noScreenLock: pairProblem = "Set a PIN or pattern in the watch's Settings first."
+            case .failed: pairProblem = "The watch couldn't pair. Restart Bridge on the watch and try again."
+            default: pairProblem = nil // the watch isn't in pairing mode yet
+            }
+            return
+        }
         guard locked else { return }
         quietUntil = Date().addingTimeInterval(30)
         switch why {
@@ -307,6 +318,7 @@ final class WatchUnlocker: ObservableObject {
     }
 
     func startPairing() {
+        pairProblem = nil
         let key = P256.Signing.PrivateKey()
         pairingKey = key
         newWatchKey = nil
@@ -321,6 +333,7 @@ final class WatchUnlocker: ObservableObject {
     }
 
     func cancelPairing() {
+        pairProblem = nil
         pairingKey = nil
         newWatchKey = nil
         pairState = .idle
@@ -330,14 +343,15 @@ final class WatchUnlocker: ObservableObject {
 
     private func finishPairing() {
         guard case .compare(_, true, true) = pairState, let key = pairingKey, let watchKey = newWatchKey else { return }
+        var saved = false
         let stored = StoredPairing(macKey: key.rawRepresentation, watchKey: watchKey)
         if let data = try? JSONEncoder().encode(stored), Keychain.save(data, account: Keys.pairing) {
             pairing = .init(macKey: key, watchKey: watchKey)
             isPaired = true
-        } else {
-            lastResult = "Couldn't save the pairing in the keychain"
+            saved = true
         }
         cancelPairing()
+        if !saved { pairProblem = "Couldn't save the pairing in the keychain." }
     }
 
     /// Checks the password with macOS before keeping it.
@@ -381,7 +395,10 @@ struct WatchUnlockSettings: View {
                 caption("While the lock screen is showing and the watch is near, the watch has a notification with Unlock. After a restart, or 12 hours locked, type your password as usual.")
             }
 
-            Section("Watch") { pairingRows }
+            Section("Watch") {
+                pairingRows
+                if let problem = unlocker.pairProblem { Text(problem).foregroundStyle(.red) }
+            }
 
             Section {
                 HStack {

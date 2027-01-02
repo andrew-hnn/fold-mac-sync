@@ -144,6 +144,8 @@ final class UnlockCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         failures = wasPairing || wasAsking ? 0 : failures + 1
         var pause = failures == 1 ? 0 : min(Self.retryAfter * pow(2, Double(max(0, failures - 2))), Self.maxRetryAfter)
         if case .attach = job, !isAttached { pause = Self.attachRetryAfter }
+        // Someone is waiting, and the watch answers only once Pair is tapped there.
+        if case .pair = job { pause = min(pause, Self.retryAfter) }
         if let p = peripheral { notBefore[p.identifier] = Date().addingTimeInterval(pause) }
         drop()
         if wasPairing { onPairLost?() }

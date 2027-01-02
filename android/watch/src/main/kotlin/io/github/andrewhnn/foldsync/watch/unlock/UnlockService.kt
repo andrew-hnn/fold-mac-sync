@@ -51,6 +51,8 @@ data class UnlockState(
     val pairing: Boolean = false,
     val code: String? = null,
     val codeConfirmed: Boolean = false,
+    /** Pairing was asked for, but the watch has no PIN or pattern. */
+    val needsScreenLock: Boolean = false,
 )
 
 /**
@@ -260,6 +262,11 @@ class UnlockService : Service() {
         }
     }
 
+    private fun refuse(why: Wire.Refusal) {
+        Log.i(TAG, "refused: $why")
+        send(Wire.refused(why))
+    }
+
     private fun send(data: ByteArray) {
         val device = peer ?: return
         val characteristic = reply ?: return
@@ -288,13 +295,13 @@ class UnlockService : Service() {
             is Wire.Request.PairNonce -> pairNonce(request)
             is Wire.Request.Challenge -> {
                 val refusal = refusal { Wire.verifyChallenge(request, it) }
-                if (refusal != null) send(Wire.refused(refusal)) else ask(request)
+                if (refusal != null) refuse(refusal) else ask(request)
             }
             is Wire.Request.Attach -> {
                 val refusal = refusal { Wire.verifyAttach(request, it) }
-                if (refusal != null) send(Wire.refused(refusal)) else if (say(Wire.Statement.ATTACHED, request.nonce)) attached(request.nonce)
+                if (refusal != null) refuse(refusal) else if (say(Wire.Statement.ATTACHED, request.nonce)) attached(request.nonce)
             }
-            null -> send(Wire.refused(Wire.Refusal.FAILED))
+            null -> refuse(Wire.Refusal.FAILED)
         }
         refreshAdvertising() // it may have locked since the last check
     }
@@ -313,7 +320,7 @@ class UnlockService : Service() {
     /** Signs and sends. The Keystore has the last word on whether the watch is unlocked. */
     private fun say(statement: Wire.Statement, nonce: ByteArray): Boolean {
         val signature = mac.key?.let { WatchKey.sign(statement.bytes(nonce, it)) }
-        send(if (signature == null) Wire.refused(Wire.Refusal.WATCH_LOCKED) else statement.reply(signature))
+        if (signature == null) refuse(Wire.Refusal.WATCH_LOCKED) else send(statement.reply(signature))
         return signature != null
     }
 
@@ -341,7 +348,7 @@ class UnlockService : Service() {
     fun answer(yes: Boolean) {
         val challenge = question ?: return
         dismissQuestion()
-        if (!yes) return send(Wire.refused(Wire.Refusal.DECLINED))
+        if (!yes) return refuse(Wire.Refusal.DECLINED)
         if (say(Wire.Statement.UNLOCK, challenge.nonce)) attached(challenge.nonce)
     }
 
@@ -358,7 +365,9 @@ class UnlockService : Service() {
     // region Pairing
 
     fun setPairing(on: Boolean) {
-        if (state.value.pairing == on) return
+        val blocked = on && !getSystemService(KeyguardManager::class.java).isDeviceSecure
+        update { it.copy(needsScreenLock = blocked) }
+        if (blocked || state.value.pairing == on) return
         pairKey = null
         pairNonce = null
         update { it.copy(pairing = on, code = null, codeConfirmed = false) }
@@ -368,11 +377,12 @@ class UnlockService : Service() {
     }
 
     private fun pairHello(request: Wire.Request.PairHello) {
-        if (!state.value.pairing || pairKey != null) return send(Wire.refused(Wire.Refusal.PAIRING_CLOSED))
-        if (!getSystemService(KeyguardManager::class.java).isDeviceSecure) return send(Wire.refused(Wire.Refusal.NO_SCREEN_LOCK))
+        // First, so the Mac can say so: without a screen lock the pairing mode doesn't open.
+        if (!getSystemService(KeyguardManager::class.java).isDeviceSecure) return refuse(Wire.Refusal.NO_SCREEN_LOCK)
+        if (!state.value.pairing || pairKey != null) return refuse(Wire.Refusal.PAIRING_CLOSED)
         val valid = runCatching { Wire.decodeKey(request.macKey) }.isSuccess
         val watchKey = runCatching { WatchKey.publicKey() }.onFailure { Log.w(TAG, "no key", it) }.getOrNull()
-        if (!valid || watchKey == null) return send(Wire.refused(Wire.Refusal.FAILED))
+        if (!valid || watchKey == null) return refuse(Wire.Refusal.FAILED)
         val nonce = ByteArray(Wire.NONCE).also(SecureRandom()::nextBytes)
         pairKey = request.macKey
         pairNonce = nonce
@@ -382,7 +392,7 @@ class UnlockService : Service() {
     private fun pairNonce(request: Wire.Request.PairNonce) {
         val key = pairKey
         val nonce = pairNonce
-        if (key == null || nonce == null || state.value.code != null) return send(Wire.refused(Wire.Refusal.PAIRING_CLOSED))
+        if (key == null || nonce == null || state.value.code != null) return refuse(Wire.Refusal.PAIRING_CLOSED)
         send(Wire.pairReveal(nonce))
         update { it.copy(code = Wire.code(WatchKey.publicKey(), key, request.nonce, nonce)) }
     }
