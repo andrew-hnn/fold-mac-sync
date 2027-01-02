@@ -43,7 +43,7 @@ internal class TaskbarHandoff(private val context: Context, private val shizuku:
                 // For an app the Mac only has the service's front page, which isn't worth the wait.
                 val url = asked?.takeIf { it.app == null }?.let { MacHandoffInbox.request(it.offer) }?.url
                 // Never with an address: the phone would open both when the app was already running.
-                val component = asked?.app?.let { context.packageManager.getLaunchIntentForPackage(it)?.component }?.flattenToString()
+                val component = asked?.app?.let { startable(context, it) }
                 val found = url != null || component != null
                 // The launcher says nothing when a tap leads nowhere.
                 if (found) MacHandoffInbox.dismiss(context)
@@ -126,6 +126,16 @@ internal class TaskbarHandoff(private val context: Context, private val shizuku:
         /** The app the Mac names, if it is here. Quick, so that the icon follows the Mac without reading every app's label. */
         private fun named(context: Context, offer: MacHandoffMessages.Offer): String? =
             offer.pkg?.takeIf { it != context.packageName && context.packageManager.getLaunchIntentForPackage(it) != null }
+
+        /**
+         * The activity that opens [pkg], if anyone may start it: Android starts it from its system process, which wouldn't
+         * survive a refusal.
+         */
+        private fun startable(context: Context, pkg: String): String? {
+            val component = context.packageManager.getLaunchIntentForPackage(pkg)?.component ?: return null
+            val activity = runCatching { context.packageManager.getActivityInfo(component, 0) }.getOrNull() ?: return null
+            return component.flattenToString().takeIf { activity.exported && activity.permission == null }
+        }
 
         /** Package and label of what the launcher lists. Slow, so not on the main thread. */
         private fun launcherApps(context: Context): List<Pair<String, String>> = context.packageManager
