@@ -13,6 +13,7 @@ object PodsState {
 
     data class Status(
         val link: Link = Link.NONE,
+        val address: String? = null,
         val name: String? = null,
         val battery: Int? = null,
         val charging: Boolean = false,
@@ -42,10 +43,28 @@ class PodsPrefs(context: Context) {
         set(v) = prefs.edit().putBoolean("enabled", v).apply()
     var earPause: Boolean
         get() = prefs.getBoolean("ear_pause", true)
-        set(v) = prefs.edit().putBoolean("ear_pause", v).apply()
+        set(v) {
+            prefs.edit().putBoolean("ear_pause", v).apply()
+            earPauseChanges.value = v
+        }
     var widget: Boolean
         get() = prefs.getBoolean("widget", true)
         set(v) = prefs.edit().putBoolean("widget", v).apply()
+
+    var settingsPage: Boolean
+        get() = prefs.getBoolean("settings_page", true)
+        set(v) = prefs.edit().putBoolean("settings_page", v).apply()
+
+    /** The page entry that Bridge replaced, normally Google's; null while Bridge has not replaced any. */
+    fun pageBefore(address: String): String? = prefs.getString("page_before_$address", null)
+    fun setPageBefore(address: String, value: String?) = prefs.edit {
+        if (value == null) remove("page_before_$address") else putString("page_before_$address", value)
+    }
+
+    /** Addresses whose record may name Bridge as the app behind their page. Written at once, like [batteryLeft]. */
+    var pagesOurs: Set<String>
+        get() = prefs.getStringSet("pages_ours", null).orEmpty().toSet()
+        set(v) = prefs.edit(commit = true) { putStringSet("pages_ours", v) }
 
     /** Addresses that may still have a battery value in the phone. Written at once: it guards against process death. */
     var batteryLeft: Set<String>
@@ -60,4 +79,9 @@ class PodsPrefs(context: Context) {
     /** The model number these AirPods gave, or null before the first connection. */
     fun model(address: String): String? = prefs.getString("model_$address", null)
     fun setModel(address: String, number: String) = prefs.edit { putString("model_$address", number) }
+
+    companion object {
+        /** The ear detection switch is in Bridge and in Bluetooth settings; each follows the other. */
+        val earPauseChanges = MutableStateFlow<Boolean?>(null)
+    }
 }

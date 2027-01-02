@@ -38,6 +38,11 @@ object PodsBattery {
     private var app: Context? = null
     private var plan: BatteryPlan? = null
     private var failures = 0
+    private var pages: PagePlan? = null
+
+    /** One kind of write failed and waits for the retry; the other kind goes on. */
+    private var batteryFailed = false
+    private var pageFailed = false
     private var writing = false
     private var bound = false
     private var shell: IPodsShell? = null
@@ -51,6 +56,59 @@ object PodsBattery {
     fun clear(context: Context) {
         plan(context).clear()
         again()
+    }
+
+    /** Puts Bridge behind the AirPods' page in Bluetooth settings. Others write there too, so call it again at times. */
+    fun takePage(context: Context, address: String) {
+        pages(context).take(address)
+        again()
+    }
+
+    /** Puts back what was there before Bridge, for all AirPods and also later, if it can't be done now. */
+    fun giveBackPage(context: Context, connected: String?) {
+        pages(context).giveBack(connected)
+        again()
+    }
+
+    private fun pages(context: Context): PagePlan = pages ?: run {
+        plan(context)
+        val prefs = PodsPrefs(context)
+        PagePlan(prefs.pagesOurs) { prefs.pagesOurs = it }.also { pages = it }
+    }
+
+    private fun writePage(svc: IPodsShell, pages: PagePlan, job: PagePlan.Job) {
+        val prefs = PodsPrefs(app ?: return)
+        val ours = SettingsPageService.ENTRY
+        // Without a saved entry the record becomes empty, and Google Play services fills it at the next connection.
+        val value = if (job.take) ours else prefs.pageBefore(job.address).orEmpty()
+        writing = true
+        pages.starting(job)
+        io.execute {
+            val result = runCatching { svc.setPage(job.address, value, if (job.take) null else ours) }
+                .getOrElse { "error ${it.javaClass.simpleName}" }
+            main.post {
+                writing = false
+                if (result.startsWith("ok")) {
+                    pages.done(job)
+                    val before = result.removePrefix("ok").trim()
+                    if (!job.take) prefs.setPageBefore(job.address, null)
+                    else if (before != ours) prefs.setPageBefore(job.address, before)
+                    Log.i(TAG, "settings page: take=${job.take} was ours=${before == ours}")
+                    if (!batteryFailed) problem(null)
+                } else {
+                    Log.w(TAG, "settings page: $result")
+                    pageFailed = true
+                    failed("The phone refused the change to its Bluetooth settings")
+                }
+                letGoSoon()
+                sync()
+            }
+        }
+    }
+
+    private fun letGoSoon() {
+        main.removeCallbacks(letGo)
+        main.postDelayed(letGo, IDLE_MS)
     }
 
     private fun plan(context: Context): BatteryPlan = plan ?: run {
@@ -75,14 +133,16 @@ object PodsBattery {
 
     private fun again() {
         failures = 0
-        sync()
+        retry.run()
     }
 
     private fun sync() {
-        main.removeCallbacks(retry)
         val plan = plan ?: return
         if (writing) return
-        val entry = plan.next() ?: return
+        val entry = if (batteryFailed) null else plan.next()
+        val pages = pages
+        val job = if (pageFailed) null else pages?.next()
+        if (entry == null && job == null) return
         if (!ShizukuClipboard.usable()) {
             problem("Needs Shizuku or Curtain running")
             return
@@ -93,6 +153,10 @@ object PodsBattery {
             bind()
             return
         }
+        if (entry == null) {
+            if (pages != null && job != null) writePage(svc, pages, job)
+            return
+        }
         writing = true
         plan.starting(entry)
         io.execute {
@@ -100,23 +164,29 @@ object PodsBattery {
                 .getOrElse { "error ${it.javaClass.simpleName}" }
             main.post {
                 writing = false
-                main.removeCallbacks(letGo)
-                main.postDelayed(letGo, IDLE_MS)
                 if (result == "ok") {
                     plan.done(entry)
-                    failures = 0
-                    problem(null)
+                    if (!pageFailed) problem(null)
                     refreshWidget()
-                    sync()
                 } else {
                     Log.w(TAG, "battery: $result")
+                    batteryFailed = true
                     failed("The phone refused the battery value")
                 }
+                letGoSoon()
+                sync()
             }
         }
     }
 
-    private val retry = Runnable { sync() }
+    private val retry = object : Runnable {
+        override fun run() {
+            main.removeCallbacks(this)
+            batteryFailed = false
+            pageFailed = false
+            sync()
+        }
+    }
 
     private fun failed(text: String) {
         problem(text)

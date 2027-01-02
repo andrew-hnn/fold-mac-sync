@@ -35,8 +35,10 @@ fun PodsCard() {
     val prefs = remember { PodsPrefs(context) }
     val status by PodsState.status.collectAsState()
     var enabled by remember { mutableStateOf(prefs.enabled) }
-    var earPause by remember { mutableStateOf(prefs.earPause) }
+    val earPauseChange by PodsPrefs.earPauseChanges.collectAsState()
+    val earPause = earPauseChange ?: prefs.earPause
     var widget by remember { mutableStateOf(prefs.widget) }
+    var page by remember { mutableStateOf(prefs.settingsPage) }
 
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -65,7 +67,6 @@ fun PodsCard() {
                 }
             }
             SwitchRow("Pause when you take them off", earPause) {
-                earPause = it
                 prefs.earPause = it
             }
             SwitchRow("Battery in the phone's widget", widget) {
@@ -73,8 +74,13 @@ fun PodsCard() {
                 prefs.widget = it
                 PodsService.settingsChanged(context)
             }
+            SwitchRow("Controls in Android's Bluetooth settings", page) {
+                page = it
+                prefs.settingsPage = it
+                PodsService.settingsChanged(context)
+            }
             val problem = status.widgetProblem
-            if (widget && problem != null) {
+            if ((widget || page) && problem != null) {
                 Text(problem, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

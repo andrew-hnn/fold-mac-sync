@@ -101,6 +101,7 @@ class PodsService : Service() {
         }
         // Switched off in the card: take the value out again. Switched on: write what we know.
         showBattery()
+        keepPage.run()
         return START_STICKY
     }
 
@@ -116,7 +117,7 @@ class PodsService : Service() {
 
     private fun attach(d: BluetoothDevice) {
         device = d
-        PodsState.update { PodsState.Status(link = PodsState.Link.CONNECTING, name = d.alias ?: d.name) }
+        PodsState.update { PodsState.Status(link = PodsState.Link.CONNECTING, address = d.address, name = d.alias ?: d.name) }
         lateinit var l: PodsLink
         // Events of a link that was replaced or closed are dropped.
         l = PodsLink(
@@ -136,6 +137,7 @@ class PodsService : Service() {
         device = null
         main.removeCallbacks(unconfirmed)
         main.removeCallbacks(stale)
+        main.removeCallbacks(keepPage)
         ear.reset()
         PodsBattery.clear(this)
     }
@@ -167,6 +169,7 @@ class PodsService : Service() {
                 device?.let { prefs.setModel(it.address, e.number) }
                 if (Aap.isMax(e.number)) {
                     PodsState.update { it.copy(link = PodsState.Link.READY) }
+                    keepPage.restart()
                 } else {
                     Log.i(TAG, "model ${e.number} is not supported yet")
                     PodsState.update { PodsState.Status(link = PodsState.Link.UNSUPPORTED, name = it.name) }
@@ -183,6 +186,8 @@ class PodsService : Service() {
             }
             is PodsEvent.Battery -> {
                 main.removeCallbacks(stale)
+                // A new level is also a good moment to look at the page entry: it comes now and then, for hours.
+                if (e.level != PodsState.status.value.battery) keepPage.run()
                 PodsState.update { it.copy(battery = e.level, charging = e.charging) }
                 showBattery()
             }
@@ -212,6 +217,22 @@ class PodsService : Service() {
     }
 
     private val unconfirmed = Runnable { PodsState.update { it.copy(asked = null, unconfirmed = it.asked) } }
+
+    /** Google Play services puts its own page back some time after a connection, so look a few times. */
+    private val keepPage = object : Runnable {
+        private var looks = 0
+        fun restart() {
+            looks = 0
+            run()
+        }
+        override fun run() {
+            main.removeCallbacks(this)
+            val address = device?.address ?: return
+            if (PodsState.status.value.link != PodsState.Link.READY) return
+            if (prefs.settingsPage) PodsBattery.takePage(this@PodsService, address)
+            PAGE_LOOKS_S.getOrNull(looks++)?.let { main.postDelayed(this, it * 1_000L) }
+        }
+    }
 
     private fun showBattery() {
         val address = device?.address ?: return
@@ -309,6 +330,8 @@ class PodsService : Service() {
         private const val ACTION_MODE = "io.github.andrewhnn.foldsync.pods.MODE"
         private const val EXTRA_MODE = "mode"
         private const val CONFIRM_MS = 2_500L
+        /** Seconds between two looks at the page entry. */
+        private val PAGE_LOOKS_S = intArrayOf(5, 15, 60)
         /** Long enough for a channel that dropped to come back. */
         private const val STALE_MS = 20_000L
 
@@ -351,6 +374,7 @@ class PodsService : Service() {
 
         /** Starts for AirPods that are connected now. Otherwise tidies up after a process that died. */
         fun startIfConnected(context: Context) {
+            givePageBackIfOff(context)
             if (canRun(context) && connectedAirPods(context) != null) {
                 launch(context, Intent(context, PodsService::class.java))
                 return
@@ -364,10 +388,20 @@ class PodsService : Service() {
             PodsBattery.clear(context)
         }
 
+        /** Also when Bridge was switched off while the AirPods were away, or while Shizuku was. */
+        private fun givePageBackIfOff(context: Context) {
+            val prefs = PodsPrefs(context)
+            if (prefs.enabled && prefs.settingsPage) return
+            PodsBattery.giveBackPage(context, connected(context).firstOrNull { d -> prefs.model(d.address)?.let(Aap::isMax) == true }?.address)
+        }
+
         /** After a change in the card. */
         fun settingsChanged(context: Context) {
             if (PodsPrefs(context).enabled) startIfConnected(context)
-            else context.stopService(Intent(context, PodsService::class.java))
+            else {
+                context.stopService(Intent(context, PodsService::class.java))
+                givePageBackIfOff(context)
+            }
         }
 
         fun setMode(context: Context, mode: NoiseMode) =

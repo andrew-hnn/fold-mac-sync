@@ -10,4 +10,11 @@ interface IPodsShell {
      * remove it. Returns "ok" or "error <reason>".
      */
     String setBattery(String address, int level, boolean charging) = 1;
+
+    /**
+     * Writes which app lays out the page of the device at [address] in Android's Bluetooth settings. With
+     * [onlyOver], only if that is there now. Returns
+     * "ok <what was there before>" or "error <reason>".
+     */
+    String setPage(String address, String value, String onlyOver) = 2;
 }

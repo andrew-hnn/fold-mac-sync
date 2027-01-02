@@ -245,6 +245,15 @@
             android:name=".pods.PodsService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+        <!-- Controls on the AirPods' page in Android's Bluetooth settings. Answers only Settings and SystemUI. -->
+        <service
+            android:name=".pods.SettingsPageService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.github.andrewhnn.foldsync.pods.SETTINGS_PAGE" />
+                <action android:name="io.github.andrewhnn.foldsync.pods.SETTINGS_CONTROLS" />
+            </intent-filter>
+        </service>
         <receiver
             android:name=".pods.PodsService$ConnectReceiver"
             android:exported="true">
