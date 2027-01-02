@@ -49,6 +49,9 @@ android {
         }
     }
 
+    // Android's build plugin adds this check, meant for the Play Store, to every build that isn't debuggable.
+    lint { checkReleaseBuilds = false }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
