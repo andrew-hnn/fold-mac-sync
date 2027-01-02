@@ -65,9 +65,3 @@ val md_inverseSurface_dark = Color(0xFFE2E2E9)
 val md_inverseOnSurface_dark = Color(0xFF2F3036)
 val md_inversePrimary_dark = Color(0xFF2F57D4)
 val md_surfaceTint_dark = Color(0xFFB4C5FF)
-
-// Shared status accents (connection state dots). Kept outside the scheme so they read the same in
-// light and dark; tuned to sit on either surface.
-val StatusOk = Color(0xFF2E7D4F)
-val StatusWarn = Color(0xFFB2831A)
-val StatusIdle = Color(0xFF8A8D98)

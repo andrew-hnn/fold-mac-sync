@@ -35,6 +35,14 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <!-- Questions from Bridge on the phone. Play services only passes on those of an app with the same id and signature. -->
+        <service android:name=".PhoneRequests" android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.REQUEST_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/bridge" />
+            </intent-filter>
+        </service>
+
         <receiver android:name=".unlock.AnswerReceiver" android:exported="false" />
 
         <receiver android:name=".unlock.BootReceiver" android:exported="false">

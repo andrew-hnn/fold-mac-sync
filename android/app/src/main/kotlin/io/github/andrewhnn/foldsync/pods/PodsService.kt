@@ -33,6 +33,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import io.github.andrewhnn.foldsync.FoldSyncApp
 import io.github.andrewhnn.foldsync.R
+import io.github.andrewhnn.foldsync.notif.QuietNotices
 import io.github.andrewhnn.foldsync.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 
 /**
@@ -51,6 +54,7 @@ class PodsService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var ear: EarPause
+    private lateinit var sound: SoundPlan
     private lateinit var prefs: PodsPrefs
     private lateinit var audio: AudioManager
     private var device: BluetoothDevice? = null
@@ -63,7 +67,9 @@ class PodsService : Service() {
         super.onCreate()
         prefs = PodsPrefs(this)
         ear = EarPause(prefs.pausedAt) { prefs.pausedAt = it }
+        sound = SoundPlan(prefs.soundMoved) { prefs.soundMoved = it }
         audio = getSystemService(AudioManager::class.java)
+        PodsBattery.onShizuku = { if (soundFailed) move(sound.again()) }
         foreground = try {
             startForeground(ID, notification(PodsState.status.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
             true
@@ -71,16 +77,18 @@ class PodsService : Service() {
             Log.w(TAG, "can't run in the foreground", e)
             false
         }
+        QuietNotices.apply(this)
         ContextCompat.registerReceiver(
             this, disconnects,
             IntentFilter(BluetoothDevice.ACTION_ACL_DISCONNECTED).apply {
                 addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
                 addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+                addAction(ACTION_ACTIVE_CHANGED)
             },
             ContextCompat.RECEIVER_EXPORTED,
         )
         audio.registerAudioPlaybackCallback(playback, main)
-        PodsState.status.drop(1).onEach {
+        merge(PodsState.status.drop(1), QuietNotices.postAgain.map { PodsState.status.value }).onEach {
             if (device != null) getSystemService(NotificationManager::class.java).notify(ID, notification(it))
         }.launchIn(scope)
     }
@@ -91,6 +99,7 @@ class PodsService : Service() {
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_MODE) NoiseMode.of(intent.getIntExtra(EXTRA_MODE, 0))?.let(::setMode)
+        if (intent?.action == ACTION_SOUND) move(sound.lookAgain(prefs.soundToPhone, sentByAndroid = false))
         if (device == null) {
             val found = connectedAirPods(this)
             if (found == null) {
@@ -106,6 +115,12 @@ class PodsService : Service() {
     }
 
     override fun onDestroy() {
+        PodsBattery.onShizuku = null
+        // Bridge was switched off while the sound is on the phone: leave nothing behind.
+        val d = device
+        if (d != null && prefs.soundMoved && !prefs.enabled && PodsLink.isConnected(d)) {
+            PodsBattery.moveSound(this, d.address, toAirPods = true) {}
+        }
         detach()
         PodsState.update { if (it.link == PodsState.Link.UNSUPPORTED) it else PodsState.Status() }
         scope.cancel()
@@ -117,6 +132,7 @@ class PodsService : Service() {
 
     private fun attach(d: BluetoothDevice) {
         device = d
+        attachedAt = SystemClock.elapsedRealtime()
         PodsState.update { PodsState.Status(link = PodsState.Link.CONNECTING, address = d.address, name = d.alias ?: d.name) }
         lateinit var l: PodsLink
         // Events of a link that was replaced or closed are dropped.
@@ -138,7 +154,12 @@ class PodsService : Service() {
         main.removeCallbacks(unconfirmed)
         main.removeCallbacks(stale)
         main.removeCallbacks(keepPage)
+        main.removeCallbacks(toPhone)
+        main.removeCallbacks(play)
+        otherActive = null
+        soundFailed = false
         ear.reset()
+        sound.reset()
         PodsBattery.clear(this)
     }
 
@@ -199,14 +220,90 @@ class PodsService : Service() {
                     playing = if (e.worn) audio.isMusicActive else playsOnAirPods(),
                     free = audio.mode == AudioManager.MODE_NORMAL, enabled = prefs.earPause,
                 )
-                when (action) {
-                    EarPause.Action.PAUSE -> mediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
-                    EarPause.Action.PLAY -> mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
-                    EarPause.Action.NONE -> {}
-                }
-                Log.i(TAG, "worn=${e.worn} action=$action")
+                val move = sound.onWorn(e.worn, prefs.soundToPhone)
+                Log.i(TAG, "worn=${e.worn} action=$action sound=$move")
+                if (!e.worn) main.removeCallbacks(play)
+                if (action == EarPause.Action.PAUSE) mediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
+                val resume = action == EarPause.Action.PLAY
+                move(move, resume)
             }
         }
+    }
+
+    /** [resume]: play once the sound is on the AirPods. */
+    private fun move(action: SoundPlan.Action, resume: Boolean = false) {
+        when (action) {
+            SoundPlan.Action.TO_PHONE -> {
+                main.removeCallbacks(toPhone)
+                main.postDelayed(toPhone, SETTLE_MS)
+            }
+            SoundPlan.Action.TO_AIRPODS ->
+                if (main.hasCallbacks(toPhone)) {
+                    // Only lifted for a moment: the sound never left.
+                    main.removeCallbacks(toPhone)
+                    sound.isBack()
+                    if (resume) playSoon()
+                } else {
+                    val address = device?.address ?: return
+                    PodsBattery.moveSound(this, address, toAirPods = true) { result ->
+                        if (device?.address != address) return@moveSound
+                        soundFailed = result.startsWith("error")
+                        if (!soundFailed) sound.isBack()
+                        if (resume && PodsState.status.value.worn == true) playSoon()
+                    }
+                }
+            SoundPlan.Action.NONE -> if (resume) playSoon()
+        }
+    }
+
+    /** The last move failed; Shizuku coming back tries again. */
+    private var soundFailed = false
+
+    private val toPhone = Runnable {
+        val address = device?.address ?: return@Runnable
+        PodsBattery.moveSound(this, address, toAirPods = false) { result ->
+            if (device?.address != address) return@moveSound
+            soundFailed = result.startsWith("error")
+            if (result == "elsewhere") sound.wasElsewhere()
+        }
+    }
+
+    /** The Bluetooth device that had the media before, if it was another one. */
+    private var otherActive: BluetoothDevice? = null
+    private var attachedAt = 0L
+
+    /**
+     * The media now goes to [now]. When that is the AirPods, Android may have done it by itself: just after they
+     * connected, or because the other device went away. Otherwise the owner picked them, and that stays.
+     */
+    private fun onActive(now: BluetoothDevice?) {
+        if (now == null) return
+        if (now != device) {
+            otherActive = now
+            return
+        }
+        val fresh = SystemClock.elapsedRealtime() - attachedAt < CONNECTING_MS
+        val fallback = otherActive?.let { !PodsLink.isConnected(it) } == true
+        otherActive = null
+        // Bringing it back ourselves is no news either.
+        if (fresh || fallback) move(sound.lookAgain(prefs.soundToPhone, sentByAndroid = true))
+    }
+
+    /** Plays once the sound goes to the AirPods, so that it never starts on the phone's speaker. */
+    private val play = object : Runnable {
+        var tries = 0
+        override fun run() {
+            // Music that Bridge just paused can still be fading out.
+            if (!audio.isMusicActive && goesToAirPods()) mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+            else if (tries++ < 20) main.postDelayed(this, 100)
+            else Log.i(TAG, "not played: something plays, or the sound is not on the AirPods")
+        }
+    }
+
+    private fun playSoon() {
+        main.removeCallbacks(play)
+        play.tries = 0
+        play.run()
     }
 
     private fun setMode(mode: NoiseMode) {
@@ -243,8 +340,9 @@ class PodsService : Service() {
     }
 
     /** Media plays, and it comes out of these AirPods, not the speaker or a cast. */
-    private fun playsOnAirPods(): Boolean {
-        if (!audio.isMusicActive) return false
+    private fun playsOnAirPods(): Boolean = audio.isMusicActive && goesToAirPods()
+
+    private fun goesToAirPods(): Boolean {
         if (Build.VERSION.SDK_INT < 33) return true
         val address = device?.address ?: return false
         val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
@@ -272,6 +370,10 @@ class PodsService : Service() {
     private val disconnects = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val current = device ?: return
+            if (intent.action == ACTION_ACTIVE_CHANGED) {
+                onActive(intent.device())
+                return
+            }
             val gone = when (intent.action) {
                 BluetoothDevice.ACTION_ACL_DISCONNECTED ->
                     // They can have a Low Energy connection too; that one ending changes nothing.
@@ -329,7 +431,14 @@ class PodsService : Service() {
         private const val ID = 7
         private const val ACTION_MODE = "io.github.andrewhnn.foldsync.pods.MODE"
         private const val EXTRA_MODE = "mode"
+        private const val ACTION_SOUND = "io.github.andrewhnn.foldsync.pods.SOUND"
+        /** BluetoothA2dp.ACTION_ACTIVE_DEVICE_CHANGED, hidden from apps but sent to them. */
+        private const val ACTION_ACTIVE_CHANGED = "android.bluetooth.a2dp.profile.action.ACTIVE_DEVICE_CHANGED"
+        /** After a connection Android sends the sound to the AirPods within this time. */
+        private const val CONNECTING_MS = 15_000L
         private const val CONFIRM_MS = 2_500L
+        /** Lifting one side for a moment should not move the sound. */
+        private const val SETTLE_MS = 1_000L
         /** Seconds between two looks at the page entry. */
         private val PAGE_LOOKS_S = intArrayOf(5, 15, 60)
         /** Long enough for a channel that dropped to come back. */
@@ -385,6 +494,7 @@ class PodsService : Service() {
                 else PodsState.Status(link = PodsState.Link.UNSUPPORTED, name = other.alias ?: other.name)
             }
             PodsPrefs(context).pausedAt = null
+            PodsPrefs(context).soundMoved = false
             PodsBattery.clear(context)
         }
 
@@ -401,6 +511,13 @@ class PodsService : Service() {
             else {
                 context.stopService(Intent(context, PodsService::class.java))
                 givePageBackIfOff(context)
+            }
+        }
+
+        /** The owner switched "sound on the phone" in the card. */
+        fun soundChanged(context: Context) {
+            if (canRun(context) && connectedAirPods(context) != null) {
+                launch(context, Intent(context, PodsService::class.java).setAction(ACTION_SOUND))
             }
         }
 

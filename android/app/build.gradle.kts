@@ -12,6 +12,7 @@ val sharedDebugKeystore = rootProject.file("debug.keystore")
 android {
     namespace = "io.github.andrewhnn.foldsync"
     compileSdk = 37
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "io.github.andrewhnn.foldsync"
@@ -64,9 +65,14 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
-    implementation(platform(libs.androidx.compose.bom))
+    implementation(platform(libs.androidx.compose.bom.agent))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
+    // Where the phone folds (ui/BridgeScreen.kt).
+    implementation(libs.androidx.window)
+    // Bridge on the watch (watch/WatchLink.kt).
+    implementation(libs.play.services.wearable)
+    implementation(libs.kotlinx.coroutines.play.services)
     // Material 3 XML parent (Theme.Material3.DayNight) for the app window theme / splash background.
     implementation(libs.material)
     implementation(libs.play.services.code.scanner)

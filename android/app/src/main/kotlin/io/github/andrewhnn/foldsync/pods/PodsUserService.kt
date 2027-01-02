@@ -1,8 +1,10 @@
 package io.github.andrewhnn.foldsync.pods
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.os.Binder
 import android.util.Log
@@ -19,6 +21,45 @@ import kotlin.system.exitProcess
 @SuppressLint("PrivateApi", "DiscouragedPrivateApi", "MissingPermission")
 class PodsUserService : IPodsShell.Stub() {
     override fun destroy() = exitProcess(0)
+
+    override fun setSound(address: String, toDevice: Boolean): String {
+        val token = Binder.clearCallingIdentity()
+        return try {
+            val adapter = manager.adapter
+            if (!adapter.isEnabled) return "error Bluetooth is off"
+            // Media and calls apart: the music can be on a Bluetooth speaker while the AirPods have the calls.
+            val uses = listOf(BluetoothProfile.A2DP to ACTIVE_MEDIA, BluetoothProfile.HEADSET to ACTIVE_CALLS)
+            val here = uses.filter { (profile, _) -> isActive(adapter, profile, address) }
+            val change = if (toDevice) uses.filter { (profile, _) -> active(adapter, profile).isEmpty() } else here
+            if (change.isEmpty()) return if (toDevice && here.isNotEmpty()) "ok" else "elsewhere"
+            val use = if (change.size == 2) ACTIVE_ALL else change.single().second
+            if (toDevice) {
+                BluetoothAdapter::class.java.getMethod("setActiveDevice", BluetoothDevice::class.java, Int::class.javaPrimitiveType)
+                    .invoke(adapter, adapter.getRemoteDevice(address), use)
+            } else {
+                BluetoothAdapter::class.java.getMethod("removeActiveDevice", Int::class.javaPrimitiveType).invoke(adapter, use)
+            }
+            repeat(20) {
+                if (change.all { (profile, _) -> isActive(adapter, profile, address) == toDevice }) return "ok"
+                Thread.sleep(100)
+            }
+            "error the sound did not move"
+        } catch (t: Throwable) {
+            val cause = t.cause ?: t
+            Log.w("BridgePods", "sound not moved", cause)
+            "error ${cause.javaClass.simpleName}: ${cause.message}"
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+    }
+
+    /** Addresses of the Bluetooth devices that get the sound of [profile] now. */
+    private fun active(adapter: BluetoothAdapter, profile: Int): List<String> =
+        (BluetoothAdapter::class.java.getMethod("getActiveDevices", Int::class.javaPrimitiveType).invoke(adapter, profile) as List<*>)
+            .mapNotNull { (it as? BluetoothDevice)?.address }
+
+    private fun isActive(adapter: BluetoothAdapter, profile: Int, address: String) =
+        active(adapter, profile).any { it.equals(address, ignoreCase = true) }
 
     override fun setPage(address: String, value: String, onlyOver: String?): String {
         val token = Binder.clearCallingIdentity()
@@ -87,5 +128,10 @@ class PodsUserService : IPodsShell.Stub() {
 
         /** BluetoothDevice.METADATA_FAST_PAIR_CUSTOMIZED_FIELDS. */
         const val PAGE = 25
+
+        /** BluetoothAdapter.ACTIVE_DEVICE_AUDIO, _PHONE_CALL and _ALL. */
+        const val ACTIVE_MEDIA = 0
+        const val ACTIVE_CALLS = 1
+        const val ACTIVE_ALL = 2
     }
 }
