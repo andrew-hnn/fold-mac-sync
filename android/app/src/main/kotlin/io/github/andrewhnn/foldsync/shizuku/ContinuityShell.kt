@@ -3,11 +3,13 @@ package io.github.andrewhnn.foldsync.shizuku
 import android.content.ComponentName
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import android.os.PersistableBundle
 import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import io.github.andrewhnn.foldsync.handoff.ContinuityWire
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -77,7 +79,7 @@ class ContinuityShell {
         val found = app != null || url != null
         l.send(
             when {
-                app != null -> ContinuityWire.app(task, app)
+                app != null -> ContinuityWire.app(task, app, noExtras())
                 url != null -> ContinuityWire.page(task, url)
                 else -> ContinuityWire.failed(task, NO_PAGE)
             },
@@ -90,6 +92,8 @@ class ContinuityShell {
         }
         Log.i(TAG, if (found) "handed over" else "nothing to hand over")
     }
+
+    private fun noExtras() = ByteArrayOutputStream().also { PersistableBundle().writeToStream(it) }.toByteArray()
 
     fun clear() = later("clear") {
         if (shown == null) return@later

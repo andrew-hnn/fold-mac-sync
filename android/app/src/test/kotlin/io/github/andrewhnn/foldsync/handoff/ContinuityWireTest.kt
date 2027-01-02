@@ -30,7 +30,9 @@ class ContinuityWireTest {
     }
 
     @Test fun answerCarriesTheComponent() {
-        assertArrayEquals(hex("1a 0b 08 00 10 4d 1a 05 0a 03 61 2f 62"), ContinuityWire.app(77, "a/b"))
+        // With extras, always: without them Android's system process crashed.
+        assertArrayEquals(hex("1a 0f 08 00 10 4d 1a 09 0a 03 61 2f 62 1a 02 01 02"), ContinuityWire.app(77, "a/b", byteArrayOf(1, 2)))
+        assertThrows(IllegalArgumentException::class.java) { ContinuityWire.app(77, "a/b", ByteArray(0)) }
     }
 
     @Test fun onlyARequestNamesATask() {

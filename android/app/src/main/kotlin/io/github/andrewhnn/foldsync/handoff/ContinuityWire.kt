@@ -27,9 +27,14 @@ internal object ContinuityWire {
     fun page(task: Int, url: String): ByteArray =
         bytes(RESULT, number(1, 0) + number(2, task.toLong()) + bytes(3, bytes(2, url.toByteArray())))
 
-    /** [component] is "package/full.ClassName" of an exported activity. */
-    fun app(task: Int, component: String): ByteArray =
-        bytes(RESULT, number(1, 0) + number(2, task.toLong()) + bytes(3, bytes(1, component.toByteArray())))
+    /**
+     * [component] is "package/full.ClassName" of an exported activity, [extras] a PersistableBundle as its writeToStream
+     * writes it. Never leave the extras out: Android's system process dies of it, which restarts the whole phone.
+     */
+    fun app(task: Int, component: String, extras: ByteArray): ByteArray {
+        require(extras.isNotEmpty())
+        return bytes(RESULT, number(1, 0) + number(2, task.toLong()) + bytes(3, bytes(1, component.toByteArray()) + bytes(3, extras)))
+    }
 
     fun failed(task: Int, status: Int): ByteArray = bytes(RESULT, number(1, status.toLong()) + number(2, task.toLong()))
 
