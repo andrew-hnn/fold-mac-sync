@@ -43,6 +43,12 @@
             </intent-filter>
         </service>
 
+        <!-- The battery for Bridge on the phone. -->
+        <service
+            android:name=".BatterySend$Job"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <receiver android:name=".unlock.AnswerReceiver" android:exported="false" />
 
         <receiver android:name=".unlock.BootReceiver" android:exported="false">

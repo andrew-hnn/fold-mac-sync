@@ -35,6 +35,8 @@ import io.github.andrewhnn.foldsync.handoff.MacHandoffMessages
 import io.github.andrewhnn.foldsync.handoff.TaskbarHandoff
 import io.github.andrewhnn.foldsync.hotspot.HotspotManager
 import io.github.andrewhnn.foldsync.hotspot.HotspotMessages
+import io.github.andrewhnn.foldsync.notif.MacLive
+import io.github.andrewhnn.foldsync.notif.MacLiveMessage
 import io.github.andrewhnn.foldsync.notif.NotifBridge
 import io.github.andrewhnn.foldsync.notif.QuietNotices
 import io.github.andrewhnn.foldsync.notif.LiveMessages
@@ -49,6 +51,8 @@ import io.github.andrewhnn.foldsync.protocol.ScreenProto
 import io.github.andrewhnn.foldsync.screen.ScreenSessions
 import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
 import io.github.andrewhnn.foldsync.ui.MainActivity
+import io.github.andrewhnn.foldsync.files.FilesWire
+import io.github.andrewhnn.foldsync.files.MacFiles
 import io.github.andrewhnn.foldsync.transfer.TransferWire
 import io.github.andrewhnn.foldsync.transfer.Transfers
 import kotlinx.coroutines.CoroutineScope
@@ -326,7 +330,10 @@ class SyncService : Service(), BleGattServer.Listener {
                 .distinctUntilChanged()
                 .onEach { connected ->
                     w.onLink(connected)
-                    if (!connected) MacHandoffInbox.clear(applicationContext)
+                    if (!connected) {
+                        MacHandoffInbox.clear(applicationContext)
+                        MacLive.clear(applicationContext)
+                    }
                 }
                 .launchIn(scope)
         }
@@ -355,6 +362,7 @@ class SyncService : Service(), BleGattServer.Listener {
         transferManager.setSupported(false)
         scope.cancel()
         MacHandoffInbox.clear(applicationContext)
+        MacLive.clear(applicationContext)
         if (NotifBridge.sink === notifSink) NotifBridge.sink = null
         if (ScreenSessions.sink === screenSink) ScreenSessions.sink = null
         // Before the Shizuku stop, so a hotspot the Mac asked for is turned off first.
@@ -439,7 +447,8 @@ class SyncService : Service(), BleGattServer.Listener {
     private fun helloMessage(): Message {
         val name = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
         return Message.hello(store.deviceId, name, BuildConfig.VERSION_NAME).apply {
-            body.put("macHandoff", true).put("macHandoffIconBytes", MacHandoffMessages.ICON_MAX_BYTES)
+            body.put("macHandoff", true).put("macHandoffIconBytes", 0)
+                .put(MacLiveMessage.CAPABILITY, true)
                 .put(TransferWire.CAPABILITY, true)
                 .put(TransferWire.FILE_CLIPBOARD_CAPABILITY, true)
         }
@@ -481,6 +490,12 @@ class SyncService : Service(), BleGattServer.Listener {
                 } }
                 store.updateMacName(msg.body.optString("name"))
                 SyncState.update { it.copy(lastEvent = "Hello from ${msg.body.optString("name")}") }
+            }
+            FilesWire.STATE -> if (msg.from == pairing.macDeviceId) MacFiles.onState(this, msg.from, msg.body.optBoolean("on"))
+            FilesWire.OFFER -> {
+                if (msg.from != pairing.macDeviceId ||
+                    kotlin.math.abs(System.currentTimeMillis().toDouble() - msg.ts) > TransferWire.IDLE_MS) return
+                MacFiles.onOffer(msg.body, pairing.keys)
             }
             TransferWire.OFFER -> {
                 if (msg.from != pairing.macDeviceId ||
@@ -552,8 +567,10 @@ class SyncService : Service(), BleGattServer.Listener {
                 }
             }
             MacHandoffMessages.OFFER -> main.post {
+                Log.i(TAG, "Mac offer: ${if (msg.body.length() == 0) "none" else "app"}, ${System.currentTimeMillis() - msg.ts} ms old")
                 MacHandoffInbox.receiveOffer(applicationContext, msg.body)
             }
+            MacLiveMessage.TYPE -> main.post { if (ble?.isSubscribed == true) MacLive.receive(applicationContext, msg.body) }
             MacHandoffMessages.TARGET -> main.post { MacHandoffInbox.receiveTarget(msg.body) }
             HandoffLogic.T_HANDOFF_OPEN -> {
                 // The Mac's Handoff Dock icon was clicked: deep read and answer handoff_target.

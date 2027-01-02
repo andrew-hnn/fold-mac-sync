@@ -122,7 +122,17 @@ final class ChunkTests: XCTestCase {
         let t0 = Date()
         for c in chunks.dropLast() { XCTAssertNil(r.add(c, now: t0)) }
         // Last chunk arrives too late: the partial was dropped, so nothing completes.
-        XCTAssertNil(r.add(chunks.last!, now: t0.addingTimeInterval(6)))
+        XCTAssertNil(r.add(chunks.last!, now: t0.addingTimeInterval(16)))
+    }
+
+    func testSlowMessageThatKeepsComing() throws {
+        let envelope = Data((0..<100).map { UInt8($0) })
+        var r = Reassembler()
+        var result: Data?
+        for (i, c) in try Chunker.split(envelope, seq: 1, maxWriteLength: 23).enumerated() {
+            result = r.add(c, now: Date(timeIntervalSince1970: Double(i) * 4))
+        }
+        XCTAssertEqual(result, envelope)
     }
 
     func testInterleavedSequences() throws {

@@ -31,14 +31,15 @@ public enum Chunker {
     }
 }
 
-/// Reassembles chunks by msgSeq; partial messages are dropped after 5 s.
+/// Reassembles chunks by msgSeq; partial messages are dropped 15 s after their last chunk.
 public struct Reassembler {
-    public static let timeout: TimeInterval = 5
+    public static let timeout: TimeInterval = 15
 
     private struct Partial {
         var count: Int
         var parts: [Int: Data]
-        var started: Date
+        /// When its last chunk came: a large message on a slow link may take long.
+        var heard: Date
     }
 
     private var partials: [UInt8: Partial] = [:]
@@ -58,13 +59,14 @@ public struct Reassembler {
         let count = Int(bytes[2])
         guard count >= 1, index < count else { return nil }
 
-        partials = partials.filter { now.timeIntervalSince($0.value.started) <= Self.timeout }
+        partials = partials.filter { now.timeIntervalSince($0.value.heard) <= Self.timeout }
 
-        var partial = partials[seq] ?? Partial(count: count, parts: [:], started: now)
+        var partial = partials[seq] ?? Partial(count: count, parts: [:], heard: now)
         // Different count or repeated index means the sender's seq wrapped to a new message.
         if partial.count != count || partial.parts[index] != nil {
-            partial = Partial(count: count, parts: [:], started: now)
+            partial = Partial(count: count, parts: [:], heard: now)
         }
+        partial.heard = now
         partial.parts[index] = Data(bytes[Chunker.headerSize...])
 
         guard partial.parts.count == count else {

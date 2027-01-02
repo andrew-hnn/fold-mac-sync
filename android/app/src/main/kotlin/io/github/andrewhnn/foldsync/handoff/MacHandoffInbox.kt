@@ -36,7 +36,6 @@ internal object MacHandoffInbox {
     private var pending: Request? = null
     val fetching: Boolean get() = pending != null
     private var icon: Bitmap? = null
-    private var knownIcon: String? = null
     private var shortcutInitialized = false
 
     fun receiveOffer(context: Context, body: JSONObject) {
@@ -48,9 +47,8 @@ internal object MacHandoffInbox {
         }
         val changed = current.value?.id != next.id || SystemClock.elapsedRealtime() >= expiresAt
         if (changed) finishRequest()
-        if (changed || (next.icon != null && next.icon != knownIcon)) {
-            knownIcon = next.icon
-            icon = MacHandoffShortcut.decodeIcon(knownIcon)
+        if (changed) {
+            icon = MacHandoffShortcut.icon(context, next)
             MacHandoffShortcut.update(context, icon)
             shortcutInitialized = true
         }
@@ -93,7 +91,6 @@ internal object MacHandoffInbox {
         }
         current.value = null
         icon = null
-        knownIcon = null
         finishRequest()
         dismiss(context)
     }

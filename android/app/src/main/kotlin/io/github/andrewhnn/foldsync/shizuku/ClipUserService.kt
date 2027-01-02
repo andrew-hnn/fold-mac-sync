@@ -193,7 +193,7 @@ class ClipUserService : IClipService.Stub() {
     override fun handoffRead(pkg: String?, screen: Boolean): Bundle =
         if (pkg.isNullOrBlank()) Bundle() else handoff.read(pkg, screen)
 
-    // ---- Android's own Handoff (ContinuityShell): the Mac's page in the taskbar ----
+    // ---- Android's own Handoff (ContinuityShell): the Mac in the taskbar ----
 
     private val continuity = ContinuityShell()
 
@@ -201,7 +201,7 @@ class ClipUserService : IClipService.Stub() {
         if (!pkg.isNullOrBlank() && callback != null) continuity.offer(userId, task, pkg, callback)
     }
 
-    override fun continuityAnswer(task: Int, url: String?) = continuity.answer(task, url)
+    override fun continuityAnswer(task: Int, url: String?, component: String?) = continuity.answer(task, url, component)
 
     override fun continuityClear() = continuity.clear()
 

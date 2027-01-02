@@ -7,9 +7,7 @@ final class MacHandoffSource {
     private struct Offer {
         let id = UUID()
         let pid: pid_t
-        let name: String
         let bundleID: String
-        let icon: String?
     }
 
     private static let browsers: Set<String> = [
@@ -22,7 +20,6 @@ final class MacHandoffSource {
 
     var send: ((String, [String: JSONValue]) -> Void)?
     var enabled = true { didSet { refresh() } }
-    var iconBytes = 3072
     var connected = false {
         didSet {
             if connected { refresh() }
@@ -30,19 +27,35 @@ final class MacHandoffSource {
         }
     }
 
-    private var offer: Offer?
+    private var offer: Offer? {
+        didSet {
+            // macOS slows an app in the background down, and the Fold drops an offer it doesn't hear of for 70 s.
+            if offer != nil, awake == nil {
+                awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Handoff to the Fold")
+            } else if offer == nil, let token = awake {
+                ProcessInfo.processInfo.endActivity(token)
+                awake = nil
+            }
+        }
+    }
+    private var awake: NSObjectProtocol?
     private var locked = false
     private var sessionActive = true
     private var screenAwake = true
     private var observations: [(NotificationCenter, NSObjectProtocol)] = []
     private var lockObservations: [NSObjectProtocol] = []
     private var heartbeat: Timer?
-    private var heartbeatsSinceIcon = 0
 
     init() {
         locked = Self.screenIsLocked()
         let center = NSWorkspace.shared.notificationCenter
-        observe(center, NSWorkspace.didActivateApplicationNotification) { $0.refresh() }
+        observe(center, NSWorkspace.didActivateApplicationNotification) { source in
+            source.refresh()
+            // In case the frontmost app isn't up to date yet.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak source] in
+                MainActor.assumeIsolated { source?.refresh() }
+            }
+        }
         observe(center, NSWorkspace.sessionDidResignActiveNotification) { $0.sessionActive = false; $0.refresh() }
         observe(center, NSWorkspace.sessionDidBecomeActiveNotification) { $0.sessionActive = true; $0.refresh() }
         observe(center, NSWorkspace.screensDidSleepNotification) { $0.screenAwake = false; $0.refresh() }
@@ -98,36 +111,16 @@ final class MacHandoffSource {
             offer = nil
             return
         }
-        let newOffer = offer?.pid != app.processIdentifier
-        if newOffer {
-            let sizes = iconBytes > 3072 ? [128, 112, 96, 80, 64, 48, 32] : [32]
-            let icon = Self.encodeIcon(app.icon, sizes: sizes, maximumBytes: iconBytes)
-            offer = Offer(pid: app.processIdentifier, name: name, bundleID: bundleID, icon: icon)
-            heartbeatsSinceIcon = 0
-        } else if heartbeat {
-            heartbeatsSinceIcon += 1
-        } else {
+        if offer?.pid != app.processIdentifier {
+            offer = Offer(pid: app.processIdentifier, bundleID: bundleID)
+        } else if !heartbeat {
             return
         }
-        if let offer {
-            var body: [String: JSONValue] = ["offerId": .string(offer.id.uuidString), "app": .string(offer.name)]
-            if Self.browsers.contains(offer.bundleID) { body["browser"] = .bool(true) }
-            if newOffer || heartbeatsSinceIcon >= 3 {
-                if let icon = offer.icon { body["icon"] = .string(icon) }
-                heartbeatsSinceIcon = 0
-            }
-            send?(MacHandoffProtocol.offer, body)
-        }
-    }
-
-    private static func encodeIcon(_ image: NSImage?, sizes: [Int], maximumBytes: Int) -> String? {
-        guard let image, maximumBytes > 0 else { return nil }
-        for size in sizes {
-            if let png = image.foldSyncPNG(side: size), png.count <= maximumBytes {
-                return png.base64EncodedString()
-            }
-        }
-        return nil
+        // No icon: the Fold shows its own app's. One took seconds over Bluetooth.
+        var body: [String: JSONValue] = ["offerId": .string(offer!.id.uuidString), "app": .string(name)]
+        if Self.browsers.contains(bundleID) { body["browser"] = .bool(true) }
+        else if let app = MacHandoffProtocol.companion(for: bundleID) { body["pkg"] = .string(app.package) }
+        send?(MacHandoffProtocol.offer, body)
     }
 
     func open(_ message: Message) {

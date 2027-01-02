@@ -54,6 +54,7 @@ import io.github.andrewhnn.foldsync.notif.NotifPrefs
 import io.github.andrewhnn.foldsync.notif.QuietNotices
 import io.github.andrewhnn.foldsync.pods.NoiseMode
 import io.github.andrewhnn.foldsync.pods.OtherHeadphones
+import io.github.andrewhnn.foldsync.pods.PodsBattery
 import io.github.andrewhnn.foldsync.pods.PodsPrefs
 import io.github.andrewhnn.foldsync.pods.PodsService
 import io.github.andrewhnn.foldsync.pods.PodsState
@@ -65,6 +66,7 @@ import io.github.andrewhnn.foldsync.service.SyncService
 import io.github.andrewhnn.foldsync.service.SyncState
 import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
 import io.github.andrewhnn.foldsync.ui.theme.FoldSyncTheme
+import io.github.andrewhnn.foldsync.watch.WatchBattery
 import io.github.andrewhnn.foldsync.watch.WatchLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -124,6 +126,7 @@ class MainActivity : ComponentActivity(), BridgeActions {
         }
         val states = combine(look, SyncState.status, PodsState.status, CastStatus.receiver, CastStatus.connecting) { _, _, _, _, _ -> }
             .combine(MacHandoffInbox.offer) { _, _ -> }
+            .combine(PodsBattery.watchProblem) { _, _ -> }
             .conflate().map { read() }.flowOn(Dispatchers.Default)
             .combine(WatchLink.state) { state, watch -> state.copy(watch = watch) }
         val folds = WindowInfoTracker.getOrCreate(this).windowLayoutInfo(this)
@@ -170,13 +173,22 @@ class MainActivity : ComponentActivity(), BridgeActions {
         again()
         SyncService.start(this) // no-op unless paired with permissions
         PodsService.startIfConnected(this)
+        WatchBattery.refresh(this)
     }
 
     // region What the pages show. Not on the main thread.
 
     private fun read(): Bridge {
         val sync = SyncState.status.value
-        return Bridge(WatchLink.state.value, headphones(), device(sync), config(sync))
+        val watchWidget = WatchBattery.isOn(this)
+        return Bridge(
+            WatchLink.state.value, headphones(), device(sync), config(sync), watchWidget,
+            when {
+                !watchWidget -> null
+                !ShizukuClipboard.usable() -> "Needs Shizuku or Curtain running"
+                else -> PodsBattery.watchProblem.value
+            },
+        )
     }
 
     private fun headphones(): Headphones {
@@ -251,7 +263,7 @@ class MainActivity : ComponentActivity(), BridgeActions {
             taskbarProblem = when {
                 !s.serviceRunning -> "Needs sync"
                 !ShizukuClipboard.usable() -> "Needs Shizuku"
-                TaskbarHandoff.browser(this) == null -> "Choose a default browser first"
+                TaskbarHandoff.browser(this) == null -> NO_BROWSER
                 else -> null
             },
         )
@@ -310,6 +322,8 @@ class MainActivity : ComponentActivity(), BridgeActions {
         lifecycleScope.launch { if (!WatchLink.lockMac(this@MainActivity)) say("The watch didn't confirm it, so check whether the Mac is locked") }
     }
     override fun lookForWatch() { WatchLink.startOver(); lifecycleScope.launch { WatchLink.refresh(this@MainActivity) } }
+
+    override fun watchWidget(on: Boolean) { WatchBattery.setOn(this, on); again() }
 
     // endregion
     // region The Mac

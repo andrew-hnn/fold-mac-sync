@@ -1,5 +1,6 @@
 package io.github.andrewhnn.foldsync.shizuku
 
+import android.content.Intent
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -19,7 +20,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Shell side of the Mac in Android's own Handoff. Android takes tasks only from companion devices, over a link that a system
  * app attaches. The shell user may do that too, so this registers a companion device for the Mac and attaches one end of a
- * local socket pair as its link. The link never leaves the phone: pages come from the Mac over Bridge's encrypted connection.
+ * local socket pair as its link. The link never leaves the phone: what it carries comes over Bridge's encrypted connection.
  *
  * All state belongs to [worker]. Logs outcomes only, never addresses, and drops what the phone offers.
  */
@@ -36,7 +37,7 @@ class ContinuityShell {
         const val SETTLE_MS = 1_500L
         /** A page that was just opened stays away this long. */
         const val REST_MS = 25_000L
-        /** FAILURE_OTHER_INTERNAL_ERROR of Android's result codes. */
+        /** FAILURE_OTHER_INTERNAL_ERROR of Android's result codes. The launcher shows nothing for it. */
         const val NO_PAGE = 6
         const val TRANSPORT_DEFAULT = 0
         /** No encryption of its own. Fine for a link that stays inside the phone. */
@@ -65,20 +66,44 @@ class ContinuityShell {
         if (opened == task && SystemClock.elapsedRealtime() - openedAt < REST_MS) return@later
         val l = link ?: attach(user).also { link = it }
         l.send(ContinuityWire.offer(task, pkg, System.currentTimeMillis()))
-        if (shown != task) Log.i(TAG, "page offered")
+        if (shown != task) Log.i(TAG, "offered")
         shown = task
     }
 
-    fun answer(task: Int, url: String?) = later("answer") {
+    /**
+     * Opens an app's [component] or a page's [url], and tells Android that there is nothing to hand over. Android must not
+     * open it itself: it starts what it is handed with default settings, which resets the phone's text size, and its system
+     * process dies of answers it doesn't expect.
+     */
+    fun answer(task: Int, url: String?, component: String?) = later("answer") {
         val l = link ?: return@later
-        l.send(if (url != null) ContinuityWire.page(task, url) else ContinuityWire.failed(task, NO_PAGE))
-        // Android takes a task off its list once it was handed over.
-        if (url != null && shown == task) {
-            shown = null
+        // Two quick taps open it once.
+        val again = opened == task && SystemClock.elapsedRealtime() - openedAt < REST_MS
+        val found = !again && (component != null || url != null)
+        val started = try {
+            found && start(l.user, url, component)
+        } finally {
+            l.send(ContinuityWire.failed(task, NO_PAGE))
+        }
+        if (started) {
             opened = task
             openedAt = SystemClock.elapsedRealtime()
+            if (shown == task) {
+                l.send(ContinuityWire.nothing())
+                shown = null
+            }
         }
-        Log.i(TAG, if (url != null) "page handed over" else "no page to hand over")
+        Log.i(TAG, if (started) "opened" else "nothing opened")
+    }
+
+    /** As the launcher does for an app, and as a link elsewhere does for a page. */
+    private fun start(user: Int, url: String?, component: String?): Boolean {
+        val intent = if (component != null) {
+            arrayOf("-a", Intent.ACTION_MAIN, "-c", Intent.CATEGORY_LAUNCHER, "-n", component, "-f", "${Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED}")
+        } else {
+            arrayOf("-a", Intent.ACTION_VIEW, "-c", Intent.CATEGORY_BROWSABLE, "-d", url!!, "-f", "${Intent.FLAG_ACTIVITY_NEW_TASK}")
+        }
+        return sh("am", "start", "--user", "$user", *intent).lines().none { it.startsWith("Error") }
     }
 
     fun clear() = later("clear") {

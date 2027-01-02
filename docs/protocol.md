@@ -59,16 +59,17 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 | `handoff_icon` | fold->mac (v6) | `{"pkg":"...","hash":"<16 hex>","icon":"<base64 png>"}` |
 | `handoff_open` | mac->fold (v6) | `{"pkg":"..."}` |
 | `handoff_target` | fold->mac (v6) | `{"pkg":"...","live":bool,"link":"..."?,"url":"..."?,"place":"..."?,"media":{"title":"...","artist":"..."?}?,"web":["domain",...]?}` |
-| `mac_handoff` | mac->fold | `{"offerId":"<uuid>","app":"...","icon":"<base64 PNG, max negotiated in hello>"?,"browser":true?}` or `{}` to clear |
+| `mac_handoff` | mac->fold | `{"offerId":"<uuid>","app":"...","browser":true?,"pkg":"..."?}` or `{}` to clear |
+| `mac_live` | mac->fold | `{"key":"...","app":"...","text":"..."?,"left":s?,"passed":s?,"stopped":s?}` or `{"key":"...","end":true}` |
 | `mac_handoff_open` | fold->mac | `{"offerId":"<uuid>","requestId":"<uuid>"}` |
 | `mac_handoff_target` | mac->fold | `{"requestId":"<uuid>","url":"..."?,"pkg":"..."?}`; absence of both means unavailable |
 
 ### Mac-to-Fold Handoff
 
 A Fold that supports this feature includes `"macHandoff":true` in `hello`. The offer contains
-the app display name, whether it is a browser, an opaque ID and an optional PNG app icon. Android can advertise
-`"macHandoffIconBytes":20480` to receive icons up to 128 pixels on a side. The previous default is
-3 KiB at 32 pixels. The Mac sizes the PNG to fit the transport and periodically resends it with the same offer.
+the app display name, whether it is a browser or else the Android app that goes with it (`pkg`), and an opaque ID. It has
+no picture: the Fold shows the icon of its own app, or of its default browser for a page or an app it doesn't have. The Fold sends
+`"macHandoffIconBytes":0`, because an older Mac sends a PNG (`icon`) otherwise, and a large one holds the offer up.
 The Mac refreshes a live offer every
 25 seconds and clears it on lock, sleep, or a switch to an unsupported app. The Fold forgets offers
 after 70 seconds without a refresh or at disconnect. A user action on the Fold requests the target
@@ -77,11 +78,27 @@ URL or returns a companion app. The Fold accepts a target only for its outstandi
 opens it from the Continue activity. URLs must be HTTP(S) with a host and without URL credentials.
 For companion apps, the Fold tries the Android package first and uses the URL if it is unavailable.
 
-On Android 17 the Fold can also show a browser offer at the end of Android's own taskbar (Config, "Mac's page in
-the taskbar", off at first). This changes nothing between the two apps: the shell service registers a companion
-device, attaches a local socket pair as its link, offers the page there as the default browser, and a tap sends the
-same `mac_handoff_open`. Turning it off removes the companion device and puts Android's Handoff setting back.
+On Android 17 the Fold can also show an offer at the end of Android's own taskbar (Config, "Your Mac in the
+taskbar", off at first). This changes nothing between the two apps: the shell service registers a companion
+device, attaches a local socket pair as its link and offers a task there, and a tap sends the same
+`mac_handoff_open`. A browser offer is shown as the default browser and opens the address the Mac answers with.
+The Mac only makes offers for browsers and for the apps in its own list (`MacHandoffProtocol.companion`).
+Any other offer is shown as the Android app named in `pkg`, or else a launcher app with the Mac app's name
+(not at all if there is neither), and opens that app, whether or not the Mac answers; the Mac's address is not
+used. The shell service opens it itself (`am start`) and answers Android that there is nothing to hand over: Android 17 starts
+what it is handed with a default configuration, which resets the phone's text size, and crashes on answers it doesn't expect.
+Turning it off removes the companion device and puts Android's Handoff setting back.
 
+
+### The Mac's Live Activities
+
+A Fold that shows them includes `"macLive":true` in `hello`. macOS has no API for other apps' Live Activities, so the Mac
+reads the ones in its menu bar through Accessibility every 2 s while such a Fold is connected, and sends `mac_live` when
+there is something new: the app's name, the texts, and at most one clock in seconds. `left` runs down and `passed` up by
+itself on the Fold, `stopped` stands still. They are sent again only when the clock is more than 2.5 s off. Texts that
+keep changing are sent every 5 s at most. The Fold shows each as an ongoing notification that asks to be a Live Update,
+and drops them all when the link ends. While the Mac is locked nothing is read; clocks run on, and one that runs down goes
+away by itself.
 
 ### Notifications (v2)
 - `notif`: Fold -> Mac when a notification is posted or updated. `key` is the StatusBarNotification key and
@@ -509,7 +526,7 @@ hands them over (`IScreenService.controlFrame`), and encrypts the service's fram
   `maximumWriteValueLength(for: .withResponse)`). Android uses the MTU from `onMtuChanged`, default 23.
 - **Chunking**: each envelope is split into chunks; every chunk is
   `[msgSeq u8][index u8][count u8][payload...]`, payload size = (writable length - 3).
-  `count` max 255. Receiver reassembles by `msgSeq`, drops partial messages after 5 s.
+  `count` max 255. Receiver reassembles by `msgSeq`, drops partial messages 15 s after their last chunk.
   `msgSeq` wraps per sender.
 - On connect, both sides send `hello`. Either side may send `ping`; no reply needed beyond the
   BLE link-layer.
@@ -569,3 +586,32 @@ file as a clipboard file URL on macOS or a `content://` item on Android. The rec
 checks that the clipboard has not changed since the offer before publishing it. A peer
 without this capability continues to use text and image clipboard and explicit file drops.
 The first implementation accepts one file clipboard item per copy.
+
+## The Mac's files
+
+The Mac's home folder in Android's Files app and file pickers, read only. Off at first, turned on in Bridge's settings
+on the Mac. After `hello` and on a change the Mac sends `files_state` `{"on":bool}`. While it is on, the Fold sends
+`files_open` `{"id":"<uuid>"}` when somebody looks at the files, and the Mac answers `files_offer`
+`{"id":"<fresh uuid>","request":"<uuid>","port":n,"addrs":[...]}`. The Mac accepts one connection at a time, and a new
+request ends the one before.
+
+The Fold connects to the Mac with the frames of a transfer. The keys use HKDF-SHA256 with the directional pairing key,
+salt `foldsync-files-v1:<offer id>`, info `files`, 32 bytes. The first frame is `0x01` with the offer id. Then the Fold
+asks, one question at a time:
+
+| Frame | Payload |
+| --- | --- |
+| `0x50` Request, fold->mac | `{"op":"list"\|"stat"\|"read","path":"...","at":n?,"count":n?,"size":n?,"modified":ms?}` |
+| `0x51` Reply, mac->fold | `{"entries":[{"name","dir","size","modified"}]?,"more":bool?,"error":"missing"\|"denied"\|"changed"\|"waiting"\|"failed"?}` |
+| `0x52` Data, mac->fold | 0 to 256 KiB of a file, empty at its end |
+
+`path` starts at the home folder, empty for the folder itself. `at` is the number of entries to skip for a list (up to
+400 in one reply) and the byte to start at for a read. The next page starts after all the entries sent, also any that the
+Fold leaves out. Hidden files, links and the Library folder answer `missing`. `denied` means that macOS hasn't given
+Bridge the folder. A connection without questions for two minutes ends. The Fold gives one that it left alone for over
+5 s only 3 s to answer before it asks for a new one.
+
+A read carries the `size` and `modified` that `stat` gave when the Fold opened the file. When the Mac opens the file for
+it and they differ, it answers `changed`, so that the Fold never joins two versions; an already open file is read on.
+Without these fields there is no check. A file that is only in iCloud answers `waiting`, and the Mac starts to download
+it. The Fold reads the first part while it opens a file, so that this fails the open.

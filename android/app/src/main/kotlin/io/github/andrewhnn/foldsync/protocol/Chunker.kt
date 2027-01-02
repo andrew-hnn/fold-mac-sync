@@ -31,8 +31,10 @@ object Chunker {
 }
 
 /** Reassembles chunks from one sender. Not thread-safe; call from one thread. */
-class Reassembler(private val timeoutMs: Long = 5_000) {
-    private class Partial(val count: Int, val startedAt: Long) {
+class Reassembler(private val timeoutMs: Long = 15_000) {
+    private class Partial(val count: Int) {
+        /** When its last chunk came: a large message on a slow link may take long, as long as it keeps coming. */
+        var heardAt = 0L
         val parts = arrayOfNulls<ByteArray>(count)
         var received = 0
     }
@@ -41,7 +43,7 @@ class Reassembler(private val timeoutMs: Long = 5_000) {
 
     /** Feeds one chunk; returns the complete envelope when the last missing chunk arrives. */
     fun accept(chunk: ByteArray, nowMs: Long): ByteArray? {
-        partials.entries.removeAll { nowMs - it.value.startedAt > timeoutMs }
+        partials.entries.removeAll { nowMs - it.value.heardAt > timeoutMs }
         if (chunk.size < Chunker.HEADER_LEN) return null
         val seq = chunk[0].toInt() and 0xFF
         val index = chunk[1].toInt() and 0xFF
@@ -54,9 +56,10 @@ class Reassembler(private val timeoutMs: Long = 5_000) {
         }
         var p = partials[seq]
         if (p == null || p.count != count) {
-            p = Partial(count, nowMs)
+            p = Partial(count)
             partials[seq] = p
         }
+        p.heardAt = nowMs
         if (p.parts[index] == null) p.received++
         p.parts[index] = payload
         if (p.received < count) return null

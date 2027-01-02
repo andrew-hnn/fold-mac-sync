@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Screen sharing: one outgoing TCP connection to the Mac, only while a session runs. -->
+    <!-- Live Updates, for the Mac's Live Activities. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -212,6 +214,18 @@
                 android:resource="@xml/clipboard_image_paths" />
         </provider>
 
+        <!-- The Mac's home folder in Android's Files app, once it is turned on in Bridge on the Mac. -->
+        <provider
+            android:name=".files.MacFilesProvider"
+            android:authorities="${applicationId}.macfiles"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
         <!-- Screen sharing, extend mode: the Fold as a second display for the Mac. Exported only
              because shell ("am start" from the Shizuku UserService) cannot start non-exported
              activities; it closes at once unless the intent carries the running session's id. -->
@@ -262,6 +276,22 @@
                 <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
                 <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
                 <action android:name="android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- The watch's battery for Google's battery widget: a value from the watch, and the watch coming or going. -->
+        <service android:name=".watch.WatchBattery$Listener" android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/bridge/battery" />
+            </intent-filter>
+        </service>
+        <receiver
+            android:name=".watch.WatchBattery$Receiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
             </intent-filter>
         </receiver>
 

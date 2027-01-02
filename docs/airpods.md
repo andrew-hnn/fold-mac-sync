@@ -28,6 +28,24 @@ Code: `android/app/src/main/kotlin/io/github/andrewhnn/foldsync/pods/`.
 - **Old battery values:** the phone keeps a value until someone removes it. Bridge remembers which AirPods still have
   one, and removes it after a disconnect, also when its process died in between.
 
+## The watch's battery
+
+"Watch battery in Google's battery widget" on the Watch tab (off at first, needs Shizuku) writes the same two keys for
+the Galaxy Watch. The widget already lists a connected watch and hides it while it has no level. The phone has no
+source for the level, so Bridge on the watch sends it.
+
+- **Watch** (`BatterySend.kt`): one Data Layer item with level, charging and time, not urgent, so Play services may
+  hold it for up to 30 minutes. Sent on a change, which includes plugging in and out, while the unlock service runs and
+  is awake, and by a job every 30 minutes (a dozing watch can run it later). The job starts once the watch app has been
+  opened, updated or restarted. Android doesn't start an app for the power-connected broadcasts, so without the
+  service plugging in shows at the next job.
+- **Phone** (`watch/WatchBattery.kt`): writes it to the one connected Bluetooth device of class wrist watch. While the
+  Data Layer lists a watch as nearby, the value has to come from that one, and with more than one watch it has to.
+- **Removed** when the watch disconnects, when the value is 2 hours old, and when the switch is turned off. A removal
+  needs Shizuku; without it Bridge tries again every 15 minutes.
+- The AirPods and the watch each have their own `BatteryPlan`, so neither one's removals or failed writes touch the
+  other.
+
 ## Sound while they are off the head
 
 AirPods Max stay connected off the head, and Android keeps sending the sound there. One second after they come off,

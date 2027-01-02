@@ -19,6 +19,10 @@ enum class Tone { GOOD, WAITING, OFF }
     val headphones: Headphones = Headphones(),
     val device: Device = Device(),
     val config: Config = Config(),
+    /** The watch's battery is to be shown in Google's widget. Apart from [watch], which only the watch fills. */
+    val watchWidget: Boolean = false,
+    /** Why it can't be. */
+    val watchProblem: String? = null,
 )
 
 @Immutable data class Watch(
@@ -125,6 +129,7 @@ interface BridgeActions {
 
     fun lockMac()
     fun lookForWatch()
+    fun watchWidget(on: Boolean)
 
     fun pair()
     fun sendClipboard()

@@ -51,6 +51,8 @@ final class AppState: ObservableObject {
         static let handsFreeAddress = "handsFreeAddress"
         static let handoffInDock = "handoffInDock"
         static let handoffToFold = "handoffToFold"
+        static let macLive = "macLiveOnFold"
+        static let filesOnFold = "filesOnFold"
     }
 
     @Published private(set) var pairing: PairingState = .unpaired
@@ -62,6 +64,7 @@ final class AppState: ObservableObject {
             defaults.set(paused, forKey: Keys.paused)
             if paused { transfers.pauseClipboard() }
             macHandoff.enabled = handoffToFold && !paused
+            macLive.enabled = macLiveOnFold && !paused
         }
     }
     /// v2: show the Fold's notifications on the Mac. When off, incoming `notif` is ignored.
@@ -82,6 +85,20 @@ final class AppState: ObservableObject {
         didSet {
             defaults.set(handoffToFold, forKey: Keys.handoffToFold)
             macHandoff.enabled = handoffToFold && !paused
+        }
+    }
+    /// The Mac's Live Activities as the Fold's live notifications.
+    @Published var macLiveOnFold = true {
+        didSet {
+            defaults.set(macLiveOnFold, forKey: Keys.macLive)
+            macLive.enabled = macLiveOnFold && !paused
+        }
+    }
+    /// The Mac's files in Android's Files app. Off at first.
+    @Published var filesOnFold = false {
+        didSet {
+            defaults.set(filesOnFold, forKey: Keys.filesOnFold)
+            files.enabled = filesOnFold
         }
     }
     /// v3: show the Fold's calls (Answer / Decline / Hang up). When off, incoming `call` is ignored.
@@ -174,6 +191,7 @@ final class AppState: ObservableObject {
     private var loopGuard = LoopGuard()
     private let central = BleCentral()
     let transfers = Transfers()
+    private let files = FileServer()
     private let watcher = ClipboardWatcher()
     private let notifier = Notifier()
     /// v7: the Fold's live cards (timers, navigation, ...) as Live Activities / menu items.
@@ -181,6 +199,7 @@ final class AppState: ObservableObject {
     private let handsFree = HandsFree()
     private let dockHandoff = DockHandoff()
     private let macHandoff = MacHandoffSource()
+    private let macLive = MacLiveSource()
     private let pairWindow: PairWindowController
     private let settingsWindow = SettingsWindowController()
     /// Screen sharing (v3): Fold as a display, or the Fold mirrored in a window.
@@ -215,7 +234,7 @@ final class AppState: ObservableObject {
         defaults.register(defaults: [Keys.hearCallsOnMac: true])
         hearCallsOnMac = defaults.bool(forKey: Keys.hearCallsOnMac)
         useMacMicInCalls = defaults.bool(forKey: Keys.useMacMicInCalls)
-        defaults.register(defaults: [Keys.handoffInDock: true, Keys.handoffToFold: true])
+        defaults.register(defaults: [Keys.handoffInDock: true, Keys.handoffToFold: true, Keys.macLive: true])
         handoffInDock = defaults.bool(forKey: Keys.handoffInDock)
         dockHandoff.enabled = handoffInDock
         handoffToFold = defaults.bool(forKey: Keys.handoffToFold)
@@ -223,6 +242,12 @@ final class AppState: ObservableObject {
         macHandoff.send = { [weak self] type, body in
             guard let self else { return }
             self.send(Message(t: type, from: self.deviceId, body: body))
+        }
+        macLiveOnFold = defaults.bool(forKey: Keys.macLive)
+        macLive.enabled = macLiveOnFold && !paused
+        macLive.send = { [weak self] body in
+            guard let self else { return }
+            self.send(Message(t: MacLiveTracker.messageType, from: self.deviceId, body: body))
         }
         if defaults.string(forKey: Keys.notifCountDay) == Self.dayString() {
             notifsToday = defaults.integer(forKey: Keys.notifCount)
@@ -234,6 +259,7 @@ final class AppState: ObservableObject {
                 self?.transfers.setSupported(false)
                 self?.dockHandoff.linkDown()
                 self?.macHandoff.connected = false
+                self?.macLive.connected = false
             }
             self?.live.linkChanged(up: s == .connected)
         }
@@ -250,6 +276,11 @@ final class AppState: ObservableObject {
         }
         central.onReady = { [weak self] in self?.sendHello() }
         central.onEnvelope = { [weak self] data in self?.handleEnvelope(data) }
+        files.deviceId = deviceId
+        files.send = { [weak self] msg in self?.send(msg) ?? false }
+        files.codec = { [weak self] in self?.codec }
+        filesOnFold = defaults.bool(forKey: Keys.filesOnFold)
+        files.enabled = filesOnFold
         transfers.deviceId = deviceId
         transfers.send = { [weak self] msg in self?.send(msg) ?? false }
         transfers.codec = { [weak self] in self?.codec }
@@ -403,6 +434,7 @@ final class AppState: ObservableObject {
         codec = MessageCodec(pairKey: key, role: .mac)
         callAudio.configure(pairKey: key)
         recentIds = RecentIds()
+        files.end("paired anew")
         pairing = .waitingForPhone
         pairURI = PairInfo(macDeviceId: deviceId, name: macName, pairKey: key).uri
         central.restart()
@@ -454,6 +486,8 @@ final class AppState: ObservableObject {
         switch msg.t {
         case MessageType.hello:
             handleHello(msg)
+        case FilesProtocol.open:
+            files.handle(msg)
         case TransferProtocol.request, TransferProtocol.cancel:
             transfers.handle(msg)
         case MessageType.clip:
@@ -864,11 +898,9 @@ final class AppState: ObservableObject {
         pairing = .paired(name: name)
         screen.peerName = name
         control.peerName = name
-        let iconBytes = msg.body["macHandoffIconBytes"]?.intValue ?? 3072
-        // Reserve space for the envelope and JSON fields before the 4:3 base64 expansion.
-        let linkBudget = (max(0, central.maximumEnvelopeLength - 512) / 4) * 3
-        macHandoff.iconBytes = min(max(0, Int(clamping: iconBytes)), 20 * 1024, linkBudget)
         macHandoff.connected = msg.body["macHandoff"] == .bool(true)
+        macLive.connected = msg.body[MacLiveTracker.capability] == .bool(true)
+        files.tell()
         pairURI = nil
         appLog.info("hello from \(name, privacy: .public)")
     }

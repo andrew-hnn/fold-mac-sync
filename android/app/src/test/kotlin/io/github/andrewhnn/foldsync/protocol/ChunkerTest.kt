@@ -88,6 +88,15 @@ class ChunkerTest {
     }
 
     @Test
+    fun reassembler_keepsASlowMessageThatKeepsComing() {
+        val env = Random(6).nextBytes(60)
+        val r = Reassembler(timeoutMs = 5000)
+        var out: ByteArray? = null
+        Chunker.split(env, 9, 23)!!.forEachIndexed { i, c -> out = r.accept(c, nowMs = i * 4000L) }
+        assertArrayEquals(env, out)
+    }
+
+    @Test
     fun reassembler_ignoresMalformed() {
         val r = Reassembler()
         assertNull(r.accept(byteArrayOf(1, 0), 0))
