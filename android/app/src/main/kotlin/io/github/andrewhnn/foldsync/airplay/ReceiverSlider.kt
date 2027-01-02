@@ -5,6 +5,8 @@ import android.media.MediaMetadata
 import android.media.VolumeProvider
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.Closeable
@@ -24,6 +26,9 @@ internal class ReceiverSlider(context: Context, name: String, startStep: Int) : 
     }
 
     private val session = MediaSession(context, "FoldSyncAirPlay").apply {
+        // MediaSession drops volume changes from the system while it has no callback, and the panel's slider then
+        // jumps back. The handler is explicit because the cast thread that builds this has no Looper.
+        setCallback(object : MediaSession.Callback() {}, Handler(Looper.getMainLooper()))
         setPlaybackToRemote(provider)
         setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, "AirPlay · $name").build())
         setPlaybackState(
