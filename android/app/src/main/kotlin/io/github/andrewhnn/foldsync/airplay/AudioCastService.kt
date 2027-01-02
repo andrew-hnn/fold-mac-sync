@@ -64,6 +64,11 @@ class AudioCastService : Service() {
     }.asCoroutineDispatcher()
     private var job: Job? = null
     @Volatile private var ended = false
+    /** Stopping with this id leaves a cast alone that was asked for meanwhile. */
+    @Volatile private var lastStart = -1
+    private val goodbye = Any()
+    /** The phone's media volume before a whole-output cast, which moves it to the receiver's level. */
+    private var savedMediaVolume: Int? = null
     private var onWifi = false
     private var postAgain: Job? = null
     private var projection: MediaProjection? = null
@@ -90,8 +95,9 @@ class AudioCastService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStart = startId
         if (intent?.action == STOP) {
-            stopSelf()
+            end("stopped in the notification")
             return START_NOT_STICKY
         }
         @Suppress("DEPRECATION")
@@ -105,10 +111,15 @@ class AudioCastService : Service() {
             CastStatus.message.value = "Stop the current cast before starting another"
             return START_NOT_STICKY
         }
+        if (job?.isCompleted == false) {
+            // Its thread is still letting go, and stops the service when it has.
+            CastStatus.message.value = "The last cast is still ending. Try again in a moment."
+            return START_NOT_STICKY
+        }
         val mode = intent.getStringExtra(MODE) ?: MODE_AUDIO
         val video = mode != MODE_AUDIO
         val audio = mode != MODE_VIDEO
-        ended = false
+        synchronized(this) { ended = false }
         CastStatus.message.value = null
         CastStatus.mode.value = mode
         CastStatus.connecting.value = receiver.name
@@ -140,12 +151,13 @@ class AudioCastService : Service() {
                     .getMediaProjection(intent.getIntExtra(RESULT_CODE, 0), grant)
                 val capture = checkNotNull(projection) { "Projection grant expired" }
                 capture.registerCallback(projectionStopped, android.os.Handler(mainLooper))
+                val mediaVolume = getSystemService(AudioManager::class.java).getStreamVolume(AudioManager.STREAM_MUSIC)
                 val shell = if (audio) ShellOutputAudio.start(SAMPLE_RATE) else null
                 shellAudio = shell != null
                 shellCapture = shell
                 receiverStartVolume = if (audio) ReceiverVolume.fraction(target) else null
                 // Whole-output capture follows the Fold's media volume, so start that where the receiver was.
-                if (shell != null && shell.appUid <= 0) matchFoldVolumeTo(receiverStartVolume)
+                if (shell != null && shell.appUid <= 0) matchFoldVolumeTo(receiverStartVolume, mediaVolume)
                 val pcm = shell?.input ?: projectionPcmInput(capture, SAMPLE_RATE)
                 if (video) {
                     check(target.supportsMirroring) { "Receiver does not support screen mirroring" }
@@ -258,13 +270,15 @@ class AudioCastService : Service() {
             check(mirror.modernAudio != null || mirror.audioStream != null) { "Receiver declined audio" }
             startRemoteVolume(target.name, mirror::setVolume)
             audioJob = scope.launch {
+                // The picture is worth keeping without its sound, which then belongs on the phone again.
                 try {
                     pumpMirrorAudio(mirror, input)
+                    mirrorAudioStopped("nothing left to send")
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    if (e !is CancellationException) {
-                        Log.e(TAG, "Mirror audio stopped", e)
-                        CastStatus.message.value = "Mirror audio stopped: ${e.message ?: "capture failed"}"
-                    }
+                    Log.e(TAG, "Mirror audio stopped", e)
+                    mirrorAudioStopped(e.message ?: "capture failed")
                 }
             }
         }
@@ -292,9 +306,22 @@ class AudioCastService : Service() {
         }
     }
 
+    private fun mirrorAudioStopped(why: String) = synchronized(this) {
+        if (ended) return
+        CastStatus.message.value = "Mirror audio stopped: $why"
+        releaseRemoteVolume()
+        shellCapture?.let(ShellOutputAudio::stop)
+        shellCapture = null
+        shellAudio = false
+    }
+
     private suspend fun playRaop(target: AirPlayReceiver, input: PcmInputOpener) {
         val raop = RaopSession(target, credentials)
         session = raop
+        raop.onConnectionLost = { error ->
+            Log.w(TAG, "Receiver dropped the RAOP session: ${target.name}", error)
+            end("receiver left", error.message ?: "Receiver disconnected")
+        }
         val stream = raop.connect { CastStatus.requestPassword(target.name) }
         setCastingReceiver(target.name)
         if (raop.audioCodec == RaopAudioCodec.ALAC) {
@@ -315,7 +342,8 @@ class AudioCastService : Service() {
      * volume (-30..0 dB, 0 mutes). Android only routes the volume keys to it
      * when no app is playing locally.
      */
-    private fun startRemoteVolume(name: String, setVolume: suspend (Double) -> Boolean) {
+    private fun startRemoteVolume(name: String, setVolume: suspend (Double) -> Boolean) = synchronized(this) {
+        if (ended) return
         val shell = shellCapture
         if (shellAudio && shell != null && shell.appUid > 0) {
             startAppVolume(shell, name, setVolume)
@@ -422,8 +450,9 @@ class AudioCastService : Service() {
      * Shell capture: the receiver is set to full volume and the Fold's media volume sets the loudness, so start
      * the Fold's slider where the receiver's own volume was, instead of jumping to whatever the Fold had.
      */
-    private fun matchFoldVolumeTo(fraction: Double?) {
-        fraction ?: return
+    private fun matchFoldVolumeTo(fraction: Double?, before: Int) = synchronized(this) {
+        if (ended || fraction == null) return
+        savedMediaVolume = before
         val audio = getSystemService(AudioManager::class.java)
         val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val index = Math.round(fraction * max).toInt()
@@ -547,6 +576,8 @@ class AudioCastService : Service() {
             runCatching { source?.close() }
             source = null
             shellCapture?.let(ShellOutputAudio::stop)
+            savedMediaVolume?.let { getSystemService(AudioManager::class.java).setStreamVolume(AudioManager.STREAM_MUSIC, it, 0) }
+            savedMediaVolume = null
             shellAudio = false
             shellCapture = null
             releaseLocks()
@@ -554,17 +585,18 @@ class AudioCastService : Service() {
             if (onWifi) getSystemService(android.net.ConnectivityManager::class.java).bindProcessToNetwork(null)
             onWifi = false
             // Says goodbye over the network, which Android refuses on the main thread and a receiver that is gone holds up.
-            session?.let { s -> Thread({ runCatching { s.close() } }, "foldsync-cast-goodbye").start() }
-            session = null
+            // Kept, because one that was still connecting has to be closed again once the cast's thread is done.
+            session?.let { s -> Thread({ synchronized(goodbye) { runCatching { s.close() } } }, "foldsync-cast-goodbye").start() }
+            stopSelf(lastStart)
         }
-        stopSelf()
     }
 
     /** Android ended the capture: the user stopped it in the status bar or the shade, or the phone was locked. */
     private val projectionStopped = object : MediaProjection.Callback() {
         override fun onStop() {
             // Sound from the shell doesn't need the projection, so it plays on while the phone is locked.
-            val locked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+            // Before Android 15 locking didn't end it, so there it was the user.
+            val locked = android.os.Build.VERSION.SDK_INT >= 35 && getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
             if (locked && shellAudio && CastStatus.mode.value == MODE_AUDIO) Log.i(TAG, "Projection ended by the lock screen, sound goes on")
             else end("stopped by Android")
         }
