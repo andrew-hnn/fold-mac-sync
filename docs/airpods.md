@@ -9,6 +9,7 @@ Code: `android/app/src/main/kotlin/io/github/andrewhnn/foldsync/pods/`.
 | `PodsLink.kt` | Opens and keeps the control channel (L2CAP, PSM 0x1001). |
 | `EarPause.kt` | Decides when to pause and when to play again. |
 | `PodsService.kt` | Runs while AirPods Max are connected. Its notification has the noise control buttons. |
+| `SettingsPageService.kt`, `PagePlan.kt` | The controls on the AirPods' page in Android's Bluetooth settings. |
 | `BatteryPlan.kt` | Decides which battery value to write or remove next. |
 | `PodsBattery.kt`, `PodsUserService.kt` | Write the battery into the phone's Bluetooth record, as shell. |
 
@@ -25,6 +26,16 @@ Code: `android/app/src/main/kotlin/io/github/andrewhnn/foldsync/pods/`.
   would not disconnect. Bridge closes the channel when the audio connection ends.
 - **Old battery values:** the phone keeps a value until someone removes it. Bridge remembers which AirPods still have
   one, and removes it after a disconnect, also when its process died in between.
+
+## The page in Bluetooth settings
+
+- The Bluetooth record of a device (metadata key 25) names the app that lays out its page in Settings. Settings on the
+  Pixel binds to an ordinary app there. Writing the record needs Shizuku.
+- The calls follow AOSP's SettingsLib, package `com.android.settingslib.bluetooth.devicesettings`. Android has no public
+  API for them, so an Android update can change them.
+- The app lists every row of the page. A row of Android's own that is not listed disappears.
+- Google Play services writes its own entry back when the AirPods connect. Bridge saves that entry, puts its own in
+  again, and returns Google's when the owner switches the feature off. After an uninstall, the next connection does it.
 
 ## Measured on a Pixel 9 Pro Fold with AirPods Max (A2096), 2 January 2027
 

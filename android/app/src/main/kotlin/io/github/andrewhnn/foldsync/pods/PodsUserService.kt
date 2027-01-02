@@ -12,13 +12,32 @@ import kotlin.system.exitProcess
 /**
  * Shizuku UserService (shell, uid 2000) for the one call the app may not make: BluetoothDevice.setMetadata needs
  * BLUETOOTH_PRIVILEGED. Pixel's battery widget reads these values. Main battery alone gives one entry; the keys for
- * earbuds would give a left and a right one.
+ * earbuds would give a left and a right one. The same call names the app behind the page in Bluetooth settings.
  *
  * Must keep a public no-argument constructor (Shizuku instantiates it reflectively).
  */
 @SuppressLint("PrivateApi", "DiscouragedPrivateApi", "MissingPermission")
 class PodsUserService : IPodsShell.Stub() {
     override fun destroy() = exitProcess(0)
+
+    override fun setPage(address: String, value: String, onlyOver: String?): String {
+        val token = Binder.clearCallingIdentity()
+        return try {
+            val adapter = manager.adapter
+            if (!adapter.isEnabled) return "error Bluetooth is off"
+            val device = adapter.getRemoteDevice(address)
+            val before = get(device, PAGE)
+            if (onlyOver != null && before != onlyOver) return "ok $before"
+            if (before != value) set(device, PAGE, value)
+            if (get(device, PAGE) == value) "ok $before" else "error the page entry did not change"
+        } catch (t: Throwable) {
+            val cause = t.cause ?: t
+            Log.w("BridgePods", "page not written", cause)
+            "error ${cause.javaClass.simpleName}: ${cause.message}"
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+    }
 
     override fun setBattery(address: String, level: Int, charging: Boolean): String {
         val token = Binder.clearCallingIdentity()
@@ -65,5 +84,8 @@ class PodsUserService : IPodsShell.Stub() {
         /** BluetoothDevice.METADATA_MAIN_BATTERY and METADATA_MAIN_CHARGING. */
         const val MAIN_BATTERY = 18
         const val MAIN_CHARGING = 19
+
+        /** BluetoothDevice.METADATA_FAST_PAIR_CUSTOMIZED_FIELDS. */
+        const val PAGE = 25
     }
 }
