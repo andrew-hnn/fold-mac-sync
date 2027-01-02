@@ -204,8 +204,10 @@ private fun ConfigSetup(c: Config, on: BridgeActions) {
         )
     }
     val s = c.shizuku
-    rows += if (s.ask) ({ InfoRow(Icons.Key, "Allow Shizuku", s.text, s.tone, onClick = on::allowShizuku) })
-    else ({ SwitchRow(Icons.Clipboard, "Automatic clipboard", s.text, s.on, s.canSwitch, s.tone, on::clipboard) })
+    rows += {
+        if (s.ask) InfoRow(Icons.Key, "Allow Shizuku", s.text, s.tone, onClick = on::allowShizuku)
+        else SwitchRow(Icons.Clipboard, "Automatic clipboard", s.text, s.on, s.canSwitch, s.tone, on::clipboard)
+    }
     rows += { InfoRow(Icons.Bell, "Notification access", if (c.listener) "Allowed" else "Needed to show notifications on the Mac", if (c.listener) Tone.GOOD else Tone.WAITING, onClick = on::listenerSettings) }
     rows += {
         if (c.battery) InfoRow(Icons.Battery, "Battery", "Unrestricted", Tone.GOOD)
