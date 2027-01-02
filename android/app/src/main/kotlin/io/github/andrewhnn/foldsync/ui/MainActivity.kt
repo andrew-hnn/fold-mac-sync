@@ -185,7 +185,7 @@ class MainActivity : ComponentActivity(), BridgeActions {
         )
         return Headphones(
             PodsService.hasAirPods(this), prefs.enabled, pods, OtherHeadphones.connected(this, if (pods != null) s.address else null),
-            prefs.earPause, prefs.widget, prefs.settingsPage, s.widgetProblem,
+            prefs.earPause, prefs.soundToPhone, prefs.widget, prefs.settingsPage, s.widgetProblem,
         )
     }
 
@@ -280,6 +280,11 @@ class MainActivity : ComponentActivity(), BridgeActions {
     override fun noise(mode: NoiseMode) = PodsService.setMode(this, mode)
     override fun pods(on: Boolean) = podsChanged { it.enabled = on }
     override fun earPause(on: Boolean) { PodsPrefs(this).earPause = on; again() }
+    override fun soundToPhone(on: Boolean) {
+        PodsPrefs(this).soundToPhone = on
+        PodsService.soundChanged(this)
+        again()
+    }
     override fun widget(on: Boolean) = podsChanged { it.widget = on }
     override fun page(on: Boolean) = podsChanged { it.settingsPage = on }
     private fun podsChanged(change: (PodsPrefs) -> Unit) {

@@ -68,6 +68,12 @@ class EarPauseTest {
         assertEquals(NONE, worn(true, 20))
     }
 
+    @Test fun aShortLiftPlaysOnWhileTheMusicStillFades() {
+        worn(true, 0)
+        worn(false, 10, playing = true)
+        assertEquals(PLAY, worn(true, 500, playing = true))
+    }
+
     @Test fun aPauseSurvivesAProcessDeath() {
         var saved: Long? = null
         val first = EarPause { saved = it }

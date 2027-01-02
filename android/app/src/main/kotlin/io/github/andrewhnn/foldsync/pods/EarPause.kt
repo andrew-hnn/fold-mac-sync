@@ -34,7 +34,9 @@ class EarPause(saved: Long? = null, private val save: (Long?) -> Unit = {}) {
         }
         val paused = pausedAt
         pausedAt = null
-        val resume = enabled && free && !playing && paused != null && at - paused in 0..RESUME_WITHIN_MS
+        val resume = enabled && free && paused != null && at - paused in 0..RESUME_WITHIN_MS &&
+            // Just after our pause, what still plays is that same music fading out.
+            (!playing || at - paused <= SETTLE_MS)
         return if (resume) Action.PLAY else Action.NONE
     }
 

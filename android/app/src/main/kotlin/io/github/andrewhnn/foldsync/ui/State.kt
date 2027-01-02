@@ -44,6 +44,7 @@ data class Headphones(
     /** Other headphones that are connected now. */
     val others: List<Other> = emptyList(),
     val earPause: Boolean = true,
+    val soundToPhone: Boolean = true,
     val widget: Boolean = true,
     val page: Boolean = true,
     /** Why the phone's own screens don't get the battery. */
@@ -111,6 +112,7 @@ interface BridgeActions {
     fun noise(mode: NoiseMode)
     fun pods(on: Boolean)
     fun earPause(on: Boolean)
+    fun soundToPhone(on: Boolean)
     fun widget(on: Boolean)
     fun page(on: Boolean)
     fun bluetoothSettings()

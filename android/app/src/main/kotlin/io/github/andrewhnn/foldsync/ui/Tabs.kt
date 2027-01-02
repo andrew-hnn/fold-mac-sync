@@ -138,10 +138,11 @@ private fun HeadphonesRows(h: Headphones, on: BridgeActions) {
         )
         if (h.enabled) {
             rows += { SwitchRow(Icons.Ear, "Pause when you take them off", on = h.earPause, onChange = on::earPause) }
+            rows += { SwitchRow(Icons.Phone, "Sound on the phone while they're off your head", on = h.soundToPhone, onChange = on::soundToPhone) }
             rows += { SwitchRow(Icons.Battery, "Battery in the phone's widget", on = h.widget, onChange = on::widget) }
             rows += { SwitchRow(Icons.Page, "Controls in Bluetooth settings", on = h.page, onChange = on::page) }
         }
-        Group("AirPods", if (h.enabled && (h.widget || h.page)) h.problem else null, rows)
+        Group("AirPods", if (h.enabled && (h.widget || h.page || h.soundToPhone)) h.problem else null, rows)
     } else if (h.others.isNotEmpty()) Note("Noise control and ear detection work with AirPods Max.")
 }
 
