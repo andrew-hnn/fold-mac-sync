@@ -47,7 +47,7 @@ prompt:
   and keys. It starts at the receiver's own level, or halfway when the receiver doesn't say. Classic AirPlay 1
   (RAOP) speakers have no volume control from FoldSync, and a change made on the receiver isn't read back. Checked on a
   Pixel 9 Pro Fold (Android 17) with a HomePod: capture works, the volume panel lists the slider, and the volume
-  keys change the phone's own media volume while the app plays.
+  keys changed the phone's own media volume in one test and the receiver's in another.
 - **Entire screen:** the whole output (REMOTE_SUBMIX). The Fold's media volume
   scales the capture, so the receiver is set to full and the Fold's bar sets the
   loudness, starting where the receiver was.
