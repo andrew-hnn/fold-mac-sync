@@ -514,7 +514,8 @@ hands them over (`IScreenService.controlFrame`), and encrypts the service's fram
   `maximumWriteValueLength(for: .withResponse)`). Android uses the MTU from `onMtuChanged`, default 23.
 - **Chunking**: each envelope is split into chunks; every chunk is
   `[msgSeq u8][index u8][count u8][payload...]`, payload size = (writable length - 3).
-  `count` max 255. Receiver reassembles by `msgSeq`, drops partial messages 5 s after their last chunk.
+  `count` max 255. Receiver reassembles by `msgSeq`, drops partial messages 15 s after their last chunk.
+  Chunks of two messages may alternate: the Mac lets an app's icon wait for everything else.
   `msgSeq` wraps per sender.
 - On connect, both sides send `hello`. Either side may send `ping`; no reply needed beyond the
   BLE link-layer.

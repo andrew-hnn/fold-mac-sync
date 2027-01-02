@@ -53,7 +53,13 @@ final class MacHandoffSource {
     init() {
         locked = Self.screenIsLocked()
         let center = NSWorkspace.shared.notificationCenter
-        observe(center, NSWorkspace.didActivateApplicationNotification) { $0.refresh() }
+        observe(center, NSWorkspace.didActivateApplicationNotification) { source in
+            source.refresh()
+            // In case the frontmost app isn't up to date yet.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak source] in
+                MainActor.assumeIsolated { source?.refresh() }
+            }
+        }
         observe(center, NSWorkspace.sessionDidResignActiveNotification) { $0.sessionActive = false; $0.refresh() }
         observe(center, NSWorkspace.sessionDidBecomeActiveNotification) { $0.sessionActive = true; $0.refresh() }
         observe(center, NSWorkspace.screensDidSleepNotification) { $0.screenAwake = false; $0.refresh() }

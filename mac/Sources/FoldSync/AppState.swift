@@ -181,6 +181,8 @@ final class AppState: ObservableObject {
     private var recentIds = RecentIds()
     private var loopGuard = LoopGuard()
     private let central = BleCentral()
+    /// The ID of the Mac's offer the Fold heard of last.
+    private var offerSent: JSONValue?
     let transfers = Transfers()
     private let files = FileServer()
     private let watcher = ClipboardWatcher()
@@ -231,7 +233,13 @@ final class AppState: ObservableObject {
         macHandoff.enabled = handoffToFold && !paused
         macHandoff.send = { [weak self] type, body in
             guard let self else { return }
-            self.send(Message(t: type, from: self.deviceId, body: body))
+            let hasIcon = body["icon"] != nil
+            // An icon still on its way belongs to an offer that this may replace, and would bring that one back.
+            if type == MacHandoffProtocol.offer, body["offerId"] != self.offerSent {
+                self.central.dropBulk()
+                self.offerSent = body["offerId"]
+            }
+            self.send(Message(t: type, from: self.deviceId, body: body), bulk: hasIcon)
         }
         if defaults.string(forKey: Keys.notifCountDay) == Self.dayString() {
             notifsToday = defaults.integer(forKey: Keys.notifCount)
@@ -941,10 +949,10 @@ final class AppState: ObservableObject {
     }
 
     @discardableResult
-    private func send(_ msg: Message) -> Bool {
+    private func send(_ msg: Message, bulk: Bool = false) -> Bool {
         guard let codec, central.isReady else { return false }
         do {
-            return central.send(envelope: try codec.seal(msg))
+            return central.send(envelope: try codec.seal(msg), bulk: bulk)
         } catch {
             appLog.error("Seal failed: \(String(describing: error), privacy: .public)")
             return false

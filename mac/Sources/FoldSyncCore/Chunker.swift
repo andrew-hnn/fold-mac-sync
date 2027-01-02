@@ -31,9 +31,9 @@ public enum Chunker {
     }
 }
 
-/// Reassembles chunks by msgSeq; partial messages are dropped 5 s after their last chunk.
+/// Reassembles chunks by msgSeq; partial messages are dropped 15 s after their last chunk.
 public struct Reassembler {
-    public static let timeout: TimeInterval = 5
+    public static let timeout: TimeInterval = 15
 
     private struct Partial {
         var count: Int

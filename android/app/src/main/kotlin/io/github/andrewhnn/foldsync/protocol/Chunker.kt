@@ -31,7 +31,7 @@ object Chunker {
 }
 
 /** Reassembles chunks from one sender. Not thread-safe; call from one thread. */
-class Reassembler(private val timeoutMs: Long = 5_000) {
+class Reassembler(private val timeoutMs: Long = 15_000) {
     private class Partial(val count: Int) {
         /** When its last chunk came: a large message on a slow link may take long, as long as it keeps coming. */
         var heardAt = 0L

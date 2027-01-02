@@ -45,6 +45,8 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     private var ctlNotifying = false
 
     private var writeQueue: [Data] = []
+    /// One large message that can wait, like an app's icon. Its chunks only go while nothing else does.
+    private var bulkQueue: [Data] = []
     private var writeInFlight = false
     private var msgSeq: UInt8 = 0
     private var reassembler = Reassembler()
@@ -104,12 +106,14 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     }
 
     /// Splits the envelope into chunks and queues them; one chunk per didWriteValueFor.
-    func send(envelope: Data) -> Bool {
+    /// A `bulk` one lets all others pass, and takes the place of the bulk one before it.
+    func send(envelope: Data, bulk: Bool = false) -> Bool {
         guard let p = peripheral, p.state == .connected, rx != nil else { return false }
         let maxLen = p.maximumWriteValueLength(for: .withResponse)
         msgSeq &+= 1
         do {
-            writeQueue += try Chunker.split(envelope, seq: msgSeq, maxWriteLength: maxLen)
+            let chunks = try Chunker.split(envelope, seq: msgSeq, maxWriteLength: maxLen)
+            if bulk { bulkQueue = chunks } else { writeQueue += chunks }
         } catch {
             appLog.error("Chunking failed (\(envelope.count) bytes, write length \(maxLen)): \(String(describing: error), privacy: .public)")
             return false
@@ -118,9 +122,12 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         return true
     }
 
+    /// The Fold forgets the part it already has.
+    func dropBulk() { bulkQueue.removeAll() }
+
     private func pump() {
-        guard !writeInFlight, !writeQueue.isEmpty, let p = peripheral, let rx else { return }
-        let chunk = writeQueue.removeFirst()
+        guard !writeInFlight, !(writeQueue.isEmpty && bulkQueue.isEmpty), let p = peripheral, let rx else { return }
+        let chunk = writeQueue.isEmpty ? bulkQueue.removeFirst() : writeQueue.removeFirst()
         writeInFlight = true
         p.writeValue(chunk, for: rx, type: .withResponse)
     }
@@ -140,6 +147,7 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         ctlNotifying = false
         if hadControl { onControlLost?() }
         writeQueue.removeAll()
+        bulkQueue.removeAll()
         writeInFlight = false
         reassembler.reset()
     }

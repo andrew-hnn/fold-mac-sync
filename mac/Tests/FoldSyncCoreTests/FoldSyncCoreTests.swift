@@ -122,7 +122,7 @@ final class ChunkTests: XCTestCase {
         let t0 = Date()
         for c in chunks.dropLast() { XCTAssertNil(r.add(c, now: t0)) }
         // Last chunk arrives too late: the partial was dropped, so nothing completes.
-        XCTAssertNil(r.add(chunks.last!, now: t0.addingTimeInterval(6)))
+        XCTAssertNil(r.add(chunks.last!, now: t0.addingTimeInterval(16)))
     }
 
     func testSlowMessageThatKeepsComing() throws {
