@@ -19,8 +19,8 @@ interface IPodsShell {
     String setPage(String address, String value, String onlyOver) = 2;
 
     /**
-     * Sends the phone's sound, calls and microphone included, to the device at [address], or from there to the phone
-     * itself. Returns "ok", "elsewhere" when there was nothing to move, or "error <reason>".
+     * Sends the phone's media to the device at [address], or from there to the phone itself. Calls stay where they
+     * are. Returns "ok", "elsewhere" when there was nothing to move, or "error <reason>".
      */
     String setSound(String address, boolean toDevice) = 3;
 }
