@@ -53,21 +53,22 @@ object QuietNotices {
 
     fun isWaiting(context: Context, kind: Kind) = kind.name in waiting(context) && isShown(context, kind)
 
-    /** Bridge can hide them itself: Shizuku runs, and Android hasn't refused. */
-    fun canWrite() = !refused && ShizukuClipboard.usable()
+    /** Shizuku runs, and the last change went through. */
+    fun works() = !failed && ShizukuClipboard.usable()
 
-    @Volatile private var refused = false
+    @Volatile private var failed = false
 
-    /** False if only Android's own settings can do it now. [done] comes on the main thread. */
-    fun show(context: Context, kind: Kind, show: Boolean, done: () -> Unit): Boolean {
+    /** [done] comes on the main thread, with false if only Android's own settings can do it now. */
+    fun show(context: Context, kind: Kind, show: Boolean, done: (Boolean) -> Unit) {
         val app = context.applicationContext
         wait(app, kind, !show)
-        if (!canWrite() || (show && !manager(app).areNotificationsEnabled())) return false
+        // It was only waiting to be hidden.
+        if (show && isShown(app, kind)) return done(true)
+        if (!ShizukuClipboard.usable() || (show && !manager(app).areNotificationsEnabled())) return done(false)
         io.execute {
-            if (show) write(app, kind, NotificationManager.IMPORTANCE_LOW) else hide(app, kind)
-            main.post(done)
+            val ok = if (show) write(app, kind, NotificationManager.IMPORTANCE_LOW) else hide(app, kind)
+            main.post { done(ok) }
         }
-        return true
     }
 
     /**
@@ -83,14 +84,16 @@ object QuietNotices {
         }, after)
     }
 
-    private fun hide(context: Context, kind: Kind) {
-        val channel = manager(context).getNotificationChannel(kind.channel) ?: return
+    /** False if Android or Shizuku refused. */
+    private fun hide(context: Context, kind: Kind): Boolean {
+        val channel = manager(context).getNotificationChannel(kind.channel) ?: return true
         // Android undoes this once, when a channel carries its first service notification. So wait for that one.
         if (channel.importance != NotificationManager.IMPORTANCE_NONE) {
-            if (kind.ofService && !hasCarriedService(channel)) return
-            if (!write(context, kind, NotificationManager.IMPORTANCE_NONE)) return
+            if (kind.ofService && !hasCarriedService(channel)) return true
+            if (!write(context, kind, NotificationManager.IMPORTANCE_NONE)) return false
         }
         wait(context, kind, false)
+        return true
     }
 
     @SuppressLint("BlockedPrivateApi", "PrivateApi")
@@ -105,10 +108,10 @@ object QuietNotices {
             .invoke(service, context.packageName, Process.myUid(), channel)
         val now = manager(context).getNotificationChannel(kind.channel)?.importance
         Log.i(TAG, "${kind.channel}: importance $now, asked for $importance")
-        (now == importance).also { refused = !it }
+        (now == importance).also { failed = !it }
     } catch (t: Throwable) {
         Log.w(TAG, "${kind.channel}: not changed", t.cause ?: t)
-        refused = true
+        failed = true
         false
     }
 

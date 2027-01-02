@@ -33,6 +33,6 @@ fun main() {
   for (t in Tab.entries) { shot("cover-${t.name}", t, 409, 919, dark = t == Tab.HEADPHONES); shot("inner-${t.name}", t, 851, 882, fold = flat, dark = t == Tab.DEVICE); shot("bare-${t.name}", t, 409, 919, bare) }
   shot("table", Tab.HEADPHONES, 882, 851, fold = table)
   shot("big", Tab.HEADPHONES, 409, 919, big = 1.5f)
-  shot("biginner", Tab.CONFIG, 851, 882, big = 1.5f, fold = flat)
+  shot("bigheadinner", Tab.HEADPHONES, 851, 882, big = 1.5f, fold = flat); shot("biginner", Tab.CONFIG, 851, 882, big = 1.5f, fold = flat)
   println("ok")
 }

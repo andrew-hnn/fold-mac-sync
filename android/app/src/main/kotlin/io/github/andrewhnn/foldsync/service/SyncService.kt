@@ -82,6 +82,7 @@ class SyncService : Service(), BleGattServer.Listener {
         private const val CLEANUP_PREFS = "cleanup"
         private const val KEY_HOVER_SERVICE_REMOVED = "hover_service_removed"
         private const val NOTIFICATION_ID = 1
+        private const val KEY_WANTED = "sync"
         private const val ACTION_SEND_CLIP = "io.github.andrewhnn.foldsync.SEND_CLIP"
         private const val ACTION_SEND_HELLO = "io.github.andrewhnn.foldsync.SEND_HELLO"
         private const val ACTION_SHIZUKU_REFRESH = "io.github.andrewhnn.foldsync.SHIZUKU_REFRESH"
@@ -107,8 +108,13 @@ class SyncService : Service(), BleGattServer.Listener {
 
         /** Must be called while the app may start a foreground service (foreground UI, boot, etc.). */
         fun start(context: Context) {
-            if (canRun(context)) context.startForegroundService(Intent(context, SyncService::class.java))
+            if (canRun(context) && ui(context).getBoolean(KEY_WANTED, true)) context.startForegroundService(Intent(context, SyncService::class.java))
         }
+
+        /** The owner's switch. Off also keeps opening Bridge, folding the phone and a restart from starting the service. */
+        fun setWanted(context: Context, on: Boolean) = ui(context).edit().putBoolean(KEY_WANTED, on).apply()
+
+        private fun ui(context: Context) = context.getSharedPreferences("ui", Context.MODE_PRIVATE)
 
         fun stop(context: Context) {
             context.stopService(Intent(context, SyncService::class.java))

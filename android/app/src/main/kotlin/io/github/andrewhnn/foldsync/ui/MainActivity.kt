@@ -101,10 +101,13 @@ class MainActivity : ComponentActivity(), BridgeActions {
         QuietNotices.apply(this)
     }
 
-    private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+    private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         again()
         SyncService.start(this)
         PodsService.startIfConnected(this)
+        // Android no longer asks, or doesn't for a sideloaded app. Its own page for Bridge is the way left.
+        val stuck = result.any { (name, ok) -> !ok && name != Manifest.permission.POST_NOTIFICATIONS && !shouldShowRequestPermissionRationale(name) }
+        if (stuck) open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
     }
 
     private val prefs by lazy { getSharedPreferences("ui", MODE_PRIVATE) }
@@ -234,10 +237,11 @@ class MainActivity : ComponentActivity(), BridgeActions {
             ),
             notices = QuietNotices.Kind.entries.map { k ->
                 val waiting = QuietNotices.isWaiting(this, k)
-                val soon = waiting && QuietNotices.canWrite()
-                Config.Notice(k.name, k.label, k.about, QuietNotices.isShown(this, k) && !soon, waiting && !soon)
+                Config.Notice(k.name, k.label, k.about, QuietNotices.isShown(this, k) && !waiting, waiting && !QuietNotices.works())
             },
-            mirror = notif.masterEnabled, apps = notif.seenApps().map { (pkg, label) -> Config.App(pkg, label, notif.isAppEnabled(pkg)) },
+            mirror = notif.masterEnabled, apps = notif.seenApps().let { seen ->
+                seen.map { (pkg, label) -> Config.App(pkg, label, notif.isAppEnabled(pkg), pkg.takeIf { seen.count { it.second == label } > 1 }) }
+            },
             pointers = listOf(R.string.uc_cursor_arrow, R.string.uc_cursor_dot, R.string.uc_cursor_ring).map(::getString),
             pointer = ControlCursor.style(this).ordinal,
             canPin = getSystemService(ShortcutManager::class.java).isRequestPinShortcutSupported, tiles = Build.VERSION.SDK_INT >= 33,
@@ -288,8 +292,10 @@ class MainActivity : ComponentActivity(), BridgeActions {
     // endregion
     // region Watch
 
-    override fun lockMac() { lifecycleScope.launch { WatchLink.lockMac(this@MainActivity) } }
-    override fun lookForWatch() { WatchLink.lookAgain(); lifecycleScope.launch { WatchLink.refresh(this@MainActivity) } }
+    override fun lockMac() {
+        lifecycleScope.launch { if (!WatchLink.lockMac(this@MainActivity)) say("The Mac was not locked. The watch can't reach it.") }
+    }
+    override fun lookForWatch() { WatchLink.startOver(); lifecycleScope.launch { WatchLink.refresh(this@MainActivity) } }
 
     // endregion
     // region The Mac
@@ -307,6 +313,7 @@ class MainActivity : ComponentActivity(), BridgeActions {
                 }
                 PairingStore.get(this).save(pairing)
                 say(getString(R.string.toast_paired, pairing.macName))
+                SyncService.setWanted(this, true)
                 SyncService.start(this)
                 SyncService.sendHello(this)
                 again()
@@ -331,6 +338,7 @@ class MainActivity : ComponentActivity(), BridgeActions {
     override fun allowBluetooth() = askPermissions.launch(SyncService.RUNTIME_PERMISSIONS)
 
     override fun sync(on: Boolean) {
+        SyncService.setWanted(this, on)
         if (on) SyncService.start(this) else SyncService.stop(this)
         again()
     }
@@ -373,7 +381,9 @@ class MainActivity : ComponentActivity(), BridgeActions {
 
     override fun notice(id: String, show: Boolean) {
         val kind = QuietNotices.Kind.valueOf(id)
-        if (!QuietNotices.show(this, kind, show) { again() }) {
+        QuietNotices.show(this, kind, show) { done ->
+            again()
+            if (done) return@show
             val settings = if (getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
                 Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, kind.channel)
             } else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)

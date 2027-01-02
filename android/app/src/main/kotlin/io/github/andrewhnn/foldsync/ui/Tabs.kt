@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
@@ -28,6 +29,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.andrewhnn.foldsync.pods.NoiseMode
 
 /** The half of a page that says what it is about. On the outer screen it comes above [Second]. */
@@ -192,7 +194,7 @@ private fun ConfigSetup(c: Config, on: BridgeActions) {
     Group("Bridge's own notifications", "Android still counts Bridge under active apps in the notification shade. No app can hide that.", c.notices.map { n ->
         {
             SwitchRow(
-                if (n.shown) Icons.Bell else Icons.BellOff, n.label, if (n.waiting) "Hides once Shizuku runs. Tap for Android's settings." else n.about, n.shown,
+                if (n.shown) Icons.Bell else Icons.BellOff, n.label, if (n.waiting) "Still there. Hides once Shizuku runs." else n.about, n.shown,
             ) { on.notice(n.id, it) }
         }
     })
@@ -200,7 +202,7 @@ private fun ConfigSetup(c: Config, on: BridgeActions) {
     if (!c.bluetooth) rows += { InfoRow(Icons.Bluetooth, "Allow Bluetooth", "Bridge can't reach anything without it", Tone.WAITING, onClick = on::allowBluetooth) }
     rows += {
         SwitchRow(
-            Icons.Sync, "Sync with the Mac", if (!c.paired) "Pair a Mac first, on the Device tab" else if (c.syncing) "Running" else "Starts again when you open Bridge",
+            Icons.Sync, "Sync with the Mac", if (!c.paired) "Pair a Mac first, on the Device tab" else if (c.syncing) "Running" else "Off",
             c.syncing, c.paired && c.bluetooth, if (c.syncing) Tone.GOOD else Tone.OFF, on::sync,
         )
     }
@@ -238,7 +240,7 @@ private fun ConfigChoices(c: Config, on: BridgeActions) {
     Group(
         "Notifications shown on the Mac", if (c.apps.isEmpty()) "Apps appear here after they post a notification." else null,
         listOf<@Composable () -> Unit>({ SwitchRow(Icons.Bell, "Show on the Mac", on = c.mirror, onChange = on::mirror) }) +
-            c.apps.map { a -> { SwitchRow(null, a.label, on = a.on, enabled = c.mirror) { on.mirrorApp(a.id, it) } } },
+            c.apps.map { a -> { SwitchRow(null, a.label, a.about, on = a.on, enabled = c.mirror) { on.mirrorApp(a.id, it) } } },
     )
 }
 
@@ -280,7 +282,7 @@ private fun Choices(names: List<Pair<String, ImageVector?>>, chosen: Int, onPick
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (icon != null) Icon(icon, null, Modifier.size(26.dp))
-                    Text(name, maxLines = 1)
+                    Text(name, maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(9.sp, MaterialTheme.typography.labelLarge.fontSize, .5.sp))
                 }
             }
         }

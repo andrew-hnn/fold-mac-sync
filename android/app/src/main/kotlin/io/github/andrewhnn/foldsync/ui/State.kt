@@ -102,9 +102,9 @@ data class Config(
     val tiles: Boolean = true,
 ) {
     data class Shizuku(val text: String = "", val tone: Tone = Tone.OFF, val on: Boolean = false, val canSwitch: Boolean = false, val ask: Boolean = false)
-    /** One kind of Bridge's own notifications. [waiting]: to be hidden as soon as Shizuku runs. */
+    /** One kind of Bridge's own notifications. [waiting]: to be hidden, and still there because Shizuku doesn't run. */
     data class Notice(val id: String, val label: String, val about: String, val shown: Boolean, val waiting: Boolean = false)
-    data class App(val id: String, val label: String, val on: Boolean)
+    data class App(val id: String, val label: String, val on: Boolean, /** Tells two with the same name apart. */ val about: String? = null)
 }
 
 interface BridgeActions {
