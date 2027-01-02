@@ -332,6 +332,14 @@ private struct HandoffSettings: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            Section {
+                Toggle("Show this Mac in the Fold's Files app", isOn: $state.filesOnFold)
+            } footer: {
+                Text("The Fold can then open what is in your home folder, also while this Mac is locked. It can't change anything, and hidden files and the Library folder stay out. macOS asks once for Desktop, Documents and Downloads.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
     }

@@ -212,6 +212,18 @@
                 android:resource="@xml/clipboard_image_paths" />
         </provider>
 
+        <!-- The Mac's home folder in Android's Files app, once it is turned on in Bridge on the Mac. -->
+        <provider
+            android:name=".files.MacFilesProvider"
+            android:authorities="${applicationId}.macfiles"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
         <!-- Screen sharing, extend mode: the Fold as a second display for the Mac. Exported only
              because shell ("am start" from the Shizuku UserService) cannot start non-exported
              activities; it closes at once unless the intent carries the running session's id. -->

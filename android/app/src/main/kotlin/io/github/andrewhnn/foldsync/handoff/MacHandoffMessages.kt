@@ -12,24 +12,26 @@ internal object MacHandoffMessages {
     const val OPEN = "mac_handoff_open"
     const val TARGET = "mac_handoff_target"
 
-    data class Offer(val id: UUID, val app: String, val icon: String?, val browser: Boolean = false)
+    data class Offer(val id: UUID, val app: String, val icon: String?, val browser: Boolean = false, val pkg: String? = null)
     data class Target(val pkg: String?, val url: String?)
 
     fun offer(body: JSONObject): Offer? {
         val id = uuid(body.opt("offerId")) ?: return null
         val app = (body.opt("app") as? String)?.take(120)?.takeIf { it.isNotBlank() } ?: return null
         val icon = (body.opt("icon") as? String)?.takeIf { it.length in 1..ICON_MAX_BASE64 }
-        return Offer(id, app, icon, body.optBoolean("browser"))
+        return Offer(id, app, icon, body.optBoolean("browser"), pkg(body))
     }
 
     fun open(from: String, offer: Offer, request: UUID) =
         Message.new(OPEN, from, JSONObject().put("offerId", offer.id.toString()).put("requestId", request.toString()))
 
     fun target(body: JSONObject): Target? {
-        val pkg = (body.opt("pkg") as? String)?.takeIf { it.length <= 255 && PACKAGE.matches(it) }
+        val pkg = pkg(body)
         val url = (body.opt("url") as? String)?.let(::webUrl)
         return if (pkg != null || url != null) Target(pkg, url) else null
     }
+
+    private fun pkg(body: JSONObject) = (body.opt("pkg") as? String)?.takeIf { it.length <= 255 && PACKAGE.matches(it) }
 
     fun uuid(value: Any?): UUID? {
         val text = value as? String ?: return null

@@ -59,14 +59,14 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 | `handoff_icon` | fold->mac (v6) | `{"pkg":"...","hash":"<16 hex>","icon":"<base64 png>"}` |
 | `handoff_open` | mac->fold (v6) | `{"pkg":"..."}` |
 | `handoff_target` | fold->mac (v6) | `{"pkg":"...","live":bool,"link":"..."?,"url":"..."?,"place":"..."?,"media":{"title":"...","artist":"..."?}?,"web":["domain",...]?}` |
-| `mac_handoff` | mac->fold | `{"offerId":"<uuid>","app":"...","icon":"<base64 PNG, max negotiated in hello>"?,"browser":true?}` or `{}` to clear |
+| `mac_handoff` | mac->fold | `{"offerId":"<uuid>","app":"...","icon":"<base64 PNG, max negotiated in hello>"?,"browser":true?,"pkg":"..."?}` or `{}` to clear |
 | `mac_handoff_open` | fold->mac | `{"offerId":"<uuid>","requestId":"<uuid>"}` |
 | `mac_handoff_target` | mac->fold | `{"requestId":"<uuid>","url":"..."?,"pkg":"..."?}`; absence of both means unavailable |
 
 ### Mac-to-Fold Handoff
 
 A Fold that supports this feature includes `"macHandoff":true` in `hello`. The offer contains
-the app display name, whether it is a browser, an opaque ID and an optional PNG app icon. Android can advertise
+the app display name, whether it is a browser or else the Android app that goes with it (`pkg`), an opaque ID and an optional PNG app icon. Android can advertise
 `"macHandoffIconBytes":20480` to receive icons up to 128 pixels on a side. The previous default is
 3 KiB at 32 pixels. The Mac sizes the PNG to fit the transport and periodically resends it with the same offer.
 The Mac refreshes a live offer every
@@ -569,3 +569,25 @@ file as a clipboard file URL on macOS or a `content://` item on Android. The rec
 checks that the clipboard has not changed since the offer before publishing it. A peer
 without this capability continues to use text and image clipboard and explicit file drops.
 The first implementation accepts one file clipboard item per copy.
+
+## The Mac's files
+
+The Mac's home folder in Android's Files app and file pickers, read only. Off at first, turned on in Bridge's settings
+on the Mac. After `hello` and on a change the Mac sends `files_state` `{"on":bool}`. While it is on, the Fold sends
+`files_open` `{"id":"<uuid>"}` when somebody looks at the files, and the Mac answers `files_offer`
+`{"id":"<fresh uuid>","request":"<uuid>","port":n,"addrs":[...]}`. The Mac accepts one connection at a time, and a new
+request ends the one before.
+
+The Fold connects to the Mac with the frames of a transfer. The keys use HKDF-SHA256 with the directional pairing key,
+salt `foldsync-files-v1:<offer id>`, info `files`, 32 bytes. The first frame is `0x01` with the offer id. Then the Fold
+asks, one question at a time:
+
+| Frame | Payload |
+| --- | --- |
+| `0x50` Request, fold->mac | `{"op":"list"\|"stat"\|"read","path":"...","at":n?,"count":n?}` |
+| `0x51` Reply, mac->fold | `{"entries":[{"name","dir","size","modified"}]?,"more":bool?,"error":"missing"\|"denied"\|"failed"?}` |
+| `0x52` Data, mac->fold | 0 to 256 KiB of a file, empty at its end |
+
+`path` starts at the home folder, empty for the folder itself. `at` is the number of entries to skip for a list (up to
+400 in one reply) and the byte to start at for a read. Hidden files, links and the Library folder answer `missing`.
+`denied` means that macOS hasn't given Bridge the folder. A connection without questions for two minutes ends.

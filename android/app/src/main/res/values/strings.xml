@@ -41,6 +41,8 @@
     <string name="mac_handoff_channel">Mac Handoff</string>
     <string name="mac_handoff_empty">Open a browser or supported app on your connected Mac.</string>
     <string name="mac_handoff_unavailable">Couldn’t continue. For browser pages, check that Bridge has Accessibility access on your Mac.</string>
+    <string name="mac_files_denied">macOS hasn’t let Bridge into this folder. Allow it on your Mac.</string>
+    <string name="mac_files_away">Your Mac didn’t answer. It has to be awake and connected in Bridge.</string>
     <string name="mac_handoff_pin">Pin Mac Handoff shortcut</string>
     <string name="mac_handoff_pin_unavailable">Couldn’t pin Mac Handoff on this launcher.</string>
     <string name="touch_bar">Mac Touch Bar</string>

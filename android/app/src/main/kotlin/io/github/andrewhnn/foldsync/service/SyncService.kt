@@ -49,6 +49,8 @@ import io.github.andrewhnn.foldsync.protocol.ScreenProto
 import io.github.andrewhnn.foldsync.screen.ScreenSessions
 import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
 import io.github.andrewhnn.foldsync.ui.MainActivity
+import io.github.andrewhnn.foldsync.files.FilesWire
+import io.github.andrewhnn.foldsync.files.MacFiles
 import io.github.andrewhnn.foldsync.transfer.TransferWire
 import io.github.andrewhnn.foldsync.transfer.Transfers
 import kotlinx.coroutines.CoroutineScope
@@ -481,6 +483,12 @@ class SyncService : Service(), BleGattServer.Listener {
                 } }
                 store.updateMacName(msg.body.optString("name"))
                 SyncState.update { it.copy(lastEvent = "Hello from ${msg.body.optString("name")}") }
+            }
+            FilesWire.STATE -> if (msg.from == pairing.macDeviceId) MacFiles.onState(this, msg.from, msg.body.optBoolean("on"))
+            FilesWire.OFFER -> {
+                if (msg.from != pairing.macDeviceId ||
+                    kotlin.math.abs(System.currentTimeMillis().toDouble() - msg.ts) > TransferWire.IDLE_MS) return
+                MacFiles.onOffer(msg.body, pairing.keys)
             }
             TransferWire.OFFER -> {
                 if (msg.from != pairing.macDeviceId ||

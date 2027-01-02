@@ -35,6 +35,13 @@ class MacHandoffMessagesTest {
         assertEquals(true, MacHandoffMessages.offer(body.put("browser", true))?.browser)
     }
 
+    @Test fun offerNamesTheAndroidApp() {
+        val body = JSONObject().put("offerId", UUID.randomUUID().toString()).put("app", "Spotify")
+        assertNull(MacHandoffMessages.offer(body)?.pkg)
+        assertEquals("com.spotify.music", MacHandoffMessages.offer(body.put("pkg", "com.spotify.music"))?.pkg)
+        assertNull(MacHandoffMessages.offer(body.put("pkg", "com.spotify/music"))?.pkg)
+    }
+
     @Test fun targetAcceptsWebUrlsAndRejectsOtherSchemesAndCredentials() {
         val safe = "https://example.org/reading?next=2#resume"
         assertEquals(safe, MacHandoffMessages.target(JSONObject().put("url", safe))?.url)

@@ -55,6 +55,12 @@ public enum ScreenProto {
         case transferChunk = 0x42
         case transferDigest = 0x43
         case transferAck = 0x44
+        /// Fold -> Mac: JSON (FilesProtocol.Request).
+        case filesRequest = 0x50
+        /// Mac -> Fold: JSON (FilesProtocol.Reply).
+        case filesReply = 0x51
+        /// Mac -> Fold: part of a file, empty at its end.
+        case filesData = 0x52
     }
 
     public enum TouchAction: UInt8, Sendable {

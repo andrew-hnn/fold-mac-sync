@@ -112,6 +112,7 @@ final class MacHandoffSource {
         if let offer {
             var body: [String: JSONValue] = ["offerId": .string(offer.id.uuidString), "app": .string(offer.name)]
             if Self.browsers.contains(offer.bundleID) { body["browser"] = .bool(true) }
+            else if let app = MacHandoffProtocol.companion(for: offer.bundleID) { body["pkg"] = .string(app.package) }
             if newOffer || heartbeatsSinceIcon >= 3 {
                 if let icon = offer.icon { body["icon"] = .string(icon) }
                 heartbeatsSinceIcon = 0

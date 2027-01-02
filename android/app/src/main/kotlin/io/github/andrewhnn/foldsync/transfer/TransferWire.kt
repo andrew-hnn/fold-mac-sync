@@ -82,7 +82,7 @@ internal object TransferWire {
 
     fun isId(id: String): Boolean = id.length == 36 && runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)
 
-    private fun isIPv4(value: String): Boolean {
+    fun isIPv4(value: String): Boolean {
         val bytes = value.split('.')
         return bytes.size == 4 && bytes.all { part ->
             part.length in 1..3 && part.all { it in '0'..'9' } && part.toInt() in 0..255

@@ -51,6 +51,7 @@ final class AppState: ObservableObject {
         static let handsFreeAddress = "handsFreeAddress"
         static let handoffInDock = "handoffInDock"
         static let handoffToFold = "handoffToFold"
+        static let filesOnFold = "filesOnFold"
     }
 
     @Published private(set) var pairing: PairingState = .unpaired
@@ -82,6 +83,13 @@ final class AppState: ObservableObject {
         didSet {
             defaults.set(handoffToFold, forKey: Keys.handoffToFold)
             macHandoff.enabled = handoffToFold && !paused
+        }
+    }
+    /// The Mac's files in Android's Files app. Off at first.
+    @Published var filesOnFold = false {
+        didSet {
+            defaults.set(filesOnFold, forKey: Keys.filesOnFold)
+            files.enabled = filesOnFold
         }
     }
     /// v3: show the Fold's calls (Answer / Decline / Hang up). When off, incoming `call` is ignored.
@@ -174,6 +182,7 @@ final class AppState: ObservableObject {
     private var loopGuard = LoopGuard()
     private let central = BleCentral()
     let transfers = Transfers()
+    private let files = FileServer()
     private let watcher = ClipboardWatcher()
     private let notifier = Notifier()
     /// v7: the Fold's live cards (timers, navigation, ...) as Live Activities / menu items.
@@ -250,6 +259,11 @@ final class AppState: ObservableObject {
         }
         central.onReady = { [weak self] in self?.sendHello() }
         central.onEnvelope = { [weak self] data in self?.handleEnvelope(data) }
+        files.deviceId = deviceId
+        files.send = { [weak self] msg in self?.send(msg) ?? false }
+        files.codec = { [weak self] in self?.codec }
+        filesOnFold = defaults.bool(forKey: Keys.filesOnFold)
+        files.enabled = filesOnFold
         transfers.deviceId = deviceId
         transfers.send = { [weak self] msg in self?.send(msg) ?? false }
         transfers.codec = { [weak self] in self?.codec }
@@ -403,6 +417,7 @@ final class AppState: ObservableObject {
         codec = MessageCodec(pairKey: key, role: .mac)
         callAudio.configure(pairKey: key)
         recentIds = RecentIds()
+        files.end("paired anew")
         pairing = .waitingForPhone
         pairURI = PairInfo(macDeviceId: deviceId, name: macName, pairKey: key).uri
         central.restart()
@@ -454,6 +469,8 @@ final class AppState: ObservableObject {
         switch msg.t {
         case MessageType.hello:
             handleHello(msg)
+        case FilesProtocol.open:
+            files.handle(msg)
         case TransferProtocol.request, TransferProtocol.cancel:
             transfers.handle(msg)
         case MessageType.clip:
@@ -869,6 +886,7 @@ final class AppState: ObservableObject {
         let linkBudget = (max(0, central.maximumEnvelopeLength - 512) / 4) * 3
         macHandoff.iconBytes = min(max(0, Int(clamping: iconBytes)), 20 * 1024, linkBudget)
         macHandoff.connected = msg.body["macHandoff"] == .bool(true)
+        files.tell()
         pairURI = nil
         appLog.info("hello from \(name, privacy: .public)")
     }
