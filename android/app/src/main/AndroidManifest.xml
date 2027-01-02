@@ -240,6 +240,21 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <!-- AirPods Max: runs while they are connected to this phone. -->
+        <service
+            android:name=".pods.PodsService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+        <receiver
+            android:name=".pods.PodsService$ConnectReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+                <action android:name="android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Notification mirroring (protocol v2). Grant with:
              adb shell cmd notification allow_listener io.github.andrewhnn.foldsync/io.github.andrewhnn.foldsync.notif.NotifListener -->
         <service

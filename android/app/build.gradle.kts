@@ -72,6 +72,7 @@ dependencies {
     implementation(libs.play.services.code.scanner)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
+    implementation(libs.hiddenapibypass)
     // Actions for Gemini and other assistants (assistant/FoldSyncFunctions.kt).
     implementation(libs.androidx.appfunctions)
     ksp(libs.androidx.appfunctions.compiler)
