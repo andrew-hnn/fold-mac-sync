@@ -95,7 +95,11 @@ class AudioCastService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        lastStart = startId
+        // Under end()'s lock, so that an ending counts this start either fully or not at all.
+        val busy = synchronized(this) {
+            lastStart = startId
+            job?.takeIf { !it.isCompleted }
+        }
         if (intent?.action == STOP) {
             end("stopped in the notification")
             return START_NOT_STICKY
@@ -111,8 +115,9 @@ class AudioCastService : Service() {
             CastStatus.message.value = "Stop the current cast before starting another"
             return START_NOT_STICKY
         }
-        if (job?.isCompleted == false) {
-            // Its thread is still letting go, and stops the service when it has.
+        if (busy != null) {
+            // Its thread is still letting go.
+            busy.invokeOnCompletion { stopSelf(startId) }
             CastStatus.message.value = "The last cast is still ending. Try again in a moment."
             return START_NOT_STICKY
         }
@@ -309,8 +314,15 @@ class AudioCastService : Service() {
     private fun mirrorAudioStopped(why: String): Unit = synchronized(this) {
         if (ended) return@synchronized
         CastStatus.message.value = "Mirror audio stopped: $why"
+        releaseSound()
+    }
+
+    /** Gives the sound back to the phone, at the level it had. */
+    private fun releaseSound() {
         releaseRemoteVolume()
         shellCapture?.let(ShellOutputAudio::stop)
+        savedMediaVolume?.let { getSystemService(AudioManager::class.java).setStreamVolume(AudioManager.STREAM_MUSIC, it, 0) }
+        savedMediaVolume = null
         shellCapture = null
         shellAudio = false
     }
@@ -570,16 +582,11 @@ class AudioCastService : Service() {
                 runCatching { p.stop() }
             }
             projection = null
-            releaseRemoteVolume()
             runCatching { audioEncoder?.close() }
             audioEncoder = null
             runCatching { source?.close() }
             source = null
-            shellCapture?.let(ShellOutputAudio::stop)
-            savedMediaVolume?.let { getSystemService(AudioManager::class.java).setStreamVolume(AudioManager.STREAM_MUSIC, it, 0) }
-            savedMediaVolume = null
-            shellAudio = false
-            shellCapture = null
+            releaseSound()
             releaseLocks()
             // Only once: when this cast's thread gets here late, another cast may have begun.
             if (onWifi) getSystemService(android.net.ConnectivityManager::class.java).bindProcessToNetwork(null)
