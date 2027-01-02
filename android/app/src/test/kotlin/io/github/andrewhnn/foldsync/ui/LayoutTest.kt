@@ -1,0 +1,17 @@
+package io.github.andrewhnn.foldsync.ui
+
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class LayoutTest {
+    private val upright = Fold(true, 425.dp, 425.dp)
+    private val across = Fold(false, 425.dp, 425.dp)
+
+    @Test fun `outer screen is one column`() = assertEquals(Layout.ONE, layoutFor(409.dp, null))
+    @Test fun `inner screen has two halves`() = assertEquals(Layout.SIDES, layoutFor(851.dp, upright))
+    @Test fun `inner screen turned on its side still has them side by side`() = assertEquals(Layout.SIDES, layoutFor(882.dp, across))
+    @Test fun `half open on a table they are one above the other`() = assertEquals(Layout.STACK, layoutFor(882.dp, across.copy(half = true)))
+    @Test fun `half open like a book they are side by side`() = assertEquals(Layout.SIDES, layoutFor(851.dp, upright.copy(half = true)))
+    @Test fun `a narrow split screen is one column`() = assertEquals(Layout.ONE, layoutFor(420.dp, null))
+}

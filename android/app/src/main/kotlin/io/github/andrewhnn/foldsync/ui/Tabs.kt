@@ -4,6 +4,7 @@ package io.github.andrewhnn.foldsync.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -122,7 +123,7 @@ private fun HeadphonesRows(h: Headphones, on: BridgeActions) {
     if (h.pods?.ready == true) Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
         Title("Noise control")
         Choices(
-            listOf("Off" to Icons.NoiseOff, "Cancel" to Icons.NoiseCancel, "Let in" to Icons.NoiseLet),
+            listOf("Off" to Icons.NoiseOff, "Cancelling" to Icons.NoiseCancel, "Transparency" to Icons.NoiseLet),
             NoiseMode.entries.indexOf(h.pods.mode),
         ) { on.noise(NoiseMode.entries[it]) }
     }
@@ -275,6 +276,7 @@ private fun Choices(names: List<Pair<String, ImageVector?>>, chosen: Int, onPick
                     names.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
                     else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                 },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (icon != null) Icon(icon, null, Modifier.size(26.dp))

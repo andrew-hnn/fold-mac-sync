@@ -44,6 +44,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
@@ -89,13 +91,13 @@ fun BridgeScreen(state: Bridge, on: BridgeActions, tab: Tab, onTab: (Tab) -> Uni
                 }
                 ShortNavigationBar {
                     for (t in Tab.entries) ShortNavigationBarItem(
-                        selected = t == tab, onClick = { onTab(t) }, icon = { Icon(t.icon, null) }, label = { Text(t.label) },
+                        selected = t == tab, onClick = { onTab(t) }, icon = { Icon(t.icon, null) }, label = { Label(t) },
                     )
                 }
             } else Row(Modifier.fillMaxSize()) {
                 WideNavigationRail(Modifier.width(RAIL), arrangement = Arrangement.Center) {
                     for (t in Tab.entries) WideNavigationRailItem(
-                        selected = t == tab, onClick = { onTab(t) }, icon = { Icon(t.icon, null) }, label = { Text(t.label) }, railExpanded = false,
+                        selected = t == tab, onClick = { onTab(t) }, icon = { Icon(t.icon, null) }, label = { Label(t) }, railExpanded = false,
                     )
                 }
                 Pages(tab, Modifier.weight(1f)) { shown -> Halves(layout, width, height, fold, { First(shown, state, on) }, { Second(shown, state, on) }) }
@@ -105,6 +107,13 @@ fun BridgeScreen(state: Bridge, on: BridgeActions, tab: Tab, onTab: (Tab) -> Uni
 }
 
 private val RAIL = 96.dp
+
+/** One line, also with large text: four names side by side can't grow without limit. */
+@Composable
+private fun Label(tab: Tab) {
+    val d = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale.coerceAtMost(1.15f))) { Text(tab.label, maxLines = 1, softWrap = false) }
+}
 
 /** The two halves of a page, with the fold in the gap between them. Each scrolls by itself. */
 @Composable
