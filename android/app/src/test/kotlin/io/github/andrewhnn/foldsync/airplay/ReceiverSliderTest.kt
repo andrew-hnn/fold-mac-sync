@@ -18,4 +18,11 @@ class ReceiverSliderTest {
         assertEquals(-15.0, ReceiverSlider.dbFor(8), 1e-9)
         assertEquals(0.0, ReceiverSlider.dbFor(16), 1e-9)
     }
+
+    @Test fun quietestReceiverIsNotShownAsMuted() {
+        assertEquals(0, ReceiverSlider.stepFor(ReceiverVolume.fractionFor(-144.0)))
+        assertEquals(1, ReceiverSlider.stepFor(ReceiverVolume.fractionFor(-30.0)))
+        assertEquals(5, ReceiverSlider.stepFor(ReceiverVolume.fractionFor(-20.0)))
+        assertEquals(16, ReceiverSlider.stepFor(ReceiverVolume.fractionFor(0.0)))
+    }
 }

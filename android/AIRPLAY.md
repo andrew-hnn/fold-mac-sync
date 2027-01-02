@@ -44,7 +44,8 @@ prompt:
   control of the phone away.
   **Without Samsung's per-app volume** (Pixel, no Sound Assistant): the receiver gets a slider of its own in
   FoldSync's AirPlay sheet, and a remote-playback media session offers the same level to Android's volume panel
-  and keys. It starts at the receiver's own level, or halfway when the receiver doesn't say. Not yet checked on a
+  and keys. It starts at the receiver's own level, or halfway when the receiver doesn't say. Classic AirPlay 1
+  (RAOP) speakers have no volume control from FoldSync, and a change made on the receiver isn't read back. Not yet checked on a
   Pixel: whether its volume panel lists that slider, and which volume the keys change while the app plays.
 - **Entire screen:** the whole output (REMOTE_SUBMIX). The Fold's media volume
   scales the capture, so the receiver is set to full and the Fold's bar sets the

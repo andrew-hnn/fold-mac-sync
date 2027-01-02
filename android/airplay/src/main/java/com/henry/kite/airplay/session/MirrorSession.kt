@@ -862,7 +862,7 @@ class MirrorSession(
         val client = rtsp ?: return false
         val uri = modernSetup?.audioUri?.takeIf { it.isNotEmpty() } ?: return false
         if (!client.isConnected) return false
-        return runCatching { client.send(ModernSetupRequests.modernVolume(uri, db)) }
+        return runCatching { client.send(ModernSetupRequests.modernVolume(uri, db)).requireSuccess("SET_PARAMETER (volume)") }
             .onFailure { Log.w(TAG, "Volume change failed", it) }
             .isSuccess
     }

@@ -33,6 +33,7 @@ import com.henry.kite.capture.PcmInputOpener
 import com.henry.kite.capture.projectionPcmInput
 import com.henry.kite.capture.ScreenEncoder
 import com.henry.kite.capture.VideoFormat
+import io.github.andrewhnn.foldsync.shizuku.AppVolumeShell
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +43,6 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.Closeable
@@ -126,7 +126,7 @@ class AudioCastService : Service() {
                 val shell = if (audio) ShellOutputAudio.start(SAMPLE_RATE) else null
                 shellAudio = shell != null
                 shellCapture = shell
-                receiverStartVolume = if (shell != null) ReceiverVolume.fraction(target) else null
+                receiverStartVolume = if (audio) ReceiverVolume.fraction(target) else null
                 // Whole-output capture follows the Fold's media volume, so start that where the receiver was.
                 if (shell != null && shell.appUid <= 0) matchFoldVolumeTo(receiverStartVolume)
                 val pcm = shell?.input ?: projectionPcmInput(capture, SAMPLE_RATE)
@@ -333,24 +333,33 @@ class AudioCastService : Service() {
             return
         }
         muteFold()
-        startReceiverSlider(name, ReceiverSlider.STEPS, sendStart = false, setVolume)
+        startReceiverSlider(name, setVolume)
     }
 
-    /** Puts up [ReceiverSlider] at [startStep] and sends its changes; the start level too when [sendStart]. */
-    private fun startReceiverSlider(
-        name: String,
-        startStep: Int,
-        sendStart: Boolean,
-        setVolume: suspend (Double) -> Boolean,
-    ) {
+    /**
+     * Puts up [ReceiverSlider] at the receiver's own level, or halfway if it didn't say, so an unknown level is
+     * never turned up to full. The start level is sent too: mirror setup leaves the receiver at 0 dB. A receiver
+     * that refuses it gets no slider.
+     */
+    private fun startReceiverSlider(name: String, setVolume: suspend (Double) -> Boolean) {
+        val startStep = receiverStartVolume?.let(ReceiverSlider::stepFor) ?: (ReceiverSlider.STEPS / 2)
+        Log.i(TAG, "Receiver slider starts at $startStep/${ReceiverSlider.STEPS}, receiver said $receiverStartVolume")
         val slider = ReceiverSlider(this, name, startStep)
         receiverSlider = slider
         CastStatus.slider.value = slider
         volumeJob = scope.launch {
             // collect, not collectLatest: a dragged slider must not cut off a volume request halfway.
-            slider.level.drop(if (sendStart) 0 else 1).collect { step ->
-                if (!setVolume(ReceiverSlider.dbFor(step))) {
+            var accepted = false
+            slider.level.collect { step ->
+                if (setVolume(ReceiverSlider.dbFor(step))) {
+                    accepted = true
+                } else {
                     Log.w(TAG, "Receiver ignored volume $step/${ReceiverSlider.STEPS}")
+                    if (!accepted) {
+                        CastStatus.slider.value = null
+                        slider.close()
+                        cancel()
+                    }
                 }
             }
         }
@@ -366,16 +375,12 @@ class AudioCastService : Service() {
      * Samsung's per-app volume is applied before the capture, so the cast app's own slider is held at 100 for the
      * cast (it would otherwise scale what is sent on top of FoldSync's) and restored afterwards.
      *
-     * Phones without Samsung's per-app volume (Pixel) get [ReceiverSlider] instead. It starts at the receiver's own
-     * level, or halfway if the receiver doesn't say, so an unknown level is never turned up to full.
+     * Phones without Samsung's per-app volume (Pixel) get [ReceiverSlider] instead.
      */
     private fun startAppVolume(shell: ShellOutputAudio.Started, name: String, setVolume: suspend (Double) -> Boolean) {
         val own = android.os.Process.myUid()
-        if (ShellOutputAudio.appVolume(shell, own) < 0) {
-            val known = receiverStartVolume
-            val step = known?.let(ReceiverSlider::stepFor) ?: (ReceiverSlider.STEPS / 2)
-            Log.i(TAG, "No per-app volume on this phone; receiver slider starts at $step/${ReceiverSlider.STEPS}")
-            startReceiverSlider(name, step, sendStart = known == null, setVolume)
+        if (ShellOutputAudio.appVolume(shell, own) == AppVolumeShell.UNSUPPORTED) {
+            startReceiverSlider(name, setVolume)
             return
         }
         val castApp = shell.appUid
@@ -386,7 +391,7 @@ class AudioCastService : Service() {
         if (start != null) ShellOutputAudio.setAppVolume(shell, own, start)
         silentChannel = SilentChannel.start(this, "AirPlay · $name")
         volumeJob = scope.launch {
-            var last = start ?: -1
+            var last = -1 // sends the start level too: mirror setup leaves the receiver at 0 dB
             while (isActive) {
                 val volume = ShellOutputAudio.appVolume(shell, own)
                 if (volume >= 0 && volume != last) {

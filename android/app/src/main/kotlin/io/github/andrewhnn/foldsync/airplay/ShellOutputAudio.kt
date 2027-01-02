@@ -6,6 +6,7 @@ import com.henry.kite.capture.PcmInput
 import com.henry.kite.capture.PcmInputOpener
 import com.henry.kite.capture.StreamPcmInput
 import io.github.andrewhnn.foldsync.service.SyncService
+import io.github.andrewhnn.foldsync.shizuku.AppVolumeShell
 import io.github.andrewhnn.foldsync.shizuku.IClipService
 import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -52,7 +53,7 @@ internal object ShellOutputAudio {
         return Started(Opener(svc, sampleRate, appUid, first), appUid, svc)
     }
 
-    /** Samsung's per-app volume (0..100) for [uid], or -1. */
+    /** Samsung's per-app volume (0..100) for [uid], -1 if the read failed, or [AppVolumeShell.UNSUPPORTED]. */
     fun appVolume(started: Started, uid: Int): Int =
         runCatching { started.service.getAppVolume(uid) }.getOrDefault(-1)
 
