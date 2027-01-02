@@ -17,9 +17,6 @@ public enum MessageType {
     public static let live = "live"
     /// Live card button (Mac -> Fold, v7).
     public static let liveAction = "live_action"
-    /// This Mac's battery for the Fold's Battery widget (Mac -> Fold), and the Fold's answer.
-    public static let macBattery = "mac_battery"
-    public static let macBatteryState = "mac_battery_state"
 }
 
 /// Plaintext JSON message: {"id","t","ts","from","body"}.

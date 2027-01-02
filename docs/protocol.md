@@ -53,8 +53,6 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 | `hotspot_state` | fold->mac (v4) | `{"on":bool,"ssid":"...","pass":"...","error":null|"..."}`; `pass` only while `on` |
 | `live` | fold->mac (v7) | `{"key","pkg","app","title","status","progress"?:0..1,"indeterminate"?,"clock"?:"up"|"down"|"paused","clockAt"?:ms,"clockFrom"?:ms,"clockText"?,"color"?:"#RRGGBB","actions"?:["..."],"postedAt"}` or `{"key","ended":true}` |
 | `live_action` | mac->fold (v7) | `{"key":"<sbn key>","i":0..2}` |
-| `mac_battery` | mac->fold | `{"on":true,"level":0..100,"charging":bool,"address":"AA:BB:CC:DD:EE:FF","mark":bool}` or `{"on":false}` |
-| `mac_battery_state` | fold->mac | `{"marked":bool,"error":null\|"not_paired"\|"shizuku"\|"failed"}` |
 | `audio_offer` | mac->fold (v5) | `{"addrs":["192.168.1.20",...],"port":N,"call":"<call id>","mic":bool}` |
 | `handoff` | fold->mac (v6) | `{"pkg":"..."\|null,"app":"...","link":"..."?,"iconHash":"<16 hex>"?}`; `pkg:null` = nothing open |
 | `handoff_icon_req` | mac->fold (v6) | `{"pkg":"...","hash":"..."}`: the Mac has no cached icon with that hash |
@@ -504,25 +502,6 @@ hands them over (`IScreenService.controlFrame`), and encrypts the service's fram
   cards in the menu; without Live Activities the menu bar label shows the newest card's clock (else `chip`).
   The card follows Android's layout: header (icon, app, sub-text, end time), title with the clock, text, metrics,
   the segmented bar with points, and the buttons sharing one row. The icon is downscaled to 40 px for ActivityKit.
-
-### The Mac's battery
-
-The Mac's level and charging in Google's Battery widget on the Fold. Off at first, turned on in Bridge's settings on the
-Mac. The widget lists paired devices with a connected profile and reads the level (metadata key 18) and charging (19)
-from the phone's Bluetooth record, which the Fold writes through Shizuku.
-
-- `mac_battery`: sent after `hello`, on a change of level or charging, and every 30 minutes; `{"on":false}` when off.
-  `address` is the Mac's classic Bluetooth address. `mark` is false while the Mac's legacy call switch is on.
-- The Fold, for the paired device with that address: with `mark`, first sets its device type (key 17) to `Watch`, which
-  keeps Android from using it for calls, then writes 18 and 19. It answers `mac_battery_state`; `marked` is true only
-  when the type is in place.
-- The Mac opens a hands-free link to the Fold only after `marked:true` (with the call switch on, as before, without it),
-  drops it when switched off or on `marked:false`, and after a drop waits for a new answer. Once connected it also sends
-  `AT+ANDROID=SINKAUDIOPOLICY,1,2,1`, which the Fold remembers, and closes any audio link that opens.
-- The Fold removes 18 and 19 on `on:false`, when the hands-free link or the pairing is gone, and after 2 hours without a
-  `mac_battery`. Key 17 goes back to what it was only if Bridge wrote it, and only once the hands-free link is down.
-
-Not tested on a phone yet: any of this with a Mac.
 
 ## BLE transport
 - The Fold is the GATT **peripheral/server**. It advertises only the service UUID (no name, to

@@ -46,22 +46,6 @@ final class HandsFree: NSObject, IOBluetoothHandsFreeDeviceDelegate {
 
     var isConnected: Bool { hf?.isConnected ?? false }
 
-    /// The link is only there for the Mac's battery on the phone: no audio through it. The phone is told so too.
-    var batteryOnly = false {
-        didSet {
-            guard batteryOnly else { return }
-            wantAudio = false
-            if let hf, hf.isSCOConnected() { hf.disconnectSCO() }
-        }
-    }
-    /// IOBluetooth still sends its own commands just after connecting.
-    private let settleDelay: TimeInterval = 3
-
-    /// This Mac's classic Bluetooth address.
-    static func ownAddress() -> String? {
-        IOBluetoothHostController.default()?.addressAsString()
-    }
-
     /// Features the Mac advertises in AT+BRSF. Narrowband (CVSD) only: no codec negotiation (so the phone
     /// doesn't try mSBC/wideband first) and no EC/NR bit (so the phone keeps its own echo cancelling on).
     static let hfFeatures: UInt32 =
@@ -193,10 +177,6 @@ final class HandsFree: NSObject, IOBluetoothHandsFreeDeviceDelegate {
     // Signatures follow the IUO style of the IOBluetooth headers (as in icoainc/phonebt HFPDelegate.swift).
 
     func handsFree(_ device: IOBluetoothHandsFree!, connected status: NSNumber!) {
-        guard enabled else {
-            device?.disconnect() // switched off while it was connecting
-            return
-        }
         let code = status?.intValue ?? -1
         let ok = code == 0 || (device?.isConnected ?? false)
         let ours = String(device?.supportedFeatures ?? 0, radix: 16)
@@ -206,11 +186,6 @@ final class HandsFree: NSObject, IOBluetoothHandsFreeDeviceDelegate {
         if ok {
             retryTimer?.invalidate()
             retryTimer = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + settleDelay) { [weak self] in
-                guard let self, self.batteryOnly, let hf = self.hf, hf.isConnected else { return }
-                // A second guard beside the phone's mark: don't send calls here. The phone remembers it.
-                hf.send(atCommand: "AT+ANDROID=SINKAUDIOPOLICY,1,2,1")
-            }
         } else {
             scheduleRetry()
         }
@@ -230,10 +205,6 @@ final class HandsFree: NSObject, IOBluetoothHandsFreeDeviceDelegate {
         let code = status?.int32Value ?? -1
         let hex = String(UInt32(bitPattern: code), radix: 16)
         hfLog.info("HFP audio (SCO) open result=0x\(hex, privacy: .public)")
-        if code == 0, batteryOnly {
-            device?.disconnectSCO()
-            return
-        }
         if code == 0 {
             if self.status == .connectedNoAudio { self.status = .connected }
             logBluetoothAudioDevices()

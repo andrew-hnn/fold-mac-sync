@@ -35,7 +35,6 @@ import io.github.andrewhnn.foldsync.handoff.MacHandoffMessages
 import io.github.andrewhnn.foldsync.handoff.TaskbarHandoff
 import io.github.andrewhnn.foldsync.hotspot.HotspotManager
 import io.github.andrewhnn.foldsync.hotspot.HotspotMessages
-import io.github.andrewhnn.foldsync.macbattery.MacBatteryWidget
 import io.github.andrewhnn.foldsync.notif.NotifBridge
 import io.github.andrewhnn.foldsync.notif.QuietNotices
 import io.github.andrewhnn.foldsync.notif.LiveMessages
@@ -45,7 +44,6 @@ import io.github.andrewhnn.foldsync.protocol.AudioOffer
 import io.github.andrewhnn.foldsync.protocol.ClipSource
 import io.github.andrewhnn.foldsync.protocol.Crypto
 import io.github.andrewhnn.foldsync.protocol.Dedup
-import io.github.andrewhnn.foldsync.protocol.MacBatteryMessages
 import io.github.andrewhnn.foldsync.protocol.Message
 import io.github.andrewhnn.foldsync.protocol.ScreenProto
 import io.github.andrewhnn.foldsync.screen.ScreenSessions
@@ -536,20 +534,6 @@ class SyncService : Service(), BleGattServer.Listener {
                     action == null -> Log.i(TAG, "call_action: bad id or action, ignored")
                     mirror == null -> Log.i(TAG, "call_action: call mirroring not running")
                     else -> mirror.onAction(action.first, action.second)
-                }
-            }
-            Message.T_MAC_BATTERY -> {
-                if (msg.from != pairing.macDeviceId) return
-                val report = MacBatteryMessages.parse(msg.body)
-                if (report == null && !MacBatteryMessages.isOff(msg.body)) {
-                    Log.i(TAG, "mac_battery: bad body, ignored")
-                    return
-                }
-                main.post {
-                    MacBatteryWidget.onReport(applicationContext, report) { marked, error ->
-                        val body = MacBatteryMessages.state(marked, error)
-                        if (ble?.isSubscribed == true) sendMessage(Message.new(Message.T_MAC_BATTERY_STATE, store.deviceId, body))
-                    }
                 }
             }
             Message.T_HOTSPOT -> {

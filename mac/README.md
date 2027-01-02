@@ -209,20 +209,6 @@ link drops, or after 2 minutes without news from the Fold. It needs Shizuku on t
 macOS's real Handoff icon only shows activities from Apple devices on your iCloud account, so Bridge uses
 its own Dock icon instead. While it is shown Bridge also appears in Cmd-Tab.
 
-## The Mac's battery on the phone
-
-**Show this Mac's battery on the Fold** (Settings > General, off at first, only on a Mac with a battery) puts the
-level and charging in Google's Battery widget. Pair the phone in System Settings > Bluetooth and pick it under the
-switch; it also needs Shizuku running on the phone. The level goes over Bridge's own link (`docs/protocol.md`,
-"The Mac's battery"). The widget lists only devices with a connected profile, so the Mac also connects to the phone as
-a hands-free unit, after the phone has marked it as a watch so that it isn't used for calls (`docs/call-audio-routing.md`:
-macOS refuses the call audio link on Apple Silicon, so a call sent to the Mac would be silent).
-
-With the legacy **Bluetooth hands-free** switch on as well, the Mac takes part in calls as before and no mark is set.
-
-**Not tested on a phone yet**: that the widget lists the Mac, that the mark and the refusal command keep calls off it,
-and what happens when the phone connects to the Mac by itself.
-
 ## Instant hotspot (v4)
 
 The **Fold Hotspot** switch (Control Centre, or Settings > General) asks the Fold to turn on its Wi-Fi hotspot and joins it (CoreWLAN). The Fold
