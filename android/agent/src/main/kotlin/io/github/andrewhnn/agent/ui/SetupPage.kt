@@ -137,7 +137,7 @@ fun SetupPage(setup: Setup, on: SetupActions, open: (SetupPart) -> Unit, onBack:
                 SetupLink(SetupPart.ACCESS.title, allowed, Icons.Lock) { open(SetupPart.ACCESS) }
                 SetupLink(SetupPart.APPS.title, "$control, $gemini", Icons.App) { open(SetupPart.APPS) }
                 SetupLink(SetupPart.KEY.title, key, Icons.Side) { open(SetupPart.KEY) }
-                SetupLink("In other apps", "Suggestions, “Ask Agent” on text", Icons.Text, on::suggest)
+                SetupLink("In other apps", "Suggestions, call card, “Ask Agent” on text", Icons.Text, on::suggest)
                 SetupLink("Services", services, Icons.Plug, on::services)
                 SetupLink(SetupPart.PHONE.title, phone, Icons.Phone) { open(SetupPart.PHONE) }
             }

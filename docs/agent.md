@@ -187,6 +187,21 @@ service Chrome doesn't always say where the cursor went, and it puts the name of
 Known limits: a chip can lie over an app's own icon in its field, and others see it when the user shares the screen. In two windows of one
 browser the page can be read from the other window.
 
+## Card during phone calls
+Setup > In other apps > During phone calls (`call/`). Off until the user turns it on. While a call rings or goes on, a small card over the Phone app
+shows what this phone has about the other side. It can't hear the call, no model runs, and nothing leaves the phone.
+- `CallReceiver` gets Android's `PHONE_STATE`, which starts Agent when needed, so no service waits for calls. Android only adds the number with
+  `READ_PHONE_STATE` and `READ_CALL_LOG`. Agent isn't the call screening app, that stays with Google's.
+- `Caller` reads, and `Brief` picks at most four facts: the note in Contacts, events of the next 14 days whose title has the contact's full name or that
+  they are invited to, pages from the memory of the screen with them or their number (a chat, a driver, a parcel), and the last or missed call.
+- The last call alone brings no card, because then one would come on each call. Calls missed in the last day do.
+- A number that several contacts share names nobody. A hidden number gets no card, and short ones such as 113 neither.
+- `Calls` follows the state. After a second call rang during the first, Android doesn't say which one goes on, so the card closes.
+- On a locked phone the card only says that there is something, and shows the rest once the phone is unlocked. A switch shows all at once.
+- SMS aren't read: that permission is what scam apps ask for, and bank apps and Play Protect look for it.
+- Calls in apps such as Zalo or Messenger don't send this broadcast, so they get no card.
+- Test without a call: `am start -n io.github.andrewhnn.agent/.Probe --es probe call`, with `--ei wait 5` to lock the phone first. The names in it are made up.
+
 ## Settings that can be on or off
 Battery saver, Wi-Fi, Bluetooth, Do not disturb, dark mode, airplane mode, mobile data, location, auto-rotate and NFC are set and read
 directly (`Switch`), without a model and without opening Settings. The shell user runs a fixed command for each, through Shizuku. Code
