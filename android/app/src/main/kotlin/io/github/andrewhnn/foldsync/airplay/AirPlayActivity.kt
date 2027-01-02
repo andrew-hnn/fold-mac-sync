@@ -48,6 +48,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,6 +64,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -154,6 +157,7 @@ class AirPlayActivity : ComponentActivity() {
         val casting by CastStatus.receiver.collectAsState()
         val connecting by CastStatus.connecting.collectAsState()
         val mode by CastStatus.mode.collectAsState()
+        val slider by CastStatus.slider.collectAsState()
         val error by CastStatus.message.collectAsState()
         val challenge by CastStatus.challenge.collectAsState()
         var expanded by remember { mutableStateOf<String?>(null) }
@@ -185,6 +189,7 @@ class AirPlayActivity : ComponentActivity() {
                         )
                     }
                 }
+                slider?.let { current -> item(key = "volume") { VolumeRow(current) } }
                 error?.let { message -> item(key = "error") { ErrorNote(message) } }
                 if (nearbyDenied) item(key = "nearby") { NearbyNote() }
                 item(key = "section") {
@@ -294,6 +299,29 @@ class AirPlayActivity : ComponentActivity() {
                     Text(if (connected) "Stop" else "Cancel")
                 }
             }
+        }
+    }
+
+    /** The receiver's volume; the phone's own media volume stays separate. */
+    @Composable
+    private fun VolumeRow(slider: ReceiverSlider) {
+        val level by slider.level.collectAsState()
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painterResource(if (level == 0) R.drawable.ic_volume_off else R.drawable.ic_speaker),
+                contentDescription = null,
+                modifier = Modifier.size(24.dp),
+            )
+            Spacer(Modifier.width(16.dp))
+            Slider(
+                value = level.toFloat(),
+                onValueChange = { slider.set(Math.round(it)) },
+                valueRange = 0f..ReceiverSlider.STEPS.toFloat(),
+                modifier = Modifier.weight(1f).semantics { contentDescription = "AirPlay volume" },
+            )
         }
     }
 

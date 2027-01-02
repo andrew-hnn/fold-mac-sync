@@ -34,10 +34,12 @@ internal object ReceiverVolume {
             ByteArray(length).also { input.readFully(it) }
         }
         val db = BinaryPlistReader.read(body).asDict()?.get("initialVolume").asDouble()
-        db?.let { if (it <= MIN_DB) 0.0 else ((it - MIN_DB) / -MIN_DB).coerceIn(0.0, 1.0) }
+        db?.let { fractionFor(it) }
     } catch (e: Exception) {
         Log.i(TAG, "Receiver volume unavailable: ${e.message}")
         null
     }
 
+    /** 0 only for a muted receiver; the quietest audible level (-30 dB) stays just above it. */
+    fun fractionFor(db: Double): Double = if (db < MIN_DB) 0.0 else ((db - MIN_DB) / -MIN_DB).coerceIn(0.01, 1.0)
 }

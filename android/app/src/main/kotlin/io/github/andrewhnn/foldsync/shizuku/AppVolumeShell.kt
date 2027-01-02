@@ -12,9 +12,14 @@ import android.util.Log
 internal object AppVolumeShell {
     private const val TAG = "FoldSyncAirPlay"
 
+    /** [get]'s answer on a phone that has no per-app volume at all, as opposed to -1 for a failed read. */
+    const val UNSUPPORTED = -2
+
     fun get(uid: Int): Int = try {
         AudioManager::class.java.getMethod("getAppVolume", Int::class.javaPrimitiveType)
             .invoke(audio(), uid) as Int
+    } catch (e: NoSuchMethodException) {
+        UNSUPPORTED
     } catch (t: Throwable) {
         Log.w(TAG, "app volume: get($uid) ${CallAudioProbe.describe(t)}")
         -1
