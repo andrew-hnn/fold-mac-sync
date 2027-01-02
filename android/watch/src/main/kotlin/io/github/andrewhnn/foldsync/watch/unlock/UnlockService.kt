@@ -394,6 +394,9 @@ class UnlockService : Service() {
         val nonce = pairNonce
         if (key == null || nonce == null || state.value.code != null) return refuse(Wire.Refusal.PAIRING_CLOSED)
         send(Wire.pairReveal(nonce))
+        // The Mac shows its code for 60 s, however long pairing has been open here.
+        main.removeCallbacks(endPairing)
+        main.postDelayed(endPairing, CODE_MS)
         update { it.copy(code = Wire.code(WatchKey.publicKey(), key, request.nonce, nonce)) }
     }
 
@@ -427,6 +430,7 @@ class UnlockService : Service() {
         private const val ASK_ID = 2
         private const val LOCK_CHECK_MS = 15_000L
         private const val PAIRING_MS = 120_000L
+        private const val CODE_MS = 60_000L
         private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
         val PERMISSIONS = arrayOf(
             android.Manifest.permission.BLUETOOTH_ADVERTISE,
