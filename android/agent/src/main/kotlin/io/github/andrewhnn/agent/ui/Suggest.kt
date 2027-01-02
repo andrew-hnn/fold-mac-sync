@@ -101,6 +101,8 @@ data class Suggesting(
     val menu: Boolean = true,
     /** Apps without suggestions: package and name. */
     val quiet: List<Pair<String, String>> = emptyList(),
+    /** The card during phone calls, whether Android lets Agent know who calls, and whether the card says all on a locked phone. */
+    val calls: Boolean = false, val callsAllowed: Boolean = false, val callsLocked: Boolean = false,
 )
 
 interface SuggestActions {
@@ -109,6 +111,9 @@ interface SuggestActions {
     fun memory()
     fun menu(on: Boolean)
     fun take(app: String)
+    fun calls(on: Boolean)
+    fun callsLocked(on: Boolean)
+    fun allowCalls()
 }
 
 /** What Agent does inside other apps, and where it stays away. */
@@ -121,6 +126,12 @@ fun SuggestPage(now: Suggesting, on: SuggestActions, onBack: () -> Unit, modifie
                 Line("Suggestions in empty text fields", "Found on this phone, in what Agent remembers from your screen. A tap types it in and sends nothing. Hold it to see where it’s from.") { Toggle(now.on, on::turn) }
                 if (now.on && !now.allowed) Line("Show over other apps", "Android asks you to allow this for Agent") { Pill("Allow", on::allow, kind = Kind.SOFT) }
                 if (now.on && !now.memory) Line("Memory is off", "Suggestions come from what Agent remembers, so there are none yet") { Pill("Open", on::memory, kind = Kind.SOFT) }
+            }
+            Group("During phone calls") {
+                Line("Card about the caller", "Your note, events to come, and what Agent remembers about them or their number. Found on this phone. It can’t hear the call, and calls in chat apps don’t get one.") { Toggle(now.calls, on::calls) }
+                if (now.calls && !now.allowed) Line("Show over other apps", "Android asks you to allow this for Agent") { Pill("Allow", on::allow, kind = Kind.SOFT) }
+                if (now.calls && !now.callsAllowed) Line("Phone, call history and contacts", "Without them, Android doesn’t tell Agent who calls") { Pill("Allow", on::allowCalls, kind = Kind.SOFT) }
+                if (now.calls) Line("Details on the locked phone", if (now.callsLocked) "Anyone who sees the call can read them" else "Until you unlock, the card only says that there is something") { Toggle(now.callsLocked, on::callsLocked) }
             }
             Group("Never shown") {
                 Line("Passwords, cards and codes to log in", "Your password app keeps filling these")

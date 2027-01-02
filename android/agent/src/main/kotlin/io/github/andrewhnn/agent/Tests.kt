@@ -41,6 +41,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import io.github.andrewhnn.agent.call.CallCard
+import io.github.andrewhnn.agent.call.Caller
 import io.github.andrewhnn.agent.recall.Clue
 import io.github.andrewhnn.agent.recall.RecallService
 import io.github.andrewhnn.agent.task.Ask
@@ -156,6 +158,14 @@ fun TestsPage(intent: Intent, modifier: Modifier = Modifier) {
             "hidden" -> start { say -> hidden(ctx, intent.getStringExtra("app").orEmpty(), intent.getIntExtra("wait", 10), say) }
             // recall: for --ei wait N seconds, says for each new page whether the screen memory would keep it, and how long the reading took. Keeps nothing, and names no app and no text.
             "recall" -> start { say -> recall(ctx, intent.getIntExtra("wait", 60), say) }
+            // call: after --ei wait N seconds, shows the card of a phone call with made-up facts for --ei time N seconds. With --es number it looks that one up, and logs only what kinds of facts there are.
+            "call" -> start { say ->
+                delay(intent.getIntExtra("wait", 0) * 1_000L)
+                val number = intent.getStringExtra("number")
+                val found = if (number == null) CallCard.SAMPLE else withContext(Dispatchers.IO) { Caller.look(ctx, number) }
+                say(found?.facts?.joinToString { it.kind.name } ?: "Nothing to show")
+                if (found != null) withContext(Dispatchers.Main) { CallCard.show(ctx, found, number == null); delay(intent.getIntExtra("time", 20) * 1_000L); CallCard.close() }
+            }
             "models" -> start { say -> say(Agy.run(ctx, 60, "models").run { "$out $err" }) }
             "speech" -> start { speech(ctx, it) }
             // voice: makes --es text "..." into sound, sentence by sentence, and saves it as test/voice.wav. Plays nothing.

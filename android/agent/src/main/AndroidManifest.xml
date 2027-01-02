@@ -17,6 +17,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Searching the user's own screenshots, when they allow it. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <!-- The card during phone calls, when the user turns it on: who calls, and the calls before. Never the sound. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <!-- Suggestions inside another app's text field, when the user turns them on. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Declared so that "Select photos" doesn't look like all of them. Then the screenshots that aren't selected would count as deleted. -->
@@ -83,6 +86,10 @@
         <service android:name=".task.watch.WatchService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Watches an app for a change the user asked about, with a Stop button" />
         </service>
+        <!-- Only Android can send this. Without the permissions above it says nothing. -->
+        <receiver android:name=".call.CallReceiver" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.PHONE_STATE" /></intent-filter>
+        </receiver>
         <receiver android:name=".recall.RecallStart" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

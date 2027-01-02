@@ -66,10 +66,10 @@ class Floating(ctx: Context, private val outside: (() -> Unit)? = null, content:
         registry.currentState = Lifecycle.State.RESUMED
     }
 
-    /** Shows it, or moves it. [x] and [y] count from the edges that [gravity] names. */
-    fun put(gravity: Int, x: Int, y: Int, width: Int = LayoutParams.WRAP_CONTENT, height: Int = LayoutParams.WRAP_CONTENT) {
+    /** Shows it, or moves it. [x] and [y] count from the edges that [gravity] names. [locked]: also over a call screen that stands before the lock. [secure]: not in screenshots, recordings and shared screens. */
+    fun put(gravity: Int, x: Int, y: Int, width: Int = LayoutParams.WRAP_CONTENT, height: Int = LayoutParams.WRAP_CONTENT, locked: Boolean = false, secure: Boolean = false) {
         val p = LayoutParams(width, height, x, y, LayoutParams.TYPE_APPLICATION_OVERLAY,
-            LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_LAYOUT_IN_SCREEN or LayoutParams.FLAG_LAYOUT_NO_LIMITS or if (outside != null) LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else 0,
+            LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_LAYOUT_IN_SCREEN or LayoutParams.FLAG_LAYOUT_NO_LIMITS or (if (outside != null) LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else 0) or (if (locked) @Suppress("DEPRECATION") LayoutParams.FLAG_SHOW_WHEN_LOCKED else 0) or (if (secure) LayoutParams.FLAG_SECURE else 0),
             PixelFormat.TRANSLUCENT)
         p.gravity = gravity
         // The place is counted from the edges of the screen, as the fields are.
