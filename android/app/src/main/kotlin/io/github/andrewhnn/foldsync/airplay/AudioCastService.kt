@@ -63,6 +63,8 @@ class AudioCastService : Service() {
         }, "foldsync-cast")
     }.asCoroutineDispatcher()
     private var job: Job? = null
+    @Volatile private var ended = false
+    private var onWifi = false
     private var postAgain: Job? = null
     private var projection: MediaProjection? = null
     private var session: Closeable? = null
@@ -106,6 +108,7 @@ class AudioCastService : Service() {
         val mode = intent.getStringExtra(MODE) ?: MODE_AUDIO
         val video = mode != MODE_AUDIO
         val audio = mode != MODE_VIDEO
+        ended = false
         CastStatus.message.value = null
         CastStatus.mode.value = mode
         CastStatus.connecting.value = receiver.name
@@ -129,10 +132,14 @@ class AudioCastService : Service() {
             val cm = getSystemService(android.net.ConnectivityManager::class.java)
             val wifi = WifiNetworkResolver.find(this@AudioCastService).network
             try {
-                if (wifi != null) cm.bindProcessToNetwork(wifi)
+                if (wifi != null) {
+                    cm.bindProcessToNetwork(wifi)
+                    onWifi = true
+                }
                 projection = getSystemService(MediaProjectionManager::class.java)
                     .getMediaProjection(intent.getIntExtra(RESULT_CODE, 0), grant)
                 val capture = checkNotNull(projection) { "Projection grant expired" }
+                capture.registerCallback(projectionStopped, android.os.Handler(mainLooper))
                 val shell = if (audio) ShellOutputAudio.start(SAMPLE_RATE) else null
                 shellAudio = shell != null
                 shellCapture = shell
@@ -151,29 +158,12 @@ class AudioCastService : Service() {
                     playRaop(target, pcm)
                 }
             } catch (_: CancellationException) {
-                // Stop or receiver disconnect; cleanup runs below.
+                // It was ended, see end().
             } catch (e: Exception) {
-                Log.e(TAG, "Audio cast failed: ${target.name}", e)
-                CastStatus.message.value = e.message ?: "AirPlay connection failed"
+                if (!ended) Log.e(TAG, "Audio cast failed: ${target.name}", e)
+                end("failed", e.message ?: "AirPlay connection failed")
             } finally {
-                audioJob?.cancel()
-                releaseRemoteVolume()
-                runCatching { audioEncoder?.close() }
-                runCatching { source?.close() }
-                runCatching { session?.close() }
-                runCatching { projection?.stop() }
-                releaseLocks()
-                if (shellAudio) ShellOutputAudio.release()
-                shellAudio = false
-                shellCapture = null
-                cm.bindProcessToNetwork(null)
-                source = null
-                audioEncoder = null
-                audioJob = null
-                session = null
-                projection = null
-                setCastingReceiver(null)
-                stopSelf()
+                end("nothing left to send")
             }
         }
         return START_NOT_STICKY
@@ -184,8 +174,7 @@ class AudioCastService : Service() {
         session = airplay
         airplay.onConnectionLost = { error ->
             Log.w(TAG, "Receiver dropped the AirPlay 2 session: ${target.name}", error)
-            CastStatus.message.value = error.message ?: "Receiver disconnected"
-            job?.cancel()
+            end("receiver left", error.message ?: "Receiver disconnected")
         }
         val stream = airplay.connect { CastStatus.requestPin(target.name) }
         val pcm = AudioPcmSource(input, chunkBytes = AirPlay2AudioStream.FRAME_BYTES)
@@ -200,8 +189,7 @@ class AudioCastService : Service() {
         session = mirror
         mirror.onConnectionLost = { error ->
             Log.w(TAG, "Receiver dropped the audio session: ${target.name}", error)
-            CastStatus.message.value = error.message ?: "Receiver disconnected"
-            job?.cancel()
+            end("receiver left", error.message ?: "Receiver disconnected")
         }
         mirror.connect(
             1920, 1080, 30,
@@ -255,8 +243,7 @@ class AudioCastService : Service() {
         val mirror = MirrorSession(target, credentials, android.os.Build.MODEL)
         session = mirror
         mirror.onConnectionLost = { error ->
-            CastStatus.message.value = error.message ?: "Receiver disconnected"
-            job?.cancel()
+            end("receiver left", error.message ?: "Receiver disconnected")
         }
         val stream = checkNotNull(mirror.connect(
             width = format.width,
@@ -354,7 +341,7 @@ class AudioCastService : Service() {
     private fun startReceiverSlider(name: String, setVolume: suspend (Double) -> Boolean) {
         val startStep = receiverStartVolume?.let(ReceiverSlider::stepFor) ?: (ReceiverSlider.STEPS / 2)
         Log.i(TAG, "Receiver slider starts at $startStep/${ReceiverSlider.STEPS}, receiver said $receiverStartVolume")
-        val slider = ReceiverSlider(this, name, startStep)
+        val slider = ReceiverSlider(this, name, startStep) { end("stopped by its media session") }
         receiverSlider = slider
         CastStatus.slider.value = slider
         volumeJob = scope.launch {
@@ -423,8 +410,10 @@ class AudioCastService : Service() {
             shellCapture?.let { ShellOutputAudio.setAppVolume(it, it.appUid, saved) }
         }
         savedAppVolume = null
-        CastStatus.slider.value = null
-        receiverSlider?.close()
+        receiverSlider?.let { slider ->
+            CastStatus.slider.compareAndSet(slider, null)
+            slider.close()
+        }
         receiverSlider = null
         unmuteFold()
     }
@@ -519,23 +508,70 @@ class AudioCastService : Service() {
         Log.i(TAG, "Cast starting; process cgroups: $groups")
     }
 
-    private fun setCastingReceiver(name: String?) {
+    private fun setCastingReceiver(name: String) = synchronized(this) {
+        if (ended) return
         CastStatus.receiver.value = name
         CastStatus.connecting.value = null
-        if (name == null) CastStatus.mode.value = null
         AirPlayTileService.refresh(this)
     }
 
+    /**
+     * Every way a cast ends comes here: Stop in Bridge, its tile or its notification, Android's own stop, the receiver
+     * leaving, the end of the sound and errors. Ends all of it: Android's capture, the session with the receiver, and
+     * what Bridge shows. Any thread, and more than once, because the cast's own thread may have set something up meanwhile.
+     */
+    private fun end(reason: String, message: String? = null) {
+        synchronized(this) {
+            if (!ended) {
+                ended = true
+                Log.i(TAG, "Cast ended: $reason")
+                message?.let { CastStatus.message.value = it }
+                CastStatus.receiver.value = null
+                CastStatus.connecting.value = null
+                CastStatus.mode.value = null
+                AirPlayTileService.refresh(this)
+            }
+            job?.cancel()
+            audioJob?.cancel()
+            audioJob = null
+            postAgain?.cancel()
+            // First what the user sees. Android shows a cast for as long as the projection lives.
+            projection?.let { p ->
+                runCatching { p.unregisterCallback(projectionStopped) }
+                runCatching { p.stop() }
+            }
+            projection = null
+            releaseRemoteVolume()
+            runCatching { audioEncoder?.close() }
+            audioEncoder = null
+            runCatching { source?.close() }
+            source = null
+            shellCapture?.let(ShellOutputAudio::stop)
+            shellAudio = false
+            shellCapture = null
+            releaseLocks()
+            // Only once: when this cast's thread gets here late, another cast may have begun.
+            if (onWifi) getSystemService(android.net.ConnectivityManager::class.java).bindProcessToNetwork(null)
+            onWifi = false
+            // Says goodbye over the network, which Android refuses on the main thread and a receiver that is gone holds up.
+            session?.let { s -> Thread({ runCatching { s.close() } }, "foldsync-cast-goodbye").start() }
+            session = null
+        }
+        stopSelf()
+    }
+
+    /** Android ended the capture: the user stopped it in the status bar or the shade, or the phone was locked. */
+    private val projectionStopped = object : MediaProjection.Callback() {
+        override fun onStop() {
+            // Sound from the shell doesn't need the projection, so it plays on while the phone is locked.
+            val locked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+            if (locked && shellAudio && CastStatus.mode.value == MODE_AUDIO) Log.i(TAG, "Projection ended by the lock screen, sound goes on")
+            else end("stopped by Android")
+        }
+    }
+
     override fun onDestroy() {
-        setCastingReceiver(null)
-        job?.cancel()
-        audioJob?.cancel()
-        releaseRemoteVolume()
-        runCatching { audioEncoder?.close() }
-        runCatching { source?.close() }
-        runCatching { session?.close() }
-        runCatching { projection?.stop() }
-        releaseLocks()
+        end("stopped")
         scope.cancel()
         castDispatcher.close()
         super.onDestroy()
@@ -561,11 +597,7 @@ class AudioCastService : Service() {
         private const val WAKE_LOCK_MAX_MS = 6 * 60 * 60 * 1000L
 
         fun stop(context: android.content.Context) {
-            context.stopService(Intent(context, AudioCastService::class.java))
-            CastStatus.receiver.value = null
-            CastStatus.connecting.value = null
-            CastStatus.mode.value = null
-            AirPlayTileService.refresh(context)
+            context.stopService(Intent(context, AudioCastService::class.java)) // and that comes to end()
         }
     }
 }
