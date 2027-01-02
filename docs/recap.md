@@ -2,28 +2,28 @@
 
 An Android take on Apple's Siri Recap (Audio Intelligence, watchOS 27.3): the watch listens during a
 conversation, and you get a short summary with no speaker names. Apple sends encrypted audio to the iPhone
-to transcribe and writes the summary in Private Cloud Compute. Here the Fold transcribes on the phone and
-only the text goes to Claude.
+and writes the summary in Private Cloud Compute. Here the audio stays on the Fold: there is no transcript.
+Gemma 4 E4B listens to the audio itself and writes the recap, and nothing leaves the phone.
 
 ## Pipeline
 
 ```
-Galaxy Watch8 (Wear OS 7)          Galaxy Z Fold (FoldSync app)                  Claude API
-RecordService (mic FGS)  --chunks->  RecapListenerService  -> OpusDecoder
-60 s Ogg/Opus, 16 kHz,     Data       (filesDir/recap-audio)    -> Transcriber          --text-->  claude-opus-5-5
-16 kbit/s (~120 KB/min)    Layer      deletes audio after        (on-device SpeechRecognizer,     (effort low,
-deleted after send         channel    transcription              EXTRA_AUDIO_SOURCE)              server fallback)
-                                      Recap app       <-  RecapStore (filesDir/recaps/*.json)  <-  summary
+Galaxy Watch8 (Wear OS 7)          Galaxy Z Fold (Recap app)                             Agent app (same phone)
+RecordService (mic FGS)  --chunks->  RecapListenerService -> pending recap + audio
+60 s Ogg/Opus, 16 kHz,     Data       (filesDir/recap-audio)
+16 kbit/s (~120 KB/min)    Layer      SummaryJob: charging + idle + battery not low
+deleted after send         channel      -> ProcessingService -> Clips (30 s WAV) --AIDL-->  ModelService (Gemma 4 E4B)
+                                      RecapStore (filesDir/recaps/*.json)  <------ summary text
 ```
 
 - **Where the code lives:** in this repo, as its own app pair, separate from FoldSync (Dec 17, user's
   preference). `android/wear` is the watch app and `android/recap` the phone app "Recap" (recordings,
-  transcripts, summaries, settings). The Wearable Data Layer only pairs apps with the **same applicationId
+  summaries, settings). The Wearable Data Layer only pairs apps with the **same applicationId
   and signing key**, so both are `io.github.andrewhnn.recap`, signed with the shared debug key.
 - **Paths:** `/recap/audio/<session>/<index>` is one channel per chunk. `/recap/end/<session>` is a message
   whose payload is the chunk count. The phone declares the `foldsync_recap` capability in `res/values/wear.xml`.
 - **Retention:** watch audio is deleted as soon as it is sent. On the phone the recording (Ogg/Opus
-  chunks), transcript and summary stay in the Recap app's private storage, playable in the app, until you
+  chunks) and summary stay in the Recap app's private storage, playable in the app, until you
   delete the recap there.
 
 ## Wear OS 7 constraints
@@ -68,23 +68,21 @@ Shizuku setup on the watch: install it, then start it over adb with
 Recap in its prompt. It has to be started again after each watch reboot. **Turn wireless debugging off
 afterwards:** left on, it keeps Wi-Fi and adbd awake and drained the watch overnight.
 
-## Transcription on the Fold
+## Summaries (audio in, no transcript)
 
-The prototype uses Android's on-device `SpeechRecognizer` (`createOnDeviceSpeechRecognizer`) and feeds it
-the decoded audio through `EXTRA_AUDIO_SOURCE` as one segmented session. Nothing is bundled, but:
+When the watch ends a session, Recap saves a **pending** recap with its audio. The summary is written later:
 
-- FoldSync needs `RECORD_AUDIO` granted, because the recogniser checks the caller. The Recaps screen asks
-  for it, or run `adb shell pm grant io.github.andrewhnn.foldsync android.permission.RECORD_AUDIO`.
-- The language pack must be downloaded on the phone. The language comes from the Recaps screen and
-  defaults to the phone's locale. Set `vi-VN` for Vietnamese conversations.
-- If the Fold's recogniser rejects file input or does poorly in noise, swap in whisper.cpp (JNI, `small`
-  or `base` model, ~150–500 MB) behind the same `Transcriber.transcribe(chunks, language)` signature.
-
-## Summary
-
-`Summariser` sends the transcript only, with a system prompt asking for a title, 3–6 bullet points, and
-to-dos with no speaker attribution, in the transcript's language. The model is `claude-opus-5-5` at effort
-`low`, with server-side refusal fallback. The API key is typed into the Recaps screen and stored in app-private prefs.
+- **Automatically** by `SummaryJob` (JobScheduler: charging, device idle, battery not low, persisted over reboots).
+  It starts `ProcessingService`, which summarises pending recaps oldest first and stops if the phone is unplugged.
+- **On demand** with "Summarise now" (the list banner or the recap's page). That ignores the charge state.
+- The model is **Gemma 4 E4B in the Agent app**, reached through the bound `ModelService`
+  (`io.github.andrewhnn.agent.MODEL`, signature permission `...agent.permission.USE_MODELS`, AIDL in `:model-api`). Recap holds no
+  model, so the phone stores it once. Without Agent and its model the recap stays pending with a message saying what to do.
+- `Clips` decodes the Ogg chunks to 30 s, 16 kHz mono WAV clips. `Summary` sends up to 6 clips (3 minutes, ~26 audio
+  tokens per second) per request. A longer recording is summarised in parts and the parts' notes merged with a text request.
+- The prompt asks for a one-line title, 3–6 bullets and to-dos, in the language mostly spoken, and to write only what
+  can be heard. In tests E4B was usable on code-switched Vietnamese/English and E2B invented recaps, so E2B isn't used.
+- Why deferred: E4B needs about 4.5 GB and closed dozens of background apps on the Fold, so it runs while charging.
 
 ## Not in the prototype (next steps)
 
@@ -92,21 +90,18 @@ to-dos with no speaker attribution, in the transcript's language. The model is `
 - Live Rewind (the last 15 s): a rolling in-memory ring buffer in the same FGS, sent on demand. It needs
   the FGS running, so it costs the same battery as a recap session.
 - Mirroring recaps to the Mac over FoldSync (a new `recap` message) and a 7-day auto-delete with "keep".
-- Resuming a recap the Fold didn't finish if the FoldSync process was killed mid-transcription.
+- A "reject if it isn't a conversation with the wearer" gate: E4B applied it too strictly to a two-person skit.
 
-## On-device models (Dec 17)
+## On-device models
 
-- Gemini Nano through ML Kit isn't offered on the Fold6 (AICore says feature 636 not found). ML Kit speech basic mode works.
-- Gemma 4 E2B (`gemma-4-E2B-it.litertlm`, 2.58 GB, Apache-2.0, from litert-community on Hugging Face) runs through LiteRT-LM on the CPU.
-  It listens to the audio itself (30 s WAV segments decoded from the watch's Ogg chunks), writes the transcript, then the recap.
-  It is downloaded from the Recaps screen with the system download manager. Order: Gemma if downloaded, else ML Kit speech
-  (or the platform recogniser) plus Nano or Claude.
+- Gemini Nano through ML Kit isn't offered on the Fold6 (AICore says feature 636 not found), and ML Kit speech and the Claude API
+  summary were removed with the transcript. Whisper on CPU and NPU was tried and failed on code-switched speech.
+- Gemma 4 E4B (`gemma-4-E4B-it.litertlm`, 3.5 GB) through LiteRT-LM in the Agent app. Its default context is 4096 tokens, so Agent
+  must raise it; 16k tokens ran the Fold out of memory.
 
-## Background processing (Dec 17)
+## Background processing
 
-- The watch usually ends a session while the Fold is in a pocket, so processing runs in `ProcessingService`
-  (foreground service, type mediaProcessing). Android only lets the Data Layer listener start it in the background
-  because Recap asks to be exempt from battery optimisation.
-- AICore refuses Gemini Nano inference for apps that aren't in the foreground (`BACKGROUND_USE_BLOCKED`, error 30).
-  So the summary order is Nano, then Gemma 4 (LiteRT-LM has no such rule), then Claude. Transcripts: Gemma, then ML Kit speech.
-- Test hook: `adb shell am broadcast -n io.github.andrewhnn.recap/.DebugReceiver -a io.github.andrewhnn.recap.PROCESS --es session <id>`.
+- Summaries run in `ProcessingService` (foreground service, type mediaProcessing), started by `SummaryJob` or "Summarise now".
+  Android allows that in the background because Recap asks to be exempt from battery optimisation.
+- Test hook: `adb shell am broadcast -n io.github.andrewhnn.recap/.DebugReceiver -a io.github.andrewhnn.recap.PROCESS --es session <id>`
+  summarises that saved recording now.

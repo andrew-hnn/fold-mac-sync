@@ -14,9 +14,9 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Foreground service (type mediaProcessing) that keeps the process alive while a recap is transcribed and
- * summarised, so it finishes with the screen off. Started from the Data Layer listener when the watch ends a
- * session, which Android allows because Recap is exempt from battery optimisation (see [Background]).
+ * Foreground service (type mediaProcessing) that keeps the process alive while pending recaps are summarised, so
+ * it finishes with the screen off. Started by [SummaryJob] when the phone charges, or by "Summarise now", which
+ * Android allows because Recap is exempt from battery optimisation (see [Background]).
  */
 class ProcessingService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -29,15 +29,15 @@ class ProcessingService : Service() {
         nm.createNotificationChannel(NotificationChannel("processing", "Summarising", NotificationManager.IMPORTANCE_LOW))
         startForeground(1, Notification.Builder(this, "processing")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Summarising your recap…")
+            .setContentTitle("Summarising your recaps…")
             .setOngoing(true)
             .build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
-        val session = intent?.getStringExtra("session") ?: return stop()
-        val chunks = intent.getIntExtra("chunks", 0)
-        Log.i(TAG, "processing $session (foreground=${Background.inForeground()})")
+        val ids = intent?.getStringArrayListExtra(EXTRA_IDS).orEmpty().toSet()
+        val force = intent?.getBooleanExtra(EXTRA_FORCE, false) ?: false
+        Log.i(TAG, "summarising ${if (ids.isEmpty()) "all pending" else ids} (force=$force)")
         jobs.incrementAndGet()
         scope.launch {
-            try { RecapProcessor.run(this@ProcessingService, session, chunks).join() }
+            try { RecapProcessor.run(this@ProcessingService, ids, force).join() }
             finally { if (jobs.decrementAndGet() == 0) stop() }
         }
         return START_NOT_STICKY
@@ -52,5 +52,9 @@ class ProcessingService : Service() {
     /** mediaProcessing services get 6 hours; a recap never needs that long. */
     override fun onTimeout(startId: Int, fgsType: Int) { Log.w(TAG, "timed out"); stop() }
 
-    companion object { private const val TAG = "RecapProcessing" }
+    companion object {
+        private const val TAG = "RecapProcessing"
+        const val EXTRA_IDS = "ids"
+        const val EXTRA_FORCE = "force"
+    }
 }

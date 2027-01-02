@@ -31,3 +31,5 @@ include(":wear", ":recap")
 include(":agent", ":model-api")
 // FoldSync on the Galaxy Watch: unlocking the Mac (docs/watch-unlock.md). Recap's watch app is :wear.
 include(":watch")
+// Shared AIDL for the Agent-hosted model service (Recap summarises through it).
+include(":model-api")
