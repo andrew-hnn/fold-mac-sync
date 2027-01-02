@@ -142,7 +142,7 @@ fun InfoRow(icon: ImageVector?, title: String, text: String? = null, tone: Tone?
 /** The whole row is the switch. */
 @Composable
 fun SwitchRow(icon: ImageVector?, title: String, text: String? = null, on: Boolean, enabled: Boolean = true, tone: Tone? = null, onChange: (Boolean) -> Unit) = RowBody(
-    icon, title, text, Modifier.toggleable(on, enabled, Role.Switch, onChange), tone, enabled,
+    icon, title, text, Modifier.toggleable(value = on, enabled = enabled, role = Role.Switch, onValueChange = onChange), tone, enabled,
 ) {
     Switch(
         on, null, enabled = enabled,

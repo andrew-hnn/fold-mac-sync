@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -251,13 +252,13 @@ private fun Note(text: String) = Text(
 )
 
 @Composable
-private fun Main(icon: ImageVector, text: String, onClick: () -> Unit) = Button(onClick, Modifier.padding(top = 8.dp).heightIn(min = 56.dp)) {
+private fun Main(icon: ImageVector, text: String, onClick: () -> Unit) = Button(onClick, ButtonDefaults.shapes(), Modifier.padding(top = 8.dp).heightIn(min = 56.dp)) {
     Icon(icon, null, Modifier.padding(end = 8.dp).size(20.dp))
     Text(text, style = MaterialTheme.typography.titleMedium)
 }
 
 @Composable
-private fun Other(text: String, onClick: () -> Unit) = FilledTonalButton(onClick, Modifier.padding(top = 8.dp).heightIn(min = 48.dp)) { Text(text) }
+private fun Other(text: String, onClick: () -> Unit) = FilledTonalButton(onClick, ButtonDefaults.shapes(), Modifier.padding(top = 8.dp).heightIn(min = 48.dp)) { Text(text) }
 
 /** One of a few. The chosen one is round, the others fill up the rest of the bar. */
 @Composable

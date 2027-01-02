@@ -5,4 +5,4 @@ dependencies {
 }
 kotlin { jvmToolchain(21) }
 application { mainClass.set("PreviewKt") }
-sourceSets.main { kotlin.srcDir("src"); kotlin.srcDir("../android/app/src/main/kotlin"); kotlin.include("Preview.kt","**/foldsync/ui/*.kt","**/pods/Aap.kt"); kotlin.exclude("**/MainActivity.kt") }
+sourceSets.main { kotlin.srcDir("src"); kotlin.srcDir("../android/app/src/main/kotlin"); kotlin.include("Preview.kt","**/foldsync/ui/*.kt","**/pods/Aap.kt"); kotlin.exclude("**/MainActivity.kt","**/PodsCard.kt") }
