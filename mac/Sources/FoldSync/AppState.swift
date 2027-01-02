@@ -51,6 +51,7 @@ final class AppState: ObservableObject {
         static let handsFreeAddress = "handsFreeAddress"
         static let handoffInDock = "handoffInDock"
         static let handoffToFold = "handoffToFold"
+        static let macLive = "macLiveOnFold"
         static let filesOnFold = "filesOnFold"
     }
 
@@ -63,6 +64,7 @@ final class AppState: ObservableObject {
             defaults.set(paused, forKey: Keys.paused)
             if paused { transfers.pauseClipboard() }
             macHandoff.enabled = handoffToFold && !paused
+            macLive.enabled = macLiveOnFold && !paused
         }
     }
     /// v2: show the Fold's notifications on the Mac. When off, incoming `notif` is ignored.
@@ -83,6 +85,13 @@ final class AppState: ObservableObject {
         didSet {
             defaults.set(handoffToFold, forKey: Keys.handoffToFold)
             macHandoff.enabled = handoffToFold && !paused
+        }
+    }
+    /// The Mac's Live Activities as the Fold's live notifications.
+    @Published var macLiveOnFold = true {
+        didSet {
+            defaults.set(macLiveOnFold, forKey: Keys.macLive)
+            macLive.enabled = macLiveOnFold && !paused
         }
     }
     /// The Mac's files in Android's Files app. Off at first.
@@ -190,6 +199,7 @@ final class AppState: ObservableObject {
     private let handsFree = HandsFree()
     private let dockHandoff = DockHandoff()
     private let macHandoff = MacHandoffSource()
+    private let macLive = MacLiveSource()
     private let pairWindow: PairWindowController
     private let settingsWindow = SettingsWindowController()
     /// Screen sharing (v3): Fold as a display, or the Fold mirrored in a window.
@@ -224,7 +234,7 @@ final class AppState: ObservableObject {
         defaults.register(defaults: [Keys.hearCallsOnMac: true])
         hearCallsOnMac = defaults.bool(forKey: Keys.hearCallsOnMac)
         useMacMicInCalls = defaults.bool(forKey: Keys.useMacMicInCalls)
-        defaults.register(defaults: [Keys.handoffInDock: true, Keys.handoffToFold: true])
+        defaults.register(defaults: [Keys.handoffInDock: true, Keys.handoffToFold: true, Keys.macLive: true])
         handoffInDock = defaults.bool(forKey: Keys.handoffInDock)
         dockHandoff.enabled = handoffInDock
         handoffToFold = defaults.bool(forKey: Keys.handoffToFold)
@@ -232,6 +242,12 @@ final class AppState: ObservableObject {
         macHandoff.send = { [weak self] type, body in
             guard let self else { return }
             self.send(Message(t: type, from: self.deviceId, body: body))
+        }
+        macLiveOnFold = defaults.bool(forKey: Keys.macLive)
+        macLive.enabled = macLiveOnFold && !paused
+        macLive.send = { [weak self] body in
+            guard let self else { return }
+            self.send(Message(t: MacLiveTracker.messageType, from: self.deviceId, body: body))
         }
         if defaults.string(forKey: Keys.notifCountDay) == Self.dayString() {
             notifsToday = defaults.integer(forKey: Keys.notifCount)
@@ -243,6 +259,7 @@ final class AppState: ObservableObject {
                 self?.transfers.setSupported(false)
                 self?.dockHandoff.linkDown()
                 self?.macHandoff.connected = false
+                self?.macLive.connected = false
             }
             self?.live.linkChanged(up: s == .connected)
         }
@@ -882,6 +899,7 @@ final class AppState: ObservableObject {
         screen.peerName = name
         control.peerName = name
         macHandoff.connected = msg.body["macHandoff"] == .bool(true)
+        macLive.connected = msg.body[MacLiveTracker.capability] == .bool(true)
         files.tell()
         pairURI = nil
         appLog.info("hello from \(name, privacy: .public)")

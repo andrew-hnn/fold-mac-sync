@@ -31,6 +31,7 @@ object QuietNotices {
         PODS(FoldSyncApp.CHANNEL_PODS, "AirPods", "Noise control, while they are connected", true),
         CAST(FoldSyncApp.CHANNEL_CAST, "AirPlay", "What is cast, with Stop", true),
         HANDOFF(MacHandoffInbox.CHANNEL, "Continue from Mac", "When the Mac has something open", false),
+        LIVE(MacLive.CHANNEL, "Mac Live Activities", "The Mac's timers and the like, while they run", false),
     }
 
     /**

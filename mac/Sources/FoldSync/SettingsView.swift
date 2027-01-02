@@ -325,10 +325,11 @@ private struct HandoffSettings: View {
             Section {
                 Toggle("Show Fold apps in the Dock", isOn: $state.handoffInDock)
                 Toggle("Offer Mac apps on the Fold", isOn: $state.handoffToFold)
+                Toggle("Show this Mac's Live Activities on the Fold", isOn: $state.macLiveOnFold)
             } header: {
                 Text("Handoff")
             } footer: {
-                Text("“Show Fold apps in the Dock”: while an app is open on the Fold, its icon appears in the Dock; click it to continue on the Mac. “Offer Mac apps on the Fold”: continue from Mac opens supported apps and browser pages (browser pages use Bridge's Accessibility permission).")
+                Text("“Show Fold apps in the Dock”: while an app is open on the Fold, its icon appears in the Dock; click it to continue on the Mac. “Offer Mac apps on the Fold”: continue from Mac opens supported apps and browser pages (browser pages use Bridge's Accessibility permission). Live Activities, such as a timer in the menu bar, use it too.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

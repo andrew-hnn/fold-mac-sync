@@ -60,6 +60,7 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 | `handoff_open` | mac->fold (v6) | `{"pkg":"..."}` |
 | `handoff_target` | fold->mac (v6) | `{"pkg":"...","live":bool,"link":"..."?,"url":"..."?,"place":"..."?,"media":{"title":"...","artist":"..."?}?,"web":["domain",...]?}` |
 | `mac_handoff` | mac->fold | `{"offerId":"<uuid>","app":"...","browser":true?,"pkg":"..."?}` or `{}` to clear |
+| `mac_live` | mac->fold | `{"key":"...","app":"...","text":"..."?,"left":s?,"passed":s?,"stopped":s?}` or `{"key":"...","end":true}` |
 | `mac_handoff_open` | fold->mac | `{"offerId":"<uuid>","requestId":"<uuid>"}` |
 | `mac_handoff_target` | mac->fold | `{"requestId":"<uuid>","url":"..."?,"pkg":"..."?}`; absence of both means unavailable |
 
@@ -88,6 +89,15 @@ used. The shell service opens it itself (`am start`) and answers Android that th
 what it is handed with a default configuration, which resets the phone's text size, and crashes on answers it doesn't expect.
 Turning it off removes the companion device and puts Android's Handoff setting back.
 
+
+### The Mac's Live Activities
+
+A Fold that shows them includes `"macLive":true` in `hello`. macOS has no API for other apps' Live Activities, so the Mac
+reads the ones in its menu bar through Accessibility every 2 s while such a Fold is connected, and sends `mac_live` when
+there is something new: the app's name, the texts, and at most one clock in seconds. `left` runs down and `passed` up by
+itself on the Fold, `stopped` stands still. They are sent again only when the clock is more than 2.5 s off. Texts that
+keep changing are sent every 5 s at most. The Fold shows each as an ongoing notification that asks to be a Live Update,
+and drops them all when the link ends.
 
 ### Notifications (v2)
 - `notif`: Fold -> Mac when a notification is posted or updated. `key` is the StatusBarNotification key and
