@@ -100,6 +100,10 @@ data class Config(
     val pointers: List<String> = emptyList(),
     val pointer: Int = 0,
     val canPin: Boolean = false,
+    /** The Mac's page in the taskbar. Null when this Android has no Handoff of its own. */
+    val taskbar: Boolean? = null,
+    /** The taskbar can be switched: Shizuku runs and Bridge may use it. */
+    val canTaskbar: Boolean = false,
     val tiles: Boolean = true,
 ) {
     data class Shizuku(val text: String = "", val tone: Tone = Tone.OFF, val on: Boolean = false, val canSwitch: Boolean = false, val ask: Boolean = false)
@@ -143,5 +147,6 @@ interface BridgeActions {
     fun airPlayTile()
     fun displayTile()
     fun pinHandoff()
+    fun taskbar(on: Boolean)
     fun copyKey()
 }

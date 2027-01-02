@@ -3,6 +3,7 @@ package io.github.andrewhnn.foldsync.shizuku;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import io.github.andrewhnn.foldsync.shizuku.IClipCallback;
+import io.github.andrewhnn.foldsync.shizuku.IContinuityCallback;
 
 /**
  * Clipboard listener and instant hotspot, running as shell (uid 2000) in a Shizuku UserService process.
@@ -116,4 +117,19 @@ interface IClipService {
 
     /** Sets Samsung's per-app volume for [uid] (0..100). Returns "ok <now>" or "error <reason>". */
     String setAppVolume(int uid, int volume) = 19;
+
+    /**
+     * Android's own Handoff (Android 17): shows the Mac's page [task] as [pkg] at the end of the taskbar. Sets Handoff and a
+     * companion device up the first time. Returns at once; does nothing while that page is there already.
+     */
+    void continuityOffer(int userId, int task, String pkg, IContinuityCallback callback) = 20;
+
+    /** The page for a request; null when the Mac didn't give one. */
+    void continuityAnswer(int task, String url) = 21;
+
+    /** Takes the Mac's page out of the taskbar. */
+    void continuityClear() = 22;
+
+    /** Undoes what continuityOffer set up. Blocks. Returns "ok" or "error <reason>". Safe to repeat. */
+    String continuityUndo(int userId) = 23;
 }

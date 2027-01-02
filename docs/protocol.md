@@ -77,6 +77,11 @@ URL or returns a companion app. The Fold accepts a target only for its outstandi
 opens it from the Continue activity. URLs must be HTTP(S) with a host and without URL credentials.
 For companion apps, the Fold tries the Android package first and uses the URL if it is unavailable.
 
+On Android 17 the Fold can also show a browser offer at the end of Android's own taskbar (Config, "Mac's page in
+the taskbar", off at first). This changes nothing between the two apps: the shell service registers a companion
+device, attaches a local socket pair as its link, offers the page there as the default browser, and a tap sends the
+same `mac_handoff_open`. Turning it off removes the companion device and puts Android's Handoff setting back.
+
 
 ### Notifications (v2)
 - `notif`: Fold -> Mac when a notification is posted or updated. `key` is the StatusBarNotification key and

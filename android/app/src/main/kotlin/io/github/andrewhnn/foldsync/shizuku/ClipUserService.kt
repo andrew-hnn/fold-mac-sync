@@ -193,6 +193,20 @@ class ClipUserService : IClipService.Stub() {
     override fun handoffRead(pkg: String?, screen: Boolean): Bundle =
         if (pkg.isNullOrBlank()) Bundle() else handoff.read(pkg, screen)
 
+    // ---- Android's own Handoff (ContinuityShell): the Mac's page in the taskbar ----
+
+    private val continuity = ContinuityShell()
+
+    override fun continuityOffer(userId: Int, task: Int, pkg: String?, callback: IContinuityCallback?) {
+        if (!pkg.isNullOrBlank() && callback != null) continuity.offer(userId, task, pkg, callback)
+    }
+
+    override fun continuityAnswer(task: Int, url: String?) = continuity.answer(task, url)
+
+    override fun continuityClear() = continuity.clear()
+
+    override fun continuityUndo(userId: Int): String = continuity.undo(userId)
+
     override fun removeHoverService(): String = HoverServiceCleanup.run()
 
     override fun start(cb: IClipCallback?, userId: Int): String = synchronized(lock) {

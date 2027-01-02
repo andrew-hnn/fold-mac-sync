@@ -32,6 +32,7 @@ import io.github.andrewhnn.foldsync.handoff.HandoffLogic
 import io.github.andrewhnn.foldsync.handoff.HandoffWatcher
 import io.github.andrewhnn.foldsync.handoff.MacHandoffInbox
 import io.github.andrewhnn.foldsync.handoff.MacHandoffMessages
+import io.github.andrewhnn.foldsync.handoff.TaskbarHandoff
 import io.github.andrewhnn.foldsync.hotspot.HotspotManager
 import io.github.andrewhnn.foldsync.hotspot.HotspotMessages
 import io.github.andrewhnn.foldsync.notif.NotifBridge
@@ -183,6 +184,9 @@ class SyncService : Service(), BleGattServer.Listener {
     /** Handoff (protocol v6): the app open on the Fold, for the Mac's Dock icon. */
     @Volatile private var handoff: HandoffWatcher? = null
 
+    /** The Mac's open page in Android's own taskbar. Ends with [scope]. */
+    private var taskbarHandoff: TaskbarHandoff? = null
+
     /** Incremented per Mac subscription (BLE thread); NotifListener re-sends app icons per generation. */
     @Volatile private var subscriptionGeneration = 0
 
@@ -326,6 +330,7 @@ class SyncService : Service(), BleGattServer.Listener {
                 }
                 .launchIn(scope)
         }
+        if (taskbarHandoff == null) taskbarHandoff = TaskbarHandoff(applicationContext, shizukuClipboard!!, scope).also { it.start() }
         // Re-checked on every start command so a `pm grant` takes effect on the next app open.
         if (callAudio == null) {
             callAudio = CallAudioLink(shizukuClipboard!!, store) { callMirror?.activeCallId }
