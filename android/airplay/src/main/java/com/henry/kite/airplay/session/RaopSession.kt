@@ -64,6 +64,9 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
     val audioCodec: RaopAudioCodec =
         if (receiver.supportsPcmAudio) RaopAudioCodec.PCM else RaopAudioCodec.ALAC
 
+    /** Called once when two feedback beats in a row fail: the receiver is gone. */
+    var onConnectionLost: ((Throwable) -> Unit)? = null
+
     /** Created once, reused across password retries so nothing leaks. */
     private var controlSocket: DatagramSocket? = null
 
@@ -258,17 +261,33 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
 
     /**
      * Keeps AirTunes v1 receivers from timing the session out — pyatv sends the
-     * same beat every 25 seconds once RECORD has gone out. A failure here is
-     * not fatal; the receiver decides when to give up.
+     * same beat every 25 seconds once RECORD has gone out. The audio goes out
+     * over UDP, so this is also the only sign that the receiver is gone.
+     * One that never answered a beat may just not know it: a timeout says
+     * nothing then, only a broken connection does.
      */
     private fun startFeedbackLoop() {
         feedbackJob?.cancel()
         feedbackJob = scope.launch {
+            var answered = false
+            var failures = 0
             while (isActive && client.isConnected) {
                 delay(FEEDBACK_INTERVAL_MS)
                 if (!isActive || !client.isConnected) break
-                runCatching { client.send(SetupRequests.feedback()) }
-                    .onFailure { Log.w(TAG, "RAOP feedback failed", it) }
+                try {
+                    client.send(SetupRequests.feedback())
+                    answered = true
+                    failures = 0
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "RAOP feedback failed", e)
+                    if (answered || e !is java.net.SocketTimeoutException) failures++
+                    if (failures >= 2) {
+                        onConnectionLost?.invoke(e)
+                        return@launch
+                    }
+                }
             }
         }
     }

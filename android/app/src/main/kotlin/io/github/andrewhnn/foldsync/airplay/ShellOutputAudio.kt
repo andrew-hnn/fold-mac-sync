@@ -9,6 +9,7 @@ import io.github.andrewhnn.foldsync.service.SyncService
 import io.github.andrewhnn.foldsync.shizuku.AppVolumeShell
 import io.github.andrewhnn.foldsync.shizuku.IClipService
 import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
@@ -31,7 +32,12 @@ internal object ShellOutputAudio {
         val shizuku = SyncService.shizuku ?: return null
         if (!ShizukuClipboard.usable()) return null
         shizuku.setHold(true, HOLD)
-        val svc: IClipService? = suspendCancellableCoroutine { cont -> shizuku.withService { cont.resume(it) } }
+        val svc: IClipService? = try {
+            suspendCancellableCoroutine { cont -> shizuku.withService { cont.resume(it) } }
+        } catch (e: CancellationException) {
+            release()
+            throw e
+        }
         if (svc == null) {
             release()
             return null
@@ -65,7 +71,13 @@ internal object ShellOutputAudio {
         return result.startsWith("ok")
     }
 
-    fun release() {
+    /** Ends the capture, also when nothing has read from it yet, and gives the sound back to the phone. */
+    fun stop(started: Started) {
+        runCatching { started.service.stopOutputAudio() }
+        release()
+    }
+
+    private fun release() {
         SyncService.shizuku?.setHold(false, HOLD)
     }
 

@@ -15,7 +15,7 @@ import java.io.Closeable
  * The receiver's volume as a slider of its own, without Samsung's per-app volume: a remote-playback media session
  * offers it to Android's volume panel and keys, and Bridge's sheet shows the same level ([CastStatus.slider]).
  */
-internal class ReceiverSlider(context: Context, name: String, startStep: Int) : Closeable {
+internal class ReceiverSlider(context: Context, name: String, startStep: Int, stopCast: () -> Unit) : Closeable {
     private val _level = MutableStateFlow(startStep.coerceIn(0, STEPS))
     /** 0..[STEPS]; 0 is muted. */
     val level: StateFlow<Int> = _level
@@ -28,11 +28,12 @@ internal class ReceiverSlider(context: Context, name: String, startStep: Int) : 
     private val session = MediaSession(context, "FoldSyncAirPlay").apply {
         // MediaSession drops volume changes from the system while it has no callback, and the panel's slider then
         // jumps back. The handler is explicit because the cast thread that builds this has no Looper.
-        setCallback(object : MediaSession.Callback() {}, Handler(Looper.getMainLooper()))
+        setCallback(object : MediaSession.Callback() { override fun onStop() = stopCast() }, Handler(Looper.getMainLooper()))
         setPlaybackToRemote(provider)
         setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, "AirPlay · $name").build())
         setPlaybackState(
             PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_STOP)
                 .setState(PlaybackState.STATE_PLAYING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
                 .build(),
         )

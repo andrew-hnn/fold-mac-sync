@@ -102,6 +102,10 @@ enum class Tone { GOOD, WAITING, OFF }
     val pointers: List<String> = emptyList(),
     val pointer: Int = 0,
     val canPin: Boolean = false,
+    /** The Mac's page in the taskbar. Null when this Android has no Handoff of its own. */
+    val taskbar: Boolean? = null,
+    /** Why it can't show there. */
+    val taskbarProblem: String? = null,
     val tiles: Boolean = true,
 ) {
     @Immutable data class Shizuku(val text: String = "", val tone: Tone = Tone.OFF, val on: Boolean = false, val canSwitch: Boolean = false, val ask: Boolean = false)
@@ -145,5 +149,6 @@ interface BridgeActions {
     fun airPlayTile()
     fun displayTile()
     fun pinHandoff()
+    fun taskbar(on: Boolean)
     fun copyKey()
 }

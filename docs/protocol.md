@@ -59,14 +59,14 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 | `handoff_icon` | fold->mac (v6) | `{"pkg":"...","hash":"<16 hex>","icon":"<base64 png>"}` |
 | `handoff_open` | mac->fold (v6) | `{"pkg":"..."}` |
 | `handoff_target` | fold->mac (v6) | `{"pkg":"...","live":bool,"link":"..."?,"url":"..."?,"place":"..."?,"media":{"title":"...","artist":"..."?}?,"web":["domain",...]?}` |
-| `mac_handoff` | mac->fold | `{"offerId":"<uuid>","app":"...","icon":"<base64 PNG, max negotiated in hello>"?}` or `{}` to clear |
+| `mac_handoff` | mac->fold | `{"offerId":"<uuid>","app":"...","icon":"<base64 PNG, max negotiated in hello>"?,"browser":true?}` or `{}` to clear |
 | `mac_handoff_open` | fold->mac | `{"offerId":"<uuid>","requestId":"<uuid>"}` |
 | `mac_handoff_target` | mac->fold | `{"requestId":"<uuid>","url":"..."?,"pkg":"..."?}`; absence of both means unavailable |
 
 ### Mac-to-Fold Handoff
 
 A Fold that supports this feature includes `"macHandoff":true` in `hello`. The offer contains
-the app display name, an opaque ID and an optional PNG app icon. Android can advertise
+the app display name, whether it is a browser, an opaque ID and an optional PNG app icon. Android can advertise
 `"macHandoffIconBytes":20480` to receive icons up to 128 pixels on a side. The previous default is
 3 KiB at 32 pixels. The Mac sizes the PNG to fit the transport and periodically resends it with the same offer.
 The Mac refreshes a live offer every
@@ -76,6 +76,11 @@ for the current offer. The Mac checks that the same app is still active before i
 URL or returns a companion app. The Fold accepts a target only for its outstanding request and
 opens it from the Continue activity. URLs must be HTTP(S) with a host and without URL credentials.
 For companion apps, the Fold tries the Android package first and uses the URL if it is unavailable.
+
+On Android 17 the Fold can also show a browser offer at the end of Android's own taskbar (Config, "Mac's page in
+the taskbar", off at first). This changes nothing between the two apps: the shell service registers a companion
+device, attaches a local socket pair as its link, offers the page there as the default browser, and a tap sends the
+same `mac_handoff_open`. Turning it off removes the companion device and puts Android's Handoff setting back.
 
 
 ### Notifications (v2)

@@ -48,6 +48,7 @@ import io.github.andrewhnn.foldsync.clip.ClipSendActivity
 import io.github.andrewhnn.foldsync.data.PairingStore
 import io.github.andrewhnn.foldsync.handoff.ContinueFromMacActivity
 import io.github.andrewhnn.foldsync.handoff.MacHandoffInbox
+import io.github.andrewhnn.foldsync.handoff.TaskbarHandoff
 import io.github.andrewhnn.foldsync.notif.NotifListener
 import io.github.andrewhnn.foldsync.notif.NotifPrefs
 import io.github.andrewhnn.foldsync.notif.QuietNotices
@@ -246,6 +247,13 @@ class MainActivity : ComponentActivity(), BridgeActions {
             pointers = listOf(R.string.uc_cursor_arrow, R.string.uc_cursor_dot, R.string.uc_cursor_ring).map(::getString),
             pointer = ControlCursor.style(this).ordinal,
             canPin = getSystemService(ShortcutManager::class.java).isRequestPinShortcutSupported, tiles = Build.VERSION.SDK_INT >= 33,
+            taskbar = if (Build.VERSION.SDK_INT >= 37) TaskbarHandoff.isEnabled(this) else null,
+            taskbarProblem = when {
+                !s.serviceRunning -> "Needs sync"
+                !ShizukuClipboard.usable() -> "Needs Shizuku"
+                TaskbarHandoff.browser(this) == null -> "Choose a default browser first"
+                else -> null
+            },
         )
     }
 
@@ -417,6 +425,8 @@ class MainActivity : ComponentActivity(), BridgeActions {
     }
 
     override fun pinHandoff() { if (!MacHandoffInbox.pinShortcut(this)) say(getString(R.string.mac_handoff_pin_unavailable)) }
+
+    override fun taskbar(on: Boolean) { TaskbarHandoff.setEnabled(this, on); again() }
 
     override fun copyKey() = getSystemService(ClipboardManager::class.java)
         .setPrimaryClip(ClipData.newPlainText("Bridge automation key", MacActions.automationKey(this)))

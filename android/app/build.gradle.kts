@@ -49,6 +49,8 @@ android {
         }
     }
 
+    // Android's Log does nothing in unit tests, instead of throwing.
+    testOptions { unitTests.isReturnDefaultValues = true }
     // Android's build plugin adds this check, meant for the Play Store, to every build that isn't debuggable.
     lint { checkReleaseBuilds = false }
 

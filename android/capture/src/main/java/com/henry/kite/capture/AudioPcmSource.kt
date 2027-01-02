@@ -8,6 +8,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
 import java.io.Closeable
 
 /**
@@ -50,7 +51,8 @@ class AudioPcmSource(
             )
             val buffer = ByteArray(chunkBytes)
             var offset = 0
-            while (isCapturing) {
+            // isActive, because a receiver that leaves only cancels the collector, which waits for this loop.
+            while (isCapturing && isActive) {
                 val read = pcm.read(buffer, offset, buffer.size - offset)
                 if (read < 0) break
                 offset += read

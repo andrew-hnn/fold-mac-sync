@@ -12,14 +12,14 @@ internal object MacHandoffMessages {
     const val OPEN = "mac_handoff_open"
     const val TARGET = "mac_handoff_target"
 
-    data class Offer(val id: UUID, val app: String, val icon: String?)
+    data class Offer(val id: UUID, val app: String, val icon: String?, val browser: Boolean = false)
     data class Target(val pkg: String?, val url: String?)
 
     fun offer(body: JSONObject): Offer? {
         val id = uuid(body.opt("offerId")) ?: return null
         val app = (body.opt("app") as? String)?.take(120)?.takeIf { it.isNotBlank() } ?: return null
         val icon = (body.opt("icon") as? String)?.takeIf { it.length in 1..ICON_MAX_BASE64 }
-        return Offer(id, app, icon)
+        return Offer(id, app, icon, body.optBoolean("browser"))
     }
 
     fun open(from: String, offer: Offer, request: UUID) =
