@@ -8,6 +8,7 @@ Code: `android/app/src/main/kotlin/io/github/andrewhnn/foldsync/pods/`.
 | `Aap.kt` | The AirPods' control protocol: which bytes mean what. |
 | `PodsLink.kt` | Opens and keeps the control channel (L2CAP, PSM 0x1001). |
 | `EarPause.kt` | Decides when to pause and when to play again. |
+| `SoundPlan.kt` | Decides when to move the phone's sound to the phone itself and back. |
 | `PodsService.kt` | Runs while AirPods Max are connected. Its notification has the noise control buttons. |
 | `SettingsPageService.kt`, `PagePlan.kt` | The controls on the AirPods' page in Android's Bluetooth settings. |
 | `BatteryPlan.kt` | Decides which battery value to write or remove next. |
@@ -26,6 +27,12 @@ Code: `android/app/src/main/kotlin/io/github/andrewhnn/foldsync/pods/`.
   would not disconnect. Bridge closes the channel when the audio connection ends.
 - **Old battery values:** the phone keeps a value until someone removes it. Bridge remembers which AirPods still have
   one, and removes it after a disconnect, also when its process died in between.
+
+## Sound while they are off the head
+
+AirPods Max stay connected off the head, and Android keeps sending the sound there. One second after they come off,
+Bridge calls the hidden `BluetoothAdapter.removeActiveDevice` as shell, for media and calls apart. Putting them on calls
+`setActiveDevice`. The audio connection and the control channel stay open, so ear detection goes on.
 
 ## The page in Bluetooth settings
 

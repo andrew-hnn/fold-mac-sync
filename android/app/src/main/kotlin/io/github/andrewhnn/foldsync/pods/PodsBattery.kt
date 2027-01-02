@@ -29,6 +29,7 @@ object PodsBattery {
     private const val TAG = "BridgePods"
     private const val BIND_TIMEOUT_MS = 10_000L
     private const val IDLE_MS = 15_000L
+    private const val HOLD_MS = EarPause.RESUME_WITHIN_MS
 
     /** After a failed write. A new value, Bluetooth or Shizuku coming back tries at once. */
     private val RETRY_S = intArrayOf(30, 120, 600)
@@ -44,6 +45,17 @@ object PodsBattery {
     private var batteryFailed = false
     private var pageFailed = false
     private var writing = false
+
+    private class Sound(val address: String, val toAirPods: Boolean, val done: (String) -> Unit)
+
+    /** Waits for the shell. Goes before the other writes: someone is listening. */
+    private var sound: Sound? = null
+
+    /** Shizuku is there again. */
+    var onShizuku: (() -> Unit)? = null
+
+    /** The sound is to come back soon, so the shell stays. */
+    private var hold = false
     private var bound = false
     private var shell: IPodsShell? = null
 
@@ -52,8 +64,40 @@ object PodsBattery {
         again()
     }
 
+    /** Moves the phone's sound. [done] gets the answer of [IPodsShell.setSound]; without Shizuku an error, at once. */
+    fun moveSound(context: Context, address: String, toAirPods: Boolean, done: (String) -> Unit) {
+        plan(context)
+        failSound("error replaced")
+        hold = !toAirPods
+        sound = Sound(address, toAirPods, done)
+        again()
+    }
+
+    private fun failSound(why: String) {
+        val s = sound ?: return
+        sound = null
+        s.done(why)
+    }
+
+    private fun writeSound(svc: IPodsShell, s: Sound) {
+        sound = null
+        writing = true
+        io.execute {
+            val result = runCatching { svc.setSound(s.address, s.toAirPods) }.getOrElse { "error ${it.javaClass.simpleName}" }
+            main.post {
+                writing = false
+                Log.i(TAG, "sound: toAirPods=${s.toAirPods} $result")
+                if (!result.startsWith("error") && !batteryFailed && !pageFailed) problem(null)
+                s.done(result)
+                letGoSoon()
+                sync()
+            }
+        }
+    }
+
     /** Removes every value Bridge wrote, also one from an earlier process. */
     fun clear(context: Context) {
+        hold = false
         plan(context).clear()
         again()
     }
@@ -108,7 +152,7 @@ object PodsBattery {
 
     private fun letGoSoon() {
         main.removeCallbacks(letGo)
-        main.postDelayed(letGo, IDLE_MS)
+        main.postDelayed(letGo, if (hold) HOLD_MS else IDLE_MS)
     }
 
     private fun plan(context: Context): BatteryPlan = plan ?: run {
@@ -117,7 +161,10 @@ object PodsBattery {
         val prefs = PodsPrefs(c)
         BatteryPlan(prefs.batteryLeft) { prefs.batteryLeft = it }.also {
             plan = it
-            Shizuku.addBinderReceivedListener({ again() }, main)
+            Shizuku.addBinderReceivedListener({
+                again()
+                onShizuku?.invoke()
+            }, main)
             Shizuku.addBinderDeadListener({ drop() }, main)
             ContextCompat.registerReceiver(
                 c, bluetoothOn, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED,
@@ -142,15 +189,20 @@ object PodsBattery {
         val entry = if (batteryFailed) null else plan.next()
         val pages = pages
         val job = if (pageFailed) null else pages?.next()
-        if (entry == null && job == null) return
+        if (entry == null && job == null && sound == null) return
         if (!ShizukuClipboard.usable()) {
             problem("Needs Shizuku or Curtain running")
+            failSound("error no Shizuku")
             return
         }
         main.removeCallbacks(letGo)
         val svc = shell
         if (svc == null) {
             bind()
+            return
+        }
+        sound?.let {
+            writeSound(svc, it)
             return
         }
         if (entry == null) {
@@ -224,7 +276,7 @@ object PodsBattery {
             }
             shell = IPodsShell.Stub.asInterface(binder)
             sync()
-            if (!writing) main.postDelayed(letGo, IDLE_MS)
+            if (!writing) letGoSoon()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) = drop()
@@ -247,6 +299,7 @@ object PodsBattery {
         } catch (t: Throwable) {
             Log.w(TAG, "battery: bind failed", t)
             failed("Shizuku did not start the helper")
+            failSound("error no helper")
         }
     }
 
@@ -262,5 +315,6 @@ object PodsBattery {
         main.removeCallbacks(giveUp)
         bound = false
         shell = null
+        failSound("error no helper")
     }
 }

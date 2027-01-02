@@ -47,6 +47,16 @@ class PodsPrefs(context: Context) {
             prefs.edit().putBoolean("ear_pause", v).apply()
             earPauseChanges.value = v
         }
+
+    /** Move the sound to the phone while the AirPods are off the head. */
+    var soundToPhone: Boolean
+        get() = prefs.getBoolean("sound_to_phone", true)
+        set(v) = prefs.edit().putBoolean("sound_to_phone", v).apply()
+
+    /** Bridge moved the sound to the phone and has not brought it back yet. */
+    var soundMoved: Boolean
+        get() = prefs.getBoolean("sound_moved", false)
+        set(v) = prefs.edit().putBoolean("sound_moved", v).apply()
     var widget: Boolean
         get() = prefs.getBoolean("widget", true)
         set(v) = prefs.edit().putBoolean("widget", v).apply()

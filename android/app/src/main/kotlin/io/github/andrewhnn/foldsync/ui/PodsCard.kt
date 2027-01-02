@@ -37,6 +37,7 @@ fun PodsCard() {
     var enabled by remember { mutableStateOf(prefs.enabled) }
     val earPauseChange by PodsPrefs.earPauseChanges.collectAsState()
     val earPause = earPauseChange ?: prefs.earPause
+    var soundToPhone by remember { mutableStateOf(prefs.soundToPhone) }
     var widget by remember { mutableStateOf(prefs.widget) }
     var page by remember { mutableStateOf(prefs.settingsPage) }
 
@@ -69,6 +70,11 @@ fun PodsCard() {
             SwitchRow("Pause when you take them off", earPause) {
                 prefs.earPause = it
             }
+            SwitchRow("Sound on the phone while they're off your head", soundToPhone) {
+                soundToPhone = it
+                prefs.soundToPhone = it
+                PodsService.soundChanged(context)
+            }
             SwitchRow("Battery in the phone's widget", widget) {
                 widget = it
                 prefs.widget = it
@@ -80,7 +86,7 @@ fun PodsCard() {
                 PodsService.settingsChanged(context)
             }
             val problem = status.widgetProblem
-            if ((widget || page) && problem != null) {
+            if ((widget || page || soundToPhone) && problem != null) {
                 Text(problem, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
