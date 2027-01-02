@@ -7,9 +7,7 @@ final class MacHandoffSource {
     private struct Offer {
         let id = UUID()
         let pid: pid_t
-        let name: String
         let bundleID: String
-        let icon: String?
     }
 
     private static let browsers: Set<String> = [
@@ -22,7 +20,6 @@ final class MacHandoffSource {
 
     var send: ((String, [String: JSONValue]) -> Void)?
     var enabled = true { didSet { refresh() } }
-    var iconBytes = 3072
     var connected = false {
         didSet {
             if connected { refresh() }
@@ -48,7 +45,6 @@ final class MacHandoffSource {
     private var observations: [(NotificationCenter, NSObjectProtocol)] = []
     private var lockObservations: [NSObjectProtocol] = []
     private var heartbeat: Timer?
-    private var heartbeatsSinceIcon = 0
 
     init() {
         locked = Self.screenIsLocked()
@@ -115,44 +111,16 @@ final class MacHandoffSource {
             offer = nil
             return
         }
-        let newOffer = offer?.pid != app.processIdentifier
-        if newOffer {
-            let sizes = iconBytes > 3072 ? [128, 112, 96, 80, 64, 48, 32] : [32]
-            let icon = Self.encodeIcon(app.icon, sizes: sizes, maximumBytes: iconBytes)
-            let next = Offer(pid: app.processIdentifier, name: name, bundleID: bundleID, icon: icon)
-            offer = next
-            heartbeatsSinceIcon = 0
-            tell(next, icon: false)
-            // The icon takes seconds over Bluetooth, so it goes after the offer, and not for an app that is only passed by.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self, self.offer?.id == next.id, next.icon != nil else { return }
-                    self.tell(next, icon: true)
-                }
-            }
-        } else if heartbeat {
-            heartbeatsSinceIcon += 1
-            if let offer { tell(offer, icon: heartbeatsSinceIcon >= 3) }
-            if heartbeatsSinceIcon >= 3 { heartbeatsSinceIcon = 0 }
+        if offer?.pid != app.processIdentifier {
+            offer = Offer(pid: app.processIdentifier, bundleID: bundleID)
+        } else if !heartbeat {
+            return
         }
-    }
-
-    private func tell(_ offer: Offer, icon: Bool) {
-        var body: [String: JSONValue] = ["offerId": .string(offer.id.uuidString), "app": .string(offer.name)]
-        if Self.browsers.contains(offer.bundleID) { body["browser"] = .bool(true) }
-        else if let app = MacHandoffProtocol.companion(for: offer.bundleID) { body["pkg"] = .string(app.package) }
-        if icon, let data = offer.icon { body["icon"] = .string(data) }
+        // No icon: the Fold shows its own app's. One took seconds over Bluetooth.
+        var body: [String: JSONValue] = ["offerId": .string(offer!.id.uuidString), "app": .string(name)]
+        if Self.browsers.contains(bundleID) { body["browser"] = .bool(true) }
+        else if let app = MacHandoffProtocol.companion(for: bundleID) { body["pkg"] = .string(app.package) }
         send?(MacHandoffProtocol.offer, body)
-    }
-
-    private static func encodeIcon(_ image: NSImage?, sizes: [Int], maximumBytes: Int) -> String? {
-        guard let image, maximumBytes > 0 else { return nil }
-        for size in sizes {
-            if let png = image.foldSyncPNG(side: size), png.count <= maximumBytes {
-                return png.base64EncodedString()
-            }
-        }
-        return nil
     }
 
     func open(_ message: Message) {

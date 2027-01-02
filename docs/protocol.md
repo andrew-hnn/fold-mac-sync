@@ -59,17 +59,16 @@ Android: `Cipher("AES/GCM/NoPadding")`, GCMParameterSpec(128, nonce). Mac: Crypt
 | `handoff_icon` | fold->mac (v6) | `{"pkg":"...","hash":"<16 hex>","icon":"<base64 png>"}` |
 | `handoff_open` | mac->fold (v6) | `{"pkg":"..."}` |
 | `handoff_target` | fold->mac (v6) | `{"pkg":"...","live":bool,"link":"..."?,"url":"..."?,"place":"..."?,"media":{"title":"...","artist":"..."?}?,"web":["domain",...]?}` |
-| `mac_handoff` | mac->fold | `{"offerId":"<uuid>","app":"...","icon":"<base64 PNG, max negotiated in hello>"?,"browser":true?,"pkg":"..."?}` or `{}` to clear |
+| `mac_handoff` | mac->fold | `{"offerId":"<uuid>","app":"...","browser":true?,"pkg":"..."?}` or `{}` to clear |
 | `mac_handoff_open` | fold->mac | `{"offerId":"<uuid>","requestId":"<uuid>"}` |
 | `mac_handoff_target` | mac->fold | `{"requestId":"<uuid>","url":"..."?,"pkg":"..."?}`; absence of both means unavailable |
 
 ### Mac-to-Fold Handoff
 
 A Fold that supports this feature includes `"macHandoff":true` in `hello`. The offer contains
-the app display name, whether it is a browser or else the Android app that goes with it (`pkg`), an opaque ID and an optional PNG app icon. Android can advertise
-`"macHandoffIconBytes":20480` to receive icons up to 128 pixels on a side. The previous default is
-3 KiB at 32 pixels. The Mac sizes the PNG to fit the transport. It sends a new offer without the icon, so that it arrives at once, and the icon a
-second later and periodically after that, with the same offer.
+the app display name, whether it is a browser or else the Android app that goes with it (`pkg`), and an opaque ID. It has
+no picture: the Fold shows the icon of its own app, or of its default browser for a page or an app it doesn't have. The Fold sends
+`"macHandoffIconBytes":0`, because an older Mac sends a PNG (`icon`) otherwise, and a large one holds the offer up.
 The Mac refreshes a live offer every
 25 seconds and clears it on lock, sleep, or a switch to an unsupported app. The Fold forgets offers
 after 70 seconds without a refresh or at disconnect. A user action on the Fold requests the target
@@ -515,7 +514,6 @@ hands them over (`IScreenService.controlFrame`), and encrypts the service's fram
 - **Chunking**: each envelope is split into chunks; every chunk is
   `[msgSeq u8][index u8][count u8][payload...]`, payload size = (writable length - 3).
   `count` max 255. Receiver reassembles by `msgSeq`, drops partial messages 15 s after their last chunk.
-  Chunks of two messages may alternate: the Mac lets an app's icon wait for everything else.
   `msgSeq` wraps per sender.
 - On connect, both sides send `hello`. Either side may send `ping`; no reply needed beyond the
   BLE link-layer.

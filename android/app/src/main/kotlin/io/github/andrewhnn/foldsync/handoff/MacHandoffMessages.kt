@@ -6,20 +6,17 @@ import java.net.URI
 import java.util.UUID
 
 internal object MacHandoffMessages {
-    const val ICON_MAX_BYTES = 20 * 1024
-    private const val ICON_MAX_BASE64 = (ICON_MAX_BYTES + 2) / 3 * 4
     const val OFFER = "mac_handoff"
     const val OPEN = "mac_handoff_open"
     const val TARGET = "mac_handoff_target"
 
-    data class Offer(val id: UUID, val app: String, val icon: String?, val browser: Boolean = false, val pkg: String? = null)
+    data class Offer(val id: UUID, val app: String, val browser: Boolean = false, val pkg: String? = null)
     data class Target(val pkg: String?, val url: String?)
 
     fun offer(body: JSONObject): Offer? {
         val id = uuid(body.opt("offerId")) ?: return null
         val app = (body.opt("app") as? String)?.take(120)?.takeIf { it.isNotBlank() } ?: return null
-        val icon = (body.opt("icon") as? String)?.takeIf { it.length in 1..ICON_MAX_BASE64 }
-        return Offer(id, app, icon, body.optBoolean("browser"), pkg(body))
+        return Offer(id, app, body.optBoolean("browser"), pkg(body))
     }
 
     fun open(from: String, offer: Offer, request: UUID) =

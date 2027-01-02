@@ -441,7 +441,7 @@ class SyncService : Service(), BleGattServer.Listener {
     private fun helloMessage(): Message {
         val name = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
         return Message.hello(store.deviceId, name, BuildConfig.VERSION_NAME).apply {
-            body.put("macHandoff", true).put("macHandoffIconBytes", MacHandoffMessages.ICON_MAX_BYTES)
+            body.put("macHandoff", true).put("macHandoffIconBytes", 0)
                 .put(TransferWire.CAPABILITY, true)
                 .put(TransferWire.FILE_CLIPBOARD_CAPABILITY, true)
         }
@@ -560,7 +560,7 @@ class SyncService : Service(), BleGattServer.Listener {
                 }
             }
             MacHandoffMessages.OFFER -> main.post {
-                Log.i(TAG, "Mac offer: ${if (msg.body.length() == 0) "none" else "app"}, icon=${msg.body.has("icon")}, ${System.currentTimeMillis() - msg.ts} ms old")
+                Log.i(TAG, "Mac offer: ${if (msg.body.length() == 0) "none" else "app"}, ${System.currentTimeMillis() - msg.ts} ms old")
                 MacHandoffInbox.receiveOffer(applicationContext, msg.body)
             }
             MacHandoffMessages.TARGET -> main.post { MacHandoffInbox.receiveTarget(msg.body) }

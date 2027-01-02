@@ -61,7 +61,7 @@ class ContinuityWireTest {
     @Test fun otherMacAppsGoToTheTaskbarAsTheirAndroidApp() {
         val apps = listOf("notion.id" to "Notion", "com.zing.zalo" to "Zalo", "own" to "Bridge")
         fun appFor(app: String, pkg: String? = null) =
-            TaskbarHandoff.appFor(MacHandoffMessages.Offer(UUID.randomUUID(), app, null, pkg = pkg), apps, "own")
+            TaskbarHandoff.appFor(MacHandoffMessages.Offer(UUID.randomUUID(), app, pkg = pkg), apps, "own")
         assertEquals("com.zing.zalo", appFor("Notion", "com.zing.zalo"))
         assertEquals("the named one isn't here", "notion.id", appFor("notion", "a.b"))
         assertEquals("com.zing.zalo", appFor("ZALO"))

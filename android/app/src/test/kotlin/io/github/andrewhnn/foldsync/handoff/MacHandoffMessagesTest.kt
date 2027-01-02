@@ -19,16 +19,6 @@ class MacHandoffMessagesTest {
         assertNull(MacHandoffMessages.offer(JSONObject().put("app", "Safari")))
     }
 
-    @Test fun offerKeepsItsIdentityWhenIconIsMissingOrTooLarge() {
-        val body = JSONObject().put("offerId", UUID.randomUUID().toString()).put("app", "Safari")
-        assertEquals("cG5n", MacHandoffMessages.offer(body.put("icon", "cG5n"))?.icon)
-        val highResolutionIcon = "a".repeat(8192)
-        assertEquals(highResolutionIcon, MacHandoffMessages.offer(body.put("icon", highResolutionIcon))?.icon)
-        val tooLarge = "a".repeat((MacHandoffMessages.ICON_MAX_BYTES + 2) / 3 * 4 + 1)
-        assertNull(MacHandoffMessages.offer(body.put("icon", tooLarge))?.icon)
-        assertEquals("Safari", MacHandoffMessages.offer(body)?.app)
-    }
-
     @Test fun offerSaysWhetherItIsABrowser() {
         val body = JSONObject().put("offerId", UUID.randomUUID().toString()).put("app", "Trình duyệt")
         assertEquals(false, MacHandoffMessages.offer(body)?.browser)

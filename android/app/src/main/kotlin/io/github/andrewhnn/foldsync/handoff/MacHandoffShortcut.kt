@@ -6,9 +6,8 @@ import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
-import android.util.Base64
+import androidx.core.graphics.drawable.toBitmap
 import io.github.andrewhnn.foldsync.R
 import io.github.andrewhnn.foldsync.ui.MainActivity
 import java.util.concurrent.Executors
@@ -16,6 +15,7 @@ import java.util.concurrent.Executors
 /** Publishes the Home screen pin and keeps its artwork current. */
 internal object MacHandoffShortcut {
     private const val ID = "continue_from_mac"
+    private const val ICON_SIZE = 192
     private val updates = Executors.newSingleThreadExecutor()
 
     fun pin(context: Context, bitmap: Bitmap?): Boolean {
@@ -47,13 +47,12 @@ internal object MacHandoffShortcut {
             .build()
     }
 
-    fun decodeIcon(base64: String?): Bitmap? {
-        if (base64 == null) return null
-        val data = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull() ?: return null
-        if (data.size > MacHandoffMessages.ICON_MAX_BYTES) return null
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
-        if (bounds.outMimeType != "image/png" || bounds.outWidth !in 1..128 || bounds.outHeight !in 1..128) return null
-        return BitmapFactory.decodeByteArray(data, 0, data.size)
+    /** The icon of the Android app that [offer] opens, a browser for a page. Null when that isn't known. */
+    fun icon(context: Context, offer: MacHandoffMessages.Offer): Bitmap? {
+        val browser = offer.browser || TaskbarHandoff.isBrowser(offer.app)
+        if (!browser && offer.pkg == null) return null
+        val packages = context.packageManager
+        val app = offer.pkg?.takeIf { !browser && packages.getLaunchIntentForPackage(it) != null } ?: TaskbarHandoff.browser(context)
+        return app?.let { runCatching { packages.getApplicationIcon(it).toBitmap(ICON_SIZE, ICON_SIZE) }.getOrNull() }
     }
 }
