@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -157,11 +158,23 @@ private fun Halves(layout: Layout, width: Dp, height: Dp, fold: Fold?, places: I
     }
 }
 
+/**
+ * False when the page only jumped up to its own end, as it does when a fold makes it shorter. Kept places stay as they
+ * were then, so unfolding brings them back. Nobody scrolls up and ends at the end.
+ */
+fun movedByHand(from: Int, to: Int, end: Int) = to != from && !(to < from && to == end)
+
 /** Where this half was scrolled to, kept in [places]. */
 @Composable
 private fun rememberKept(places: IntArray, at: Int): ScrollState {
     val scroll = rememberScrollState(places[at])
-    LaunchedEffect(scroll) { snapshotFlow { scroll.value }.collect { places[at] = it } }
+    LaunchedEffect(scroll) {
+        var last = places[at]
+        snapshotFlow { scroll.value }.collect {
+            if (movedByHand(last, it, scroll.maxValue)) places[at] = it
+            last = it
+        }
+    }
     return scroll
 }
 
@@ -173,9 +186,14 @@ private fun OneColumn(places: IntArray, at: Int, first: @Composable () -> Unit, 
     LaunchedEffect(scroll) {
         val height = snapshotFlow { above }.first { it > 0 }
         if (places[at + 1] > 0) scroll.scrollTo(height + places[at + 1])
+        // Folding alone changes neither place, and scrolling in the second half leaves the first one's.
+        var last = scroll.value
         snapshotFlow { scroll.value }.collect {
-            places[at] = it.coerceAtMost(above)
-            places[at + 1] = (it - above).coerceAtLeast(0)
+            if (movedByHand(last, it, scroll.maxValue)) {
+                if (it <= above) places[at] = it
+                places[at + 1] = (it - above).coerceAtLeast(0)
+            }
+            last = it
         }
     }
     Scroll(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal), scroll) {
@@ -186,13 +204,19 @@ private fun OneColumn(places: IntArray, at: Int, first: @Composable () -> Unit, 
 
 @Composable
 private fun Scroll(insets: WindowInsets, scroll: ScrollState, centred: Boolean = false, content: @Composable () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
-    // The space for the system bars scrolls with the page, so the page runs on behind them.
+    // The space for the system bars scrolls with the page, so the page runs on behind them. At the top it fades out before the clock.
     val space = insets.asPaddingValues()
     Column(
         Modifier.fillMaxSize().verticalScroll(scroll).heightIn(min = maxHeight).padding(space).padding(16.dp),
         if (centred) Arrangement.spacedBy(16.dp, Alignment.CenterVertically) else Arrangement.spacedBy(16.dp),
         Alignment.CenterHorizontally,
     ) { Column(Modifier.widthIn(max = 560.dp).fillMaxWidth(), Arrangement.spacedBy(16.dp)) { content() } }
+    val bar = space.calculateTopPadding()
+    if (bar > 0.dp) {
+        val surface = MaterialTheme.colorScheme.surface
+        val fade = 16.dp
+        Box(Modifier.fillMaxWidth().height(bar + fade).background(Brush.verticalGradient(bar / (bar + fade) to surface, 1f to surface.copy(alpha = 0f))))
+    }
 }
 
 @Composable

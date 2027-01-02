@@ -165,6 +165,7 @@ class MainActivity : ComponentActivity(), BridgeActions {
 
     override fun onResume() {
         super.onResume()
+        QuietNotices.postAgain.tryEmit(Unit) // one may have been switched on in Android's settings
         again()
         SyncService.start(this) // no-op unless paired with permissions
         PodsService.startIfConnected(this)

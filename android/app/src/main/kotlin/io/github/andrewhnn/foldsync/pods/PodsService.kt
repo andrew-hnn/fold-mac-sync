@@ -41,6 +41,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 
 /**
@@ -86,7 +88,7 @@ class PodsService : Service() {
             ContextCompat.RECEIVER_EXPORTED,
         )
         audio.registerAudioPlaybackCallback(playback, main)
-        PodsState.status.drop(1).onEach {
+        merge(PodsState.status.drop(1), QuietNotices.postAgain.map { PodsState.status.value }).onEach {
             if (device != null) getSystemService(NotificationManager::class.java).notify(ID, notification(it))
         }.launchIn(scope)
     }

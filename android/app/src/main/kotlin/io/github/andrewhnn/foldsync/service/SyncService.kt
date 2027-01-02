@@ -57,6 +57,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 import org.json.JSONObject
 
@@ -245,7 +246,7 @@ class SyncService : Service(), BleGattServer.Listener {
             if (it != SyncState.Ble.SUBSCRIBED && ble?.isSubscribed != true) transferManager.setSupported(false)
         }.launchIn(scope)
         SyncState.update { it.copy(serviceRunning = true) }
-        SyncState.status
+        merge(SyncState.status, QuietNotices.postAgain.map { SyncState.status.value })
             .onEach { getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(it)) }
             .launchIn(scope)
     }

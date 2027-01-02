@@ -5,6 +5,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LayoutTest {
+    @Test fun `a page cut short by folding keeps its place`() = assertEquals(false, movedByHand(from = 900, to = 400, end = 400))
+    @Test fun `scrolling up, down and to the end moves the place`() {
+        assertEquals(true, movedByHand(from = 900, to = 400, end = 1200))
+        assertEquals(true, movedByHand(from = 400, to = 900, end = 1200))
+        assertEquals(true, movedByHand(from = 400, to = 1200, end = 1200))
+    }
+
     private val upright = Fold(true, 425.dp, 425.dp)
     private val across = Fold(false, 425.dp, 425.dp)
 

@@ -13,6 +13,7 @@ import androidx.core.content.edit
 import io.github.andrewhnn.foldsync.FoldSyncApp
 import io.github.andrewhnn.foldsync.handoff.MacHandoffInbox
 import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
+import kotlinx.coroutines.flow.MutableSharedFlow
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.shizuku.ShizukuBinderWrapper
 import rikka.shizuku.SystemServiceHelper
@@ -31,6 +32,12 @@ object QuietNotices {
         CAST(FoldSyncApp.CHANNEL_CAST, "AirPlay", "What is cast, with Stop", true),
         HANDOFF(MacHandoffInbox.CHANNEL, "Continue from Mac", "When the Mac has something open", false),
     }
+
+    /**
+     * The running services post their notification again on this. Android drops what a hidden channel gets, and doesn't
+     * bring it back when the channel is shown again.
+     */
+    val postAgain = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     private const val TAG = "BridgeNotices"
     private const val WAITING = "to_hide"
@@ -67,6 +74,7 @@ object QuietNotices {
         if (!ShizukuClipboard.usable() || (show && !manager(app).areNotificationsEnabled())) return done(false)
         io.execute {
             val ok = if (show) write(app, kind, NotificationManager.IMPORTANCE_LOW) else hide(app, kind)
+            if (ok && show) postAgain.tryEmit(Unit)
             main.post { done(ok) }
         }
     }

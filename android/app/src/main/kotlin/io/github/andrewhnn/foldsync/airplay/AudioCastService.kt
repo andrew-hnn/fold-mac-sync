@@ -63,6 +63,7 @@ class AudioCastService : Service() {
         }, "foldsync-cast")
     }.asCoroutineDispatcher()
     private var job: Job? = null
+    private var postAgain: Job? = null
     private var projection: MediaProjection? = null
     private var session: Closeable? = null
     private var source: Closeable? = null
@@ -115,6 +116,12 @@ class AudioCastService : Service() {
                 if (audio) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0,
         )
         QuietNotices.apply(this)
+        postAgain?.cancel()
+        postAgain = scope.launch {
+            QuietNotices.postAgain.collect {
+                getSystemService(android.app.NotificationManager::class.java).notify(2201, notification(receiver.name, mode))
+            }
+        }
         acquireLocks()
         logSchedulingGroup()
         job = scope.launch(castDispatcher) {
