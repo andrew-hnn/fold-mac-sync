@@ -45,12 +45,14 @@ internal class TaskbarHandoff(private val context: Context, private val shizuku:
                 // Never with an address: the phone would open both when the app was already running.
                 val component = asked?.app?.let { context.packageManager.getLaunchIntentForPackage(it)?.component }?.flattenToString()
                 val found = url != null || component != null
-                fetching = null
                 // The launcher says nothing when a tap leads nowhere.
                 if (found) MacHandoffInbox.dismiss(context)
                 // "Continue from Mac" was used meanwhile, and opens it.
                 else if (!MacHandoffInbox.fetching) Toast.makeText(context, R.string.mac_handoff_unavailable, Toast.LENGTH_LONG).show()
-                shizuku.withService { s -> runCatching { s?.continuityAnswer(task, url, component) } }
+                shizuku.withService { s ->
+                    runCatching { s?.continuityAnswer(task, url, component) }
+                    scope.launch { fetching = null }
+                }
             }
         }
     }
@@ -61,22 +63,24 @@ internal class TaskbarHandoff(private val context: Context, private val shizuku:
             combine(enabled, MacHandoffInbox.offer) { on, offer -> offer?.takeIf { on } }
                 .distinctUntilChanged { a, b -> a?.id == b?.id }
                 .collectLatest { offer ->
-                    val isPage = offer != null && (offer.browser || isBrowser(offer.app))
-                    val app = if (offer == null || isPage) null else withContext(Dispatchers.IO) { appFor(offer, launcherApps(context), context.packageName) }
-                    if (offer == null || (!isPage && app == null)) {
-                        val was = page
-                        page = null
-                        if (was != null) shizuku.withService { s -> runCatching { s?.continuityClear() } }
+                    if (offer == null) {
+                        hide()
                         return@collectLatest
                     }
-                    val next = Page(offer, offer.id.hashCode() and Int.MAX_VALUE, app)
-                    page = next
-                    // Again and again, because the link ends when Shizuku does, and what was opened leaves the taskbar.
-                    // It is the same page to Android each time.
+                    val isPage = offer.browser || isBrowser(offer.app)
+                    val task = offer.id.hashCode() and Int.MAX_VALUE
+                    // Again and again, because the link ends when Shizuku does, what was opened leaves the taskbar, and apps
+                    // come and go. It is the same task to Android each time.
                     while (true) {
-                        val pkg = app ?: browser(context)
-                        if (pkg != null) shizuku.withService { s ->
-                            runCatching { s?.continuityOffer(user, next.task, pkg, callback) }.onFailure { Log.w(TAG, "offer: ${it.javaClass.simpleName}") }
+                        val app = if (isPage) null else withContext(Dispatchers.IO) { appFor(offer, launcherApps(context), context.packageName) }
+                        val pkg = if (isPage) browser(context) else app
+                        if (pkg == null) {
+                            hide()
+                        } else {
+                            page = Page(offer, task, app)
+                            shizuku.withService { s ->
+                                runCatching { s?.continuityOffer(user, task, pkg, callback) }.onFailure { Log.w(TAG, "offer: ${it.javaClass.simpleName}") }
+                            }
                         }
                         delay(AGAIN_MS)
                     }
@@ -96,6 +100,12 @@ internal class TaskbarHandoff(private val context: Context, private val shizuku:
                 if (!on) shizuku.setHold(false, HOLD)
             }
         }
+    }
+
+    private fun hide() {
+        if (page == null) return
+        page = null
+        shizuku.withService { s -> runCatching { s?.continuityClear() } }
     }
 
     companion object {
