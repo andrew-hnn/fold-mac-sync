@@ -95,8 +95,8 @@ fun FoldSyncTheme(
         darkTheme -> DarkColors
         else -> LightColors
     }
-    // Read again when the phone's font or its bold text setting changes.
-    val type = remember(LocalConfiguration.current) { typography(SystemFont.body(), SystemFont.headline()) }
+    // Read again when the phone's settings change.
+    val type = remember(LocalConfiguration.current) { phoneTypography() }
     MaterialExpressiveTheme(
         colorScheme = colorScheme,
         motionScheme = MotionScheme.expressive(),
