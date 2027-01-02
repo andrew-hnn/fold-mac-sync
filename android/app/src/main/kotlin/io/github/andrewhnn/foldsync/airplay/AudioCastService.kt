@@ -6,12 +6,8 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
-import android.media.MediaMetadata
-import android.media.VolumeProvider
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
-import android.media.session.MediaSession
-import android.media.session.PlaybackState
 import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.os.PowerManager
@@ -45,9 +41,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -72,7 +66,7 @@ class AudioCastService : Service() {
     private var source: Closeable? = null
     private var audioEncoder: Closeable? = null
     private var audioJob: Job? = null
-    private var mediaSession: MediaSession? = null
+    private var receiverSlider: ReceiverSlider? = null
     private var volumeJob: Job? = null
     private var wifiLocks: List<WifiManager.WifiLock> = emptyList()
     private var wakeLock: PowerManager.WakeLock? = null
@@ -339,35 +333,25 @@ class AudioCastService : Service() {
             return
         }
         muteFold()
-        val level = MutableStateFlow(VOLUME_STEPS)
-        val provider = object : VolumeProvider(VOLUME_CONTROL_ABSOLUTE, VOLUME_STEPS, VOLUME_STEPS) {
-            override fun onSetVolumeTo(volume: Int) {
-                val clamped = volume.coerceIn(0, VOLUME_STEPS)
-                currentVolume = clamped
-                level.value = clamped
-            }
+        startReceiverSlider(name, ReceiverSlider.STEPS, sendStart = false, setVolume)
+    }
 
-            override fun onAdjustVolume(direction: Int) = onSetVolumeTo(currentVolume + direction)
-        }
-        val media = MediaSession(this, "FoldSyncAirPlay").apply {
-            setPlaybackToRemote(provider)
-            setMetadata(
-                MediaMetadata.Builder()
-                    .putString(MediaMetadata.METADATA_KEY_TITLE, "AirPlay · $name")
-                    .build(),
-            )
-            setPlaybackState(
-                PlaybackState.Builder()
-                    .setState(PlaybackState.STATE_PLAYING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
-                    .build(),
-            )
-            isActive = true
-        }
-        mediaSession = media
+    /** Puts up [ReceiverSlider] at [startStep] and sends its changes; the start level too when [sendStart]. */
+    private fun startReceiverSlider(
+        name: String,
+        startStep: Int,
+        sendStart: Boolean,
+        setVolume: suspend (Double) -> Boolean,
+    ) {
+        val slider = ReceiverSlider(this, name, startStep)
+        receiverSlider = slider
+        CastStatus.slider.value = slider
         volumeJob = scope.launch {
-            level.drop(1).collectLatest { step ->
-                val db = if (step == 0) MUTE_DB else MIN_DB * (1.0 - step.toDouble() / VOLUME_STEPS)
-                if (!setVolume(db)) Log.w(TAG, "Receiver ignored volume $step/$VOLUME_STEPS")
+            // collect, not collectLatest: a dragged slider must not cut off a volume request halfway.
+            slider.level.drop(if (sendStart) 0 else 1).collect { step ->
+                if (!setVolume(ReceiverSlider.dbFor(step))) {
+                    Log.w(TAG, "Receiver ignored volume $step/${ReceiverSlider.STEPS}")
+                }
             }
         }
     }
@@ -381,13 +365,23 @@ class AudioCastService : Service() {
      *
      * Samsung's per-app volume is applied before the capture, so the cast app's own slider is held at 100 for the
      * cast (it would otherwise scale what is sent on top of FoldSync's) and restored afterwards.
+     *
+     * Phones without Samsung's per-app volume (Pixel) get [ReceiverSlider] instead. It starts at the receiver's own
+     * level, or halfway if the receiver doesn't say, so an unknown level is never turned up to full.
      */
     private fun startAppVolume(shell: ShellOutputAudio.Started, name: String, setVolume: suspend (Double) -> Boolean) {
+        val own = android.os.Process.myUid()
+        if (ShellOutputAudio.appVolume(shell, own) < 0) {
+            val known = receiverStartVolume
+            val step = known?.let(ReceiverSlider::stepFor) ?: (ReceiverSlider.STEPS / 2)
+            Log.i(TAG, "No per-app volume on this phone; receiver slider starts at $step/${ReceiverSlider.STEPS}")
+            startReceiverSlider(name, step, sendStart = known == null, setVolume)
+            return
+        }
         val castApp = shell.appUid
         val before = ShellOutputAudio.appVolume(shell, castApp)
         if (before in 0..99 && ShellOutputAudio.setAppVolume(shell, castApp, 100)) savedAppVolume = before
 
-        val own = android.os.Process.myUid()
         val start = receiverStartVolume?.let { Math.round(it * 100).toInt() }
         if (start != null) ShellOutputAudio.setAppVolume(shell, own, start)
         silentChannel = SilentChannel.start(this, "AirPlay · $name")
@@ -414,11 +408,9 @@ class AudioCastService : Service() {
             shellCapture?.let { ShellOutputAudio.setAppVolume(it, it.appUid, saved) }
         }
         savedAppVolume = null
-        mediaSession?.run {
-            isActive = false
-            release()
-        }
-        mediaSession = null
+        CastStatus.slider.value = null
+        receiverSlider?.close()
+        receiverSlider = null
         unmuteFold()
     }
 
@@ -546,7 +538,6 @@ class AudioCastService : Service() {
         const val MODE_AV = "video_audio"
         private val credentials = InMemoryCredentialStore()
         private const val SAMPLE_RATE = 44_100
-        private const val VOLUME_STEPS = 16
         private const val MIN_DB = -30.0
         private const val MUTE_DB = -144.0
         /** How often FoldSync's per-app volume is read during a one-app cast. */

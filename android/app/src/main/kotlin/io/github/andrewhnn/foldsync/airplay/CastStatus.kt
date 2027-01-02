@@ -12,6 +12,8 @@ internal object CastStatus {
     /** [AudioCastService] mode of the current or pending cast. */
     val mode = MutableStateFlow<String?>(null)
     val message = MutableStateFlow<String?>(null)
+    /** The receiver's own volume slider, while the cast has one (see [ReceiverSlider]). */
+    val slider = MutableStateFlow<ReceiverSlider?>(null)
     data class Challenge(val receiverName: String, val password: Boolean, val answer: CompletableDeferred<String?>)
     val challenge = MutableStateFlow<Challenge?>(null)
 
