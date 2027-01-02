@@ -59,6 +59,8 @@ class ContinuityShell {
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "continuity").apply { isDaemon = true } }
     private var link: Link? = null
     private var shown: Int? = null
+    /** The message that showed [shown]. */
+    private var offered: ByteArray? = null
     private var callback: IContinuityCallback? = null
     private var opened: Int? = null
     private var openedAt = 0L
@@ -67,7 +69,9 @@ class ContinuityShell {
         this.callback = callback
         if (opened == task && SystemClock.elapsedRealtime() - openedAt < REST_MS) return@later
         val l = link ?: attach(user).also { link = it }
-        l.send(ContinuityWire.offer(task, pkg, System.currentTimeMillis()))
+        val message = ContinuityWire.offer(task, pkg, System.currentTimeMillis())
+        l.send(message)
+        offered = message
         if (shown != task) Log.i(TAG, "offered")
         shown = task
     }
@@ -75,17 +79,21 @@ class ContinuityShell {
     /** An app's [component] or a page's [url], never both: Android would open both when the app was already running. */
     fun answer(task: Int, url: String?, component: String?) = later("answer") {
         val l = link ?: return@later
+        // Never a page or an app for a task that Android doesn't list (any more): its system process dies of that too, when
+        // its list is gone. So only for the one shown, which is offered again right before, in case Android dropped it.
+        val listed = offered.takeIf { shown == task }
         val app = component?.takeIf { ComponentName.unflattenFromString(it) != null }
-        val found = app != null || url != null
+        val found = listed != null && (app != null || url != null)
+        if (found) l.send(listed!!)
         l.send(
             when {
+                !found -> ContinuityWire.failed(task, NO_PAGE)
                 app != null -> ContinuityWire.app(task, app, noExtras())
-                url != null -> ContinuityWire.page(task, url)
-                else -> ContinuityWire.failed(task, NO_PAGE)
+                else -> ContinuityWire.page(task, url!!)
             },
         )
         // Android takes a task off its list once it was handed over.
-        if (found && shown == task) {
+        if (found) {
             shown = null
             opened = task
             openedAt = SystemClock.elapsedRealtime()
