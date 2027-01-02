@@ -46,6 +46,8 @@ android {
         }
     }
 
+    // Android's Log does nothing in unit tests, instead of throwing.
+    testOptions { unitTests.isReturnDefaultValues = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
