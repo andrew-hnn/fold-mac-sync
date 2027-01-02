@@ -97,7 +97,8 @@ reads the ones in its menu bar through Accessibility every 2 s while such a Fold
 there is something new: the app's name, the texts, and at most one clock in seconds. `left` runs down and `passed` up by
 itself on the Fold, `stopped` stands still. They are sent again only when the clock is more than 2.5 s off. Texts that
 keep changing are sent every 5 s at most. The Fold shows each as an ongoing notification that asks to be a Live Update,
-and drops them all when the link ends.
+and drops them all when the link ends. While the Mac is locked nothing is read; clocks run on, and one that runs down goes
+away by itself.
 
 ### Notifications (v2)
 - `notif`: Fold -> Mac when a notification is posted or updated. `key` is the StatusBarNotification key and

@@ -15,6 +15,8 @@ final class MacLiveSource {
     private var timer: Timer?
     private var tracker = MacLiveTracker()
     private static let interval: TimeInterval = 2
+    /// Readings in a row that failed.
+    private var failures = 0
 
     private func update() {
         if enabled, connected {
@@ -36,8 +38,13 @@ final class MacLiveSource {
     }
 
     private func read() {
+        // What runs, runs on. The lock screen has no menu bar to read.
+        guard !LockScreen.isLocked else { return }
         reader.read { [weak self] readings in
-            guard let self, self.timer != nil, let readings else { return }
+            guard let self, self.timer != nil, !LockScreen.isLocked else { return }
+            self.failures = readings == nil ? self.failures + 1 : 0
+            // The menu bar restarts now and then. After that, nothing is better than something old.
+            guard let readings = readings ?? (self.failures >= 5 ? [] : nil) else { return }
             self.tell(self.tracker.update(readings, at: Date()))
         }
     }

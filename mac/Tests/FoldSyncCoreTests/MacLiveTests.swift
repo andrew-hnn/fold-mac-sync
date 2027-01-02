@@ -26,6 +26,32 @@ final class MacLiveTests: XCTestCase {
         XCTAssertEqual(t.update(clock("9:25"), at: start + 10).first?["left"], .int(565), "a minute added is still a timer")
     }
 
+    func testAPausedTimerThatIsSetAnew() {
+        var t = MacLiveTracker()
+        _ = t.update(clock("8:31"), at: start)
+        _ = t.update(clock("8:29"), at: start + 2)
+        _ = t.update(clock("8:29"), at: start + 4)
+        XCTAssertEqual(t.update(clock("9:29"), at: start + 6).first?["stopped"], .int(569))
+        XCTAssertEqual(t.update(clock("9:29"), at: start + 8), [])
+    }
+
+    func testATimeOfDayStaysAText() {
+        var t = MacLiveTracker()
+        _ = t.update(clock("14:30", "Gate 5"), at: start)
+        let shown: [String: JSONValue] = ["key": .string("k"), "app": .string("Clock"), "text": .string("14:30 · Gate 5")]
+        XCTAssertEqual(t.update(clock("14:30", "Gate 5"), at: start + 2), [shown])
+        XCTAssertEqual(t.update(clock("14:31", "Gate 5"), at: start + 8).first?["text"], .string("14:31 · Gate 5"))
+        XCTAssertNil(t.update(clock("14:31", "Gate 5"), at: start + 10).first)
+    }
+
+    func testAnEndRightAfterAnotherHelloIsStillSent() {
+        var t = MacLiveTracker()
+        _ = t.update([.init(key: "k", app: "Print", texts: ["Page 1"])], at: start)
+        t.forgetSent()
+        _ = t.update([], at: start + 2)
+        XCTAssertEqual(t.update([], at: start + 4), [["key": .string("k"), "end": .bool(true)]])
+    }
+
     func testStopwatchAndEnd() {
         var t = MacLiveTracker()
         _ = t.update(clock("1:00:01", "Lap 2"), at: start)

@@ -20,7 +20,10 @@ public struct MacLiveTracker {
     }
 
     private enum Clock: Equatable {
-        case none, stopped
+        /// Nothing that runs, or has run.
+        case none
+        /// Ran before, and stands at these seconds.
+        case stopped(Int)
         /// Counts down to, or up from, this time.
         case down(Date), up(Date)
 
@@ -37,6 +40,8 @@ public struct MacLiveTracker {
         var readAt: Date
         var clock: Clock = .none
         var sent: (clock: Clock, text: String, at: Date)?
+        /// The Fold has it, even if everything is to be said again.
+        var isShown = false
         var missed = 0
     }
 
@@ -63,40 +68,26 @@ public struct MacLiveTracker {
             // The menu bar is rebuilt now and then, so once isn't enough.
             guard item.missed >= 1 else { items[key]?.missed += 1; continue }
             items[key] = nil
-            if item.sent != nil { messages.append(["key": .string(key), "end": .bool(true)]) }
+            if item.isShown { messages.append(["key": .string(key), "end": .bool(true)]) }
         }
         return messages
     }
 
     private mutating func update(_ reading: Reading, at now: Date) -> [String: JSONValue]? {
         let seconds = reading.texts.lazy.compactMap(Self.seconds).first
-        var text = reading.texts.filter { Self.seconds($0) == nil }.joined(separator: " · ")
-        text = String(text.prefix(160))
-        let known = items[reading.key]
-        var item = known ?? Item(readAt: now)
+        var item = items[reading.key] ?? Item(readAt: now)
         item.missed = 0
         if let seconds {
-            guard let before = item.seconds else {
+            if let before = item.seconds {
+                let passed = now.timeIntervalSince(item.readAt)
+                guard passed >= 1.2 else { return nil }
+                item.clock = Self.clock(after: item.clock, from: before, to: seconds, passed: passed, now: now)
+            } else {
                 // Whether it runs, and which way, shows at the next reading.
                 item.seconds = seconds
                 item.readAt = now
                 items[reading.key] = item
                 return nil
-            }
-            let passed = now.timeIntervalSince(item.readAt)
-            guard passed >= 1.2 else { return nil }
-            let change = seconds - before
-            if change == 0 {
-                item.clock = .stopped
-            } else if Double(abs(change)) > passed * 2 + 1 {
-                // Set to another time. The direction stays.
-                switch item.clock {
-                case .up: item.clock = .up(now.addingTimeInterval(-Double(seconds)))
-                case .down: item.clock = .down(now.addingTimeInterval(Double(seconds)))
-                case .none, .stopped: item.seconds = seconds; item.readAt = now; items[reading.key] = item; return nil
-                }
-            } else {
-                item.clock = change < 0 ? .down(now.addingTimeInterval(Double(seconds))) : .up(now.addingTimeInterval(-Double(seconds)))
             }
         } else {
             item.clock = .none
@@ -104,9 +95,13 @@ public struct MacLiveTracker {
         item.seconds = seconds
         item.readAt = now
         defer { items[reading.key] = item }
+        // "14:30" that stands still may be a time of day, so it stays a text until it has run.
+        let texts = item.clock == .none ? reading.texts : reading.texts.filter { Self.seconds($0) == nil }
+        let text = String(texts.joined(separator: " · ").prefix(160))
         if let sent = item.sent, sent.clock.isSame(as: item.clock),
            sent.text == text || now.timeIntervalSince(sent.at) < Self.textPause { return nil }
         item.sent = (item.clock, text, now)
+        item.isShown = true
 
         var body: [String: JSONValue] = ["key": .string(reading.key), "app": .string(String(reading.app.prefix(80)))]
         if !text.isEmpty { body["text"] = .string(text) }
@@ -115,16 +110,33 @@ public struct MacLiveTracker {
             switch item.clock {
             case .down: body["left"] = .int(Int64(seconds))
             case .up: body["passed"] = .int(Int64(seconds))
-            case .stopped, .none: body["stopped"] = .int(Int64(seconds))
+            case .stopped: body["stopped"] = .int(Int64(seconds))
+            case .none: break
             }
         }
         return body
     }
 
+    private static func clock(after old: Clock, from before: Int, to seconds: Int, passed: TimeInterval, now: Date) -> Clock {
+        let down = Clock.down(now.addingTimeInterval(Double(seconds))), up = Clock.up(now.addingTimeInterval(-Double(seconds)))
+        let change = seconds - before
+        if change == 0 { return old == .none ? .none : .stopped(seconds) }
+        switch old {
+        case .none, .stopped:
+            // A second in two isn't a clock that runs: "14:30" became "14:31", or it was set to another time.
+            guard (passed * 0.6...passed * 2 + 1).contains(Double(abs(change))) else { return old == .none ? .none : .stopped(seconds) }
+            return change < 0 ? down : up
+        case .down, .up:
+            // Set to another time: the direction stays.
+            if Double(abs(change)) > passed * 2 + 1 { if case .up = old { return up } else { return down } }
+            return change < 0 ? down : up
+        }
+    }
+
     /// "8:31" or "1:08:31"; nil for anything else.
     static func seconds(_ text: String) -> Int? {
         let parts = text.trimmingCharacters(in: .whitespaces).split(separator: ":", omittingEmptySubsequences: false)
-        guard (2...3).contains(parts.count), parts.allSatisfy({ (1...2).contains($0.count) && $0.allSatisfy(\.isASCII) }) else { return nil }
+        guard (2...3).contains(parts.count), parts.allSatisfy({ (1...2).contains($0.count) && $0.allSatisfy { $0.isASCII && $0.isNumber } }) else { return nil }
         let numbers = parts.compactMap { Int($0) }
         guard numbers.count == parts.count, parts.last!.count == 2, numbers.dropFirst().allSatisfy({ (0..<60).contains($0) }), numbers[0] >= 0 else { return nil }
         return numbers.reduce(0) { $0 * 60 + $1 }

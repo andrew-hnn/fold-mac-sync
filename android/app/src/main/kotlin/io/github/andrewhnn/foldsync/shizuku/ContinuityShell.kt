@@ -77,17 +77,21 @@ class ContinuityShell {
      */
     fun answer(task: Int, url: String?, component: String?) = later("answer") {
         val l = link ?: return@later
-        val found = component != null || url != null
+        // Two quick taps open it once.
+        val again = opened == task && SystemClock.elapsedRealtime() - openedAt < REST_MS
+        val found = !again && (component != null || url != null)
         val started = try {
             found && start(l.user, url, component)
         } finally {
             l.send(ContinuityWire.failed(task, NO_PAGE))
         }
-        if (started && shown == task) {
-            l.send(ContinuityWire.nothing())
-            shown = null
+        if (started) {
             opened = task
             openedAt = SystemClock.elapsedRealtime()
+            if (shown == task) {
+                l.send(ContinuityWire.nothing())
+                shown = null
+            }
         }
         Log.i(TAG, if (started) "opened" else "nothing opened")
     }

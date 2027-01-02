@@ -57,6 +57,8 @@ internal object MacLive {
     /** Until Android lists what was just posted. */
     private const val LISTED_MS = 1_000L
 
+    private const val OVER_MS = 5_000L
+
     /** When each was posted last. */
     private val posted = mutableMapOf<String, Long>()
 
@@ -64,7 +66,10 @@ internal object MacLive {
         val manager = context.getSystemService(NotificationManager::class.java)
         when (val message = MacLiveMessage.parse(body)) {
             null -> {}
-            is MacLiveMessage.End -> if (posted.remove(message.key) != null) manager.cancel(message.key, NOTIFICATION)
+            is MacLiveMessage.End -> {
+                posted.remove(message.key)
+                manager.cancel(message.key, NOTIFICATION)
+            }
             is MacLiveMessage.Show -> {
                 val before = posted[message.key]
                 if (before == null && posted.size >= MAX) return
@@ -80,12 +85,14 @@ internal object MacLive {
     /** The Mac is out of reach and can't say when they end. */
     fun clear(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
+        // Also those of an earlier process.
+        for (old in manager.activeNotifications) if (old.id == NOTIFICATION && old.tag != null) manager.cancel(old.tag, NOTIFICATION)
         for (key in posted.keys) manager.cancel(key, NOTIFICATION)
         posted.clear()
     }
 
     private fun build(context: Context, live: MacLiveMessage.Show): Notification {
-        val stopped = live.stopped?.let { context.getString(R.string.mac_live_stopped, MacLiveMessage.clock(it)) }
+        val stopped = live.stopped?.let { if (it == 0L) MacLiveMessage.clock(0) else context.getString(R.string.mac_live_stopped, MacLiveMessage.clock(it)) }
         val text = listOfNotNull(stopped, live.text).joinToString(" · ").ifEmpty { context.getString(R.string.mac_live_on_mac) }
         val builder = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_sync)
@@ -100,6 +107,8 @@ internal object MacLive {
         val now = System.currentTimeMillis()
         when {
             live.left != null -> builder.setWhen(now + live.left * 1000).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
+                // It would count on below zero. The Mac may be locked or slow to say that it's over.
+                .setTimeoutAfter(live.left * 1000 + OVER_MS)
             live.passed != null -> builder.setWhen(now - live.passed * 1000).setShowWhen(true).setUsesChronometer(true)
             else -> {
                 builder.setShowWhen(false)
