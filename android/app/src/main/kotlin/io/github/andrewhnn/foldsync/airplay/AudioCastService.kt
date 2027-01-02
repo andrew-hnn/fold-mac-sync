@@ -306,8 +306,8 @@ class AudioCastService : Service() {
         }
     }
 
-    private fun mirrorAudioStopped(why: String) = synchronized(this) {
-        if (ended) return
+    private fun mirrorAudioStopped(why: String): Unit = synchronized(this) {
+        if (ended) return@synchronized
         CastStatus.message.value = "Mirror audio stopped: $why"
         releaseRemoteVolume()
         shellCapture?.let(ShellOutputAudio::stop)
@@ -342,12 +342,12 @@ class AudioCastService : Service() {
      * volume (-30..0 dB, 0 mutes). Android only routes the volume keys to it
      * when no app is playing locally.
      */
-    private fun startRemoteVolume(name: String, setVolume: suspend (Double) -> Boolean) = synchronized(this) {
-        if (ended) return
+    private fun startRemoteVolume(name: String, setVolume: suspend (Double) -> Boolean): Unit = synchronized(this) {
+        if (ended) return@synchronized
         val shell = shellCapture
         if (shellAudio && shell != null && shell.appUid > 0) {
             startAppVolume(shell, name, setVolume)
-            return
+            return@synchronized
         }
         // Shell capture already takes playback off the speaker, and the Fold's own volume keys scale it, so
         // the receiver goes to full volume (it otherwise keeps whatever level it last had).
@@ -355,7 +355,7 @@ class AudioCastService : Service() {
             volumeJob = scope.launch {
                 if (!setVolume(0.0)) Log.w(TAG, "Receiver ignored full volume")
             }
-            return
+            return@synchronized
         }
         muteFold()
         startReceiverSlider(name, setVolume)
@@ -450,8 +450,8 @@ class AudioCastService : Service() {
      * Shell capture: the receiver is set to full volume and the Fold's media volume sets the loudness, so start
      * the Fold's slider where the receiver's own volume was, instead of jumping to whatever the Fold had.
      */
-    private fun matchFoldVolumeTo(fraction: Double?, before: Int) = synchronized(this) {
-        if (ended || fraction == null) return
+    private fun matchFoldVolumeTo(fraction: Double?, before: Int): Unit = synchronized(this) {
+        if (ended || fraction == null) return@synchronized
         savedMediaVolume = before
         val audio = getSystemService(AudioManager::class.java)
         val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -537,8 +537,8 @@ class AudioCastService : Service() {
         Log.i(TAG, "Cast starting; process cgroups: $groups")
     }
 
-    private fun setCastingReceiver(name: String) = synchronized(this) {
-        if (ended) return
+    private fun setCastingReceiver(name: String): Unit = synchronized(this) {
+        if (ended) return@synchronized
         CastStatus.receiver.value = name
         CastStatus.connecting.value = null
         AirPlayTileService.refresh(this)
