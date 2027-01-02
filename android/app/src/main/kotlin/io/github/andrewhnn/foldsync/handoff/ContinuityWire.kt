@@ -7,7 +7,8 @@ import java.nio.ByteBuffer
 
 /**
  * The messages of Android 17's own Handoff (task continuity), as far as Bridge needs them: a companion device says which
- * task it has open, the phone asks for it after a tap on the taskbar, and the device answers with a web address.
+ * task it has open, the phone asks for it after a tap on the taskbar, and the device answers with a web address
+ * or with the app component to start.
  * A frame is type, sequence and length (big-endian ints) and then a protobuf message with one field set.
  */
 internal object ContinuityWire {
@@ -16,7 +17,7 @@ internal object ContinuityWire {
     private const val RESULT = 3
     private const val FRAME_MAX = 4 * 1024 * 1024
 
-    /** The Mac's one open page, shown as [pkg]. */
+    /** The Mac's one open page or app, shown as [pkg]. */
     fun offer(task: Int, pkg: String, now: Long): ByteArray =
         bytes(TASKS, bytes(2, number(1, task.toLong()) + bytes(2, pkg.toByteArray()) + number(3, 1) + number(4, now) + bytes(5, number(1, 1))))
 
@@ -25,6 +26,10 @@ internal object ContinuityWire {
 
     fun page(task: Int, url: String): ByteArray =
         bytes(RESULT, number(1, 0) + number(2, task.toLong()) + bytes(3, bytes(2, url.toByteArray())))
+
+    /** [component] is "package/full.ClassName" of an exported activity. */
+    fun app(task: Int, component: String): ByteArray =
+        bytes(RESULT, number(1, 0) + number(2, task.toLong()) + bytes(3, bytes(1, component.toByteArray())))
 
     fun failed(task: Int, status: Int): ByteArray = bytes(RESULT, number(1, status.toLong()) + number(2, task.toLong()))
 

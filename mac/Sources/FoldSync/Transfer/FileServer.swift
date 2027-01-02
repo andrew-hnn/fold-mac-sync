@@ -122,13 +122,13 @@ private final class FileSession {
             self.link?.onClose = nil
             ended()
         }
-        let timer = DispatchSource.makeTimerSource(queue: link.queue)
-        timer.schedule(deadline: .now() + 30, repeating: 30)
-        timer.setEventHandler { [weak self] in
+        let ticker = DispatchSource.makeTimerSource(queue: link.queue)
+        ticker.schedule(deadline: .now() + 30, repeating: 30)
+        ticker.setEventHandler { [weak self] in
             guard let self, Double(DispatchTime.now().uptimeNanoseconds - self.lastAsked.uptimeNanoseconds) / 1e9 > FilesProtocol.idleTimeout else { return }
             self.link?.abort("files idle")
         }
-        link.queue.async { self.timer = timer; timer.resume() }
+        link.queue.async { self.timer = ticker; ticker.resume() }
         link.startReading()
     }
 
@@ -143,7 +143,8 @@ private final class FileSession {
             case "stat":
                 reply.entries = [try shelf.stat(request.path)]
             case "read":
-                link?.send(.filesData, try shelf.read(request.path, at: request.at ?? 0, count: request.count ?? FilesProtocol.chunkSize))
+                link?.send(.filesData, try shelf.read(request.path, at: request.at ?? 0, count: request.count ?? FilesProtocol.chunkSize,
+                                                      size: request.size, modified: request.modified))
                 return
             default:
                 reply.error = FileShelf.Failure.failed.rawValue

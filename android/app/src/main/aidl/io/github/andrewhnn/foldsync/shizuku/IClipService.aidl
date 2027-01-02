@@ -119,15 +119,15 @@ interface IClipService {
     String setAppVolume(int uid, int volume) = 19;
 
     /**
-     * Android's own Handoff (Android 17): shows the Mac's page [task] as [pkg] at the end of the taskbar. Sets Handoff and a
-     * companion device up the first time. Returns at once; does nothing while that page is there already.
+     * Android's own Handoff (Android 17): shows the Mac's page or app [task] as [pkg] at the end of the taskbar. Sets Handoff and a
+     * companion device up the first time. Returns at once; does nothing while that task is there already.
      */
     void continuityOffer(int userId, int task, String pkg, IContinuityCallback callback) = 20;
 
-    /** The page for a request; null when the Mac didn't give one. */
-    void continuityAnswer(int task, String url) = 21;
+    /** What a request opens: a page's address or an app's "package/Class". Both null when there is nothing. */
+    void continuityAnswer(int task, String url, String component) = 21;
 
-    /** Takes the Mac's page out of the taskbar. */
+    /** Takes what the Mac offers out of the taskbar. */
     void continuityClear() = 22;
 
     /** Undoes what continuityOffer set up. Blocks. Returns "ok" or "error <reason>". Safe to repeat. */

@@ -36,19 +36,23 @@ internal object MacFiles {
 
     private fun prefs(context: Context) = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
-    /** The Mac's name when it shares its files. Kept while it is away, so that the Files app doesn't lose its place. */
-    fun mac(context: Context): String? {
-        val store = PairingStore.get(context)
-        val id = store.load()?.macDeviceId ?: return null
-        return if (prefs(context).getString(KEY, null) == id) store.macName?.ifBlank { null } ?: "Mac" else null
+    /** The paired Mac's id when it shares its files. */
+    fun source(context: Context): String? {
+        val id = PairingStore.get(context).load()?.macDeviceId ?: return null
+        return id.takeIf { prefs(context).getString(KEY, null) == it }
     }
+
+    /** The Mac's name when it shares its files. Kept while it is away, so that the Files app doesn't lose its place. */
+    fun mac(context: Context): String? =
+        if (source(context) == null) null else PairingStore.get(context).macName?.ifBlank { null } ?: "Mac"
 
     fun onState(context: Context, mac: String, on: Boolean) {
         val was = prefs(context).getString(KEY, null)
         val now = if (on) mac else null
-        if (!on) drop()
         if (was == now) return
         prefs(context).edit().putString(KEY, now).apply()
+        // Another Mac, or none: the connection is to the one before.
+        drop()
         context.contentResolver.notifyChange(DocumentsContract.buildRootsUri(AUTHORITY), null)
     }
 

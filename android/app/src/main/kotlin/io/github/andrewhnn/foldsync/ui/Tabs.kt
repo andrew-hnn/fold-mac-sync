@@ -224,6 +224,9 @@ private fun ConfigSetup(c: Config, on: BridgeActions) {
     Group("Setup", rows = rows)
 }
 
+/** The taskbar problem that only concerns pages. */
+internal const val NO_BROWSER = "Choose a default browser first"
+
 @Composable
 private fun ConfigChoices(c: Config, on: BridgeActions) {
     if (c.paired && c.pointers.isNotEmpty()) Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
@@ -238,10 +241,11 @@ private fun ConfigChoices(c: Config, on: BridgeActions) {
     if (c.paired && c.canPin) rows += { InfoRow(Icons.Pin, "Pin Continue from Mac", "On the home screen", onClick = on::pinHandoff) }
     if (c.paired && c.taskbar != null) rows += {
         SwitchRow(
-            Icons.Laptop, "Mac's page in the taskbar",
+            Icons.Laptop, "Your Mac in the taskbar",
             c.taskbarProblem ?: "On the inner screen, inside an app. Turns on Android's Handoff.",
             // Turning it off takes the running service too, which puts the phone back.
-            c.taskbar, c.syncing && (c.taskbarProblem == null || c.taskbar), onChange = on::taskbar,
+            // Apps need no browser.
+            c.taskbar, c.syncing && (c.taskbarProblem == null || c.taskbarProblem == NO_BROWSER || c.taskbar), onChange = on::taskbar,
         )
     }
     if (c.paired) rows += { InfoRow(Icons.Key, "Copy the automation key", "For Tasker. The README lists the actions.", onClick = on::copyKey) }

@@ -1,5 +1,6 @@
 package io.github.andrewhnn.foldsync.files
 
+import android.content.Context
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.os.Bundle
@@ -48,18 +49,23 @@ class MacFilesProvider : DocumentsProvider() {
         val cursor = Children(projection ?: DOCUMENT)
         try {
             shared()
+            val folder = path(parentDocumentId)
             val all = MacFiles.ask { link, left ->
                 val found = mutableListOf<FilesWire.Entry>()
+                var at = 0
                 do {
-                    val (entries, more) = link.list(path(parentDocumentId), found.size, left())
-                    found += entries
-                } while (more && entries.isNotEmpty())
+                    val page = link.list(folder, at, left())
+                    found += page.entries
+                    at += page.sent
+                } while (page.more && page.sent > 0)
                 found
             }
             for (e in all) add(cursor, if (parentDocumentId == TOP) TOP + e.name else "$parentDocumentId/${e.name}", e)
         } catch (e: FilesWire.Refused) {
             if (!e.denied) throw FileNotFoundException("missing")
             cursor.problem = context!!.getString(R.string.mac_files_denied)
+        } catch (e: FileNotFoundException) {
+            throw e
         } catch (_: IOException) {
             cursor.problem = context!!.getString(R.string.mac_files_away)
         }
@@ -71,17 +77,33 @@ class MacFilesProvider : DocumentsProvider() {
 
     override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor {
         if (mode != "r") throw UnsupportedOperationException("read only")
-        val file = entry(documentId)
-        if (file.dir) throw FileNotFoundException("a folder")
+        val mac = MacFiles.source(context!!) ?: throw FileNotFoundException("not shared")
+        val reading = Reading(context!!, mac, path(documentId))
+        try {
+            reading.open()
+        } catch (e: IOException) {
+            throw FileNotFoundException(e.message)
+        }
         return context!!.getSystemService(StorageManager::class.java)
-            .openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, Reading(path(documentId), file.size), reader)
+            .openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, reading, reader)
     }
 
-    private class Reading(private val path: String, private val size: Long) : ProxyFileDescriptorCallback() {
+    /** One open file of one Mac. */
+    private class Reading(private val context: Context, private val mac: String, private val path: String) : ProxyFileDescriptorCallback() {
+        private lateinit var file: FilesWire.Entry
         private var chunk = ByteArray(0)
         private var start = 0L
 
-        override fun onGetSize() = size
+        /** Reads the first part too, so that a file the Mac can't give yet fails before an app has it. One wait for both. */
+        fun open() {
+            chunk = ask { link, left ->
+                file = link.stat(path, left())
+                if (file.dir) ByteArray(0) else link.read(path, file, 0, left())
+            }
+            if (file.dir) throw FileNotFoundException("a folder")
+        }
+
+        override fun onGetSize() = file.size
 
         override fun onRead(offset: Long, size: Int, data: ByteArray): Int {
             var done = 0
@@ -89,7 +111,7 @@ class MacFilesProvider : DocumentsProvider() {
                 val at = offset + done
                 if (at < start || at >= start + chunk.size) {
                     chunk = try {
-                        MacFiles.ask { link, left -> link.read(path, at, left()) }
+                        ask { link, left -> link.read(path, file, at, left()) }
                     } catch (_: IOException) {
                         throw ErrnoException("read", OsConstants.EIO)
                     }
@@ -105,6 +127,12 @@ class MacFilesProvider : DocumentsProvider() {
         }
 
         override fun onRelease() { chunk = ByteArray(0) }
+
+        /** Never the same path on another Mac. */
+        private fun <T> ask(question: (FilesWire.Link, left: () -> Int) -> T): T = MacFiles.ask { link, left ->
+            if (MacFiles.source(context) != mac) throw FilesWire.Refused("another Mac")
+            question(link, left)
+        }
     }
 
     /** A list that can say why it is empty. */
@@ -118,8 +146,9 @@ class MacFilesProvider : DocumentsProvider() {
     private fun entry(id: String): FilesWire.Entry {
         shared()
         if (id == TOP) return FilesWire.Entry(MacFiles.mac(context!!) ?: "Mac", true, 0, 0)
+        val path = path(id)
         return try {
-            MacFiles.ask { link, left -> link.stat(path(id), left()) }
+            MacFiles.ask { link, left -> link.stat(path, left()) }
         } catch (e: IOException) {
             throw FileNotFoundException(e.message)
         }

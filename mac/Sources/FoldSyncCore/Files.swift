@@ -29,12 +29,17 @@ public enum FilesProtocol {
         /// list: entries to skip. read: where to start, in bytes.
         public var at: Int64?
         public var count: Int?
+        /// read: what the file was when the Fold opened it, so that it never gets parts of two.
+        public var size: Int64?
+        public var modified: Int64?
 
-        public init(op: String, path: String, at: Int64? = nil, count: Int? = nil) {
+        public init(op: String, path: String, at: Int64? = nil, count: Int? = nil, size: Int64? = nil, modified: Int64? = nil) {
             self.op = op
             self.path = path
             self.at = at
             self.count = count
+            self.size = size
+            self.modified = modified
         }
     }
 
@@ -50,7 +55,7 @@ public enum FilesProtocol {
         public var entries: [Entry]?
         /// More entries follow this page.
         public var more: Bool?
-        /// "missing", "denied" or "failed"
+        /// "missing", "denied", "changed", "waiting" or "failed"
         public var error: String?
 
         public init(entries: [Entry]? = nil, more: Bool? = nil, error: String? = nil) {
@@ -63,11 +68,11 @@ public enum FilesProtocol {
 
 /// Reads below one folder and nowhere else: no hidden files, no links, nothing in `closed`. Not thread-safe.
 public final class FileShelf {
-    public enum Failure: String, Error { case missing, denied, failed }
+    public enum Failure: String, Error { case missing, denied, changed, waiting, failed }
 
     private let root: URL
     private let closed: Set<String>
-    private var handle: (path: String, file: FileHandle)?
+    private var handle: (path: String, size: Int64?, modified: Int64?, file: FileHandle)?
     /// The folder being paged through, so that its pages belong together.
     private var listing: (path: String, entries: [FilesProtocol.Entry])?
     private static let keys: Set<URLResourceKey> = [
@@ -102,24 +107,28 @@ public final class FileShelf {
         return (Array(all[from..<end]), end < all.count)
     }
 
-    /// The Fold asks this before it reads a file anew, which may have been replaced since.
     public func stat(_ path: String) throws -> FilesProtocol.Entry {
-        if handle?.path == path {
-            try? handle?.file.close()
-            handle = nil
-        }
-        return try resolve(path).entry
+        try resolve(path).entry
     }
 
     /// Up to `count` bytes, fewer only at the end of the file.
-    public func read(_ path: String, at: Int64, count: Int) throws -> Data {
+    /// `size` and `modified` name the version wanted. An open one is read on, even if the file was replaced since.
+    public func read(_ path: String, at: Int64, count: Int, size: Int64? = nil, modified: Int64? = nil) throws -> Data {
         guard at >= 0, count > 0 else { throw Failure.failed }
-        if handle?.path != path {
+        if handle?.path != path || handle?.size != size || handle?.modified != modified {
             try? handle?.file.close()
             handle = nil
             let (url, entry) = try resolve(path)
             guard !entry.dir else { throw Failure.missing }
-            handle = (path, try Self.asking { try FileHandle(forReadingFrom: url) })
+            if let size, size != entry.size { throw Failure.changed }
+            if let modified, modified != entry.modified { throw Failure.changed }
+            // Opening a file that is only in iCloud would wait for all of it.
+            let cloud = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
+            if cloud?.isUbiquitousItem == true, cloud?.ubiquitousItemDownloadingStatus == .notDownloaded {
+                try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+                throw Failure.waiting
+            }
+            handle = (path, size, modified, try Self.asking { try FileHandle(forReadingFrom: url) })
         }
         guard let file = handle?.file else { throw Failure.failed }
         do {
@@ -137,8 +146,11 @@ public final class FileShelf {
         var url = root
         var entry = FilesProtocol.Entry(name: root.lastPathComponent, dir: true, size: 0, modified: 0)
         guard !path.isEmpty else { return (url, entry) }
-        for (index, part) in path.split(separator: "/", omittingEmptySubsequences: false).map(String.init).enumerated() {
-            guard !part.isEmpty, !part.hasPrefix("."), !part.contains("\0"), entry.dir,
+        // By scalar: a "/" with a combining mark after it is one Character, but still a "/" to the disk.
+        let parts = path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false)
+            .map { String(String.UnicodeScalarView($0)) }
+        for (index, part) in parts.enumerated() {
+            guard !part.isEmpty, part.unicodeScalars.first != ".", !part.contains("\0"), entry.dir,
                   index > 0 || !isClosed(part) else { throw Failure.missing }
             url.appendPathComponent(part)
             entry = try Self.entry(url)

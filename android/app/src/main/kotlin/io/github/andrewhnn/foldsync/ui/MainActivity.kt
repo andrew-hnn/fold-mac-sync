@@ -251,7 +251,7 @@ class MainActivity : ComponentActivity(), BridgeActions {
             taskbarProblem = when {
                 !s.serviceRunning -> "Needs sync"
                 !ShizukuClipboard.usable() -> "Needs Shizuku"
-                TaskbarHandoff.browser(this) == null -> "Choose a default browser first"
+                TaskbarHandoff.browser(this) == null -> NO_BROWSER
                 else -> null
             },
         )

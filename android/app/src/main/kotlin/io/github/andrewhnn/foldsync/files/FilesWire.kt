@@ -20,11 +20,18 @@ internal object FilesWire {
     private const val REQUEST: Byte = 0x50
     private const val REPLY: Byte = 0x51
     private const val DATA: Byte = 0x52
+    private const val IDLE_NS = 5_000_000_000L
+    private const val IDLE_ANSWER_MS = 3_000
 
     data class Entry(val name: String, val dir: Boolean, val size: Long, val modified: Long)
 
     /** The Mac's answer was no. The connection is fine. */
-    class Refused(val denied: Boolean) : IOException(if (denied) "denied" else "missing")
+    class Refused(val error: String) : IOException(error) {
+        val denied get() = error == "denied"
+    }
+
+    /** [sent] counts what the Mac sent, which is where the next page starts. */
+    data class Page(val entries: List<Entry>, val more: Boolean, val sent: Int)
 
     data class Offer(val id: String, val request: String, val port: Int, val addresses: List<String>) {
         companion object {
@@ -59,19 +66,24 @@ internal object FilesWire {
         private val reader = ScreenProto.FrameReader(BufferedInputStream(socket.getInputStream(), 64 * 1024),
             ScreenProto.CounterCipher(key(keys.macToFold, offer.id)), CHUNK_SIZE + 17)
 
+        private var answered = System.nanoTime()
+
         init { writer.write(ScreenProto.HELLO, offer.id.toByteArray()) }
 
-        fun list(path: String, from: Int, timeoutMs: Int): Pair<List<Entry>, Boolean> {
+        fun list(path: String, from: Int, timeoutMs: Int): Page {
             val reply = json(JSONObject().put("op", "list").put("path", path).put("at", from), timeoutMs)
-            return entries(reply) to reply.optBoolean("more")
+            val kept = entries(reply)
+            return Page(kept, reply.optBoolean("more"), reply.getJSONArray("entries").length())
         }
 
         fun stat(path: String, timeoutMs: Int): Entry =
             entries(json(JSONObject().put("op", "stat").put("path", path), timeoutMs)).firstOrNull() ?: throw IOException("no entry")
 
-        /** Up to [CHUNK_SIZE] bytes, empty at the end of the file. */
-        fun read(path: String, at: Long, timeoutMs: Int): ByteArray {
-            val (type, payload) = ask(JSONObject().put("op", "read").put("path", path).put("at", at).put("count", CHUNK_SIZE), timeoutMs)
+        /** Up to [CHUNK_SIZE] bytes of [file] as it was at [stat], empty at the end of the file. */
+        fun read(path: String, file: Entry, at: Long, timeoutMs: Int): ByteArray {
+            val request = JSONObject().put("op", "read").put("path", path).put("at", at).put("count", CHUNK_SIZE)
+                .put("size", file.size).put("modified", file.modified)
+            val (type, payload) = ask(request, timeoutMs)
             return if (type == DATA) payload else throw refusal(type, payload)
         }
 
@@ -85,10 +97,7 @@ internal object FilesWire {
 
         private fun refusal(type: Byte, payload: ByteArray): IOException {
             if (type != REPLY) return IOException("unexpected frame")
-            return when (val error = parse(payload).optString("error")) {
-                "denied", "missing" -> Refused(error == "denied")
-                else -> Refused(false)
-            }
+            return Refused(parse(payload).optString("error"))
         }
 
         private fun parse(payload: ByteArray) = try {
@@ -98,9 +107,11 @@ internal object FilesWire {
         }
 
         private fun ask(request: JSONObject, timeoutMs: Int): Pair<Byte, ByteArray> {
-            socket.soTimeout = timeoutMs
+            // A connection left alone may be dead. Leave time to try a new one.
+            val idle = System.nanoTime() - answered > IDLE_NS
+            socket.soTimeout = if (idle) minOf(timeoutMs, IDLE_ANSWER_MS) else timeoutMs
             writer.write(REQUEST, request.toString().toByteArray())
-            return reader.read()
+            return reader.read().also { answered = System.nanoTime() }
         }
 
         override fun close() { runCatching { socket.close() } }

@@ -10,6 +10,7 @@ import org.junit.Test
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.IOException
+import java.util.UUID
 
 class ContinuityWireTest {
     private fun hex(text: String) = text.split(' ').map { it.toInt(16).toByte() }.toByteArray()
@@ -26,6 +27,10 @@ class ContinuityWireTest {
     @Test fun answerCarriesTheAddress() {
         assertArrayEquals(hex("1a 0b 08 00 10 4d 1a 05 12 03 61 3a 62"), ContinuityWire.page(77, "a:b"))
         assertArrayEquals(hex("1a 04 08 02 10 4d"), ContinuityWire.failed(77, 2))
+    }
+
+    @Test fun answerCarriesTheComponent() {
+        assertArrayEquals(hex("1a 0b 08 00 10 4d 1a 05 0a 03 61 2f 62"), ContinuityWire.app(77, "a/b"))
     }
 
     @Test fun onlyARequestNamesATask() {
@@ -48,8 +53,20 @@ class ContinuityWireTest {
         assertThrows(IOException::class.java) { ContinuityWire.read(DataInputStream(hex("00 00 00 05 00 00 00 01 ff ff ff ff").inputStream())) }
     }
 
-    @Test fun onlyBrowsersOnTheMacGoToTheTaskbar() {
+    @Test fun onlyBrowsersOnTheMacHandOverAPage() {
         for (name in listOf("Safari", "Google Chrome", "Google Chrome Canary", "Arc", "Firefox")) assertTrue(name, TaskbarHandoff.isBrowser(name))
         for (name in listOf("Notion", "Spotify", "Safari Notes")) assertFalse(name, TaskbarHandoff.isBrowser(name))
+    }
+
+    @Test fun otherMacAppsGoToTheTaskbarAsTheirAndroidApp() {
+        val apps = listOf("notion.id" to "Notion", "com.zing.zalo" to "Zalo", "own" to "Bridge")
+        fun appFor(app: String, pkg: String? = null) =
+            TaskbarHandoff.appFor(MacHandoffMessages.Offer(UUID.randomUUID(), app, null, pkg = pkg), apps, "own")
+        assertEquals("com.zing.zalo", appFor("Notion", "com.zing.zalo"))
+        assertEquals("the named one isn't here", "notion.id", appFor("notion", "a.b"))
+        assertEquals("com.zing.zalo", appFor("ZALO"))
+        assertNull(appFor("Calculator", "com.sec.android.app.popupcalculator"))
+        assertNull(appFor("Bridge"))
+        assertNull(appFor("Notes", "own"))
     }
 }

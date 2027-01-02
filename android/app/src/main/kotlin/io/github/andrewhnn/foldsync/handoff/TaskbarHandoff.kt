@@ -11,19 +11,23 @@ import io.github.andrewhnn.foldsync.R
 import io.github.andrewhnn.foldsync.shizuku.IContinuityCallback
 import io.github.andrewhnn.foldsync.shizuku.ShizukuClipboard
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * Shows the page the Mac has open at the end of Android's taskbar, through Android's own Handoff, beside Bridge's
- * "Continue from Mac". The Mac's offer says no address; that is asked for after the tap. Owned by SyncService, on its main scope.
+ * Shows what the Mac has open at the end of Android's taskbar, through Android's own Handoff, beside Bridge's
+ * "Continue from Mac": a browser's page, or the Android app that goes with another Mac app. The Mac's offer says no
+ * address; that is asked for after the tap. Owned by SyncService, on its main scope.
  */
 internal class TaskbarHandoff(private val context: Context, private val shizuku: ShizukuClipboard, private val scope: CoroutineScope) {
-    private data class Page(val offer: MacHandoffMessages.Offer, val task: Int)
+    /** [app] is the package a tap opens; null for a browser's page. */
+    private data class Page(val offer: MacHandoffMessages.Offer, val task: Int, val app: String?)
 
     private val user = Process.myUid() / 100_000 // UserHandle.PER_USER_RANGE
     private var page: Page? = null
@@ -35,14 +39,18 @@ internal class TaskbarHandoff(private val context: Context, private val shizuku:
                 // The second tap of two.
                 if (fetching == task) return@launch
                 fetching = task
-                val asked = page?.takeIf { it.task == task }
-                val url = asked?.let { MacHandoffInbox.request(it.offer) }?.url
+                val asked = page?.takeIf { it.task == task && MacHandoffInbox.offer.value?.id == it.offer.id }
+                // For an app the Mac only has the service's front page, which isn't worth the wait.
+                val url = asked?.takeIf { it.app == null }?.let { MacHandoffInbox.request(it.offer) }?.url
+                // Never with an address: the phone would open both when the app was already running.
+                val component = asked?.app?.let { context.packageManager.getLaunchIntentForPackage(it)?.component }?.flattenToString()
+                val found = url != null || component != null
                 fetching = null
                 // The launcher says nothing when a tap leads nowhere.
-                if (url != null) MacHandoffInbox.dismiss(context)
+                if (found) MacHandoffInbox.dismiss(context)
                 // "Continue from Mac" was used meanwhile, and opens it.
                 else if (!MacHandoffInbox.fetching) Toast.makeText(context, R.string.mac_handoff_unavailable, Toast.LENGTH_LONG).show()
-                shizuku.withService { s -> runCatching { s?.continuityAnswer(task, url) } }
+                shizuku.withService { s -> runCatching { s?.continuityAnswer(task, url, component) } }
             }
         }
     }
@@ -50,23 +58,25 @@ internal class TaskbarHandoff(private val context: Context, private val shizuku:
     fun start() {
         enabled.value = isEnabled(context)
         scope.launch {
-            combine(enabled, MacHandoffInbox.offer) { on, offer -> offer?.takeIf { on && (it.browser || isBrowser(it.app)) } }
+            combine(enabled, MacHandoffInbox.offer) { on, offer -> offer?.takeIf { on } }
                 .distinctUntilChanged { a, b -> a?.id == b?.id }
                 .collectLatest { offer ->
-                    if (offer == null) {
+                    val isPage = offer != null && (offer.browser || isBrowser(offer.app))
+                    val app = if (offer == null || isPage) null else withContext(Dispatchers.IO) { appFor(offer, launcherApps(context), context.packageName) }
+                    if (offer == null || (!isPage && app == null)) {
                         val was = page
                         page = null
                         if (was != null) shizuku.withService { s -> runCatching { s?.continuityClear() } }
                         return@collectLatest
                     }
-                    val next = Page(offer, offer.id.hashCode() and Int.MAX_VALUE)
+                    val next = Page(offer, offer.id.hashCode() and Int.MAX_VALUE, app)
                     page = next
-                    // Again and again, because the link ends when Shizuku does, and a page that was opened leaves the taskbar.
+                    // Again and again, because the link ends when Shizuku does, and what was opened leaves the taskbar.
                     // It is the same page to Android each time.
                     while (true) {
-                        val browser = browser(context)
-                        if (browser != null) shizuku.withService { s ->
-                            runCatching { s?.continuityOffer(user, next.task, browser, callback) }.onFailure { Log.w(TAG, "offer: ${it.javaClass.simpleName}") }
+                        val pkg = app ?: browser(context)
+                        if (pkg != null) shizuku.withService { s ->
+                            runCatching { s?.continuityOffer(user, next.task, pkg, callback) }.onFailure { Log.w(TAG, "offer: ${it.javaClass.simpleName}") }
                         }
                         delay(AGAIN_MS)
                     }
@@ -103,7 +113,18 @@ internal class TaskbarHandoff(private val context: Context, private val shizuku:
             .resolveActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE), PackageManager.MATCH_DEFAULT_ONLY)
             ?.activityInfo?.packageName?.takeIf { context.packageManager.getLaunchIntentForPackage(it) != null }
 
-        /** The Mac's names for the browsers in MacHandoffSource. Other apps have no page to hand over. For a Mac whose Bridge doesn't say "browser" yet. */
+        /** Package and label of what the launcher lists. Slow, so not on the main thread. */
+        private fun launcherApps(context: Context): List<Pair<String, String>> = context.packageManager
+            .queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .map { it.activityInfo.packageName to it.loadLabel(context.packageManager).toString() }
+
+        /** The one of [apps] (package to label) for a Mac app that isn't a browser: the one the Mac names, else one of the same name, as older Macs name none. */
+        fun appFor(offer: MacHandoffMessages.Offer, apps: List<Pair<String, String>>, own: String): String? {
+            val others = apps.filter { it.first != own }
+            return (others.firstOrNull { it.first == offer.pkg } ?: others.firstOrNull { it.second.equals(offer.app, ignoreCase = true) })?.first
+        }
+
+        /** The Mac's names for the browsers in MacHandoffSource. Other apps have no page to hand over, only an app to open. For a Mac whose Bridge doesn't say "browser" yet. */
         private val BROWSERS = setOf(
             "Safari", "Safari Technology Preview", "Google Chrome", "Google Chrome Beta", "Google Chrome Canary",
             "Firefox", "Firefox Nightly", "Firefox Developer Edition", "Microsoft Edge", "Brave Browser", "Arc", "Opera", "Vivaldi", "Zen", "Zen Browser",

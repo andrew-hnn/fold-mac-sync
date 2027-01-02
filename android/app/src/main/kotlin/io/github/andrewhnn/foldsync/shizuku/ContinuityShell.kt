@@ -1,5 +1,6 @@
 package io.github.andrewhnn.foldsync.shizuku
 
+import android.content.ComponentName
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -19,7 +20,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Shell side of the Mac in Android's own Handoff. Android takes tasks only from companion devices, over a link that a system
  * app attaches. The shell user may do that too, so this registers a companion device for the Mac and attaches one end of a
- * local socket pair as its link. The link never leaves the phone: pages come from the Mac over Bridge's encrypted connection.
+ * local socket pair as its link. The link never leaves the phone: what it carries comes over Bridge's encrypted connection.
  *
  * All state belongs to [worker]. Logs outcomes only, never addresses, and drops what the phone offers.
  */
@@ -65,20 +66,29 @@ class ContinuityShell {
         if (opened == task && SystemClock.elapsedRealtime() - openedAt < REST_MS) return@later
         val l = link ?: attach(user).also { link = it }
         l.send(ContinuityWire.offer(task, pkg, System.currentTimeMillis()))
-        if (shown != task) Log.i(TAG, "page offered")
+        if (shown != task) Log.i(TAG, "offered")
         shown = task
     }
 
-    fun answer(task: Int, url: String?) = later("answer") {
+    /** An app's [component] or a page's [url], never both: Android would open both when the app was already running. */
+    fun answer(task: Int, url: String?, component: String?) = later("answer") {
         val l = link ?: return@later
-        l.send(if (url != null) ContinuityWire.page(task, url) else ContinuityWire.failed(task, NO_PAGE))
+        val app = component?.takeIf { ComponentName.unflattenFromString(it) != null }
+        val found = app != null || url != null
+        l.send(
+            when {
+                app != null -> ContinuityWire.app(task, app)
+                url != null -> ContinuityWire.page(task, url)
+                else -> ContinuityWire.failed(task, NO_PAGE)
+            },
+        )
         // Android takes a task off its list once it was handed over.
-        if (url != null && shown == task) {
+        if (found && shown == task) {
             shown = null
             opened = task
             openedAt = SystemClock.elapsedRealtime()
         }
-        Log.i(TAG, if (url != null) "page handed over" else "no page to hand over")
+        Log.i(TAG, if (found) "handed over" else "nothing to hand over")
     }
 
     fun clear() = later("clear") {

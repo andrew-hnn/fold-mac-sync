@@ -18,6 +18,8 @@ import kotlin.concurrent.thread
 class FilesWireTest {
     private val keys = Crypto.deriveKeys(ByteArray(32) { it.toByte() })
 
+    private val file = FilesWire.Entry("a.txt", false, 10, 5)
+
     /** A Mac that gives these answers in turn and then hangs up. */
     private fun <T> withMac(vararg answers: Pair<Int, ByteArray>, asked: MutableList<JSONObject> = mutableListOf(), body: (FilesWire.Link) -> T): T {
         val id = UUID.randomUUID().toString()
@@ -46,14 +48,17 @@ class FilesWireTest {
             0x52 to byteArrayOf(1, 2, 3),
             asked = asked,
         ) { link ->
-            val (entries, more) = link.list("Documents", 400, 2_000)
+            val (entries, more, sent) = link.list("Documents", 400, 2_000)
             assertEquals("a name with a slash is no name", listOf(FilesWire.Entry("Work", true, 0, 5)), entries)
             assertTrue(more)
-            assertArrayEquals(byteArrayOf(1, 2, 3), link.read("Documents/a.txt", 7, 2_000))
+            assertEquals("the next page starts after all that was sent", 2, sent)
+            assertArrayEquals(byteArrayOf(1, 2, 3), link.read("Documents/a.txt", file, 7, 2_000))
         }
         assertEquals(400, asked[0].getInt("at"))
         assertEquals("Documents/a.txt", asked[1].getString("path"))
         assertEquals(7, asked[1].getInt("at"))
+        assertEquals(10, asked[1].getInt("size"))
+        assertEquals(5, asked[1].getInt("modified"))
     }
 
     @Test fun aNoIsNotABrokenConnection() {
@@ -63,9 +68,15 @@ class FilesWireTest {
             0x51 to "nonsense".toByteArray(),
         ) { link ->
             assertTrue(assertThrows(FilesWire.Refused::class.java) { link.list("Desktop", 0, 2_000) }.denied)
-            assertEquals(false, assertThrows(FilesWire.Refused::class.java) { link.read("gone", 0, 2_000) }.denied)
+            assertEquals(false, assertThrows(FilesWire.Refused::class.java) { link.read("gone", file, 0, 2_000) }.denied)
             assertEquals(IOException::class.java, assertThrows(IOException::class.java) { link.stat("x", 2_000) }.javaClass)
             assertThrows(IOException::class.java) { link.stat("x", 2_000) }
+        }
+    }
+
+    @Test fun aReplacedFileIsAReadError() {
+        withMac(0x51 to """{"error":"changed"}""".toByteArray()) { link ->
+            assertEquals("changed", assertThrows(FilesWire.Refused::class.java) { link.read("a.txt", file, 0, 2_000) }.error)
         }
     }
 

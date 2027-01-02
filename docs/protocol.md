@@ -77,10 +77,13 @@ URL or returns a companion app. The Fold accepts a target only for its outstandi
 opens it from the Continue activity. URLs must be HTTP(S) with a host and without URL credentials.
 For companion apps, the Fold tries the Android package first and uses the URL if it is unavailable.
 
-On Android 17 the Fold can also show a browser offer at the end of Android's own taskbar (Config, "Mac's page in
-the taskbar", off at first). This changes nothing between the two apps: the shell service registers a companion
-device, attaches a local socket pair as its link, offers the page there as the default browser, and a tap sends the
-same `mac_handoff_open`. Turning it off removes the companion device and puts Android's Handoff setting back.
+On Android 17 the Fold can also show an offer at the end of Android's own taskbar (Config, "Your Mac in the
+taskbar", off at first). This changes nothing between the two apps: the shell service registers a companion
+device, attaches a local socket pair as its link and offers a task there, and a tap sends the same
+`mac_handoff_open`. A browser offer is shown as the default browser and opens the address the Mac answers with.
+Any other offer is shown as the Android app named in `pkg`, or else a launcher app with the Mac app's name
+(not at all if there is neither), and opens that app, whether or not the Mac answers; the Mac's address is not
+used. Turning it off removes the companion device and puts Android's Handoff setting back.
 
 
 ### Notifications (v2)
@@ -584,10 +587,17 @@ asks, one question at a time:
 
 | Frame | Payload |
 | --- | --- |
-| `0x50` Request, fold->mac | `{"op":"list"\|"stat"\|"read","path":"...","at":n?,"count":n?}` |
-| `0x51` Reply, mac->fold | `{"entries":[{"name","dir","size","modified"}]?,"more":bool?,"error":"missing"\|"denied"\|"failed"?}` |
+| `0x50` Request, fold->mac | `{"op":"list"\|"stat"\|"read","path":"...","at":n?,"count":n?,"size":n?,"modified":ms?}` |
+| `0x51` Reply, mac->fold | `{"entries":[{"name","dir","size","modified"}]?,"more":bool?,"error":"missing"\|"denied"\|"changed"\|"waiting"\|"failed"?}` |
 | `0x52` Data, mac->fold | 0 to 256 KiB of a file, empty at its end |
 
 `path` starts at the home folder, empty for the folder itself. `at` is the number of entries to skip for a list (up to
-400 in one reply) and the byte to start at for a read. Hidden files, links and the Library folder answer `missing`.
-`denied` means that macOS hasn't given Bridge the folder. A connection without questions for two minutes ends.
+400 in one reply) and the byte to start at for a read. The next page starts after all the entries sent, also any that the
+Fold leaves out. Hidden files, links and the Library folder answer `missing`. `denied` means that macOS hasn't given
+Bridge the folder. A connection without questions for two minutes ends. The Fold gives one that it left alone for over
+5 s only 3 s to answer before it asks for a new one.
+
+A read carries the `size` and `modified` that `stat` gave when the Fold opened the file. When the Mac opens the file for
+it and they differ, it answers `changed`, so that the Fold never joins two versions; an already open file is read on.
+Without these fields there is no check. A file that is only in iCloud answers `waiting`, and the Mac starts to download
+it. The Fold reads the first part while it opens a file, so that this fails the open.
