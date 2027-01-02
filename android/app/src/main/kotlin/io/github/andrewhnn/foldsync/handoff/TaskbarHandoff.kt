@@ -72,7 +72,7 @@ internal class TaskbarHandoff(private val context: Context, private val shizuku:
                     // Again and again, because the link ends when Shizuku does, what was opened leaves the taskbar, and apps
                     // come and go. It is the same task to Android each time.
                     while (true) {
-                        val app = if (isPage) null else withContext(Dispatchers.IO) { appFor(offer, launcherApps(context), context.packageName) }
+                        val app = if (isPage) null else withContext(Dispatchers.IO) { named(context, offer) ?: appFor(offer, launcherApps(context), context.packageName) }
                         val pkg = if (isPage) browser(context) else app
                         if (pkg == null) {
                             hide()
@@ -122,6 +122,10 @@ internal class TaskbarHandoff(private val context: Context, private val shizuku:
         fun browser(context: Context): String? = context.packageManager
             .resolveActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE), PackageManager.MATCH_DEFAULT_ONLY)
             ?.activityInfo?.packageName?.takeIf { context.packageManager.getLaunchIntentForPackage(it) != null }
+
+        /** The app the Mac names, if it is here. Quick, so that the icon follows the Mac without reading every app's label. */
+        private fun named(context: Context, offer: MacHandoffMessages.Offer): String? =
+            offer.pkg?.takeIf { it != context.packageName && context.packageManager.getLaunchIntentForPackage(it) != null }
 
         /** Package and label of what the launcher lists. Slow, so not on the main thread. */
         private fun launcherApps(context: Context): List<Pair<String, String>> = context.packageManager
